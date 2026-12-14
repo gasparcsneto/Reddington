@@ -18,3 +18,13 @@ jobs:
         run: git rev-parse HEAD
       - name: Validate Phase 0
         run: python3 -m unittest discover -s tests -v
+      - name: Format Rust
+        run: cargo fmt --all --check
+      - name: Test Rust
+        run: cargo test --locked --all-targets
+      - name: Lint Rust
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Validate independent local workers
+        run: |
+          cargo build --locked
+          python3 tests/process_smoke.py

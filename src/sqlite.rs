@@ -1,0 +1,888 @@
+use crate::agent::{
+    AgentProvider, MAX_MEMORIES_PER_PROFILE, MAX_MEMORY_BYTES, MemoryNote, ToolRegistry,
+    TurnContext, TurnRecord, TurnRequest,
+};
+use crate::model::{
+    Admission, Claim, EngineStats, Error, Event, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Payload,
+    Publication, Result, Revision, RunSummary, RunView, StartRun, StepView, WorkflowSummary,
+    valid_id, validate_payload,
+};
+use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::path::Path;
+use std::time::Duration;
+
+const SCHEMA: &str = "
+CREATE TABLE workflows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    revision INTEGER NOT NULL
+);
+CREATE TABLE revisions (
+    workflow_id TEXT NOT NULL REFERENCES workflows(id),
+    revision INTEGER NOT NULL,
+    document TEXT NOT NULL,
+    PRIMARY KEY (workflow_id, revision)
+);
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY,
+    workflow_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    idempotency_key TEXT,
+    input TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    finished_ms INTEGER,
+    replay_of INTEGER REFERENCES runs(id),
+    UNIQUE (workflow_id, idempotency_key),
+    FOREIGN KEY (workflow_id, revision) REFERENCES revisions(workflow_id, revision)
+);
+CREATE INDEX runs_state ON runs(state);
+CREATE TABLE steps (
+    run_id INTEGER NOT NULL REFERENCES runs(id),
+    node_id TEXT NOT NULL,
+    parent_id TEXT,
+    state TEXT NOT NULL,
+    ready_ms INTEGER NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 0,
+    epoch INTEGER NOT NULL DEFAULT 0,
+    worker TEXT,
+    deadline_ms INTEGER,
+    output TEXT,
+    failure TEXT,
+    PRIMARY KEY (run_id, node_id)
+);
+CREATE INDEX steps_ready ON steps(state, ready_ms, run_id, node_id);
+CREATE INDEX steps_leases ON steps(state, deadline_ms, run_id);
+CREATE TABLE events (
+    sequence INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES runs(id),
+    node_id TEXT,
+    kind TEXT NOT NULL,
+    time_ms INTEGER NOT NULL
+);
+CREATE INDEX events_run ON events(run_id, sequence);
+PRAGMA user_version=2;
+";
+
+const AGENT_SCHEMA: &str = "
+CREATE TABLE agent_turns (
+    id INTEGER PRIMARY KEY,
+    profile TEXT NOT NULL,
+    session TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    request TEXT NOT NULL,
+    input TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    UNIQUE (profile, session,request_key)
+);
+CREATE INDEX agent_turns_page ON agent_turns(profile,session,id);
+CREATE TABLE profile_memory (
+    profile TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_ms INTEGER NOT NULL,
+    PRIMARY KEY(profile,key)
+);
+PRAGMA user_version=3;
+";
+
+pub struct SqliteStore {
+    connection: Connection,
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+fn encode(value: &impl Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|error| Error::Storage(error.to_string()))
+}
+
+fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
+    serde_json::from_str(value).map_err(|error| Error::Storage(error.to_string()))
+}
+
+fn event(
+    connection: &Connection,
+    run: i64,
+    node: Option<&str>,
+    kind: &str,
+    now: i64,
+) -> Result<()> {
+    connection.execute(
+        "INSERT INTO events (run_id,node_id,kind,time_ms) VALUES (?1,?2,?3,?4)",
+        params![run, node, kind, now],
+    )?;
+    Ok(())
+}
+
+fn revision(connection: &Connection, id: &str, number: Option<i64>) -> Result<Revision> {
+    let row = connection
+        .query_row(
+            "SELECT revision, document FROM revisions
+             WHERE workflow_id=?1 AND revision=COALESCE(?2,(SELECT revision FROM workflows WHERE id=?1))",
+            params![id, number],
+            |row| Ok((row.get(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    Ok(Revision {
+        revision: row.0,
+        workflow: decode(&row.1)?,
+    })
+}
+
+impl SqliteStore {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let mut connection = Connection::open(path)?;
+        connection.busy_timeout(Duration::from_secs(3))?;
+        connection.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+        )?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if !(0..=4).contains(&version) {
+            return Err(Error::Storage("unsupported database schema version".into()));
+        }
+        if version == 0 {
+            tx.execute_batch(SCHEMA)?;
+        } else if version == 1 {
+            tx.execute_batch("ALTER TABLE runs ADD COLUMN replay_of INTEGER REFERENCES runs(id);")?;
+        }
+        if version < 3 {
+            tx.execute_batch(AGENT_SCHEMA)?;
+        }
+        if version < 4 {
+            tx.execute_batch("ALTER TABLE events ADD COLUMN worker TEXT; PRAGMA user_version=4;")?;
+        }
+        tx.commit()?;
+        Ok(Self { connection })
+    }
+
+    fn write(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+}
+
+impl WorkflowStore for SqliteStore {
+    fn publish(&mut self, publication: Publication) -> Result<Revision> {
+        let workflow = publication.workflow;
+        workflow.validate()?;
+        let document = encode(&workflow)?;
+        let tx = self.write()?;
+        let current: Option<i64> = tx
+            .query_row(
+                "SELECT revision FROM workflows WHERE id=?1",
+                [&workflow.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if current != publication.expected_revision {
+            return Err(Error::Conflict("workflow revision has changed".into()));
+        }
+        let revision = current.unwrap_or(0) + 1;
+        tx.execute(
+            "INSERT INTO workflows(id,name,revision) VALUES(?1,?2,?3)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision",
+            params![workflow.id, workflow.name, revision],
+        )?;
+        tx.execute(
+            "INSERT INTO revisions(workflow_id,revision,document) VALUES(?1,?2,?3)",
+            params![workflow.id, revision, document],
+        )?;
+        tx.commit()?;
+        Ok(Revision { revision, workflow })
+    }
+
+    fn revision(&self, id: &str, number: Option<i64>) -> Result<Revision> {
+        revision(&self.connection, id, number)
+    }
+
+    fn workflows(&self) -> Result<Vec<WorkflowSummary>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id,name,revision FROM workflows ORDER BY id")?;
+        let rows = statement.query_map([], |r| {
+            Ok(WorkflowSummary {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                revision: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+type RunRow = (String, i64, String, i64, Option<i64>, String, Option<i64>);
+
+fn run_row(connection: &Connection, id: i64) -> Result<RunRow> {
+    connection
+        .query_row(
+            "SELECT workflow_id,revision,state,created_ms,finished_ms,input,replay_of FROM runs WHERE id=?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(Error::NotFound)
+}
+
+fn terminal_failure(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    failure: &str,
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE steps SET state='dead_letter',failure=?3,worker=NULL,deadline_ms=NULL
+         WHERE run_id=?1 AND node_id=?2",
+        params![run, node, failure],
+    )?;
+    tx.execute(
+        "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
+         WHERE run_id=?1 AND state IN ('waiting','ready','leased')",
+        [run],
+    )?;
+    tx.execute(
+        "UPDATE runs SET state='dead_letter',finished_ms=?2 WHERE id=?1",
+        params![run, now],
+    )?;
+    event(tx, run, Some(node), "step.dead_letter", now)?;
+    event(tx, run, None, "run.dead_letter", now)
+}
+
+fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    let expired = {
+        let mut statement = tx.prepare(
+            "SELECT run_id,node_id,attempt FROM steps
+             WHERE state='leased' AND deadline_ms<=?1
+             ORDER BY run_id,node_id",
+        )?;
+        let rows = statement.query_map([now], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u32>(2)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (run, node, attempt) in expired {
+        let changed = tx.execute(
+            "UPDATE steps SET state='ready',ready_ms=?3,worker=NULL,deadline_ms=NULL
+             WHERE run_id=?1 AND node_id=?2 AND state='leased'",
+            params![run, node, now],
+        )?;
+        if changed == 0 {
+            continue;
+        }
+        event(tx, run, Some(&node), "step.lease_expired", now)?;
+        if attempt >= MAX_ATTEMPTS {
+            terminal_failure(tx, run, &node, "lease_attempt_limit", now)?;
+        }
+    }
+    Ok(())
+}
+
+fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM steps
+         WHERE run_id=?1 AND node_id=?2 AND epoch=?3 AND worker=?4 AND state='leased' AND deadline_ms>?5)",
+        params![claim.run_id,claim.node.id,claim.epoch,claim.worker,now],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(Error::StaleLease);
+    }
+    Ok(())
+}
+
+impl SqliteStore {
+    fn submit_run(
+        &mut self,
+        request: StartRun,
+        now: i64,
+        replay_of: Option<i64>,
+    ) -> Result<Admission> {
+        validate_payload(&request.input)?;
+        if request
+            .idempotency_key
+            .as_deref()
+            .is_some_and(|key| !valid_id(key))
+        {
+            return Err(Error::Invalid("invalid idempotency key".into()));
+        }
+        let input = encode(&request.input)?;
+        let tx = self.write()?;
+        if let Some(key) = &request.idempotency_key {
+            let prior = tx.query_row(
+                "SELECT id,revision,input FROM runs WHERE workflow_id=?1 AND idempotency_key=?2",
+                params![request.workflow_id,key],
+                |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)),
+            ).optional()?;
+            if let Some((run_id, revision, previous_input)) = prior {
+                if previous_input != input
+                    || request.revision.is_some_and(|value| value != revision)
+                {
+                    return Err(Error::Conflict(
+                        "idempotency key already has another input or revision".into(),
+                    ));
+                }
+                tx.commit()?;
+                return Ok(Admission {
+                    run_id,
+                    revision,
+                    reused: true,
+                });
+            }
+        }
+
+        let selected = revision(&tx, &request.workflow_id, request.revision)?;
+        let open: u32 = tx.query_row(
+            "SELECT COUNT(*) FROM runs WHERE state IN ('queued','running')",
+            [],
+            |r| r.get(0),
+        )?;
+        if open >= MAX_OPEN_RUNS {
+            return Err(Error::Capacity);
+        }
+
+        tx.execute(
+            "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
+             VALUES (?1,?2,?3,?4,'queued',?5,?6)",
+            params![
+                request.workflow_id,
+                selected.revision,
+                request.idempotency_key,
+                input,
+                now,
+                replay_of
+            ],
+        )?;
+        let run_id = tx.last_insert_rowid();
+        for node in &selected.workflow.nodes {
+            let predecessor = selected
+                .workflow
+                .edges
+                .iter()
+                .find(|edge| edge.to == node.id);
+            let state = if predecessor.is_some() {
+                "waiting"
+            } else {
+                "ready"
+            };
+            tx.execute(
+                "INSERT INTO steps(run_id,node_id,parent_id,state,ready_ms) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    run_id,
+                    node.id,
+                    predecessor.map(|edge| &edge.from),
+                    state,
+                    now
+                ],
+            )?;
+        }
+        event(&tx, run_id, None, "run.queued", now)?;
+        if replay_of.is_some() {
+            event(&tx, run_id, None, "run.replayed", now)?;
+        }
+        tx.commit()?;
+        Ok(Admission {
+            run_id,
+            revision: selected.revision,
+            reused: false,
+        })
+    }
+}
+
+impl ExecutionQueue for SqliteStore {
+    fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission> {
+        self.submit_run(request, now, None)
+    }
+
+    fn replay(&mut self, id: i64, now: i64) -> Result<Admission> {
+        let (workflow_id, revision, state, _, _, input, _) = run_row(&self.connection, id)?;
+        if matches!(state.as_str(), "queued" | "running") {
+            return Err(Error::Conflict(
+                "finish or cancel the source run before replay".into(),
+            ));
+        }
+        self.submit_run(
+            StartRun {
+                workflow_id,
+                revision: Some(revision),
+                input: decode(&input)?,
+                idempotency_key: None,
+            },
+            now,
+            Some(id),
+        )
+    }
+
+    fn cancel(&mut self, id: i64, now: i64) -> Result<RunView> {
+        let tx = self.write()?;
+        let (_, _, state, _, _, _, _) = run_row(&tx, id)?;
+        if state == "cancelled" {
+            tx.commit()?;
+            return self.run(id);
+        }
+        if !matches!(state.as_str(), "queued" | "running") {
+            return Err(Error::Conflict(
+                "run has already reached a terminal state".into(),
+            ));
+        }
+        tx.execute(
+            "UPDATE runs SET state='cancelled', finished_ms=?2 WHERE id=?1",
+            params![id, now],
+        )?;
+        tx.execute(
+            "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
+             WHERE run_id=?1 AND state IN ('waiting','ready','leased')",
+            [id],
+        )?;
+        event(&tx, id, None, "run.cancelled", now)?;
+        tx.commit()?;
+        self.run(id)
+    }
+
+    fn stats(&self) -> Result<EngineStats> {
+        Ok(self.connection.query_row(
+            "SELECT count(*) FILTER (WHERE state='queued'),count(*) FILTER (WHERE state='running'),
+                    count(*) FILTER (WHERE state='succeeded'),count(*) FILTER (WHERE state='dead_letter'),
+                    count(*) FILTER (WHERE state='cancelled') FROM runs",
+            [],
+            |r| Ok(EngineStats {queued:r.get(0)?,running:r.get(1)?,succeeded:r.get(2)?,
+                               dead_letter:r.get(3)?,cancelled:r.get(4)?,capacity:MAX_OPEN_RUNS}),
+        )?)
+    }
+
+    fn run(&self, id: i64) -> Result<RunView> {
+        let tx = self.connection.unchecked_transaction()?;
+        let (workflow_id, number, state, created_ms, finished_ms, input, replay_of) =
+            run_row(&tx, id)?;
+        let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
+        let mut steps = Vec::new();
+        let mut output = std::collections::BTreeMap::new();
+        {
+            let mut statement = tx.prepare(
+                "SELECT node_id,state,attempt,output,failure FROM steps WHERE run_id=?1 ORDER BY node_id",
+            )?;
+            let rows = statement.query_map([id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get(4)?,
+                ))
+            })?;
+            for row in rows {
+                let (node_id, state, attempt, data, failure) = row?;
+                let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
+                if !workflow.edges.iter().any(|edge| edge.from == node_id)
+                    && let Some(data) = &decoded
+                {
+                    output.insert(node_id.clone(), data.clone());
+                }
+                steps.push(StepView {
+                    node_id,
+                    state,
+                    attempt,
+                    output: decoded,
+                    failure,
+                });
+            }
+        }
+        tx.commit()?;
+        Ok(RunView {
+            id,
+            workflow_id,
+            revision: number,
+            state,
+            created_ms,
+            finished_ms,
+            replay_of,
+            input: decode(&input)?,
+            output,
+            steps,
+        })
+    }
+
+    fn runs(&self, workflow_id: &str, before: i64) -> Result<Vec<RunSummary>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id,revision,state,created_ms FROM runs
+             WHERE workflow_id=?1 AND id<?2 ORDER BY id DESC LIMIT 50",
+        )?;
+        let rows = statement.query_map(params![workflow_id, before], |r| {
+            Ok(RunSummary {
+                id: r.get(0)?,
+                revision: r.get(1)?,
+                state: r.get(2)?,
+                created_ms: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn claim(&mut self, worker: &str, now: i64) -> Result<Option<Claim>> {
+        if !valid_id(worker) {
+            return Err(Error::Invalid("invalid worker id".into()));
+        }
+        let tx = self.write()?;
+        reclaim(&tx, now)?;
+        let row = tx
+            .query_row(
+                "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
+             FROM steps AS step JOIN runs AS run ON run.id=step.run_id
+             WHERE step.state='ready' AND step.ready_ms<=?1 AND run.state IN ('queued','running')
+             ORDER BY step.ready_ms,step.run_id,step.node_id LIMIT 1",
+                [now],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, u32>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((run_id, node_id, parent, epoch, attempt)) = row else {
+            tx.commit()?;
+            return Ok(None);
+        };
+        let (workflow_id, number, _, _, _, run_input, _) = run_row(&tx, run_id)?;
+        let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
+        let node = workflow
+            .node(&node_id)
+            .cloned()
+            .ok_or_else(|| Error::Storage("node not in revision".into()))?;
+        let input: String = if let Some(parent) = parent {
+            tx.query_row(
+                "SELECT output FROM steps WHERE run_id=?1 AND node_id=?2 AND state='succeeded'",
+                params![run_id, parent],
+                |r| r.get(0),
+            )?
+        } else {
+            run_input
+        };
+        let deadline_ms = now.saturating_add(LEASE_MS);
+        tx.execute(
+            "UPDATE steps SET state='leased',worker=?3,epoch=epoch+1,attempt=attempt+1,deadline_ms=?4
+             WHERE run_id=?1 AND node_id=?2",
+            params![run_id,node_id,worker,deadline_ms],
+        )?;
+        let started = tx.execute(
+            "UPDATE runs SET state='running' WHERE id=?1 AND state='queued'",
+            [run_id],
+        )?;
+        if started != 0 {
+            event(&tx, run_id, None, "run.started", now)?;
+        }
+        tx.execute(
+            "INSERT INTO events(run_id,node_id,kind,time_ms,worker) VALUES(?1,?2,'step.claimed',?3,?4)",
+            params![run_id,node_id,now,worker],
+        )?;
+        tx.commit()?;
+        Ok(Some(Claim {
+            run_id,
+            node,
+            input: decode(&input)?,
+            worker: worker.to_owned(),
+            epoch: epoch + 1,
+            attempt: attempt + 1,
+            deadline_ms,
+        }))
+    }
+
+    fn heartbeat(&mut self, claim: &Claim, now: i64) -> Result<i64> {
+        let tx = self.write()?;
+        valid_lease(&tx, claim, now)?;
+        let deadline_ms = now.saturating_add(LEASE_MS);
+        tx.execute(
+            "UPDATE steps SET deadline_ms=?3 WHERE run_id=?1 AND node_id=?2",
+            params![claim.run_id, claim.node.id, deadline_ms],
+        )?;
+        tx.commit()?;
+        Ok(deadline_ms)
+    }
+
+    fn finish(&mut self, claim: &Claim, output: &Payload, now: i64) -> Result<()> {
+        validate_payload(output)?;
+        let tx = self.write()?;
+        valid_lease(&tx, claim, now)?;
+        tx.execute(
+            "UPDATE steps SET state='succeeded',output=?3,worker=NULL,deadline_ms=NULL,failure=NULL
+             WHERE run_id=?1 AND node_id=?2",
+            params![claim.run_id, claim.node.id, encode(output)?],
+        )?;
+        tx.execute(
+            "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND parent_id=?2 AND state='waiting'",
+            params![claim.run_id,claim.node.id,now],
+        )?;
+        event(
+            &tx,
+            claim.run_id,
+            Some(&claim.node.id),
+            "step.succeeded",
+            now,
+        )?;
+        let complete = tx.execute(
+            "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
+             AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state!='succeeded')",
+            params![claim.run_id, now],
+        )?;
+        if complete != 0 {
+            event(&tx, claim.run_id, None, "run.succeeded", now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
+        let tx = self.write()?;
+        valid_lease(&tx, claim, now)?;
+        if cause.retryable() && claim.attempt < MAX_ATTEMPTS {
+            let ready = now.saturating_add(100 * 2_i64.pow(claim.attempt - 1));
+            tx.execute(
+                "UPDATE steps SET state='ready',ready_ms=?3,failure=?4,worker=NULL,deadline_ms=NULL
+                 WHERE run_id=?1 AND node_id=?2",
+                params![claim.run_id, claim.node.id, ready, cause.code()],
+            )?;
+            event(
+                &tx,
+                claim.run_id,
+                Some(&claim.node.id),
+                "step.retry_scheduled",
+                now,
+            )?;
+        } else {
+            terminal_failure(&tx, claim.run_id, &claim.node.id, cause.code(), now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+impl ExecutionEvents for SqliteStore {
+    fn events(&self, run_id: i64, after: i64, limit: u32) -> Result<Vec<Event>> {
+        run_row(&self.connection, run_id)?;
+        let mut statement = self.connection.prepare(
+            "SELECT sequence,run_id,node_id,kind,time_ms,worker FROM events
+             WHERE run_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![run_id, after, limit.clamp(1, 200)], |r| {
+            Ok(Event {
+                sequence: r.get(0)?,
+                run_id: r.get(1)?,
+                node_id: r.get(2)?,
+                kind: r.get(3)?,
+                time_ms: r.get(4)?,
+                worker: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+fn check_scope(profile: &str, id: &str) -> Result<()> {
+    if !valid_id(profile) || !valid_id(id) {
+        return Err(Error::Invalid(
+            "invalid profile, session or memory id".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn memory_note(connection: &Connection, profile: &str, key: &str) -> Result<Option<MemoryNote>> {
+    Ok(connection
+        .query_row(
+            "SELECT key,value,updated_ms FROM profile_memory WHERE profile=?1 AND key=?2",
+            params![profile, key],
+            |r| {
+                Ok(MemoryNote {
+                    key: r.get(0)?,
+                    value: r.get(1)?,
+                    updated_ms: r.get(2)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+impl SqliteStore {
+    pub fn remember(
+        &mut self,
+        profile: &str,
+        key: &str,
+        value: String,
+        now: i64,
+    ) -> Result<MemoryNote> {
+        check_scope(profile, key)?;
+        if value.is_empty() || value.len() > MAX_MEMORY_BYTES {
+            return Err(Error::Invalid(
+                "memory value must contain 1 to 4096 bytes".into(),
+            ));
+        }
+        let tx = self.write()?;
+        let total: u32 = tx.query_row(
+            "SELECT COUNT(*) FROM profile_memory WHERE profile=?1",
+            [profile],
+            |r| r.get(0),
+        )?;
+        if total >= MAX_MEMORIES_PER_PROFILE && memory_note(&tx, profile, key)?.is_none() {
+            return Err(Error::Conflict("profile memory limit reached".into()));
+        }
+        tx.execute(
+            "INSERT INTO profile_memory(profile,key,value,updated_ms) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(profile,key) DO UPDATE SET value=excluded.value,updated_ms=excluded.updated_ms",
+            params![profile,key,value,now],
+        )?;
+        tx.commit()?;
+        Ok(MemoryNote {
+            key: key.to_owned(),
+            value,
+            updated_ms: now,
+        })
+    }
+
+    pub fn recall(&self, profile: &str, key: &str) -> Result<MemoryNote> {
+        check_scope(profile, key)?;
+        memory_note(&self.connection, profile, key)?.ok_or(Error::NotFound)
+    }
+
+    pub fn forget(&mut self, profile: &str, key: &str) -> Result<()> {
+        check_scope(profile, key)?;
+        let changed = self.connection.execute(
+            "DELETE FROM profile_memory WHERE profile=?1 AND key=?2",
+            params![profile, key],
+        )?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    pub fn agent_turn(
+        &mut self,
+        profile: &str,
+        session: &str,
+        request: TurnRequest,
+        provider: &impl AgentProvider,
+        now: i64,
+    ) -> Result<TurnRecord> {
+        check_scope(profile, session)?;
+        request.validate()?;
+        let source = encode(&request)?;
+        let tx = self.write()?;
+        let existing = tx
+            .query_row(
+                "SELECT id,request,input,reply,created_ms FROM agent_turns
+             WHERE profile=?1 AND session=?2 AND request_key=?3",
+                params![profile, session, request.request_key],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+
+        let (id, input, reply, created_ms) = if let Some((id, previous, input, reply, created_ms)) =
+            existing
+        {
+            if previous != source {
+                return Err(Error::Conflict(
+                    "turn key already has a different request".into(),
+                ));
+            }
+            (id, input, decode(&reply)?, created_ms)
+        } else {
+            let recalled = match request.recall_key {
+                Some(key) => memory_note(&tx, profile, &key)?,
+                None => None,
+            };
+            let tool_result = request
+                .tool
+                .as_ref()
+                .map(|call| ToolRegistry::local().execute(call))
+                .transpose()?;
+            let reply = provider.answer(TurnContext {
+                input: request.input.clone(),
+                recalled,
+                tool_result,
+            });
+            tx.execute(
+                "INSERT INTO agent_turns(profile,session,request_key,request,input,reply,created_ms)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![profile,session,request.request_key,source,request.input,encode(&reply)?,now],
+            )?;
+            (tx.last_insert_rowid(), request.input, reply, now)
+        };
+        tx.commit()?;
+        Ok(TurnRecord {
+            id,
+            profile: profile.to_owned(),
+            session: session.to_owned(),
+            input,
+            reply,
+            created_ms,
+        })
+    }
+
+    pub fn agent_history(
+        &self,
+        profile: &str,
+        session: &str,
+        before: i64,
+    ) -> Result<Vec<TurnRecord>> {
+        check_scope(profile, session)?;
+        let mut statement = self.connection.prepare(
+            "SELECT id,input,reply,created_ms FROM agent_turns
+             WHERE profile=?1 AND session=?2 AND id<?3 ORDER BY id DESC LIMIT 50",
+        )?;
+        let rows = statement.query_map(params![profile, session, before], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (id, input, reply, created_ms) = row?;
+            Ok(TurnRecord {
+                id,
+                profile: profile.to_owned(),
+                session: session.to_owned(),
+                input,
+                reply: decode(&reply)?,
+                created_ms,
+            })
+        })
+        .collect()
+    }
+}

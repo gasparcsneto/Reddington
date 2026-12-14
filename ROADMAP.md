@@ -36,3 +36,9 @@ core. The owner's Apache-2.0 decision and conditional implementation approval
 are recorded in PR #1. Product work starts after exact-head validation of the
 Phase 0 checkpoint. [Readiness](audit/continuity-003.md) and
 [implementation backlog](docs/phase-1/backlog.md).
+
+The first Phase 1 local increment now runs authored workflows from the browser
+through the Rust/SQLite engine. It also exposes the deterministic agent,
+profile memory, core tools and an optional ACP handshake to Hermes. The next
+operational increment covers stronger isolation, external effects and
+multi-host execution. [Implementation record](docs/phase-1/implementation.md)

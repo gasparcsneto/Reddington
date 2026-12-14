@@ -26,3 +26,5 @@ O inventário tem 46 requisitos n8n e 39 Hermes. As categorias agruparam as list
 [Fontes e pins](../sources.md) · [Lacunas n8n](../n8n/README.md) · [Lacunas Hermes](../hermes/README.md)
 
 A Continuidade 002 acrescentou observações às linhas n8n identificadas por C2-UI, C2-QUEUE e C2-EDITION. Os IDs e a contagem de 85 requisitos foram preservados. [Evidências](../n8n/continuity-002/README.md)
+
+A Fase 1 preencheu somente o estado de implementação das capacidades exercitadas no produto local. Os estados de verificação upstream, evidências da Continuidade 002 e IDs permanecem independentes da maturidade do Reddington. [Primeiro incremento](../../docs/phase-1/implementation.md)

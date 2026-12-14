@@ -1,0 +1,396 @@
+const byId = (id) => document.getElementById(id)
+const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
+const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
+const svg = 'http://www.w3.org/2000/svg'
+const canvas = byId('canvas')
+const wires = byId('wires')
+const graph = byId('nodes')
+
+function message(text, error = false) {
+  const status = byId('status')
+  status.textContent = text
+  status.dataset.error = String(error)
+}
+
+async function request(path, data) {
+  const response = await fetch(path, data === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  })
+  const payload = await response.json()
+  if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`)
+  return payload
+}
+
+function action(operation) {
+  return async (event) => {
+    try {
+      await operation(event)
+    } catch (error) {
+      message(error.message, true)
+    }
+  }
+}
+
+function object(text, label) {
+  let value
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new Error(`${label} must be valid JSON.`)
+  }
+  if (!value || Array.isArray(value) || typeof value !== 'object') {
+    throw new Error(`${label} must be a JSON object.`)
+  }
+  return value
+}
+
+function point(node) {
+  return node.position ?? { x: 50, y: 80 }
+}
+
+function markDirty() {
+  state.dirty = true
+  byId('revision-label').textContent = state.revision ? `Revision ${state.revision} · edited` : 'Draft'
+}
+
+function showRevision() {
+  byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
+}
+
+function drawWires() {
+  wires.replaceChildren()
+  for (const edge of state.doc.edges) {
+    const source = state.doc.nodes.find((node) => node.id === edge.from)
+    const target = state.doc.nodes.find((node) => node.id === edge.to)
+    if (!source || !target) continue
+    const a = point(source)
+    const b = point(target)
+    const x = a.x + 152
+    const y = a.y + 30
+    const end = b.y + 30
+    const bend = Math.max(40, Math.abs(b.x - x) * .45)
+    const wire = document.createElementNS(svg, 'path')
+    wire.setAttribute('d', `M${x},${y} C${x + bend},${y} ${b.x - bend},${end} ${b.x},${end}`)
+    wires.append(wire)
+  }
+}
+
+function place(element, node) {
+  const pos = point(node)
+  element.style.left = `${pos.x}px`
+  element.style.top = `${pos.y}px`
+}
+
+function moveNode(element, node, x, y) {
+  node.position = { x: Math.round(Math.min(1138, Math.max(8, x))), y: Math.round(Math.min(730, Math.max(8, y))) }
+  place(element, node)
+  drawWires()
+  markDirty()
+}
+
+function select(node) {
+  state.selected = node.id
+  for (const element of graph.children) {
+    element.setAttribute('aria-pressed', String(element.dataset.node === node.id))
+  }
+  renderInspector()
+}
+
+function draw() {
+  graph.replaceChildren()
+  for (const node of state.doc.nodes) {
+    const element = document.createElement('button')
+    element.type = 'button'
+    element.className = 'graph-node'
+    element.dataset.node = node.id
+    element.setAttribute('aria-pressed', String(node.id === state.selected))
+    const name = document.createElement('strong')
+    name.textContent = node.id
+    const kind = document.createElement('span')
+    kind.textContent = node.kind === 'manual' ? 'Manual trigger' : 'Set fields'
+    element.append(name, kind)
+    place(element, node)
+    element.addEventListener('click', () => select(node))
+    element.addEventListener('keydown', (event) => {
+      const direction = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }
+      if (!event.altKey || !direction[event.key]) return
+      event.preventDefault()
+      const [x, y] = direction[event.key]
+      const current = point(node)
+      moveNode(element, node, current.x + x, current.y + y)
+    })
+    element.addEventListener('pointerdown', (start) => {
+      if (start.button !== 0) return
+      const before = point(node)
+      select(node)
+      element.setPointerCapture(start.pointerId)
+      element.onpointermove = (move) => {
+        const dx = move.clientX - start.clientX
+        const dy = move.clientY - start.clientY
+        if (Math.abs(dx) + Math.abs(dy) > 4) moveNode(element, node, before.x + dx, before.y + dy)
+      }
+      element.onlostpointercapture = () => { element.onpointermove = null }
+    })
+    graph.append(element)
+  }
+  drawWires()
+  renderInspector()
+}
+
+function selectedNode() {
+  return state.doc.nodes.find((node) => node.id === state.selected)
+}
+
+function renderInspector() {
+  const selected = selectedNode()
+  const editable = selected?.kind === 'set'
+  byId('node-title').textContent = selected?.id ?? 'Inspector'
+  const fields = byId('fields')
+  fields.value = editable ? JSON.stringify(selected.fields, null, 2) : ''
+  fields.disabled = !editable
+  const previous = byId('previous')
+  previous.replaceChildren()
+  previous.disabled = !editable
+  if (editable) {
+    const parent = state.doc.edges.find((edge) => edge.to === selected.id)?.from
+    const descendants = new Set([selected.id])
+    const pending = [selected.id]
+    while (pending.length) {
+      const id = pending.pop()
+      for (const edge of state.doc.edges.filter((item) => item.from === id)) {
+        if (descendants.has(edge.to)) continue
+        descendants.add(edge.to)
+        pending.push(edge.to)
+      }
+    }
+    for (const node of state.doc.nodes.filter((node) => !descendants.has(node.id))) {
+      previous.add(new Option(node.id, node.id))
+    }
+    previous.value = parent ?? ''
+  }
+  byId('remove-node').disabled = !editable
+}
+
+function stopStream() {
+  state.stream?.close()
+  state.stream = null
+}
+
+function resetRun() {
+  stopStream()
+  state.run = null
+  const pill = byId('run-state')
+  pill.textContent = 'Ready'
+  pill.dataset.state = 'ready'
+  byId('cancel-run').hidden = true
+  byId('replay-run').hidden = true
+  byId('result').textContent = 'Select a run or execute the workflow.'
+  byId('events').replaceChildren()
+}
+
+function useDocument(doc, revision) {
+  resetRun()
+  state.doc = doc
+  state.revision = revision
+  state.selected = doc.nodes[0]?.id ?? null
+  state.dirty = false
+  byId('workflow-name').value = doc.name
+  showRevision()
+  draw()
+  byId('runs').replaceChildren()
+}
+
+function newDocument() {
+  const suffix = Date.now().toString(36)
+  useDocument({
+    schema_version: 1, id: `workflow-${suffix}`, name: 'New workflow',
+    nodes: [
+      { id: 'trigger', kind: 'manual', position: { x: 60, y: 105 } },
+      { id: 'result', kind: 'set', fields: { status: 'ready' }, position: { x: 284, y: 105 } },
+    ],
+    edges: [{ from: 'trigger', to: 'result' }],
+  }, null)
+  message('Edit the graph or run it with the sample input.')
+}
+
+async function openWorkflow(id) {
+  const revision = await request(`/api/workflows/${id}`)
+  useDocument(revision.workflow, revision.revision)
+  await refreshHistory()
+  await listWorkflows()
+  message(`Opened revision ${revision.revision}.`)
+}
+
+async function listWorkflows() {
+  const entries = await request('/api/workflows')
+  const nav = byId('workflows')
+  nav.replaceChildren()
+  for (const entry of entries) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = entry.name
+    button.setAttribute('aria-current', String(state.doc?.id === entry.id))
+    button.onclick = action(() => openWorkflow(entry.id))
+    nav.append(button)
+  }
+  return entries
+}
+
+async function refreshHistory() {
+  if (!state.revision) return
+  const items = await request(`/api/workflows/${state.doc.id}/runs`)
+  const container = byId('runs')
+  container.replaceChildren()
+  for (const run of items) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
+    button.setAttribute('aria-current', String(state.run === run.id))
+    button.onclick = action(() => watch(run.id))
+    container.append(button)
+  }
+}
+
+function storeFields() {
+  const node = selectedNode()
+  if (node?.kind !== 'set') return
+  const fields = object(byId('fields').value, 'Set fields')
+  if (JSON.stringify(fields) !== JSON.stringify(node.fields)) {
+    node.fields = fields
+    markDirty()
+  }
+}
+
+async function save() {
+  storeFields()
+  state.doc.name = byId('workflow-name').value.trim()
+  if (!state.dirty && state.revision) return
+  const saved = await request('/api/workflows', { workflow: state.doc, expected_revision: state.revision })
+  state.revision = saved.revision
+  state.dirty = false
+  showRevision()
+  await listWorkflows()
+  message(`Saved revision ${state.revision}.`)
+}
+
+function drawRun(run) {
+  const pill = byId('run-state')
+  pill.dataset.state = run.state
+  byId('cancel-run').hidden = terminal.has(run.state)
+  byId('replay-run').hidden = !terminal.has(run.state)
+  pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
+  byId('result').textContent = JSON.stringify({
+    output: run.output,
+    steps: run.steps.map(({ node_id, state, attempt, failure }) => ({ node_id, state, attempt, ...(failure ? { failure } : {}) })),
+  }, null, 2)
+}
+
+function appendEvent(event) {
+  const line = document.createElement('li')
+  line.textContent = event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
+  byId('events').append(line)
+}
+
+async function watch(id) {
+  stopStream()
+  state.run = id
+  byId('events').replaceChildren()
+  const run = await request(`/api/runs/${id}`)
+  if (state.run !== id) return
+  drawRun(run)
+  if (terminal.has(run.state)) {
+    const events = await request(`/api/runs/${id}/events`)
+    if (state.run === id) events.forEach(appendEvent)
+    await refreshHistory()
+    return
+  }
+  const source = new EventSource(`/api/runs/${id}/stream`)
+  state.stream = source
+  source.onmessage = action(async ({ data }) => {
+    if (state.stream !== source) return
+    const event = JSON.parse(data)
+    appendEvent(event)
+    if (!event.kind.startsWith('run.')) return
+    const current = await request(`/api/runs/${id}`)
+    if (state.stream !== source) return
+    drawRun(current)
+    if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
+      stopStream()
+      await refreshHistory()
+    }
+  })
+  source.addEventListener('store_error', () => {
+    stopStream()
+    message('Live updates paused. Open the run in history to refresh.', true)
+  })
+}
+
+byId('cancel-run').onclick = action(async () => {
+  const id = state.run
+  await request(`/api/runs/${id}/cancel`, {})
+  await watch(id)
+  message(`Run #${id} cancelled.`)
+})
+byId('replay-run').onclick = action(async () => {
+  const replay = await request(`/api/runs/${state.run}/replay`, {})
+  await watch(replay.run_id)
+  message(`Replay #${replay.run_id} submitted using revision ${replay.revision}.`)
+})
+
+byId('new').onclick = () => newDocument()
+byId('workflow-name').oninput = markDirty
+byId('fields').onchange = action(() => storeFields())
+byId('previous').onchange = action(({ target }) => {
+  const node = selectedNode()
+  state.doc.edges = state.doc.edges.filter((edge) => edge.to !== node.id)
+  state.doc.edges.push({ from: target.value, to: node.id })
+  drawWires()
+  markDirty()
+})
+byId('add-node').onclick = action(() => {
+  storeFields()
+  const parent = selectedNode() ?? state.doc.nodes[0]
+  let count = state.doc.nodes.length
+  while (state.doc.nodes.some((node) => node.id === `step-${count}`)) count++
+  const previous = point(parent)
+  const node = { id: `step-${count}`, kind: 'set', fields: {}, position: { x: Math.min(previous.x + 210, 1100), y: previous.y + 70 } }
+  state.doc.nodes.push(node)
+  state.doc.edges.push({ from: parent.id, to: node.id })
+  state.selected = node.id
+  markDirty()
+  draw()
+})
+byId('remove-node').onclick = action(() => {
+  const node = selectedNode()
+  const parent = state.doc.edges.find((edge) => edge.to === node.id)?.from
+  state.doc.nodes = state.doc.nodes.filter((item) => item.id !== node.id)
+  state.doc.edges = state.doc.edges
+    .filter((edge) => edge.to !== node.id)
+    .map((edge) => edge.from === node.id ? { ...edge, from: parent } : edge)
+  state.selected = parent
+  markDirty()
+  draw()
+})
+byId('save').onclick = action(save)
+byId('run').onclick = action(async () => {
+  const button = byId('run')
+  button.disabled = true
+  try {
+    const input = object(byId('input').value, 'Run input')
+    await save()
+    const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input })
+    await watch(queued.run_id)
+    message(`Run #${queued.run_id} submitted.`)
+  } finally {
+    button.disabled = false
+  }
+})
+
+try {
+  const saved = await listWorkflows()
+  if (saved.length) await openWorkflow(saved[0].id)
+  else newDocument()
+} catch (error) {
+  newDocument()
+  message(error.message, true)
+}

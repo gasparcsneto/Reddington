@@ -1,0 +1,35 @@
+"""Subprocess helpers for local product checks."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import selectors
+import subprocess
+
+
+def test_binary():
+    return Path(os.environ.get("REDDINGTON_TEST_BIN", "target/debug/reddington")).resolve()
+
+
+@contextmanager
+def launch(binary, db_path, command=(), worker_mode="local"):
+    environment = {**os.environ, "REDDINGTON_ADDR":"127.0.0.1:0",
+                   "REDDINGTON_DB":str(db_path), "REDDINGTON_WORKER":worker_mode}
+    process = subprocess.Popen([str(binary), *command], stdout=subprocess.PIPE, text=True, env=environment)
+    try:
+        with selectors.DefaultSelector() as ready:
+            ready.register(process.stdout, selectors.EVENT_READ)
+            if not ready.select(timeout=10):
+                raise TimeoutError("local process did not announce readiness")
+            line = process.stdout.readline().strip()
+        expected = "Reddington worker local-" if command else "Reddington http://127.0.0.1:"
+        assert line.startswith(expected), line
+        yield line.rsplit(" ",1)[-1]
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        process.stdout.close()

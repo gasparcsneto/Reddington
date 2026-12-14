@@ -19,3 +19,5 @@ Nenhum código, teste, template, workflow distribuído por terceiros ou ativo do
 ## Parecer técnico e riscos residuais
 
 O recorte inicial autoral em Apache-2.0, no alvo Linux avaliado e com o lockfile acima, não apresentou impedimento de compatibilidade identificado. O texto oficial foi copiado byte a byte e seu SHA-256 é `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`. As atribuições acompanham o repositório. Decisões sobre redistribuição futura em outros targets, marca, patentes, eventuais cláusulas de provedores e componentes externos exigem revisão do artefato efetivamente distribuído. Este registro é uma auditoria técnica e não substitui parecer jurídico profissional. [Licença](../../LICENSE) · [NOTICE](../../NOTICE)
+
+A camada SSE usou diretamente `futures-util 0.3.34`, já presente no grafo qualificado. O produto alterou a lista de dependências do próprio pacote, preservando os mesmos 59 registros de distribuição e checksums da auditoria. O teste offline compara cada entrada efetivamente versionada ao inventário.

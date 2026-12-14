@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "stage": "Fase 0 · consolidação e qualificação do HEAD",
+  "stage": "Fase 0 qualificada no SHA 9b72173 · Fase 1 iniciada",
   "objective": "Entregar Fase 0 rastreável e preparar Fase 1 com decisão humana.",
   "plan_digest": "f21cc3c50058e9652501f121611583008ea727b388c6c10ffb98c4131160520e",
   "branch": "docs/phase-0-audit",
@@ -10,6 +10,7 @@
   "completed": [
     "F0-ARCH",
     "F0-HERMES-RUNTIME",
+    "F0-LEGAL",
     "F0-LICENSE-SAMPLE",
     "F0-MATRIX",
     "F0-N8N-RUNTIME",
@@ -17,7 +18,8 @@
     "F0-PLANS",
     "F0-PREFLIGHT",
     "F0-RADES",
-    "F0-REVIEW"
+    "F0-REVIEW",
+    "F1-GATE"
   ],
   "evidence": {
     "preflight": "audit/preflight.md",
@@ -51,14 +53,8 @@
       "local_tests_passed": 12
     }
   },
-  "outstanding": [
-    {
-      "id": "C4-QUALIFY",
-      "state": "verify_pr_head",
-      "detail": "Conferir o gate da Fase 0 e CI exato antes de iniciar a implementação já autorizada."
-    }
-  ],
-  "next_action": "C4-QUALIFY",
+  "outstanding": [],
+  "next_action": "docs/rades/phase-1-state.json",
   "resume": "docs/rades/continuity-policy.md",
   "measured_scope_limits": [
     "Redis com falha única e workers como processos no mesmo host; reentrega do mesmo job ausente na janela observada.",
@@ -73,6 +69,8 @@
     "licensing": "audit/licensing/apache-2.0-decision.md",
     "plan": "docs/rades/continuity-004-plan.json",
     "hermes_targeted_tests_passed": 34,
-    "qualification": "Aguardar CI verde no SHA do commit de consolidação antes de iniciar F1-CORE."
+    "qualification": "CI success antes da implementação, licença auditada e autorização condicionada satisfeita",
+    "qualified_head": "9b72173d9ba2e81c5564c3f5c0c2bf565da1603c",
+    "qualification_ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49410670287"
   }
 }

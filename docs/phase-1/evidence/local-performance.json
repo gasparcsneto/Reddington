@@ -1,0 +1,62 @@
+{
+  "mode": "debug Rust build, one client, SQLite WAL FULL, local debug server with 35ms polling",
+  "nodes": 20,
+  "warmups": 30,
+  "host": {
+    "machine": "x86_64",
+    "visible_cpus": 5
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "runs": 200,
+      "runs_per_second": 15.947,
+      "submit": {
+        "p50_ms": 1.859,
+        "p95_ms": 2.554,
+        "p99_ms": 4.556
+      },
+      "terminal_visible": {
+        "p50_ms": 61.518,
+        "p95_ms": 73.129,
+        "p99_ms": 77.897
+      }
+    },
+    {
+      "round": 2,
+      "runs": 200,
+      "runs_per_second": 16.051,
+      "submit": {
+        "p50_ms": 1.814,
+        "p95_ms": 2.49,
+        "p99_ms": 3.48
+      },
+      "terminal_visible": {
+        "p50_ms": 61.2,
+        "p95_ms": 74.823,
+        "p99_ms": 84.275
+      }
+    },
+    {
+      "round": 3,
+      "runs": 200,
+      "runs_per_second": 16.27,
+      "submit": {
+        "p50_ms": 1.78,
+        "p95_ms": 2.281,
+        "p99_ms": 3.366
+      },
+      "terminal_visible": {
+        "p50_ms": 60.989,
+        "p95_ms": 72.615,
+        "p99_ms": 79.942
+      }
+    }
+  ],
+  "server_child_user_cpu_s": 11.001,
+  "server_child_system_cpu_s": 2.968,
+  "server_child_max_rss_kib": 17024,
+  "sqlite_file_bytes": 3809280,
+  "wal_bytes": 4206552,
+  "method": "submit times include HTTP; terminal-visible time includes polling every 10ms"
+}

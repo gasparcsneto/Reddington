@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import tomllib
 from pathlib import Path
 import unittest
 
@@ -22,6 +23,17 @@ class ReadinessTest(unittest.TestCase):
         for dep in deps:
             self.assertRegex(dep["sha256_distribuicao"], "^[a-f0-9]{64}$")
             self.assertTrue(dep["arquivos_termos"])
+
+    def test_cargo_lock_stays_within_audited_dependency_inventory(self):
+        lockfile = ROOT / "Cargo.lock"
+        if not lockfile.is_file():
+            self.skipTest("Phase 0 checkpoint has no product lockfile")
+        lock = tomllib.loads(lockfile.read_text())
+        actual = {(p["name"], p["version"], p["checksum"])
+                  for p in lock["package"] if p.get("source")}
+        with (ROOT / "audit/licensing/f1-dependencies.csv").open(newline="") as data:
+            audited = {(r["nome"],r["versao"],r["sha256_distribuicao"]) for r in csv.DictReader(data)}
+        self.assertEqual(actual,audited)
 
     def test_successor_plan_has_qualified_gate(self):
         plan = json.loads((ROOT / "docs/rades/continuity-004-plan.json").read_text())

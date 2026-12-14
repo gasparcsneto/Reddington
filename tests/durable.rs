@@ -1,0 +1,398 @@
+use reddington::model::{
+    Error, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Publication, StartRun, Workflow,
+};
+use reddington::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
+use reddington::sqlite::SqliteStore;
+use reddington::worker::{PureExecutor, tick};
+use serde_json::json;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct Database(PathBuf);
+
+impl Database {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("reddington-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn open(&self) -> SqliteStore {
+        SqliteStore::open(self.0.join("ledger.sqlite")).unwrap()
+    }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn workflow(value: i64) -> Workflow {
+    serde_json::from_value(json!({
+        "schema_version":1,"id":"demo","name":"Counter",
+        "nodes":[{"id":"start","kind":"manual"},{"id":"set","kind":"set","fields":{"value":value}}],
+        "edges":[{"from":"start","to":"set"}]
+    }))
+    .unwrap()
+}
+
+fn admission(key: Option<&str>) -> StartRun {
+    StartRun {
+        workflow_id: "demo".into(),
+        input: serde_json::from_value(json!({"origin":"fixture"})).unwrap(),
+        idempotency_key: key.map(str::to_owned),
+        revision: None,
+    }
+}
+
+fn publish(store: &mut SqliteStore, value: i64, expected_revision: Option<i64>) {
+    store
+        .publish(Publication {
+            workflow: workflow(value),
+            expected_revision,
+        })
+        .unwrap();
+}
+
+#[test]
+fn restart_after_checkpoint_uses_pinned_revision_and_ordered_events() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    let run = db.submit(admission(Some("once")), 100).unwrap();
+    assert!(tick(&mut db, &PureExecutor, "w1", || 100).unwrap());
+    publish(&mut db, 9, Some(1));
+    assert!(matches!(
+        db.publish(Publication {
+            workflow: workflow(11),
+            expected_revision: Some(1)
+        }),
+        Err(Error::Conflict(_))
+    ));
+    drop(db);
+
+    let mut db = path.open();
+    let reused = db.submit(admission(Some("once")), 110).unwrap();
+    assert!(reused.reused);
+    assert_eq!(reused.run_id, run.run_id);
+    assert!(tick(&mut db, &PureExecutor, "w2", || 111).unwrap());
+    assert!(!tick(&mut db, &PureExecutor, "w2", || 112).unwrap());
+    let view = db.run(run.run_id).unwrap();
+    assert_eq!(view.state, "succeeded");
+    assert_eq!(view.revision, 1);
+    assert_eq!(view.output["set"]["value"], json!(7));
+    assert_eq!(view.output["set"]["origin"], json!("fixture"));
+    assert_eq!(
+        view.steps
+            .iter()
+            .find(|s| s.node_id == "start")
+            .unwrap()
+            .attempt,
+        1
+    );
+
+    let events = db.events(run.run_id, 0, 100).unwrap();
+    assert_eq!(events.first().unwrap().kind, "run.queued");
+    assert_eq!(events.last().unwrap().kind, "run.succeeded");
+    assert_eq!(
+        events.iter().filter(|e| e.kind == "step.succeeded").count(),
+        2
+    );
+    assert_eq!(
+        db.events(run.run_id, events[0].sequence, 100)
+            .unwrap()
+            .len(),
+        events.len() - 1
+    );
+}
+
+#[test]
+fn heartbeat_and_fencing_prevent_a_stale_completion() {
+    let path = Database::new();
+    let mut first = path.open();
+    let mut second = path.open();
+    publish(&mut first, 5, None);
+    let run = first.submit(admission(None), 1_000).unwrap();
+    let claim = first.claim("w1", 1_000).unwrap().unwrap();
+    assert!(second.claim("w2", 1_001).unwrap().is_none());
+    let renewed = first.heartbeat(&claim, 1_030).unwrap();
+    assert_eq!(renewed, 1_030 + LEASE_MS);
+    assert!(second.claim("w2", renewed - 1).unwrap().is_none());
+    let recovered = second.claim("w2", renewed).unwrap().unwrap();
+    assert_eq!(recovered.run_id, run.run_id);
+    assert!(recovered.epoch > claim.epoch);
+    assert_eq!(recovered.attempt, 2);
+    assert_eq!(first.heartbeat(&claim, renewed), Err(Error::StaleLease));
+    assert_eq!(
+        first.finish(&claim, &claim.input, renewed),
+        Err(Error::StaleLease)
+    );
+    second
+        .finish(&recovered, &recovered.input, renewed + 1)
+        .unwrap();
+    assert!(
+        second
+            .events(run.run_id, 0, 30)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "step.lease_expired")
+    );
+}
+
+#[test]
+fn concurrent_connections_issue_one_claim() {
+    let path = Database::new();
+    let mut store = path.open();
+    publish(&mut store, 8, None);
+    store.submit(admission(None), 10).unwrap();
+    let mut first = path.open();
+    let mut second = path.open();
+    let (first, second) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| first.claim("w1", 10).unwrap());
+        let b = scope.spawn(|| second.claim("w2", 10).unwrap());
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    assert_eq!(
+        usize::from(first.is_some()) + usize::from(second.is_some()),
+        1
+    );
+}
+
+#[test]
+fn exhausted_attempts_move_to_dead_letter_and_retry_has_a_delay() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    let run = db.submit(admission(None), 0).unwrap();
+    let first = db.claim("w1", 0).unwrap().unwrap();
+    db.fail(&first, Failure::Transient, 10).unwrap();
+    assert!(db.claim("w1", 109).unwrap().is_none());
+    let mut clock = 110;
+    for attempt in 2..=MAX_ATTEMPTS {
+        let lease = db.claim("w2", clock).unwrap().unwrap();
+        assert_eq!(lease.attempt, attempt);
+        clock = lease.deadline_ms;
+    }
+    assert!(db.claim("w3", clock).unwrap().is_none());
+    assert_eq!(db.run(run.run_id).unwrap().state, "dead_letter");
+    assert!(
+        db.events(run.run_id, 0, 30)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "step.dead_letter")
+    );
+}
+
+#[test]
+fn admission_backpressure_keeps_known_idempotency_keys_retrievable() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    let accepted = db.submit(admission(Some("repeat")), 0).unwrap();
+    for _ in 1..MAX_OPEN_RUNS {
+        db.submit(admission(None), 0).unwrap();
+    }
+    assert!(matches!(
+        db.submit(admission(None), 1),
+        Err(Error::Capacity)
+    ));
+    assert_eq!(
+        db.submit(admission(Some("repeat")), 1).unwrap().run_id,
+        accepted.run_id
+    );
+    let mut different = admission(Some("repeat"));
+    different.input.clear();
+    assert!(matches!(db.submit(different, 1), Err(Error::Conflict(_))));
+}
+
+#[test]
+fn cancel_fences_leased_work_and_replay_preserves_source_revision() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    let first = db.submit(admission(None), 1).unwrap();
+    let lease = db.claim("w1", 1).unwrap().unwrap();
+    assert!(matches!(
+        db.replay(first.run_id, 2),
+        Err(Error::Conflict(_))
+    ));
+    assert_eq!(db.cancel(first.run_id, 2).unwrap().state, "cancelled");
+    assert_eq!(db.cancel(first.run_id, 3).unwrap().state, "cancelled");
+    assert_eq!(db.finish(&lease, &lease.input, 3), Err(Error::StaleLease));
+    assert_eq!(db.stats().unwrap().cancelled, 1);
+    publish(&mut db, 42, Some(1));
+    let second = db.replay(first.run_id, 4).unwrap();
+    assert_ne!(first.run_id, second.run_id);
+    assert_eq!(second.revision, 1);
+    assert!(tick(&mut db, &PureExecutor, "w2", || 5).unwrap());
+    assert!(tick(&mut db, &PureExecutor, "w2", || 6).unwrap());
+    let replayed = db.run(second.run_id).unwrap();
+    assert_eq!(replayed.output["set"]["value"], json!(7));
+    assert_eq!(replayed.replay_of, Some(first.run_id));
+    assert_eq!(db.stats().unwrap().succeeded, 1);
+    assert!(
+        db.events(second.run_id, 0, 20)
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "run.replayed")
+    );
+}
+
+#[test]
+fn sqlite_migrates_existing_runs_without_changing_checkpoints() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 17, None);
+    let run = db.submit(admission(None), 1).unwrap();
+    assert!(tick(&mut db, &PureExecutor, "w1", || 1).unwrap());
+    drop(db);
+    let old = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
+    old.execute_batch("DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
+        .unwrap();
+    drop(old);
+    let mut db = path.open();
+    assert!(tick(&mut db, &PureExecutor, "w2", || 2).unwrap());
+    assert_eq!(
+        db.run(run.run_id).unwrap().output["set"]["value"],
+        json!(17)
+    );
+}
+
+#[test]
+fn agent_turn_and_memory_are_persistent_and_scoped_by_profile() {
+    use reddington::agent::{DeterministicProvider, ToolCall, TurnRequest};
+    let path = Database::new();
+    let mut db = path.open();
+    db.remember("alpha", "preferences", "dark mode".into(), 10)
+        .unwrap();
+    assert!(matches!(
+        db.recall("beta", "preferences"),
+        Err(Error::NotFound)
+    ));
+    let request = TurnRequest {
+        request_key: "turn-1".into(),
+        input: "Sample".into(),
+        recall_key: Some("preferences".into()),
+        tool: Some(ToolCall {
+            id: "math.sum".into(),
+            argument: json!([4, 6]),
+        }),
+    };
+    let first = db
+        .agent_turn(
+            "alpha",
+            "session",
+            request.clone(),
+            &DeterministicProvider,
+            11,
+        )
+        .unwrap();
+    assert_eq!(first.reply.recalled.as_ref().unwrap().value, "dark mode");
+    assert_eq!(first.reply.tool_result, Some(json!(10)));
+    assert!(first.reply.usage.is_none());
+    drop(db);
+
+    let mut db = path.open();
+    assert_eq!(
+        db.agent_history("alpha", "session", i64::MAX)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        db.agent_history("beta", "session", i64::MAX).unwrap().len(),
+        0
+    );
+    let repeat = db
+        .agent_turn(
+            "alpha",
+            "session",
+            request.clone(),
+            &DeterministicProvider,
+            20,
+        )
+        .unwrap();
+    assert_eq!(repeat.id, first.id);
+    let denied = db
+        .agent_turn("beta", "session", request, &DeterministicProvider, 20)
+        .unwrap();
+    assert!(denied.reply.recalled.is_none());
+    db.forget("alpha", "preferences").unwrap();
+    assert!(matches!(
+        db.recall("alpha", "preferences"),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn local_tool_registry_denies_unknown_or_unbounded_requests() {
+    use reddington::agent::{ToolCall, ToolRegistry};
+    let tools = ToolRegistry::local();
+    assert_eq!(tools.list().len(), 2);
+    assert!(
+        tools
+            .execute(&ToolCall {
+                id: "unknown".into(),
+                argument: json!(null)
+            })
+            .is_err()
+    );
+    assert!(
+        tools
+            .execute(&ToolCall {
+                id: "text.uppercase".into(),
+                argument: json!("x".repeat(2049))
+            })
+            .is_err()
+    );
+    assert!(
+        tools
+            .execute(&ToolCall {
+                id: "math.sum".into(),
+                argument: json!([i64::MAX, 1])
+            })
+            .is_err()
+    );
+    assert_eq!(
+        tools
+            .execute(&ToolCall {
+                id: "text.uppercase".into(),
+                argument: json!("Olá")
+            })
+            .unwrap(),
+        json!("OLÁ")
+    );
+}
+
+#[test]
+fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 23, None);
+    let run = db.submit(admission(None), 1).unwrap();
+    assert!(tick(&mut db, &PureExecutor, "first", || 2).unwrap());
+    let source = path.0.join("ledger.sqlite");
+    let backup = path.0.join("backup.sqlite");
+    let report = reddington::backup::create(&source, &backup).unwrap();
+    assert_eq!((report.workflows, report.runs), (1, 1));
+    assert!(matches!(
+        reddington::backup::create(&source, &backup),
+        Err(Error::Conflict(_))
+    ));
+    assert_eq!(
+        reddington::backup::verify(&backup).unwrap().schema_version,
+        4
+    );
+    let mut restored = SqliteStore::open(&backup).unwrap();
+    assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
+    assert_eq!(
+        restored.run(run.run_id).unwrap().output["set"]["value"],
+        json!(23)
+    );
+    assert_eq!(db.run(run.run_id).unwrap().state, "running");
+}
