@@ -37,3 +37,5 @@ flowchart LR
 [ADR de stack](../decisions/0001-candidate-stack.md) · [ADR do RADES](../decisions/0002-rades-sqlite.md) · [Identidade visual](../../branding/README.md)
 
 A comparação de filas da Continuidade 002 mediu três substratos locais e manteve a fila SQLite integrada como hipótese inicial. Os cenários distribuídos precisam de medições sob concorrência e durabilidade equivalentes antes de justificar Redis ou JetStream como dependência. [ADR 0003](../decisions/0003-execution-queue-comparison.md)
+
+O núcleo da Fase 1 explicita os contratos independentes de armazenamento, filas, eventos e execução, com o editor consumindo o formato versionado. [ADR 0004](../decisions/0004-runtime-contracts.md) · [Especificação](../phase-1/core-spec.md)

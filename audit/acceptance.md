@@ -17,3 +17,5 @@
 O gate de decisão jurídica e início da implementação permanece sob responsabilidade humana. O PR fica em rascunho enquanto a verificação e os gates estiverem pendentes.
 
 A Continuidade 002 exercitou o Canvas, o modo queue e a edição Community, atualizou a matriz no mesmo conjunto de IDs e comparou os três substratos. As lacunas remanescentes incluem isolamento por worker, condições multi-host e comerciais e os gates humanos. [Continuidade 002](n8n/continuity-002/README.md)
+
+O parecer da Continuidade 003 verifica os 11 critérios, preserva as evidências anteriores e registra os limites que não são condições de paridade da Fase 1. A Continuidade 004 documenta a decisão Apache-2.0 e a autorização condicionada do proprietário. [Parecer](continuity-003.md) · [Gate técnico](licensing/apache-2.0-decision.md)

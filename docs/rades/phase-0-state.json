@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "stage": "Fase 0 · ensaios 002 registrados e revisão em rascunho",
+  "stage": "Fase 0 · consolidação e qualificação do HEAD",
   "objective": "Entregar Fase 0 rastreável e preparar Fase 1 com decisão humana.",
   "plan_digest": "f21cc3c50058e9652501f121611583008ea727b388c6c10ffb98c4131160520e",
   "branch": "docs/phase-0-audit",
@@ -16,7 +16,8 @@
     "F0-PINS",
     "F0-PLANS",
     "F0-PREFLIGHT",
-    "F0-RADES"
+    "F0-RADES",
+    "F0-REVIEW"
   ],
   "evidence": {
     "preflight": "audit/preflight.md",
@@ -52,27 +53,26 @@
   },
   "outstanding": [
     {
-      "id": "F0-REVIEW",
+      "id": "C4-QUALIFY",
       "state": "verify_pr_head",
-      "detail": "Verificar CI do HEAD publicado e rastrear evidências no PR #1."
-    },
-    {
-      "id": "F0-LEGAL",
-      "state": "human_gate",
-      "detail": "Decisão humana sobre licença definitiva e qualquer reutilização."
-    },
-    {
-      "id": "F1-GATE",
-      "state": "human_gate",
-      "detail": "Autorização humana para iniciar implementação do produto."
+      "detail": "Conferir o gate da Fase 0 e CI exato antes de iniciar a implementação já autorizada."
     }
   ],
-  "next_action": "F0-REVIEW",
+  "next_action": "C4-QUALIFY",
   "resume": "docs/rades/continuity-policy.md",
   "measured_scope_limits": [
     "Redis com falha única e workers como processos no mesmo host; reentrega do mesmo job ausente na janela observada.",
     "Ensaios de plano limitados à Community, sem oferta regional ou SKU pago.",
     "Comparação A/B/C de substrato local, sem comparação de Rust, HA, carga multihost ou durabilidade equivalente."
   ],
-  "after_head_ci": "F0-LEGAL e F1-GATE dependem de aceite humano; preservar rascunho"
+  "continuity_003_004": {
+    "baseline": "f79ea291a07cc228c842ae358420860c357036d5",
+    "baseline_ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49343127121",
+    "authorization": "https://github.com/gasparcsneto/Reddington/pull/1#issuecomment-7716059224",
+    "readiness": "audit/continuity-003.md",
+    "licensing": "audit/licensing/apache-2.0-decision.md",
+    "plan": "docs/rades/continuity-004-plan.json",
+    "hermes_targeted_tests_passed": 34,
+    "qualification": "Aguardar CI verde no SHA do commit de consolidação antes de iniciar F1-CORE."
+  }
 }

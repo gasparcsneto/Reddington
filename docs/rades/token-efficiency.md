@@ -11,3 +11,5 @@ A primeira versão usa planejamento determinístico, um claim ativo, validação
 | Eventos e concorrência adaptativa | Ledger e checkpoints manuais. Automatizar acionamento depois de demonstrar necessidade. |
 
 Métricas têm unidade, método e condição. Tokens reportados pelo provedor são medidos. Qualquer estimativa explicita algoritmo e versão. Nesta sessão a telemetria de tokens e custo total não esteve disponível. [Piloto](multi-agent-policy.md)
+
+A Continuidade 003 verificou alternativas de coleta por respostas de API, convenções OpenTelemetry e estimativa versionada. A instrumentação do ambiente continua sem medição por agente. [Telemetria](token-telemetry.md)

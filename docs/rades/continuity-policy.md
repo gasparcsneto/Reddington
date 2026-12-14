@@ -10,3 +10,5 @@
 Os comandos usam `python3 -m rades.ledger` como prefixo. Um ledger local por revisão de plano conserva histórico do anterior quando houver mudança. Use `--db` antes do subcomando para escolher outro arquivo. O status omite tokens e hashes de lease, mas imprime referências e notas armazenadas. Mantenha apenas texto sanitizado nesses campos e revise-o antes de publicar. O processo não executa comandos derivados do plano ou do conteúdo das evidências.
 
 Próxima sessão com acesso ao checkout e ferramentas pode retomar o arquivo público e o plano. A publicação de release, a licença definitiva e o início do produto requerem o aceite humano aplicável.
+
+O plano sucessor da Continuidade 004 usa `python3 -m rades.ledger --db .rades/continuity-004.sqlite status`. Em ambiente novo, inicialize esse banco com `docs/rades/continuity-004-plan.json` e reateste somente as entregas do checkpoint e do CI. Preserve o banco da Fase 0 e sua trilha histórica. [Plano sucessor](continuity-004-plan.json)

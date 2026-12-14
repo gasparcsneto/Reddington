@@ -28,3 +28,11 @@ Integrated behavior, commercial entitlement checks and human legal decisions rem
 The Continuity 002 checkpoint adds measured Canvas and queue behavior and an
 [optional-broker architecture comparison](docs/decisions/0003-execution-queue-comparison.md).
 Worker crash and replay evidence inform the next durable execution contract.
+
+## Continuities 003 and 004
+
+The Phase 0 readiness opinion defines a bounded, independently authored local
+core. The owner's Apache-2.0 decision and conditional implementation approval
+are recorded in PR #1. Product work starts after exact-head validation of the
+Phase 0 checkpoint. [Readiness](audit/continuity-003.md) and
+[implementation backlog](docs/phase-1/backlog.md).

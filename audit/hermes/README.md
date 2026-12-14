@@ -14,3 +14,5 @@ O Python inicial era 3.12.14 e o manifesto documenta 3.14 como runtime suportado
 ## Relatos upstream para o plano de regressão
 
 Dois relatos abertos discutem recuperar o worker Kanban após saída anormal e preservar a sessão ao pausar um worker ativo. Eles motivam cenários distintos de retomada da tarefa, retomada da sessão e conservação de efeitos. O relato é uma evidência de demanda/comportamento reportado e não determina o resultado no pin. [Recuperação #143842](https://github.com/NousResearch/hermes-agent/issues/143842) · [Pausa #148701](https://github.com/NousResearch/hermes-agent/issues/148701)
+
+A rodada H3 ampliou a verificação com 34 testes de fixtures do lockfile, cobrindo descoberta de skills, plugins, provedores de memória, MCP em ACP e rotinas e shapes de entrega. A separação entre cobertura por fonte, testes de fixtures e implantação está consolidada no parecer. [H3 e lacunas](../continuity-003.md)
