@@ -19,3 +19,5 @@ Verificar em instância autorizada operações manuais e produção, ergonomia d
 O relato de execução parcial em queue mode desde v1.100.1 justifica testar a combinação modo parcial × destino local/worker. Outro relato registra pinning em grupos incompletos. Ambos estão fechados e descrevem cenários históricos; o fechamento não demonstra o resultado no pin 3.5.6. [Queue mode #16932](https://github.com/n8n-io/n8n/issues/16932) · [Dados pinados #39116](https://github.com/n8n-io/n8n/issues/39116)
 
 A [comparação de edições](editions.md) reúne as páginas públicas consultadas. A confirmação por licença instalada, flags e região continua pendente.
+
+A Continuidade 002 verificou o Canvas com até 300 nós em três resoluções e operou a topologia Redis/PostgreSQL com dois workers. O relatório distingue a recuperação do serviço após retorno do Redis da ausência de reentrega observada quando um worker caiu após o efeito. [Relatório experimental](continuity-002/README.md)

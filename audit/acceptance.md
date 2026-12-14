@@ -15,3 +15,5 @@
 | Próxima fase preparada | Planejamento disponível, gate humano pendente | [Plano de validação](../docs/architecture/validation.md) · [Plano RADES](../docs/rades/phase-0-plan.json) |
 
 O gate de decisão jurídica e início da implementação permanece sob responsabilidade humana. O PR fica em rascunho enquanto a verificação e os gates estiverem pendentes.
+
+A Continuidade 002 exercitou o Canvas, o modo queue e a edição Community, atualizou a matriz no mesmo conjunto de IDs e comparou os três substratos. As lacunas remanescentes incluem isolamento por worker, condições multi-host e comerciais e os gates humanos. [Continuidade 002](n8n/continuity-002/README.md)

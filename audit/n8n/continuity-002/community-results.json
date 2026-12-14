@@ -1,0 +1,18 @@
+{
+  "license_http": 200,
+  "settings_http": 200,
+  "plan": "Community",
+  "enterprise_flags": {
+    "sharing": false,
+    "saml": false,
+    "oidc": false,
+    "ldap": false,
+    "logStreaming": false,
+    "sourceControl": false,
+    "externalSecrets": false,
+    "workerView": false,
+    "workflowReviews": false,
+    "debugInEditor": false
+  },
+  "paid_plan_id_present": false
+}

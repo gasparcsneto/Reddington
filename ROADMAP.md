@@ -24,3 +24,7 @@ Integrated behavior, commercial entitlement checks and human legal decisions rem
 - Prepare Phase 1 through the proposed [architecture](docs/architecture/README.md)
   and [validation plan](docs/architecture/validation.md). Begin product implementation
   after explicit human approval of the gate.
+
+The Continuity 002 checkpoint adds measured Canvas and queue behavior and an
+[optional-broker architecture comparison](docs/decisions/0003-execution-queue-comparison.md).
+Worker crash and replay evidence inform the next durable execution contract.

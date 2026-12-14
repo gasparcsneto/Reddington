@@ -17,3 +17,5 @@ Documentação comercial móvel consultada em 2026-12-14 UTC. Ativação por lic
 Os documentos de planos não provam a ativação das flags no commit auditado. Para fechar gates por função, alinhar a versão exata com termo comercial, região, instalação, resposta de licença e configuração de uma instância autorizada.
 
 [Comparar edições](https://docs.n8n.io/deploy/host-n8n/community-edition-features) · [Queue e multi-main](https://docs.n8n.io/deploy/host-n8n/configure-n8n/scaling/enable-queue-mode) · [SSO](https://docs.n8n.io/deploy/host-n8n/configure-n8n/security/configure-sso) · [Ambientes](https://docs.n8n.io/administer/use-source-control-and-environments) · [Preços](https://n8n.io/pricing/)
+
+O laboratório 002 identificou a edição Community pela API autenticada. Queue mode funcionou com dois workers, e os dez indicadores Enterprise selecionados estavam desativados. A observação de implantação fica separada das páginas comerciais consultadas. [Verificação Community](continuity-002/community-results.json)

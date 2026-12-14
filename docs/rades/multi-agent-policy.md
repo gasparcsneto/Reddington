@@ -11,3 +11,5 @@ Na Fase 0 foram ativados dois pesquisadores nativos simultâneos, com tarefas so
 | Dois pesquisadores, pares fixos de manifesto e licença | 4/4 fatos coincidentes | n8n 341 ms em lote de dois; Hermes 417 ms em lote de três que também incluiu README |
 
 Ordem e cache podem afetar tempos. Latências instrumentais excluem custo de modelo, supervisão e consolidação. A inspeção paralela agregou revisão independente da divergência FTS5 e da existência de agentes publicados fora de workflows. O teste não isola redução de tempo ou custo de ponta a ponta atribuível à delegação. Manter um coordenador e reservar pesquisa concorrente para lotes independentes com critérios claros. Para nova comparação, medir execuções repetidas com mesmo escopo, mesma condição de cache, tempo até aceite, correções e tokens quando acessíveis.
+
+O piloto 002 comparou o modo individual e dois pesquisadores nas mesmas tarefas sintéticas. Houve uma correção de formato na delegação, e os dados de tempo e tokens continuaram insuficientes para justificar aumento de concorrência. [Resultados e rubrica](pilot-002.md)

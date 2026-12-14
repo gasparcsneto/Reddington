@@ -1,0 +1,117 @@
+{
+  "initial_execution_state": {
+    "error": 25,
+    "success": 1
+  },
+  "serial": {
+    "calls": 24,
+    "clients": 1,
+    "http_statuses": {
+      "200": 24
+    },
+    "valid": 24,
+    "throughput_per_sec": 7.27,
+    "p50_ms": 119.44,
+    "p95_ms": 159.87,
+    "worker_starts": {
+      "w1": 12,
+      "w2": 12
+    }
+  },
+  "parallel": {
+    "calls": 48,
+    "clients": 12,
+    "http_statuses": {
+      "200": 48
+    },
+    "valid": 48,
+    "throughput_per_sec": 29.96,
+    "p50_ms": 311.57,
+    "p95_ms": 552.35,
+    "worker_starts": {
+      "w1": 25,
+      "w2": 23
+    }
+  },
+  "limits": {
+    "main": 426336,
+    "w1": 359092,
+    "w2": 367472,
+    "cgroup": 17179869184
+  },
+  "retry": {
+    "http": 200,
+    "latency_ms": 350.32,
+    "returned_expected_key": true,
+    "duplicate": false,
+    "attempt": 2
+  },
+  "duplicate_requests": [
+    {
+      "http": 200,
+      "latency_ms": 83.7,
+      "returned_expected_key": true,
+      "duplicate": false,
+      "attempt": 1
+    },
+    {
+      "http": 200,
+      "latency_ms": 50.38,
+      "returned_expected_key": true,
+      "duplicate": true,
+      "attempt": 2
+    }
+  ],
+  "worker_crash": {
+    "worker_killed": "w1",
+    "replay_workers": [
+      "w1"
+    ],
+    "same_job_on_both": false,
+    "time_until_client_finished_s": 25.28,
+    "response": {
+      "http": 0,
+      "latency_ms": 25032.82,
+      "returned_expected_key": false,
+      "duplicate": null,
+      "attempt": null
+    },
+    "effect_events": [
+      "committed"
+    ],
+    "committed_effects": 1
+  },
+  "redis_outage": {
+    "elapsed_s": 6.26,
+    "before_state": {
+      "error": 25,
+      "running": 1,
+      "success": 76
+    },
+    "during": {
+      "http": 200,
+      "latency_ms": 6126.16,
+      "returned_expected_key": true,
+      "duplicate": false,
+      "attempt": 1
+    },
+    "after": {
+      "http": 200,
+      "latency_ms": 135.87,
+      "returned_expected_key": true,
+      "duplicate": false,
+      "attempt": 1
+    },
+    "after_state": {
+      "error": 25,
+      "running": 1,
+      "success": 78
+    }
+  },
+  "execution_state": {
+    "error": 25,
+    "running": 1,
+    "success": 78
+  },
+  "sink_max_open_handlers": 4
+}

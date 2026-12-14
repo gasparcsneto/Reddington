@@ -24,3 +24,5 @@ O inventário tem 46 requisitos n8n e 39 Hermes. As categorias agruparam as list
 - **Limites.** O recorte não mede cobertura de cada integração, provedor, plataforma, edição, fluxo de migração ou combinação de flags. A lista de famílias foi conferida contra inventários upstream e a diretiva. O mapa por SKU e o comportamento executado permanecem pendentes.
 
 [Fontes e pins](../sources.md) · [Lacunas n8n](../n8n/README.md) · [Lacunas Hermes](../hermes/README.md)
+
+A Continuidade 002 acrescentou observações às linhas n8n identificadas por C2-UI, C2-QUEUE e C2-EDITION. Os IDs e a contagem de 85 requisitos foram preservados. [Evidências](../n8n/continuity-002/README.md)
