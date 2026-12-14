@@ -12,7 +12,7 @@ Revisão n8n@3.5.6, commit `e0804bab8702a0a0313b632e4180f3a3cfff4226`. O [CSV](.
 
 ## Lacunas
 
-Verificar em instância autorizada operações manuais e produção, ergonomia de canvas, comportamento em falhas de worker, reentrega de webhook, escopos e defaults de planos e agentes publicados. Inventário de famílias cobre integração e community nodes; equivalência de centenas de conectores, templates e formatos fica em detalhamento separado. Disponibilidade por edição e versões de SaaS/marca branca dependem de documentação comercial e revisão jurídica. Os testes direcionados de workflow e execução parcial somaram 537 casos aprovados. A instância completa não foi executada. [Validação](../runtime-validation.md)
+Verificar em instância autorizada operações manuais e produção, ergonomia de canvas, comportamento em falhas de worker, reentrega de webhook, escopos e defaults de planos e agentes publicados. Inventário de famílias cobre integração e community nodes; equivalência de centenas de conectores, templates e formatos fica em detalhamento separado. Disponibilidade por edição e versões de SaaS/marca branca dependem de documentação comercial e revisão jurídica. Os testes direcionados de workflow e execução parcial somaram 739 casos aprovados. A imagem oficial isolada executou o workflow com gatilho manual por CLI e o workflow publicado por webhook. Redis/workers, UX do Canvas e escopos de implantação continuam como lacunas. [Validação](../runtime-validation.md)
 
 ## Relatos upstream para o plano de regressão
 

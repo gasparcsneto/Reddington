@@ -31,16 +31,17 @@
     "local_tests_passed": 9,
     "token_consumption": "indisponível",
     "runtime_counts": {
-      "n8n_passed": 537,
+      "n8n_passed": 739,
       "hermes_passed": 450,
       "hermes_skipped": 1
-    }
+    },
+    "n8n_distribution_smoke": "CLI manual 42; health HTTP 200; webhook HTTP 200 e 84"
   },
   "outstanding": [
     {
       "id": "F0-N8N-RUNTIME",
       "state": "partial",
-      "detail": "Suítes direcionadas executadas. Faltam UI, webhook, Redis e topologia de produção em instância compatível."
+      "detail": "Suítes direcionadas, CLI e webhook em imagem local verificados. Restam Canvas, Redis/workers e configurações pagas aplicáveis."
     },
     {
       "id": "F0-PLANS",

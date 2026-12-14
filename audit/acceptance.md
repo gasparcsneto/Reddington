@@ -7,7 +7,7 @@
 | Justificativa de cobertura | Verificado para o recorte registrado | [Método e lacunas](feature-parity/README.md) |
 | Matriz estruturada | Verificado por teste local | [Matriz](feature-parity/matrix.csv) |
 | Restrições identificadas | Verificado no escopo da auditoria | [Licenças](licensing/README.md), incluindo amostra de dependências e gate jurídico |
-| Lacunas explícitas | Registrado | Executados 537 casos n8n e 450 Hermes. O comportamento integrado e a disponibilidade por edição ou plataforma têm cobertura limitada. |
+| Lacunas explícitas | Registrado | Executados 739 casos n8n e 450 Hermes. O comportamento integrado e a disponibilidade por edição ou plataforma têm cobertura limitada. |
 | Arquitetura preliminar | Proposta fundamentada | [Arquitetura e ADRs](../docs/architecture/README.md) |
 | Continuidade RADES | Verificado por testes locais | [Política](../docs/rades/continuity-policy.md) e ledger executável |
 | Testes aplicáveis | Unidade e integração local do RADES aprovadas | `python3 -m unittest discover -s tests -v`. CI deve ser conferido no SHA publicado. |
