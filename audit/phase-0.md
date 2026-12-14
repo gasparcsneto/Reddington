@@ -32,3 +32,12 @@ Licensing; architecture; visual UX; workflow runtime; agent loop; providers; mem
 | Portability | Test Linux/macOS and mobile browser |
 
 Expand every category into individually traceable requirements, with source SHA/path, observed behavior, license, priority, acceptance test and status. Do not claim complete parity until tested.
+
+## Continuation
+
+The initial audit above is retained as the baseline. The continuation records
+[preflight](preflight.md), [pinned sources](sources.md), [n8n](n8n/README.md),
+[Hermes](hermes/README.md), [functional parity](feature-parity/README.md),
+[licensing](licensing/README.md), [executed tests](runtime-validation.md), the [threat model](security/threat-model.md) and
+the [RADES checkpoint](../docs/rades/phase-0-state.json). See the checkpoint for
+verification status and outstanding gates.

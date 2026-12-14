@@ -11,3 +11,16 @@
 8. Distributed execution and experimental reasoning engines.
 
 Each phase requires acceptance tests and review. Proposed stack: Rust/Axum/Tokio, React, SQLite initially; all choices subject to ADRs. No implementation is claimed yet.
+
+## Phase 0 checkpoint
+
+The active draft PR includes pinned reference inventories, acceptance cases, the
+official branding asset and a small RADES ledger. Targeted upstream tests and publicly documented editions are recorded.
+Integrated behavior, commercial entitlement checks and human legal decisions remain open.
+
+- Continue from the [Phase 0 state](docs/rades/phase-0-state.json) and [continuity policy](docs/rades/continuity-policy.md).
+- Establish a reproducible behavior harness for the pinned reference versions and
+  complete edition availability checks before final audit review.
+- Prepare Phase 1 through the proposed [architecture](docs/architecture/README.md)
+  and [validation plan](docs/architecture/validation.md). Begin product implementation
+  after explicit human approval of the gate.

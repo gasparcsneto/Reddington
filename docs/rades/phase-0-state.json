@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "stage": "Fase 0 em revisão",
+  "objective": "Entregar Fase 0 rastreável e preparar Fase 1 com decisão humana.",
+  "plan_digest": "f21cc3c50058e9652501f121611583008ea727b388c6c10ffb98c4131160520e",
+  "branch": "docs/phase-0-audit",
+  "pr": "https://github.com/gasparcsneto/Reddington/pull/1",
+  "initial_pr_head": "746f39faba2e4d8cf3635d787012d9accffc4b4c",
+  "branding_commit": "8bf6729f6f2a272d3972fcbd9bc1d5aa7c5b610c",
+  "completed": [
+    "F0-ARCH",
+    "F0-HERMES-RUNTIME",
+    "F0-LICENSE-SAMPLE",
+    "F0-MATRIX",
+    "F0-PINS",
+    "F0-PREFLIGHT",
+    "F0-RADES"
+  ],
+  "evidence": {
+    "preflight": "audit/preflight.md",
+    "pins": "audit/sources.md",
+    "inventory": "audit/feature-parity/matrix.csv",
+    "requirements": {
+      "n8n": 46,
+      "hermes": 39
+    },
+    "runtime_runs": "audit/runtime-validation.md",
+    "license_sample": "audit/licensing/README.md",
+    "editions": "audit/n8n/editions.md",
+    "local_ci_command": "python3 -m unittest discover -s tests -v",
+    "local_tests_passed": 9,
+    "token_consumption": "indisponível",
+    "runtime_counts": {
+      "n8n_passed": 537,
+      "hermes_passed": 450,
+      "hermes_skipped": 1
+    }
+  },
+  "outstanding": [
+    {
+      "id": "F0-N8N-RUNTIME",
+      "state": "partial",
+      "detail": "Suítes direcionadas executadas. Faltam UI, webhook, Redis e topologia de produção em instância compatível."
+    },
+    {
+      "id": "F0-PLANS",
+      "state": "partial",
+      "detail": "Edições documentais mapeadas. Restam licenças e gates aplicados na instância, região e limitação de provedores."
+    },
+    {
+      "id": "F0-LEGAL",
+      "state": "human_gate",
+      "detail": "Decisão humana sobre licença definitiva de Reddington e revisão de componentes candidatos."
+    },
+    {
+      "id": "F0-REVIEW",
+      "state": "pending",
+      "detail": "Conferir testes integrados restantes e CI do SHA candidato antes de sair do rascunho."
+    },
+    {
+      "id": "F1-GATE",
+      "state": "human_gate",
+      "detail": "Aceite humano para iniciar implementação do produto."
+    }
+  ],
+  "next_action": "F0-N8N-RUNTIME",
+  "resume": "docs/rades/continuity-policy.md"
+}

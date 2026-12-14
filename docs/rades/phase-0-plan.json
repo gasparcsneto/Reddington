@@ -1,0 +1,129 @@
+{
+  "objective": "Entregar Fase 0 rastreável e preparar Fase 1 com decisão humana.",
+  "tasks": [
+    {
+      "id": "F0-PREFLIGHT",
+      "title": "Verificar checkout, acesso, PR e ambiente",
+      "role": "Auditor",
+      "priority": 0,
+      "after": [],
+      "acceptance": "audit/preflight.md registra PR, HEAD, base e capacidades."
+    },
+    {
+      "id": "F0-PINS",
+      "title": "Fixar referências upstream e seus artefatos",
+      "role": "Researcher",
+      "priority": 1,
+      "after": [
+        "F0-PREFLIGHT"
+      ],
+      "acceptance": "audit/sources.md registra duas releases, commits e hashes dos snapshots."
+    },
+    {
+      "id": "F0-MATRIX",
+      "title": "Inventariar famílias funcionais e mapear aceitação",
+      "role": "Researcher",
+      "priority": 2,
+      "after": [
+        "F0-PINS"
+      ],
+      "acceptance": "Matriz válida com requisitos independentes, pins verificáveis e escopos de incerteza."
+    },
+    {
+      "id": "F0-LICENSE-SAMPLE",
+      "title": "Auditar licenças dos pins e dependências representativas",
+      "role": "Compliance",
+      "priority": 2,
+      "after": [
+        "F0-PINS"
+      ],
+      "acceptance": "Política de autoria e amostra de licenças registradas nos artefatos públicos."
+    },
+    {
+      "id": "F0-RADES",
+      "title": "Implantar ledger local e validar a retomada",
+      "role": "QA",
+      "priority": 2,
+      "after": [
+        "F0-PREFLIGHT"
+      ],
+      "acceptance": "Suite local demonstra claims, critérios, expiração, retry e continuação."
+    },
+    {
+      "id": "F0-ARCH",
+      "title": "Propor arquitetura, ameaças e testes",
+      "role": "Architect",
+      "priority": 3,
+      "after": [
+        "F0-MATRIX",
+        "F0-LICENSE-SAMPLE"
+      ],
+      "acceptance": "Há ADRs propostas, mapa de dependências e planos de teste e medição."
+    },
+    {
+      "id": "F0-N8N-RUNTIME",
+      "title": "Obter perfil de teste compatível e validar casos n8n",
+      "role": "QA",
+      "priority": 4,
+      "after": [
+        "F0-MATRIX"
+      ],
+      "acceptance": "Registrar execução manual, parcial, produção e worker com fixtures próprias, pin e ambiente."
+    },
+    {
+      "id": "F0-HERMES-RUNTIME",
+      "title": "Obter Python 3.14 isolado e validar casos Hermes",
+      "role": "QA",
+      "priority": 4,
+      "after": [
+        "F0-MATRIX"
+      ],
+      "acceptance": "Registrar pesquisa, escopo, divisão de contexto, aprovação e recuperação local."
+    },
+    {
+      "id": "F0-PLANS",
+      "title": "Confirmar entitlements e disponibilidade por edição ou provedor",
+      "role": "Researcher",
+      "priority": 5,
+      "after": [
+        "F0-MATRIX"
+      ],
+      "acceptance": "Tabela por recurso, edição e versão com evidências ou bloqueio de acesso explicitado."
+    },
+    {
+      "id": "F0-LEGAL",
+      "title": "Obter decisão humana de licença e condições de reutilização",
+      "role": "Compliance",
+      "priority": 6,
+      "after": [
+        "F0-LICENSE-SAMPLE"
+      ],
+      "acceptance": "Decisão humana registrada sobre licença do Reddington e qualquer componente externo."
+    },
+    {
+      "id": "F0-REVIEW",
+      "title": "Verificar critérios da fase e PR no head candidato",
+      "role": "Auditor",
+      "priority": 7,
+      "after": [
+        "F0-N8N-RUNTIME",
+        "F0-HERMES-RUNTIME",
+        "F0-PLANS",
+        "F0-RADES",
+        "F0-ARCH"
+      ],
+      "acceptance": "Critérios Fase 0 verificados e CI correspondente ao SHA publicado."
+    },
+    {
+      "id": "F1-GATE",
+      "title": "Obter autorização humana para implementar o produto",
+      "role": "Orchestrator",
+      "priority": 8,
+      "after": [
+        "F0-LEGAL",
+        "F0-REVIEW"
+      ],
+      "acceptance": "Aceite humano explícito do responsável para início da Fase 1."
+    }
+  ]
+}

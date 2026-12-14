@@ -1,0 +1,23 @@
+name: Phase 0 validation
+
+on:
+  push:
+    branches:
+      - docs/phase-0-audit
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  phase-0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Record tested commit
+        run: git rev-parse HEAD
+      - name: Validate Phase 0
+        run: python3 -m unittest discover -s tests -v
