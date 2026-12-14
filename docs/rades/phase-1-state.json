@@ -1,0 +1,44 @@
+{
+  "plan": "docs/rades/continuity-004-plan.json",
+  "plan_digest": "0e9fe886f596a39efa1b75588c11bbeef28e84e92d0b75abd2cf4fea25ed5a0b",
+  "phase0_head": "9b72173d9ba2e81c5564c3f5c0c2bf565da1603c",
+  "phase0_ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49410670287",
+  "authorized_by": "https://github.com/gasparcsneto/Reddington/pull/1#issuecomment-7716059224",
+  "completed": [
+    "C3-AUDIT",
+    "C3-SPEC",
+    "C4-LICENSE",
+    "C4-QUALIFY",
+    "F1-AGENT",
+    "F1-CORE",
+    "F1-DIST",
+    "F1-HERMES",
+    "F1-LIFECYCLE",
+    "F1-MEMORY",
+    "F1-STORE",
+    "F1-TOOLS",
+    "F1-WEB"
+  ],
+  "candidate_validation": {
+    "rust_tests": 16,
+    "python_tests": 15,
+    "browser_smoke": "passed",
+    "process_smoke_runs": 20,
+    "hermes": "ACP v1 initialize em processo separado, sem chamadas de modelo",
+    "ci": "Verificar o HEAD de implementação no PR #1.",
+    "backup": "snapshot WAL, integridade e retomada de checkpoint",
+    "performance_runs": 600,
+    "performance_evidence": "docs/phase-1/evidence/local-performance.json"
+  },
+  "evidence": "docs/phase-1/implementation.md",
+  "next_action": "F1-OPS",
+  "next_acceptance": "Executores externos com política de capacidades e isolamento efetivo; compensação com recibos, quotas e medição multi-host só após interfaces e ambiente autorizados.",
+  "scope_limits": [
+    "Instância local de operador único",
+    "Provider inicial determinístico com ferramentas puras",
+    "Hermes negociou o protocolo sem enviar prompts",
+    "Workers externos são processos no mesmo host, com arquivo SQLite local",
+    "Compensação de efeitos arbitrários, autenticação multiusuário e broker distribuído exigem outro incremento."
+  ],
+  "operational_state": "Parcial · loopback e fila local verificados; pendente execução de efeitos externos isolados e testes multi-host."
+}

@@ -1,0 +1,50 @@
+use crate::model::{
+    Admission, Claim, EngineStats, Event, Node, Payload, Publication, Result, Revision, RunSummary,
+    RunView, StartRun, WorkflowSummary,
+};
+
+pub trait WorkflowStore {
+    fn publish(&mut self, publication: Publication) -> Result<Revision>;
+    fn revision(&self, id: &str, revision: Option<i64>) -> Result<Revision>;
+    fn workflows(&self) -> Result<Vec<WorkflowSummary>>;
+}
+
+pub trait ExecutionQueue {
+    fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission>;
+    fn run(&self, id: i64) -> Result<RunView>;
+    fn runs(&self, workflow_id: &str, before: i64) -> Result<Vec<RunSummary>>;
+    fn replay(&mut self, id: i64, now: i64) -> Result<Admission>;
+    fn cancel(&mut self, id: i64, now: i64) -> Result<RunView>;
+    fn stats(&self) -> Result<EngineStats>;
+    fn claim(&mut self, worker: &str, now: i64) -> Result<Option<Claim>>;
+    fn heartbeat(&mut self, claim: &Claim, now: i64) -> Result<i64>;
+    fn finish(&mut self, claim: &Claim, output: &Payload, now: i64) -> Result<()>;
+    fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()>;
+}
+
+pub trait ExecutionEvents {
+    fn events(&self, run_id: i64, after: i64, limit: u32) -> Result<Vec<Event>>;
+}
+
+pub trait NodeExecutor {
+    fn execute(&self, node: &Node, input: Payload) -> std::result::Result<Payload, Failure>;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Failure {
+    Transient,
+    InvalidOutput,
+}
+
+impl Failure {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Transient => "transient",
+            Self::InvalidOutput => "invalid_output",
+        }
+    }
+
+    pub fn retryable(self) -> bool {
+        matches!(self, Self::Transient)
+    }
+}

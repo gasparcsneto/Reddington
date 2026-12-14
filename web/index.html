@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reddington</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/editor.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <img src="/brand.png" width="118" height="39" alt="Reddington">
+    <div class="toolbar">
+      <span id="revision-label">Draft</span>
+      <button id="save" type="button">Save revision</button>
+      <button id="run" class="primary" type="button">Run workflow</button>
+    </div>
+  </header>
+  <main class="layout">
+    <aside class="library" aria-label="Workflow library">
+      <div class="line">
+        <h1>Workflows</h1>
+        <button id="new" type="button" aria-label="New workflow">＋</button>
+      </div>
+      <nav id="workflows" aria-label="Saved workflows"></nav>
+      <section class="history">
+        <h2>Run history</h2>
+        <div id="runs"></div>
+      </section>
+    </aside>
+    <section class="workbench" aria-label="Workflow editor">
+      <header class="workbench-header">
+        <label for="workflow-name">Workflow name
+          <input id="workflow-name" maxlength="120">
+        </label>
+        <button id="add-node" type="button">＋ Set node</button>
+      </header>
+      <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
+        <div id="canvas">
+          <svg id="wires" aria-hidden="true"></svg>
+          <div id="nodes"></div>
+        </div>
+      </div>
+      <div class="output-header">
+        <h2>Run result</h2>
+        <div class="run-controls">
+          <span id="run-state" class="status-pill">Ready</span>
+          <button id="cancel-run" type="button" hidden>Cancel run</button>
+          <button id="replay-run" type="button" hidden>Replay pinned revision</button>
+        </div>
+      </div>
+      <div class="output">
+        <pre id="result" aria-label="Run result">Select a run or execute the workflow.</pre>
+        <ol id="events" aria-label="Execution events"></ol>
+      </div>
+    </section>
+    <aside class="inspector" aria-label="Node inspector">
+      <h2 id="node-title">Inspector</h2>
+      <label for="previous">Previous node
+        <select id="previous"></select>
+      </label>
+      <label for="fields">Set fields
+        <textarea id="fields" rows="7" spellcheck="false"></textarea>
+      </label>
+      <button id="remove-node" type="button">Remove selected node</button>
+      <section class="initial-input">
+        <h2>Run input</h2>
+        <label for="input">JSON object
+          <textarea id="input" rows="6" spellcheck="false">{
+  "source": "editor"
+}</textarea>
+        </label>
+      </section>
+    </aside>
+  </main>
+  <footer id="status" role="status" aria-live="polite">Loading local workspace</footer>
+</body>
+</html>

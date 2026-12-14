@@ -1,0 +1,7 @@
+{
+  "protocol_version": 1,
+  "name": "hermes-agent",
+  "version": "0.0.0",
+  "load_session": true,
+  "image_prompt": true
+}

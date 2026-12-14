@@ -1,0 +1,3 @@
+# Reddington engineering rules
+
+Work on branches and draft PRs; never merge or modify main directly. Phase 0 precedes implementation. Record upstream commit SHAs, evidence, licenses, behavioral specifications and acceptance tests. Do not copy n8n source or assets; separate behavioral research from independent implementation. Hermes reuse requires per-file license and dependency review. Never publish secrets or personal data. Use bounded retries, persistent progress, explicit blockers, and CI on exact commit SHA. No unsupported claims of parity or benchmark performance. Require human approval for license choice and release.

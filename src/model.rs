@@ -1,0 +1,314 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+pub type Payload = Map<String, Value>;
+
+pub const MAX_NODES: usize = 100;
+pub const MAX_PAYLOAD_BYTES: usize = 65_536;
+pub const MAX_OPEN_RUNS: u32 = 128;
+pub const MAX_ATTEMPTS: u32 = 3;
+pub const LEASE_MS: i64 = 5_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    Invalid(String),
+    NotFound,
+    Conflict(String),
+    Capacity,
+    StaleLease,
+    Storage(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(detail) | Self::Conflict(detail) | Self::Storage(detail) => {
+                formatter.write_str(detail)
+            }
+            Self::NotFound => formatter.write_str("resource not found"),
+            Self::Capacity => formatter.write_str("local execution queue is full"),
+            Self::StaleLease => formatter.write_str("worker lease is no longer valid"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workflow {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    pub id: String,
+    pub kind: NodeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Payload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<Position>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeKind {
+    Manual,
+    Set,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Position {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edge {
+    pub from: String,
+    pub to: String,
+}
+
+pub fn valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+pub fn validate_payload(payload: &Payload) -> Result<()> {
+    let encoded = serde_json::to_vec(payload).map_err(|_| Error::Invalid("invalid JSON".into()))?;
+    if encoded.len() > MAX_PAYLOAD_BYTES {
+        return Err(Error::Invalid("payload exceeds 64 KiB".into()));
+    }
+    Ok(())
+}
+
+impl Workflow {
+    pub fn validate(&self) -> Result<()> {
+        if self.schema_version != 1 || !valid_id(&self.id) {
+            return Err(Error::Invalid(
+                "expected schema_version 1 and a valid workflow id".into(),
+            ));
+        }
+        if self.name.trim().is_empty() || self.name.len() > 120 {
+            return Err(Error::Invalid(
+                "workflow name must contain 1 to 120 bytes".into(),
+            ));
+        }
+        if self.nodes.is_empty() || self.nodes.len() > MAX_NODES || self.edges.len() >= MAX_NODES {
+            return Err(Error::Invalid(
+                "workflows require 1 to 100 nodes and at most 99 edges".into(),
+            ));
+        }
+
+        let mut ids = BTreeSet::new();
+        let mut root = None;
+        for node in &self.nodes {
+            if !valid_id(&node.id) || !ids.insert(node.id.as_str()) {
+                return Err(Error::Invalid("invalid or duplicate node id".into()));
+            }
+            match (&node.kind, &node.fields) {
+                (NodeKind::Manual, None) if root.is_none() => root = Some(node.id.as_str()),
+                (NodeKind::Set, Some(fields)) => validate_payload(fields)?,
+                _ => {
+                    return Err(Error::Invalid(
+                        "expected one manual root and fields on each set node".into(),
+                    ));
+                }
+            }
+        }
+        let root = root.ok_or_else(|| Error::Invalid("manual root is required".into()))?;
+        let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut has_parent = BTreeSet::new();
+        for edge in &self.edges {
+            let (source, target) = (edge.from.as_str(), edge.to.as_str());
+            if !ids.contains(source)
+                || !ids.contains(target)
+                || source == target
+                || target == root
+                || !has_parent.insert(target)
+            {
+                return Err(Error::Invalid(
+                    "invalid edge, duplicate predecessor or edge to the root".into(),
+                ));
+            }
+            children.entry(source).or_default().push(target);
+        }
+
+        let mut reachable = BTreeSet::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if !reachable.insert(node) {
+                return Err(Error::Invalid("workflow contains a cycle".into()));
+            }
+            if let Some(next) = children.get(node) {
+                pending.extend(next);
+            }
+        }
+        if reachable.len() != ids.len() {
+            return Err(Error::Invalid(
+                "every node must be reachable from the manual root".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    pub fn root(&self) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.kind == NodeKind::Manual)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publication {
+    pub workflow: Workflow,
+    pub expected_revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Revision {
+    pub revision: i64,
+    pub workflow: Workflow,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkflowSummary {
+    pub id: String,
+    pub name: String,
+    pub revision: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartRun {
+    pub workflow_id: String,
+    #[serde(default)]
+    pub input: Payload,
+    pub idempotency_key: Option<String>,
+    pub revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Admission {
+    pub run_id: i64,
+    pub revision: i64,
+    pub reused: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StepView {
+    pub node_id: String,
+    pub state: String,
+    pub attempt: u32,
+    pub output: Option<Payload>,
+    pub failure: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunSummary {
+    pub id: i64,
+    pub revision: i64,
+    pub state: String,
+    pub created_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunView {
+    pub id: i64,
+    pub workflow_id: String,
+    pub revision: i64,
+    pub state: String,
+    pub created_ms: i64,
+    pub finished_ms: Option<i64>,
+    pub replay_of: Option<i64>,
+    pub input: Payload,
+    pub output: BTreeMap<String, Payload>,
+    pub steps: Vec<StepView>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EngineStats {
+    pub queued: u32,
+    pub running: u32,
+    pub succeeded: u32,
+    pub dead_letter: u32,
+    pub cancelled: u32,
+    pub capacity: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Claim {
+    pub run_id: i64,
+    pub node: Node,
+    pub input: Payload,
+    pub worker: String,
+    pub epoch: i64,
+    pub attempt: u32,
+    pub deadline_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Event {
+    pub sequence: i64,
+    pub run_id: i64,
+    pub node_id: Option<String>,
+    pub kind: String,
+    pub time_ms: i64,
+    pub worker: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn example() -> Workflow {
+        serde_json::from_value(json!({
+            "schema_version":1,"id":"demo","name":"Demo",
+            "nodes":[{"id":"start","kind":"manual"},{"id":"set","kind":"set","fields":{"x":1}}],
+            "edges":[{"from":"start","to":"set"}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn rejects_invalid_and_unreachable_edges() {
+        let mut workflow = example();
+        assert!(workflow.validate().is_ok());
+        let edge = workflow.edges[0].clone();
+        workflow.edges.push(edge);
+        assert!(workflow.validate().is_err());
+        workflow.edges.clear();
+        assert!(workflow.validate().is_err());
+        workflow.edges.push(Edge {
+            from: "set".into(),
+            to: "start".into(),
+        });
+        assert!(workflow.validate().is_err());
+    }
+
+    #[test]
+    fn layout_does_not_enter_executor_configuration() {
+        let mut workflow = example();
+        workflow.nodes[1].position = Some(Position { x: -20, y: 42 });
+        assert!(workflow.validate().is_ok());
+        assert_eq!(workflow.nodes[1].fields.as_ref().unwrap()["x"], json!(1));
+    }
+}

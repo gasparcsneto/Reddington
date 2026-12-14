@@ -1,0 +1,28 @@
+{
+  "experiment": "continuity-002",
+  "pr_baseline": "22e5accce2934ad87bf1826a9b0e5d59d529575f",
+  "n8n_source_sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+  "n8n_linux_amd64_image_digest": "sha256:e0ecd0ca1c41f61a26187391d562ca73b9e6e92dc3a383b546457c6ba5f7972b",
+  "reused": {
+    "audit/sources.md": "6bd989afb32234a457eaa7f44dc0e1ff650ef477173c5a1bf47405f1efd00ae8",
+    "audit/runtime-validation.md": "dfd1201c0dff9bc80b34d091cbb5a5b46c670fe405343ebc44d99eee1faa1d47",
+    "docs/rades/multi-agent-policy.md": "6b5b42777cc7586149c1f86e0c2be56c1302bebb5eb3abca2ff1584320e93c22"
+  },
+  "files": {
+    "audit/n8n/continuity-002/README.md": "8270e55debf077d8c109c780ae8b706d32367664100152cd5a58906862662242",
+    "audit/n8n/continuity-002/canvas-results.json": "fb32d03ae8d6ea43a7b174f6f1cacf9758fb1842a6d0a844dcd70ae66dc03071",
+    "audit/n8n/continuity-002/canvas.py": "e20596a4398e4c591d0db31c0b1f56e3f72d8fc80c2de031d2828e5aa86f67af",
+    "audit/n8n/continuity-002/community-results.json": "04e2dc1b300ce88e6cfb240f9e0c71ba48ea518c52736ab592d75ae231c82ef0",
+    "audit/n8n/continuity-002/fixtures.py": "c7ef417a841f910a0cb80266d772996084db240201d724691fecc1e5d7ec561a",
+    "audit/n8n/continuity-002/lab.py": "5763a619525e36579804386d5836b84ba520ace4d3b18bdaaa204f0c350234ee",
+    "audit/n8n/continuity-002/queue-followup.json": "a6fd131146e568ed80ba053c14bb9876fca125519ccecfbd8da8b869c335f154",
+    "audit/n8n/continuity-002/queue-results.json": "ff452a2c1886345b5f6609a1ed81e438e70d2a3a18e5f4f279312fe18274822f",
+    "audit/n8n/continuity-002/queue_probe.py": "1435da7f183190f21ef94e5454e3ab1afdaed890a9cc7bb4c5cd8868a5c66a35",
+    "audit/n8n/continuity-002/sink.js": "52117b3fa2a6aeaaa6773a1faab436a03faf4018d7ae89a45e57b759841ff64a",
+    "audit/n8n/continuity-002/storage-results.json": "f49c4693666f9f0d921e9f94d979aa405cc68d904360318a500a40c0adfda414",
+    "audit/n8n/continuity-002/storage_bench.py": "2d722cdc896b6e5fa60eabbf557082f52e0c175b70d094a51e14338247a31da3",
+    "docs/decisions/0003-execution-queue-comparison.md": "0831dfae4ea38c0b04374f13a50a9233733ce2265ce2331016477b6f7cb29602",
+    "docs/rades/pilot-002.md": "69cd5e8d0bdd5f4ca6b8683949b8f9528292fe9a1be598a614e8c7cecb37db00",
+    "docs/rades/pilot-002.json": "123aad898798f7c0f53e2131649ab3f90a85d200e94a75a97ad9e1819944dc12"
+  }
+}

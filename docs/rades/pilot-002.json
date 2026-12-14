@@ -1,0 +1,94 @@
+{
+  "experiment": "RADES-002",
+  "individual_wall_s": 12,
+  "parallel_first_pass_window_upper_s": 30,
+  "parallel_coordination_s": null,
+  "active_time_to_revision_s": null,
+  "tokens_measured": {
+    "individual": null,
+    "parallel": null
+  },
+  "first_pass_scores": {
+    "individual": [
+      12,
+      12
+    ],
+    "parallel": [
+      11,
+      12
+    ]
+  },
+  "parallel_corrections": 1,
+  "parallel_post_revision_score": [
+    12,
+    12
+  ],
+  "dispatches": 2,
+  "correction_requests": 1,
+  "cases": {
+    "R": {
+      "individual": {
+        "deliveries": 5,
+        "effects": {
+          "alpha": 1,
+          "beta": 1
+        },
+        "acks": 3,
+        "staleAcksRejected": 1,
+        "crashCommit": "depois",
+        "deduped": 2
+      },
+      "parallel_first": {
+        "deliveries": 5,
+        "effects": {
+          "alpha": 1,
+          "beta": 1
+        },
+        "acks": 3,
+        "staleAcksRejected": 1,
+        "crashCommit": {
+          "antes": 1,
+          "depois": 1
+        },
+        "deduped": 2
+      },
+      "parallel_corrected": {
+        "deliveries": 5,
+        "effects": {
+          "alpha": 1,
+          "beta": 1
+        },
+        "acks": 3,
+        "staleAcksRejected": 1,
+        "crashCommit": "depois",
+        "deduped": 2
+      }
+    },
+    "J": {
+      "individual": {
+        "deliveries": 6,
+        "effects": {
+          "gamma": 1,
+          "delta": 1,
+          "epsilon": 1
+        },
+        "acks": 4,
+        "staleAcksRejected": 1,
+        "crashCommit": "antes",
+        "deduped": 1
+      },
+      "parallel_first": {
+        "deliveries": 6,
+        "effects": {
+          "gamma": 1,
+          "delta": 1,
+          "epsilon": 1
+        },
+        "acks": 4,
+        "staleAcksRejected": 1,
+        "crashCommit": "antes",
+        "deduped": 1
+      }
+    }
+  }
+}

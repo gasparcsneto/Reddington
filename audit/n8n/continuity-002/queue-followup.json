@@ -1,0 +1,72 @@
+{
+  "observed_utc": "2026-12-14T16:58:44Z",
+  "queue_counts": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+  },
+  "crash_effect_events": [
+    {
+      "attempt": 1,
+      "outcome": "committed"
+    }
+  ],
+  "last_four_jobs_per_worker": {
+    "w1": [
+      [
+        "96",
+        "96"
+      ],
+      [
+        "98",
+        "98"
+      ],
+      [
+        "100",
+        "100"
+      ],
+      [
+        "102",
+        "102"
+      ]
+    ],
+    "w2": [
+      [
+        "99",
+        "99"
+      ],
+      [
+        "101",
+        "101"
+      ],
+      [
+        "103",
+        "103"
+      ],
+      [
+        "104",
+        "104"
+      ]
+    ]
+  },
+  "other_status_rows": [
+    "102|crashed|webhook"
+  ],
+  "explicit_replay": {
+    "http": 200,
+    "latency_ms": 103.25,
+    "returned_expected_key": true,
+    "duplicate": true,
+    "attempt": 2
+  },
+  "effect_events_after_explicit_replay": [
+    {
+      "attempt": 1,
+      "outcome": "committed"
+    },
+    {
+      "attempt": 2,
+      "outcome": "duplicate"
+    }
+  ]
+}

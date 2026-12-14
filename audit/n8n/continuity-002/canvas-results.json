@@ -1,0 +1,144 @@
+{
+  "canvas_edit": {
+    "status": "passed",
+    "data": {
+      "created": 2,
+      "movement_css_px": -128.0,
+      "connection_edges": 1,
+      "invalid_output_target_added_edges": 0,
+      "explicit_valid_drag": true
+    }
+  },
+  "branch_loop_data": {
+    "status": "passed",
+    "data": {
+      "mode": "manual",
+      "status": "success",
+      "above_runs": 2,
+      "below_runs": 1,
+      "loop_invocations": 4,
+      "output_value_displayed": true,
+      "input_output_panels": true
+    }
+  },
+  "partial_history": {
+    "status": "passed",
+    "data": {
+      "integral": "success",
+      "partial": "success",
+      "partial_destination": "Step 002",
+      "history_success_visible": true
+    }
+  },
+  "error_subworkflow": {
+    "status": "passed",
+    "data": {
+      "error_status": "error",
+      "error_visible": true,
+      "child_output": 314
+    }
+  },
+  "import_export": {
+    "status": "passed",
+    "data": {
+      "imported_nodes": 10,
+      "exported_nodes": 10,
+      "exported_connections": 9
+    }
+  },
+  "sizes": {
+    "status": "passed",
+    "data": [
+      {
+        "nodes": 10,
+        "viewport": [
+          1440,
+          900
+        ],
+        "load_ms": 4249,
+        "canvas_width": 1398,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 10,
+        "viewport": [
+          1024,
+          768
+        ],
+        "load_ms": 2710,
+        "canvas_width": 982,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 10,
+        "viewport": [
+          390,
+          844
+        ],
+        "load_ms": 3311,
+        "canvas_width": 348,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 100,
+        "viewport": [
+          1440,
+          900
+        ],
+        "load_ms": 3131,
+        "canvas_width": 1398,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 100,
+        "viewport": [
+          1024,
+          768
+        ],
+        "load_ms": 3913,
+        "canvas_width": 982,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 100,
+        "viewport": [
+          390,
+          844
+        ],
+        "load_ms": 3054,
+        "canvas_width": 348,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 300,
+        "viewport": [
+          1440,
+          900
+        ],
+        "load_ms": 5705,
+        "canvas_width": 1398,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 300,
+        "viewport": [
+          1024,
+          768
+        ],
+        "load_ms": 5307,
+        "canvas_width": 982,
+        "fit_control_usable": true
+      },
+      {
+        "nodes": 300,
+        "viewport": [
+          390,
+          844
+        ],
+        "load_ms": 4999,
+        "canvas_width": 348,
+        "fit_control_usable": true
+      }
+    ]
+  }
+}

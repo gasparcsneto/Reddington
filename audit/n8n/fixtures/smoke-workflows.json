@@ -1,0 +1,117 @@
+[
+  {
+    "id": "ReddingtonP0Manual",
+    "name": "Reddington P0 Manual",
+    "active": false,
+    "nodes": [
+      {
+        "id": "c9ee3b86-2915-5172-8511-614f6140da32",
+        "name": "Trigger",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {}
+      },
+      {
+        "id": "a0c287d9-9607-5da4-a16b-7f6d1a8df5b5",
+        "name": "Sample output",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          250,
+          0
+        ],
+        "parameters": {
+          "assignments": {
+            "assignments": [
+              {
+                "id": "e6762354-1973-5eae-9cdf-f8676a84aeac",
+                "name": "synthetic",
+                "value": 42,
+                "type": "number"
+              }
+            ]
+          },
+          "options": {}
+        }
+      }
+    ],
+    "connections": {
+      "Trigger": {
+        "main": [
+          [
+            {
+              "node": "Sample output",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {}
+  },
+  {
+    "id": "ReddingtonP0Webhook",
+    "name": "Reddington P0 Webhook",
+    "active": false,
+    "nodes": [
+      {
+        "id": "44afa724-64ea-572d-a946-f099e476efae",
+        "name": "Trigger",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.1,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {
+          "path": "reddington-phase0",
+          "responseMode": "lastNode",
+          "options": {}
+        },
+        "webhookId": "cc43128c-8dfb-599f-b7d4-b1d1702c7db9"
+      },
+      {
+        "id": "5a69882c-8b4b-577e-a33c-1b63feeacfaa",
+        "name": "Sample output",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          250,
+          0
+        ],
+        "parameters": {
+          "assignments": {
+            "assignments": [
+              {
+                "id": "2bb99a5a-a2f8-55e0-b69d-8ac3175ed7a9",
+                "name": "synthetic",
+                "value": 84,
+                "type": "number"
+              }
+            ]
+          },
+          "options": {}
+        }
+      }
+    ],
+    "connections": {
+      "Trigger": {
+        "main": [
+          [
+            {
+              "node": "Sample output",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {}
+  }
+]

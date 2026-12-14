@@ -1,0 +1,50 @@
+use crate::model::{Node, NodeKind, Payload, Result, validate_payload};
+use crate::ports::{ExecutionQueue, Failure, NodeExecutor};
+
+pub struct PureExecutor;
+
+impl NodeExecutor for PureExecutor {
+    fn execute(&self, node: &Node, mut input: Payload) -> std::result::Result<Payload, Failure> {
+        if node.kind == NodeKind::Set {
+            let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
+            input.extend(fields.clone());
+        }
+        validate_payload(&input).map_err(|_| Failure::InvalidOutput)?;
+        Ok(input)
+    }
+}
+
+pub fn tick(
+    queue: &mut impl ExecutionQueue,
+    executor: &impl NodeExecutor,
+    worker: &str,
+    clock: impl Fn() -> i64,
+) -> Result<bool> {
+    let Some(claim) = queue.claim(worker, clock())? else {
+        return Ok(false);
+    };
+    match executor.execute(&claim.node, claim.input.clone()) {
+        Ok(output) => queue.finish(&claim, &output, clock())?,
+        Err(failure) => queue.fail(&claim, failure, clock())?,
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn set_replaces_selected_fields_only() {
+        let node: Node = serde_json::from_value(json!({
+            "id":"step","kind":"set","fields":{"replace":5}
+        }))
+        .unwrap();
+        let input = serde_json::from_value(json!({"keep":2,"replace":1})).unwrap();
+        assert_eq!(
+            PureExecutor.execute(&node, input).unwrap(),
+            *json!({"keep":2,"replace":5}).as_object().unwrap()
+        );
+    }
+}

@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "stage": "Fase 0 qualificada no SHA 9b72173 · Fase 1 iniciada",
+  "objective": "Entregar Fase 0 rastreável e preparar Fase 1 com decisão humana.",
+  "plan_digest": "f21cc3c50058e9652501f121611583008ea727b388c6c10ffb98c4131160520e",
+  "branch": "docs/phase-0-audit",
+  "pr": "https://github.com/gasparcsneto/Reddington/pull/1",
+  "initial_pr_head": "746f39faba2e4d8cf3635d787012d9accffc4b4c",
+  "branding_commit": "8bf6729f6f2a272d3972fcbd9bc1d5aa7c5b610c",
+  "completed": [
+    "F0-ARCH",
+    "F0-HERMES-RUNTIME",
+    "F0-LEGAL",
+    "F0-LICENSE-SAMPLE",
+    "F0-MATRIX",
+    "F0-N8N-RUNTIME",
+    "F0-PINS",
+    "F0-PLANS",
+    "F0-PREFLIGHT",
+    "F0-RADES",
+    "F0-REVIEW",
+    "F1-GATE"
+  ],
+  "evidence": {
+    "preflight": "audit/preflight.md",
+    "pins": "audit/sources.md",
+    "inventory": "audit/feature-parity/matrix.csv",
+    "requirements": {
+      "n8n": 46,
+      "hermes": 39
+    },
+    "runtime_runs": "audit/runtime-validation.md",
+    "license_sample": "audit/licensing/README.md",
+    "editions": "audit/n8n/editions.md",
+    "local_ci_command": "python3 -m unittest discover -s tests -v",
+    "local_tests_passed": 9,
+    "token_consumption": "indisponível",
+    "runtime_counts": {
+      "n8n_passed": 739,
+      "hermes_passed": 450,
+      "hermes_skipped": 1
+    },
+    "n8n_distribution_smoke": "CLI manual 42; health HTTP 200; webhook HTTP 200 e 84",
+    "continuity_002": {
+      "laboratory": "audit/n8n/continuity-002/README.md",
+      "cache": "audit/n8n/continuity-002/evidence-cache.json",
+      "decision": "docs/decisions/0003-execution-queue-comparison.md",
+      "agent_experiment": "docs/rades/pilot-002.md",
+      "queue_valid_requests": 72,
+      "canvas_max_nodes": 300,
+      "status_after_worker_interruption": "crashed sem reentrega automática observada",
+      "licensed_deployment": "Community",
+      "local_tests_passed": 12
+    }
+  },
+  "outstanding": [],
+  "next_action": "docs/rades/phase-1-state.json",
+  "resume": "docs/rades/continuity-policy.md",
+  "measured_scope_limits": [
+    "Redis com falha única e workers como processos no mesmo host; reentrega do mesmo job ausente na janela observada.",
+    "Ensaios de plano limitados à Community, sem oferta regional ou SKU pago.",
+    "Comparação A/B/C de substrato local, sem comparação de Rust, HA, carga multihost ou durabilidade equivalente."
+  ],
+  "continuity_003_004": {
+    "baseline": "f79ea291a07cc228c842ae358420860c357036d5",
+    "baseline_ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49343127121",
+    "authorization": "https://github.com/gasparcsneto/Reddington/pull/1#issuecomment-7716059224",
+    "readiness": "audit/continuity-003.md",
+    "licensing": "audit/licensing/apache-2.0-decision.md",
+    "plan": "docs/rades/continuity-004-plan.json",
+    "hermes_targeted_tests_passed": 34,
+    "qualification": "CI success antes da implementação, licença auditada e autorização condicionada satisfeita",
+    "qualified_head": "9b72173d9ba2e81c5564c3f5c0c2bf565da1603c",
+    "qualification_ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49410670287"
+  }
+}

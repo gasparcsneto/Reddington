@@ -1,0 +1,145 @@
+{
+  "objective": "Consolidar Fase 0 e executar, após seus gates, os incrementos autorizados do Reddington.",
+  "tasks": [
+    {
+      "id": "C3-AUDIT",
+      "title": "Consolidar cobertura e recuperar evidências",
+      "role": "Auditor",
+      "priority": 0,
+      "after": [],
+      "acceptance": "Parecer C3, matriz e testes H3 conferidos."
+    },
+    {
+      "id": "C3-SPEC",
+      "title": "Preparar contratos, durabilidade, editor e aceitação",
+      "role": "Architect",
+      "priority": 1,
+      "after": [
+        "C3-AUDIT"
+      ],
+      "acceptance": "Especificação, ADR e backlog verificáveis."
+    },
+    {
+      "id": "C4-LICENSE",
+      "title": "Resolver licenciamento técnico no recorte inicial",
+      "role": "Compliance",
+      "priority": 1,
+      "after": [
+        "C3-AUDIT"
+      ],
+      "acceptance": "Comentário do proprietário, licença oficial, avisos e inventário do lockfile."
+    },
+    {
+      "id": "C4-QUALIFY",
+      "title": "Confirmar gate e CI exato do commit da Fase 0",
+      "role": "QA",
+      "priority": 2,
+      "after": [
+        "C3-SPEC",
+        "C4-LICENSE"
+      ],
+      "acceptance": "PR rascunho apresenta candidato da Fase 0 com CI sucesso no SHA exato."
+    },
+    {
+      "id": "F1-CORE",
+      "title": "Implementar IR e executor de nós puros",
+      "role": "Engineer",
+      "priority": 3,
+      "after": [
+        "C4-QUALIFY"
+      ],
+      "acceptance": "Rust build e exercícios de validação e nós puros aprovados."
+    },
+    {
+      "id": "F1-STORE",
+      "title": "Implementar revisões SQLite, leases, fila, checkpoints e eventos",
+      "role": "Engineer",
+      "priority": 4,
+      "after": [
+        "F1-CORE"
+      ],
+      "acceptance": "Testes automatizados de concorrência, fencing, restart, limites e idempotência aprovados."
+    },
+    {
+      "id": "F1-WEB",
+      "title": "Entregar caminho funcional pela API e pelo editor",
+      "role": "Engineer",
+      "priority": 5,
+      "after": [
+        "F1-STORE"
+      ],
+      "acceptance": "Criar, salvar, executar e inspecionar um grafo no navegador com a identidade visual oficial."
+    },
+    {
+      "id": "F1-LIFECYCLE",
+      "title": "Adicionar operações de recuperação, replay e observabilidade",
+      "role": "Engineer",
+      "priority": 6,
+      "after": [
+        "F1-WEB"
+      ],
+      "acceptance": "Falhas e replay de revisão testados e observáveis."
+    },
+    {
+      "id": "F1-AGENT",
+      "title": "Adicionar agente determinístico com provider simulado",
+      "role": "Engineer",
+      "priority": 7,
+      "after": [
+        "F1-LIFECYCLE"
+      ],
+      "acceptance": "Turno verificável sem chamadas pagas."
+    },
+    {
+      "id": "F1-MEMORY",
+      "title": "Persistir memória de perfil",
+      "role": "Engineer",
+      "priority": 8,
+      "after": [
+        "F1-AGENT"
+      ],
+      "acceptance": "Isolamento, limites e retomada validados."
+    },
+    {
+      "id": "F1-TOOLS",
+      "title": "Introduzir ferramentas por capacidades e plugins controlados",
+      "role": "Engineer",
+      "priority": 9,
+      "after": [
+        "F1-MEMORY"
+      ],
+      "acceptance": "Admissão e isolamento defensivo comprovados."
+    },
+    {
+      "id": "F1-HERMES",
+      "title": "Avaliar e integrar Hermes por contrato opcional",
+      "role": "Integration",
+      "priority": 10,
+      "after": [
+        "F1-TOOLS"
+      ],
+      "acceptance": "Licenças e boundary verificados antes de executar a integração."
+    },
+    {
+      "id": "F1-DIST",
+      "title": "Exercitar worker distribuído opcional",
+      "role": "Performance",
+      "priority": 11,
+      "after": [
+        "F1-LIFECYCLE"
+      ],
+      "acceptance": "Mesmo contrato com falhas e concorrência."
+    },
+    {
+      "id": "F1-OPS",
+      "title": "Completar segurança, compensação e observabilidade de implantação",
+      "role": "Security",
+      "priority": 12,
+      "after": [
+        "F1-HERMES",
+        "F1-DIST"
+      ],
+      "acceptance": "Segurança, recuperação e cargas verificáveis."
+    }
+  ]
+}

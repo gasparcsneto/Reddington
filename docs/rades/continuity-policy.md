@@ -1,0 +1,16 @@
+# Continuidade do RADES
+
+1. Confira o [estado público](phase-0-state.json), o HEAD do PR e o plano. Abra um checkout da branch de desenvolvimento e revise qualquer divergência.
+2. Abra o ledger local com `python3 -m rades.ledger status`. Em ambiente novo, inicialize com `python3 -m rades.ledger init docs/rades/phase-0-plan.json`. Reateste entregas públicas na ordem do plano, criando claims e referenciando evidências já validadas. A inicialização idempotente verifica o hash do plano.
+3. Use `start "hipótese ou abordagem de trabalho" --seconds 3600` para obter o claim da próxima tarefa. Mantenha o token local. Ao assumir, verifique autorização, orçamento, executor e condição de parada.
+4. Durante o trabalho, mantenha checkpoint de entrada, versões, hashes, saída parcial, condições de retry e ação restante. Registre a referência com `checkpoint ID REFERENCIA --lease TOKEN`.
+5. Rode o critério de aceite da tarefa. Registre `done ID EVIDENCIA --lease TOKEN` após validação, ou `fail ID CHECKPOINT --failure CLASSE --lease TOKEN` com causa e ajuste.
+6. Consulte `status` para selecionar a próxima. Ao encerrar, atualize o checkpoint público com IDs, evidências e maturidade. Valide revisão e critérios no PR antes de qualquer gate.
+
+Os comandos usam `python3 -m rades.ledger` como prefixo. Um ledger local por revisão de plano conserva histórico do anterior quando houver mudança. Use `--db` antes do subcomando para escolher outro arquivo. O status omite tokens e hashes de lease, mas imprime referências e notas armazenadas. Mantenha apenas texto sanitizado nesses campos e revise-o antes de publicar. O processo não executa comandos derivados do plano ou do conteúdo das evidências.
+
+Próxima sessão com acesso ao checkout e ferramentas pode retomar o arquivo público e o plano. A publicação de release, a licença definitiva e o início do produto requerem o aceite humano aplicável.
+
+O plano sucessor da Continuidade 004 usa `python3 -m rades.ledger --db .rades/continuity-004.sqlite status`. Em ambiente novo, inicialize esse banco com `docs/rades/continuity-004-plan.json` e reateste somente as entregas do checkpoint e do CI. Preserve o banco da Fase 0 e sua trilha histórica. [Plano sucessor](continuity-004-plan.json)
+
+O checkpoint de [Fase 1](phase-1-state.json) vincula a qualificação da Fase 0 ao próximo incremento operacional. O estado de CI do candidato de implementação deve ser conferido pelo SHA de HEAD do PR antes de reatestar as evidências de execução.

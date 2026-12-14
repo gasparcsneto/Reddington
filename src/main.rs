@@ -1,0 +1,548 @@
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::stream::{self, Stream};
+use reddington::agent::{
+    DeterministicProvider, MemoryNote, MemoryUpdate, ToolDescriptor, ToolRegistry, TurnRecord,
+    TurnRequest,
+};
+use reddington::model::{self, Error, Publication, StartRun};
+use reddington::ports::{ExecutionEvents, ExecutionQueue, WorkflowStore};
+use reddington::sqlite::SqliteStore;
+use reddington::worker::{PureExecutor, tick};
+use serde_json::json;
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::io::Read;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+type Store = Arc<Mutex<SqliteStore>>;
+type ApiResult<T> = Result<T, ApiError>;
+
+struct ApiError(Error);
+
+impl From<Error> for ApiError {
+    fn from(error: Error) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code, message) = match self.0 {
+            Error::Invalid(detail) => (StatusCode::BAD_REQUEST, "invalid_input", detail),
+            Error::NotFound => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Resource not found".into(),
+            ),
+            Error::Conflict(detail) => (StatusCode::CONFLICT, "conflict", detail),
+            Error::Capacity => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "capacity",
+                "Execution queue is full".into(),
+            ),
+            Error::StaleLease => (
+                StatusCode::CONFLICT,
+                "stale_lease",
+                "Worker lease expired".into(),
+            ),
+            Error::Storage(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "storage",
+                "Local storage operation failed".into(),
+            ),
+        };
+        (status, Json(json!({"error":code,"message":message}))).into_response()
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(i64::MAX)
+}
+
+async fn db<T, F>(state: Store, operation: F) -> ApiResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut SqliteStore) -> model::Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        let mut connection = state
+            .lock()
+            .map_err(|_| Error::Storage("store lock unavailable".into()))?;
+        operation(&mut connection)
+    })
+    .await
+    .map_err(|_| Error::Storage("storage task unavailable".into()))?
+    .map_err(ApiError)
+}
+
+fn trusted_origin(headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get("host").and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    if !matches!(
+        authority.host(),
+        "127.0.0.1" | "localhost" | "[::1]" | "::1"
+    ) {
+        return false;
+    }
+    headers.get("origin").is_none_or(|origin| {
+        origin
+            .to_str()
+            .is_ok_and(|value| value.eq_ignore_ascii_case(&format!("http://{host}")))
+    })
+}
+
+async fn local_guard(request: Request, next: Next) -> Response {
+    if !trusted_origin(request.headers()) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error":"origin","message":"Use a local host and same origin"})),
+        )
+            .into_response();
+    }
+    let dynamic = request.uri().path().starts_with("/api/");
+    let mut response = next.run(request).await;
+    if dynamic {
+        response
+            .headers_mut()
+            .insert("cache-control", "no-store".parse().unwrap());
+    }
+    response.headers_mut().insert(
+        "content-security-policy",
+        "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+            .parse().unwrap(),
+    );
+    response
+        .headers_mut()
+        .insert("x-content-type-options", "nosniff".parse().unwrap());
+    response
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(json!({"status":"ok","workflow_schema":1}))
+}
+
+async fn list_workflows(
+    State(store): State<Store>,
+) -> ApiResult<Json<Vec<model::WorkflowSummary>>> {
+    Ok(Json(db(store, |s| s.workflows()).await?))
+}
+
+async fn publish(
+    State(store): State<Store>,
+    Json(doc): Json<Publication>,
+) -> ApiResult<(StatusCode, Json<model::Revision>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(db(store, move |s| s.publish(doc)).await?),
+    ))
+}
+
+fn query_integer(query: Option<String>, expected: &str) -> ApiResult<Option<i64>> {
+    let Some(query) = query else { return Ok(None) };
+    let Some((name, value)) = query.split_once('=') else {
+        return Err(Error::Invalid(format!("expected numeric {expected} query parameter")).into());
+    };
+    let integer = value.parse::<i64>().ok().filter(|value| *value >= 0);
+    if name != expected || integer.is_none() {
+        return Err(Error::Invalid(format!("expected numeric {expected} query parameter")).into());
+    }
+    Ok(integer)
+}
+
+async fn get_workflow(
+    State(store): State<Store>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<model::Revision>> {
+    let revision = query_integer(query, "revision")?;
+    Ok(Json(db(store, move |s| s.revision(&id, revision)).await?))
+}
+
+async fn list_runs(
+    State(store): State<Store>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Vec<model::RunSummary>>> {
+    let before = query_integer(query, "before")?.unwrap_or(i64::MAX);
+    Ok(Json(db(store, move |s| s.runs(&id, before)).await?))
+}
+
+async fn submit(
+    State(store): State<Store>,
+    Json(request): Json<StartRun>,
+) -> ApiResult<(StatusCode, Json<model::Admission>)> {
+    let response = db(store, move |s| s.submit(request, now_ms())).await?;
+    let status = if response.reused {
+        StatusCode::OK
+    } else {
+        StatusCode::ACCEPTED
+    };
+    Ok((status, Json(response)))
+}
+
+async fn replay(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+) -> ApiResult<(StatusCode, Json<model::Admission>)> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(db(store, move |s| s.replay(id, now_ms())).await?),
+    ))
+}
+
+async fn cancel(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<model::RunView>> {
+    Ok(Json(db(store, move |s| s.cancel(id, now_ms())).await?))
+}
+
+async fn stats(State(store): State<Store>) -> ApiResult<Json<model::EngineStats>> {
+    Ok(Json(db(store, |s| s.stats()).await?))
+}
+
+async fn get_run(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<model::RunView>> {
+    Ok(Json(db(store, move |s| s.run(id)).await?))
+}
+
+async fn get_events(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Vec<model::Event>>> {
+    let after = query_integer(query, "after")?.unwrap_or(0);
+    Ok(Json(db(store, move |s| s.events(id, after, 200)).await?))
+}
+
+struct StreamCursor {
+    store: Store,
+    run: i64,
+    after: i64,
+    buffered: VecDeque<model::Event>,
+    complete: bool,
+}
+
+async fn watch_events(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    db(store.clone(), move |s| s.run(id)).await?;
+    let resume = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let after = query_integer(query, "after")?.unwrap_or(0);
+    let cursor = StreamCursor {
+        store,
+        run: id,
+        after: resume.max(after),
+        buffered: VecDeque::new(),
+        complete: false,
+    };
+    let stream = stream::unfold(cursor, |mut c| async move {
+        loop {
+            if let Some(event) = c.buffered.pop_front() {
+                c.after = event.sequence;
+                let payload =
+                    serde_json::to_string(&event).expect("event serialization is infallible");
+                return Some((
+                    Ok(SseEvent::default().id(c.after.to_string()).data(payload)),
+                    c,
+                ));
+            }
+            if c.complete {
+                return None;
+            }
+            let (run, after) = (c.run, c.after);
+            let batch = db(c.store.clone(), move |s| {
+                let state = s.run(run)?.state;
+                let terminal = !matches!(state.as_str(), "queued" | "running");
+                let events = s.events(run, after, 200)?;
+                Ok((terminal, events))
+            })
+            .await;
+            match batch {
+                Ok((terminal, events)) => {
+                    c.complete = terminal && events.len() < 200;
+                    c.buffered = events.into();
+                    if c.buffered.is_empty() && !c.complete {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                    }
+                }
+                Err(_) => {
+                    c.complete = true;
+                    return Some((
+                        Ok(SseEvent::default()
+                            .event("store_error")
+                            .data("stream unavailable")),
+                        c,
+                    ));
+                }
+            }
+        }
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+async fn agent_turn(
+    State(store): State<Store>,
+    Path((profile, session)): Path<(String, String)>,
+    Json(request): Json<TurnRequest>,
+) -> ApiResult<Json<TurnRecord>> {
+    Ok(Json(
+        db(store, move |s| {
+            s.agent_turn(
+                &profile,
+                &session,
+                request,
+                &DeterministicProvider,
+                now_ms(),
+            )
+        })
+        .await?,
+    ))
+}
+
+async fn agent_history(
+    State(store): State<Store>,
+    Path((profile, session)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Vec<TurnRecord>>> {
+    let before = query_integer(query, "before")?.unwrap_or(i64::MAX);
+    Ok(Json(
+        db(store, move |s| s.agent_history(&profile, &session, before)).await?,
+    ))
+}
+
+async fn remember(
+    State(store): State<Store>,
+    Path((profile, key)): Path<(String, String)>,
+    Json(update): Json<MemoryUpdate>,
+) -> ApiResult<Json<MemoryNote>> {
+    Ok(Json(
+        db(store, move |s| {
+            s.remember(&profile, &key, update.value, now_ms())
+        })
+        .await?,
+    ))
+}
+
+async fn recall(
+    State(store): State<Store>,
+    Path((profile, key)): Path<(String, String)>,
+) -> ApiResult<Json<MemoryNote>> {
+    Ok(Json(db(store, move |s| s.recall(&profile, &key)).await?))
+}
+
+async fn forget(
+    State(store): State<Store>,
+    Path((profile, key)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    db(store, move |s| s.forget(&profile, &key)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn tools() -> Json<Vec<ToolDescriptor>> {
+    Json(ToolRegistry::local().list())
+}
+
+fn app(store: Store) -> Router {
+    Router::new()
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
+        .route(
+            "/style.css",
+            get(|| async {
+                (
+                    [("content-type", "text/css; charset=utf-8")],
+                    include_str!("../web/style.css"),
+                )
+            }),
+        )
+        .route(
+            "/editor.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/editor.js"),
+                )
+            }),
+        )
+        .route(
+            "/brand.png",
+            get(|| async {
+                (
+                    [("content-type", "image/png")],
+                    include_bytes!("../branding/logo/reddington.png").as_slice(),
+                )
+            }),
+        )
+        .route("/healthz", get(health))
+        .route("/api/workflows", get(list_workflows).post(publish))
+        .route("/api/workflows/{id}", get(get_workflow))
+        .route("/api/workflows/{id}/runs", get(list_runs))
+        .route("/api/runs", post(submit))
+        .route("/api/status", get(stats))
+        .route("/api/tools", get(tools))
+        .route(
+            "/api/agents/{profile}/{session}/turns",
+            get(agent_history).post(agent_turn),
+        )
+        .route(
+            "/api/memory/{profile}/{key}",
+            get(recall).put(remember).delete(forget),
+        )
+        .route("/api/runs/{id}/replay", post(replay))
+        .route("/api/runs/{id}/cancel", post(cancel))
+        .route("/api/runs/{id}", get(get_run))
+        .route("/api/runs/{id}/events", get(get_events))
+        .route("/api/runs/{id}/stream", get(watch_events))
+        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(middleware::from_fn(local_guard))
+        .with_state(store)
+}
+
+async fn work(store: Store, id: String) {
+    loop {
+        let worker = id.clone();
+        match db(store.clone(), move |s| {
+            tick(s, &PureExecutor, &worker, now_ms)
+        })
+        .await
+        {
+            Ok(true) => {}
+            Ok(false) => tokio::time::sleep(Duration::from_millis(35)).await,
+            Err(_) => {
+                eprintln!("worker could not advance the queue");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    let path = PathBuf::from(
+        std::env::var_os("REDDINGTON_DB").unwrap_or_else(|| ".reddington/workflows.sqlite".into()),
+    );
+    let worker_only = match arguments.as_slice() {
+        [] => false,
+        [command] if command == "worker" => true,
+        [command, mode] if command == "hermes-handshake" && mode == "request" => {
+            println!("{}", reddington::hermes::initialize());
+            return Ok(());
+        }
+        [command, mode] if command == "hermes-handshake" && mode == "response" => {
+            let mut frame = Vec::new();
+            std::io::stdin()
+                .take((reddington::hermes::MAX_ACP_FRAME + 1) as u64)
+                .read_to_end(&mut frame)?;
+            let capabilities = reddington::hermes::handshake(&frame)?;
+            println!("{}", serde_json::to_string(&capabilities)?);
+            return Ok(());
+        }
+        [command, destination] if command == "backup" => {
+            let report = reddington::backup::create(&path, std::path::Path::new(destination))?;
+            println!("{}", serde_json::to_string(&report)?);
+            return Ok(());
+        }
+        [command, source] if command == "verify-backup" => {
+            let report = reddington::backup::verify(std::path::Path::new(source))?;
+            println!("{}", serde_json::to_string(&report)?);
+            return Ok(());
+        }
+        _ => return Err("usage: reddington [worker|backup PATH|verify-backup PATH|hermes-handshake request|response]".into()),
+    };
+    let address: SocketAddr = std::env::var("REDDINGTON_ADDR")
+        .unwrap_or_else(|_| "127.0.0.1:3217".into())
+        .parse()?;
+    if !address.ip().is_loopback() {
+        return Err("the local editor requires a loopback address".into());
+    }
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(parent)?;
+    }
+    let store = Arc::new(Mutex::new(SqliteStore::open(path)?));
+    let worker_id = format!("local-{}", std::process::id());
+    if worker_only {
+        println!("Reddington worker {worker_id}");
+        tokio::select! {
+            _ = work(store,worker_id) => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return Ok(());
+    }
+    let worker = match std::env::var("REDDINGTON_WORKER").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("local") => {
+            Some(tokio::spawn(work(store.clone(), worker_id)))
+        }
+        Ok("external") => None,
+        _ => return Err("REDDINGTON_WORKER must be local or external".into()),
+    };
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    println!("Reddington http://{}", listener.local_addr()?);
+    let server = axum::serve(listener, app(store)).with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    });
+    let result = server.await;
+    if let Some(worker) = worker {
+        worker.abort();
+    }
+    result?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protects_against_untrusted_host_and_origin() {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "127.0.0.1:3217".parse().unwrap());
+        assert!(trusted_origin(&headers));
+        headers.insert("origin", "https://example.invalid".parse().unwrap());
+        assert!(!trusted_origin(&headers));
+        headers.insert("origin", "http://127.0.0.1:3217".parse().unwrap());
+        assert!(trusted_origin(&headers));
+        headers.insert("host", "example.invalid:3217".parse().unwrap());
+        assert!(!trusted_origin(&headers));
+    }
+}
