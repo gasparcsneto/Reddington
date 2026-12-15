@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/mcp-workflow-spec-state.json")
-PLAN = Path("docs/rades/mcp-workflow-spec-plan.json")
-LEDGER = Path(".rades/mcp-workflow-spec.sqlite")
+CHECKPOINT = Path("docs/rades/mcp-workflow-store-state.json")
+PLAN = Path("docs/rades/mcp-workflow-store-plan.json")
+LEDGER = Path(".rades/mcp-workflow-store.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60

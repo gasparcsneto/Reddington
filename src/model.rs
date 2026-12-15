@@ -58,6 +58,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<Payload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<crate::workflow_mcp::Preview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -66,6 +68,7 @@ pub struct Node {
 pub enum NodeKind {
     Manual,
     Set,
+    McpPure,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,10 +103,15 @@ pub fn validate_payload(payload: &Payload) -> Result<()> {
 
 impl Workflow {
     pub fn validate(&self) -> Result<()> {
-        if self.schema_version != 1 || !valid_id(&self.id) {
-            return Err(Error::Invalid(
-                "expected schema_version 1 and a valid workflow id".into(),
-            ));
+        self.validate_with_fixture(None)
+    }
+
+    pub(crate) fn validate_with_fixture(&self, fixture: Option<&str>) -> Result<()> {
+        let expected_version = if fixture.is_some() { 2 } else { 1 };
+        if self.schema_version != expected_version || !valid_id(&self.id) {
+            return Err(Error::Invalid(format!(
+                "expected schema_version {expected_version} and a valid workflow id"
+            )));
         }
         if self.name.trim().is_empty() || self.name.len() > 120 {
             return Err(Error::Invalid(
@@ -118,19 +126,27 @@ impl Workflow {
 
         let mut ids = BTreeSet::new();
         let mut root = None;
+        let mut has_preview = false;
         for node in &self.nodes {
             if !valid_id(&node.id) || !ids.insert(node.id.as_str()) {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
             }
-            match (&node.kind, &node.fields) {
-                (NodeKind::Manual, None) if root.is_none() => root = Some(node.id.as_str()),
-                (NodeKind::Set, Some(fields)) => validate_payload(fields)?,
+            match (&node.kind, &node.fields, &node.mcp) {
+                (NodeKind::Manual, None, None) if root.is_none() => root = Some(node.id.as_str()),
+                (NodeKind::Set, Some(fields), None) => validate_payload(fields)?,
+                (NodeKind::McpPure, None, Some(preview)) if !has_preview && fixture.is_some() => {
+                    preview.validate(fixture.ok_or(Error::Forbidden)?)?;
+                    has_preview = true;
+                }
                 _ => {
                     return Err(Error::Invalid(
-                        "expected one manual root and fields on each set node".into(),
+                        "invalid node configuration for this workflow version".into(),
                     ));
                 }
             }
+        }
+        if fixture.is_some() && !has_preview {
+            return Err(Error::Invalid("expected one MCP preview node".into()));
         }
         let root = root.ok_or_else(|| Error::Invalid("manual root is required".into()))?;
         let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -274,6 +290,10 @@ pub struct Event {
     pub kind: String,
     pub time_ms: i64,
     pub worker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_generation: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
 }
 
 #[cfg(test)]

@@ -1,0 +1,12 @@
+{
+  "branch": "feat/f1-mcp-workflow-store",
+  "predecessor": "docs/rades/mcp-workflow-spec-state.json",
+  "baseline": "52dcaac8792e1bb91d549e1c93e8107c82a6e6aa",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-mcp-workflow-store",
+  "plan_digest": "e24dfcd3c855a5cf0ea617a068e8dbe795deadf765d824f8edf93338698e3c72",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md"
+  }
+}

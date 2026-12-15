@@ -23,3 +23,13 @@ fila comum continua executando os tipos v1. O snapshot de resultado e a
 liberação dos filhos continuam atômicos. O contrato preserva layout,
 seleção e interpretação do documento v1. [Contrato e critérios](../phase-1/mcp-workflow-spec.md) ·
 [ADR do runtime](0004-runtime-contracts.md)
+
+## Verificação no store
+
+O esquema SQLite 7 mantém a proposta e as gerações de aprovação em
+tabelas próprias. O passo aprovado fica fora da fila comum. A
+transação especializada consome o recibo e cria a lease com epoch. A
+migração, as disputas entre conexões e a recuperação são reproduzíveis
+a partir do relatório do lote. A barreira de login vivo e a verificação
+dos bytes do pacote pertencem ao supervisor emissor.
+[Implementação e evidências](../phase-1/mcp-workflow-store.md)
