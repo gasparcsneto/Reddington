@@ -694,3 +694,13 @@ cycle rejection and delayed responses at sign-out. The next increment
 defines profile-owned routines and missed-occurrence policy.
 [Studio and evidence](docs/phase-1/studio-profile-kanban.md) ·
 [Checkpoint](docs/rades/studio-profile-kanban-state.json)
+
+## F1-PROFILE-ROUTINES-CONTRACT
+
+The SQLite reference specifies profile-owned UTC schedules, manual
+enable and pause, bounded missed-occurrence policies and transactional
+deduplication. Tests exercise elapsed windows, clock boundaries,
+concurrent planners and recovery after an audit failure. The next
+increment implements and migrates the Rust store.
+[Contract and evidence](docs/phase-1/profile-routines-contract.md) ·
+[Checkpoint](docs/rades/profile-routines-contract-state.json)
