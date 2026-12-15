@@ -998,3 +998,13 @@ validation, progress, cancellation, and previous workflow revisions.
 The next increment specifies pinned pure subworkflow invocation.
 [Studio and evidence](docs/phase-1/studio-workflow-batch.md) ·
 [Checkpoint](docs/rades/studio-workflow-batch-state.json)
+
+## F1-SUBWORKFLOW-CONTRACT
+
+The proposed IR v7 calls a pinned pure publication and reserves
+capacity for the bounded run tree at admission. Its SQLite model
+verifies unique child admission, typed results, restart, concurrency,
+capacity, cancellation, failure, and pinned replay. The next
+increment integrates the contracts with the Rust runtime.
+[Contract and evidence](docs/phase-1/subworkflow-contract.md) ·
+[Checkpoint](docs/rades/subworkflow-contract-state.json)

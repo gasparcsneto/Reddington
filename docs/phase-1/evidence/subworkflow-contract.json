@@ -1,0 +1,40 @@
+{
+  "baseline": "d9e29c591051bda559e0af103953b86d14102d42",
+  "baseline_ci": 49658344366,
+  "matrix_id": "N8-011",
+  "workflow_ir_proposal": 7,
+  "model_environment": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "limits": {
+    "depth": 4,
+    "runs_per_tree": 16,
+    "open_run_capacity": 128,
+    "resume_batch": 32,
+    "max_payload_bytes": 65536
+  },
+  "new_contract_tests": 15,
+  "python_passed": 258,
+  "checks": [
+    "pinned_pure_publications_and_cycle_refusal",
+    "bounded_depth_and_worst_case_capacity",
+    "typed_result",
+    "unique_child_admission",
+    "separate_parent_and_child_leases",
+    "reopen_and_concurrent_resume",
+    "rollback_on_admission_and_resume",
+    "root_cancellation_and_nested_failure",
+    "bounded_result",
+    "full_queue_uses_reserved_child_slot",
+    "pinned_ir_v6_batch_child",
+    "pinned_parent_and_child_replay"
+  ],
+  "upstream": {
+    "version": "3.5.6",
+    "sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+    "observation": "Continuity 002 tested a parent calling a child and receiving the number 314."
+  },
+  "scope": "Independent Python and SQLite reference. Runtime Rust, authenticated HTTP, Studio and cross-scope delegation follow separately.",
+  "next_task": "F1-SUBWORKFLOW-ENGINE"
+}
