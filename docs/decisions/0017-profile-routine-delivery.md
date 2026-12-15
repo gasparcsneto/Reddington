@@ -24,3 +24,11 @@ na caixa. Canais ou efeitos fora desse banco exigem um
 contrato próprio de autorização, idempotência e recuperação.
 [Contrato e aceitação](../phase-1/profile-routines-delivery-contract.md) ·
 [ADR de planejamento da agenda](0016-profile-routines.md)
+
+A Continuidade 075 implementa a captura e a publicação no
+SQLite v19. A migração conserva ocorrências da v18 sem criar
+entregas retroativas. A cópia de backup conserva a caixa e
+revoga concessões ativas com motivo `backup`. Isso dá ao
+perfil controle explícito sobre novas publicações após
+restaurar um snapshot antigo.
+[Store e recuperação](../phase-1/profile-routines-delivery-store.md)

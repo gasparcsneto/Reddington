@@ -755,3 +755,13 @@ publication. Existing occurrences remain inert. The next increment
 implements the Rust store and migration without backfilling delivery.
 [Contract and evidence](docs/phase-1/profile-routines-delivery-contract.md) ·
 [Checkpoint](docs/rades/profile-routines-delivery-contract-state.json)
+
+## F1-PROFILE-ROUTINES-DELIVERY-STORE
+
+SQLite v19 adds generation-bound delivery grants, transactional capture
+and a same-profile inbox. Existing occurrences are preserved without
+backfill. Managed backups keep inbox history and close delivery grants
+in the copy. The next increment connects the bounded consumer to the
+local supervisor.
+[Store and evidence](docs/phase-1/profile-routines-delivery-store.md) ·
+[Checkpoint](docs/rades/profile-routines-delivery-store-state.json)

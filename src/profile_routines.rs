@@ -60,12 +60,12 @@ CREATE TABLE profile_routine_occurrences (
 PRAGMA user_version=18;
 ";
 
-const MAX_MS: i64 = 253_402_300_799_999;
+pub(crate) const MAX_MS: i64 = 253_402_300_799_999;
 const MIN_INTERVAL_MS: i64 = 60_000;
 const MAX_INTERVAL_MS: i64 = 365 * 24 * 60 * 60_000;
 const MAX_GRACE_MS: i64 = 60_000;
 const MAX_CATCH_UP_MS: i64 = 24 * 60 * 60_000;
-const MAX_BATCH: u32 = 32;
+pub(crate) const MAX_BATCH: u32 = 32;
 const MAX_PAGE: u32 = 100;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -176,7 +176,7 @@ pub enum RoutineDisposition {
 }
 
 impl RoutineDisposition {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Scheduled => "scheduled",
             Self::CatchUp => "catch_up",
@@ -184,7 +184,7 @@ impl RoutineDisposition {
         }
     }
 
-    fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
+    pub(crate) fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
         match row.get::<_, String>(index)?.as_str() {
             "scheduled" => Ok(Self::Scheduled),
             "catch_up" => Ok(Self::CatchUp),
@@ -234,7 +234,7 @@ pub struct RoutinePage<T, Cursor> {
 }
 
 impl<T, Cursor> RoutinePage<T, Cursor> {
-    fn new(mut items: Vec<T>, limit: u32, cursor: impl FnOnce(&T) -> Cursor) -> Self {
+    pub(crate) fn new(mut items: Vec<T>, limit: u32, cursor: impl FnOnce(&T) -> Cursor) -> Self {
         let mut next_after = None;
         if items.len() > limit as usize {
             items.pop();
@@ -252,21 +252,24 @@ pub struct RoutineSnapshot {
     pub occurrences: RoutinePage<RoutineOccurrence, i64>,
 }
 
-fn validate_ms(ms: i64) -> Result<i64> {
+pub(crate) fn validate_ms(ms: i64) -> Result<i64> {
     if !(0..=MAX_MS).contains(&ms) {
         return Err(Error::Invalid("invalid routine UTC timestamp".into()));
     }
     Ok(ms)
 }
 
-fn validate_planner_profile(profile: &str, allowed_profiles: &BTreeSet<String>) -> Result<()> {
+pub(crate) fn validate_planner_profile(
+    profile: &str,
+    allowed_profiles: &BTreeSet<String>,
+) -> Result<()> {
     if !valid_id(profile) || !allowed_profiles.contains(profile) {
         return Err(Error::Forbidden);
     }
     Ok(())
 }
 
-fn validate_key(key: &str) -> Result<()> {
+pub(crate) fn validate_key(key: &str) -> Result<()> {
     if !valid_id(key) {
         return Err(Error::Invalid("invalid routine key".into()));
     }
@@ -304,7 +307,11 @@ fn read_routine(row: &Row<'_>) -> rusqlite::Result<ProfileRoutine> {
     })
 }
 
-fn find(db: &Connection, scope: ProfileScope<'_>, key: &str) -> Result<(i64, ProfileRoutine)> {
+pub(crate) fn find(
+    db: &Connection,
+    scope: ProfileScope<'_>,
+    key: &str,
+) -> Result<(i64, ProfileRoutine)> {
     db.query_row(
         &format!(
             "SELECT {ROUTINE_COLUMNS},id FROM profile_routines WHERE profile=?1 AND routine_key=?2"
@@ -371,6 +378,7 @@ fn consider(db: &Connection, due: &DueRoutine, now: i64) -> Result<()> {
              VALUES (?1,?2,?3,?4,?5)",
             params![due.id, last, due.revision, disposition.name(), now],
         )?;
+        crate::profile_routine_delivery::capture(db, due.id, last, disposition, now)?;
     }
     db.execute(
         "UPDATE profile_routines SET next_ms=?2,processed_through_ms=?3 WHERE id=?1",

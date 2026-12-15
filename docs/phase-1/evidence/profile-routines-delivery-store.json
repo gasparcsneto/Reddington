@@ -1,0 +1,28 @@
+{
+  "baseline": "3281647b60d2a92ad3fdc7b046ca4e361d05b867",
+  "baseline_ci": 49595146788,
+  "schema": 19,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --test durable profile_routine_delivery",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/profile_routines_api_smoke.py",
+    "python3 tests/profile_routines_supervisor_smoke.py"
+  ],
+  "delivery_store_rust_tests": 8,
+  "rust_passed": 122,
+  "rust_ignored": 2,
+  "checks": [
+    "v18_migration_without_backfill",
+    "capture_and_publication_rollback",
+    "profile_scope_and_delivery_policy",
+    "generation_revocation_and_schedule_revision",
+    "concurrent_consumers_and_reopen",
+    "revocation_and_delivery_race",
+    "bounded_pages_and_fixed_projection",
+    "managed_backup_preserves_history_and_revokes_grants_in_copy"
+  ],
+  "scope": "Explicit Rust store consumer only. The supervisor and HTTP delivery interfaces follow in separate increments.",
+  "next_task": "F1-PROFILE-ROUTINES-DELIVERY-RUNTIME"
+}
