@@ -74,3 +74,11 @@ binary passed a health and context check through its Unix socket. The
 broker boundary, aggregated cgroup limits and recovery after
 cancellation are acceptance gates for the operational route.
 [Contract and acceptance](../phase-1/hermes-acp-local-boundary.md)
+
+The first broker implementation consumes one chat admission, uses the
+same backend connection for context preflight and generation, and only
+commits streaming usage after a valid terminal frame. Local fixtures
+verify failure paths and a pinned llama.cpp instance confirmed the
+Unix-socket round trip. Capsule lifecycle and aggregate enforcement
+remain part of the supervisor increment.
+[Broker implementation and evidence](../phase-1/hermes-acp-local-broker.md)

@@ -342,3 +342,14 @@ Broker fixtures are next, followed by capsule supervision on an executor
 with delegated cgroups.
 [Contract and acceptance](docs/phase-1/hermes-acp-local-boundary.md) ·
 [Checkpoint](docs/rades/hermes-acp-local-boundary-state.json)
+
+## F1-ACP-LOCAL-BROKER
+
+The local broker handles one text generation over separate Unix
+sockets. It verifies the pinned backend and complete context before
+dispatch and publishes usage from a valid terminal stream. Fixtures
+cover refusals and non-retryable failures. A pinned llama.cpp model
+completed one turn through the broker. The next increment combines
+the broker with the ACP capsule supervisor.
+[Broker and evidence](docs/phase-1/hermes-acp-local-broker.md) ·
+[Checkpoint](docs/rades/hermes-acp-local-broker-state.json)
