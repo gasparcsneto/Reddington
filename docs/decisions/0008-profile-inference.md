@@ -23,3 +23,10 @@ A primeira implementação deve concentrar-se em persistência e autorização.
 Um lote seguinte conecta a ponte para validar cancelamento, cotas e
 contenção de processo. O Studio e o ensaio real entram depois do
 contrato HTTP. [Especificação e aceitação](../phase-1/profile-inference-contract.md)
+
+## Persistência SQLite
+
+A migração v9 guarda o vínculo privado do login em digest próprio
+e confirma a saída com uma atualização condicional. A consulta do
+resultado exige perfil autenticado. O caminho de recuperação encerra
+tentativas vencidas e não reabre uma chave. [Store e testes](../phase-1/profile-inference-store.md)

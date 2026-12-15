@@ -333,7 +333,7 @@ fn failed_audit_rolls_back_revocation_and_restored_tombstone_fences_old_admissio
         reddington::backup::create(&source, &backup)
             .unwrap()
             .schema_version,
-        8
+        9
     );
     let mut restored = SqliteStore::open(backup).unwrap();
     assert_eq!(
@@ -384,7 +384,7 @@ fn v7_database_upgrades_with_workflow_checkpoints_and_memory_intact() {
     let previous = rusqlite::Connection::open(&source).unwrap();
     previous
         .execute_batch(
-            "DROP TABLE skill_events; DROP TABLE skill_grants; DROP TABLE skill_publications;
+            "DROP TABLE model_turns; DROP TABLE skill_events; DROP TABLE skill_grants; DROP TABLE skill_publications;
          DROP TABLE skill_revisions; PRAGMA user_version=7;",
         )
         .unwrap();
@@ -412,7 +412,7 @@ fn v7_database_upgrades_with_workflow_checkpoints_and_memory_intact() {
         .unwrap();
     assert_eq!(
         reddington::backup::verify(&source).unwrap().schema_version,
-        8
+        9
     );
 }
 

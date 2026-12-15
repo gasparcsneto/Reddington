@@ -4,6 +4,7 @@ pub mod effects;
 pub mod hermes;
 pub mod mcp_approval;
 pub mod model;
+pub mod model_turns;
 pub mod ports;
 pub mod skills;
 pub mod sqlite;
