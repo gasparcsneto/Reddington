@@ -9,12 +9,16 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use reddington::agent::MemoryNote;
 use reddington::model::Error;
 use reddington::model_turns::{
     MAX_MODEL_INPUT_BYTES, ModelTurn, ModelTurnAdmission, ModelTurnDispatch, ModelTurnPolicy,
     ModelTurnRequest, ModelTurnStop,
 };
-use reddington::skills::SkillAccess;
+use reddington::shared_model_turns::{
+    SharedModelTurn, SharedTurnAdmission, SharedTurnDispatch, SharedTurnLogin, SharedTurnRequest,
+};
+use reddington::skills::{SkillAccess, SkillAttachment};
 use reddington::sqlite::SqliteStore;
 use serde_json::json;
 use std::sync::Arc;
@@ -31,6 +35,14 @@ pub fn routes() -> Router<Store> {
         .route(
             "/api/agents/{profile}/{session}/model-turns/{request_key}",
             get(read),
+        )
+        .route(
+            "/api/agents/{profile}/{session}/shared-model-turns",
+            post(start_shared).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/api/agents/{profile}/{session}/shared-model-turns/{request_key}",
+            get(read_shared),
         )
 }
 
@@ -118,10 +130,105 @@ async fn start(
             return Ok(Json(json!({"reused": true, "turn": turn})).into_response());
         }
     };
+    stream_attempt(store, identity, access, model, permit, dispatch.into())
+}
+
+fn refresh_shared_receipt(
+    store: &SqliteStore,
+    login: &SharedTurnLogin<'_>,
+    turn: SharedModelTurn,
+) -> reddington::model::Result<SharedModelTurn> {
+    let now = now_ms();
+    if turn.state != "running" || now < turn.deadline_ms {
+        return Ok(turn);
+    }
+    store.recover_shared_model_turns(now)?;
+    store.shared_model_turn(login, &turn.session, &turn.request_key)
+}
+
+async fn read_shared(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((profile, session, key)): Path<(String, String, String)>,
+) -> ApiResult<Json<SharedModelTurn>> {
+    let identity = identity.ok_or(Error::Forbidden)?;
+    db(store, move |store| {
+        identity.with_live_shared_model_login(&access, &profile, |login| {
+            let turn = store.shared_model_turn(&login, &session, &key)?;
+            refresh_shared_receipt(store, &login, turn)
+        })
+    })
+    .await
+    .map(Json)
+}
+
+async fn start_shared(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Extension(model): Extension<ModelConfig>,
+    Path((profile, session)): Path<(String, String)>,
+    Json(request): Json<SharedTurnRequest>,
+) -> ApiResult<Response> {
+    let identity = identity.ok_or(Error::Forbidden)?;
+    let model = model.ok_or(Error::Forbidden)?;
+    if access.profile() != Some(profile.as_str()) || !model.allows_profile(&profile) {
+        return Err(Error::Forbidden.into());
+    }
+    if !model.checks_context() {
+        return Err(
+            Error::Invalid("Local model context attachments are unavailable".into()).into(),
+        );
+    }
+    let permit = model.reserve();
+    let slot_reserved = permit.is_some();
+    let config = model.clone();
+    let authority = identity.clone();
+    let login_access = access.clone();
+    let admission = db(store.clone(), move |store| {
+        authority.with_live_shared_model_login(&login_access, &profile, |login| {
+            match store.admit_shared_model_turn(
+                &login,
+                &session,
+                request,
+                ModelTurnPolicy {
+                    config_id: &config.config_id,
+                    granted: true,
+                    slot_reserved,
+                },
+                || login_access.active().then(now_ms).ok_or(Error::Forbidden),
+            )? {
+                SharedTurnAdmission::Existing(turn) => Ok(SharedTurnAdmission::Existing(
+                    refresh_shared_receipt(store, &login, turn)?,
+                )),
+                new => Ok(new),
+            }
+        })
+    })
+    .await?;
+    match admission {
+        SharedTurnAdmission::Admitted(dispatch) => {
+            stream_attempt(store, identity, access, model, permit, dispatch.into())
+        }
+        SharedTurnAdmission::Existing(turn) => {
+            Ok(Json(json!({"reused":true,"turn":turn})).into_response())
+        }
+    }
+}
+
+fn stream_attempt(
+    store: Store,
+    identity: Arc<Identity>,
+    access: Access,
+    model: Arc<LocalModel>,
+    permit: Option<OwnedSemaphorePermit>,
+    dispatch: AttemptDispatch,
+) -> ApiResult<Response> {
     let permit = permit.ok_or(Error::Capacity)?;
     let (tx, rx) = mpsc::channel(BUFFERED_FRAMES);
     tx.try_send(Event::Started {
-        turn_id: dispatch.receipt.id,
+        turn_id: dispatch.id,
     })
     .expect("empty stream channel");
     let controller = Attempt {
@@ -137,7 +244,45 @@ async fn start(
     ))
 }
 
-fn compose_context(dispatch: &ModelTurnDispatch) -> Result<Option<String>, ModelTurnStop> {
+struct AttemptDispatch {
+    id: i64,
+    profile: String,
+    deadline_ms: i64,
+    input: String,
+    memory: Option<Box<MemoryNote>>,
+    skill: Option<SkillAttachment>,
+    shared: bool,
+}
+
+impl From<ModelTurnDispatch> for AttemptDispatch {
+    fn from(dispatch: ModelTurnDispatch) -> Self {
+        Self {
+            id: dispatch.receipt.id,
+            profile: dispatch.receipt.profile,
+            deadline_ms: dispatch.receipt.deadline_ms,
+            input: dispatch.input,
+            memory: dispatch.memory,
+            skill: dispatch.skill,
+            shared: false,
+        }
+    }
+}
+
+impl From<SharedTurnDispatch> for AttemptDispatch {
+    fn from(dispatch: SharedTurnDispatch) -> Self {
+        Self {
+            id: dispatch.receipt.id,
+            profile: dispatch.receipt.profile,
+            deadline_ms: dispatch.receipt.deadline_ms,
+            input: dispatch.input,
+            memory: Some(Box::new(dispatch.memory)),
+            skill: None,
+            shared: true,
+        }
+    }
+}
+
+fn compose_context(dispatch: &AttemptDispatch) -> Result<Option<String>, ModelTurnStop> {
     if dispatch.skill.is_none() && dispatch.memory.is_none() {
         return Ok(None);
     }
@@ -183,13 +328,13 @@ impl Attempt {
         self,
         model: Arc<LocalModel>,
         permit: OwnedSemaphorePermit,
-        dispatch: ModelTurnDispatch,
+        dispatch: AttemptDispatch,
         tx: mpsc::Sender<Event>,
     ) {
-        let id = dispatch.receipt.id;
-        let remaining = Duration::from_millis(
-            dispatch.receipt.deadline_ms.saturating_sub(now_ms()).max(0) as u64,
-        );
+        let id = dispatch.id;
+        let shared = dispatch.shared;
+        let remaining =
+            Duration::from_millis(dispatch.deadline_ms.saturating_sub(now_ms()).max(0) as u64);
         let deadline = Instant::now() + remaining.min(WINDOW);
         let result = match compose_context(&dispatch) {
             Ok(prompt) => {
@@ -203,22 +348,29 @@ impl Attempt {
         let problem = match result {
             Ok(output) => {
                 let event = Event::finished(&output);
-                let profile = dispatch.receipt.profile;
+                let profile = dispatch.profile;
                 let access = self.access.clone();
                 let identity = self.identity.clone();
                 let end_stream = tx.clone();
                 let outcome = db(self.store.clone(), move |store| {
-                    identity.with_live_model_login(&access, &profile, |login| {
-                        store.complete_model_turn(login, id, output, || {
-                            if !access.active() {
-                                return Err(Error::Forbidden);
-                            }
-                            if end_stream.is_closed() || Instant::now() >= deadline {
-                                return Err(Error::StaleLease);
-                            }
-                            Ok(now_ms())
+                    let live_clock = || {
+                        if !access.active() {
+                            return Err(Error::Forbidden);
+                        }
+                        if end_stream.is_closed() || Instant::now() >= deadline {
+                            return Err(Error::StaleLease);
+                        }
+                        Ok(now_ms())
+                    };
+                    if shared {
+                        identity.with_live_shared_model_login(&access, &profile, |login| {
+                            store.complete_shared_model_turn(&login, id, output, live_clock)
                         })
-                    })
+                    } else {
+                        identity.with_live_model_login(&access, &profile, |login| {
+                            store.complete_model_turn(login, id, output, live_clock)
+                        })
+                    }
                 })
                 .await;
                 match outcome {
@@ -238,7 +390,11 @@ impl Attempt {
             Err(problem) => problem,
         };
         let stopped = db(self.store, move |store| {
-            store.stop_model_turn(id, problem, now_ms())
+            if shared {
+                store.stop_shared_model_turn(id, problem, now_ms())
+            } else {
+                store.stop_model_turn(id, problem, now_ms())
+            }
         })
         .await;
         drop(permit);

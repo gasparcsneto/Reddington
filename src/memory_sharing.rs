@@ -90,7 +90,7 @@ pub struct MemoryMember {
 }
 
 impl MemoryMember {
-    fn require_current(&self, configured: &[Self]) -> Result<()> {
+    pub(crate) fn require_current(&self, configured: &[Self]) -> Result<()> {
         if !valid_id(&self.principal)
             || !valid_id(&self.profile)
             || !valid_id(&self.affiliation)
@@ -195,7 +195,7 @@ fn audit(
     Ok(())
 }
 
-fn share_id(value: &str) -> bool {
+pub(crate) fn share_id(value: &str) -> bool {
     value.len() == 32
         && value
             .bytes()
@@ -217,6 +217,41 @@ fn share_row(row: &Row<'_>) -> rusqlite::Result<MemoryShare> {
         expires_ms: row.get(5)?,
         usage,
     })
+}
+
+pub(crate) fn shared_memory_for_turn(
+    connection: &Connection,
+    recipient: &MemoryMember,
+    configured: &[MemoryMember],
+    id: &str,
+    now: i64,
+) -> Result<SharedMemory> {
+    let members = crate::sqlite::encode(&configured)?;
+    connection
+        .query_row(
+            &format!(
+                "{ACTIVE_SHARES}
+        SELECT id,owner,note_key,note_revision,updated_ms,expires_ms,use,value FROM active
+        WHERE recipient=?3 AND recipient_profile=?4 AND recipient_affiliation=?5 AND id=?6
+            AND use='read_and_local_turn'"
+            ),
+            params![
+                members,
+                now,
+                recipient.principal,
+                recipient.profile,
+                recipient.affiliation,
+                id
+            ],
+            |row| {
+                Ok(SharedMemory {
+                    share: share_row(row)?,
+                    value: row.get(7)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or(Error::NotFound)
 }
 
 impl SqliteStore {

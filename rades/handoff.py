@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/studio-memory-sharing-state.json")
-PLAN = Path("docs/rades/profile-memory-sharing-contract-plan.json")
-LEDGER = Path(".rades/studio-memory-sharing.sqlite")
+CHECKPOINT = Path("docs/rades/shared-memory-local-turn-state.json")
+PLAN = Path("docs/rades/shared-memory-local-turn-plan.json")
+LEDGER = Path(".rades/shared-memory-local-turn.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60

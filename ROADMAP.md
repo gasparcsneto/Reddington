@@ -495,3 +495,13 @@ use on desktop and smartphone viewports. The next increment admits an
 explicitly authorized reference to a local model turn.
 [Studio and evidence](docs/phase-1/studio-memory-sharing.md) ·
 [Checkpoint](docs/rades/studio-memory-sharing-state.json)
+
+## F1-MEMORY-SHARING-LOCAL-TURN
+
+A guarded local model can use an explicitly selected grant with turn
+permission. The recipient's affiliation scopes idempotence and receipts.
+The stream carries model text and the durable receipt carries provenance,
+state, finish reason and available token counts. Studio selection follows
+in the next increment.
+[API and evidence](docs/phase-1/shared-memory-local-turns.md) ·
+[Checkpoint](docs/rades/shared-memory-local-turn-state.json)

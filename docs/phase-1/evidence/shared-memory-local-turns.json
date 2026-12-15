@@ -1,0 +1,31 @@
+{
+  "baseline": "ed8773aa922342eba15baca431c3172decc4fa09",
+  "schema": 13,
+  "synthetic_inputs": true,
+  "local_network_interfaces": [
+    "lo"
+  ],
+  "fixture": {
+    "shared_turn_fixture": "passed",
+    "stream_disconnect": "cancelled",
+    "completion_requests": 2
+  },
+  "real": {
+    "shared_turn_real": "passed",
+    "llama_cpp": "b7966",
+    "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+    "usage": {
+      "prompt_tokens": 132,
+      "completion_tokens": 13
+    },
+    "stream_disconnect": "cancelled",
+    "completion_requests": 2,
+    "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df"
+  },
+  "recorded_usage": "Contagem do provedor para o turno concluído. O turno cancelado não devolveu uso.",
+  "rust_cases": [
+    "admission_requires_turn_scope_and_limits_completion_to_the_shared_deadline",
+    "completed_receipt_is_metadata_only_and_replay_is_bound_to_affiliation"
+  ],
+  "private_context_fixture_regression": "passed"
+}

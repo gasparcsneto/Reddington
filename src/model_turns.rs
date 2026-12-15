@@ -77,7 +77,7 @@ pub struct ModelTurnLogin<'a> {
 }
 
 impl ModelTurnLogin<'_> {
-    fn digest(&self) -> [u8; 32] {
+    pub(crate) fn digest(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         digest.update(b"reddington:model-turn-login:v1\n");
         digest.update(self.scope_nonce);
@@ -163,7 +163,7 @@ impl ModelTurnStop {
         self.terminal().1
     }
 
-    fn terminal(self) -> (&'static str, &'static str) {
+    pub(crate) fn terminal(self) -> (&'static str, &'static str) {
         match self {
             Self::Disconnected => ("cancelled", "disconnected"),
             Self::SessionEnded => ("cancelled", "session_ended"),
