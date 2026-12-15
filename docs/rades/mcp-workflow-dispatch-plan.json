@@ -1,0 +1,43 @@
+{
+  "objective": "Validar o despacho autenticado da fixture MCP e preparar a revisão do workflow no Studio.",
+  "tasks": [
+    {
+      "id": "F1-MCP-WORKFLOW-SPEC",
+      "title": "Especificar aprovação MCP vinculada a workflow versionado",
+      "acceptance": "Contrato registra identidade, revisão, argumentos e esquema e define limites de recuperação e testes de aceitação de um nó puro",
+      "role": "Architect",
+      "priority": 1,
+      "after": []
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-STORE",
+      "title": "Implementar aprovação de passo e reserva atômica em SQLite",
+      "acceptance": "Aprovação ligada à revisão e ao login, disputa entre conexões e fencing verificados em testes de store antes de ligar o subprocesso ao workflow",
+      "role": "Engineer",
+      "priority": 2,
+      "after": [
+        "F1-MCP-WORKFLOW-SPEC"
+      ]
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-DISPATCH",
+      "title": "Integrar o supervisor autenticado à fixture MCP fixada",
+      "acceptance": "Revogação, cancelamento, pacote imutável, limite de concorrência e indisponibilidade de sandbox validados com fixture local controlada",
+      "role": "Engineer",
+      "priority": 3,
+      "after": [
+        "F1-MCP-WORKFLOW-STORE"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-MCP-WORKFLOW",
+      "title": "Revisar e executar o nó MCP puro no Studio",
+      "acceptance": "Workflow v2 no editor com proposta fixada, aprovação e despacho explícitos, eventos e resultados observáveis, acessibilidade por teclado e validação em desktop e smartphone",
+      "role": "UX",
+      "priority": 4,
+      "after": [
+        "F1-MCP-WORKFLOW-DISPATCH"
+      ]
+    }
+  ]
+}

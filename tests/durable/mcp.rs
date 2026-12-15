@@ -157,11 +157,11 @@ fn concurrent_approval_and_reservation_each_have_one_winner() {
     let results = std::thread::scope(|s| {
         let first = s.spawn(|| {
             race.wait();
-            second.reserve_workflow_mcp(run, NODE, 1, &authority(&operator()), "first", 22)
+            second.reserve_workflow_mcp(run, NODE, 1, &authority(&operator()), "first", || Ok(22))
         });
         let other = s.spawn(|| {
             race.wait();
-            third.reserve_workflow_mcp(run, NODE, 1, &authority(&operator()), "second", 22)
+            third.reserve_workflow_mcp(run, NODE, 1, &authority(&operator()), "second", || Ok(22))
         });
         [first.join().unwrap(), other.join().unwrap()]
     });
@@ -215,17 +215,17 @@ fn authority_and_receipt_expiry_cannot_be_reused() {
         },
     ] {
         assert!(matches!(
-            db.reserve_workflow_mcp(run, NODE, first, &wrong, "w", 22),
+            db.reserve_workflow_mcp(run, NODE, first, &wrong, "w", || Ok(22)),
             Err(Error::Forbidden)
         ));
     }
     assert!(matches!(
-        db.reserve_workflow_mcp(run, NODE, first, &authority(&scope), "w", 19),
+        db.reserve_workflow_mcp(run, NODE, first, &authority(&scope), "w", || Ok(19)),
         Err(Error::Forbidden)
     ));
     let last = 600_009;
     assert!(
-        db.reserve_workflow_mcp(run, NODE, first, &authority(&scope), "w", 120_020)
+        db.reserve_workflow_mcp(run, NODE, first, &authority(&scope), "w", || Ok(120_020))
             .is_err()
     );
     assert!(db.claim("ordinary", 120_020).unwrap().is_none());
@@ -242,12 +242,14 @@ fn authority_and_receipt_expiry_cannot_be_reused() {
     let second = approve(&mut db, run, &other_login, last);
     assert_eq!(second, first + 1);
     assert!(
-        db.reserve_workflow_mcp(run, NODE, first, &authority(&scope), "w", last)
+        db.reserve_workflow_mcp(run, NODE, first, &authority(&scope), "w", || Ok(last))
             .is_err()
     );
     assert!(
-        db.reserve_workflow_mcp(run, NODE, second, &authority(&other_login), "w", last + 1)
-            .is_err()
+        db.reserve_workflow_mcp(run, NODE, second, &authority(&other_login), "w", || Ok(
+            last + 1
+        ))
+        .is_err()
     );
     assert!(db.claim("ordinary", last + 1).unwrap().is_none());
     let view = db.run(run).unwrap();
@@ -270,14 +272,14 @@ fn reservation_commit_and_recovery_are_atomic_and_never_retry() {
          BEGIN SELECT RAISE(ABORT,'deterministic interrupted transaction'); END;",
     ).unwrap();
     assert!(
-        db.reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", 21)
+        db.reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", || Ok(21))
             .is_err()
     );
     inspector
         .execute_batch("DROP TRIGGER fail_reservation;")
         .unwrap();
     let lease = db
-        .reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", 22)
+        .reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", || Ok(22))
         .unwrap();
     assert_eq!(lease.deadline_ms(), 10_022);
     assert!(lease.arguments().matches("áβ💡", true));
@@ -289,12 +291,14 @@ fn reservation_commit_and_recovery_are_atomic_and_never_retry() {
     assert_eq!(step.attempt, 1);
     assert_eq!(step.failure.as_deref(), Some("mcp_outcome_unknown"));
     assert_eq!(
-        db.finish_workflow_mcp(&lease, "áβ💡", true, 10_023),
+        db.finish_workflow_mcp(&lease, "áβ💡", true, || 10_023),
         Err(Error::StaleLease)
     );
     assert!(
-        db.reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", 10_024)
-            .is_err()
+        db.reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", || Ok(
+            10_024
+        ))
+        .is_err()
     );
     let consumed: i64 = inspector
         .query_row(
@@ -322,7 +326,7 @@ fn completion_is_fenced_and_releases_only_validated_output() {
     let scope = operator();
     let generation = approve(&mut db, run, &scope, 20);
     let lease = db
-        .reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", 22)
+        .reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", || Ok(22))
         .unwrap();
     let forged = reddington::model::Claim {
         run_id: run,
@@ -340,11 +344,14 @@ fn completion_is_fenced_and_releases_only_validated_output() {
         db.fail(&forged, Failure::Transient, 23),
         Err(Error::StaleLease)
     );
-    assert!(db.finish_workflow_mcp(&lease, "forged", false, 23).is_err());
+    assert!(
+        db.finish_workflow_mcp(&lease, "forged", false, || 23)
+            .is_err()
+    );
     assert!(db.claim("ordinary", 23).unwrap().is_none());
-    db.finish_workflow_mcp(&lease, "áβ💡", true, 23).unwrap();
+    db.finish_workflow_mcp(&lease, "áβ💡", true, || 23).unwrap();
     assert_eq!(
-        db.finish_workflow_mcp(&lease, "áβ💡", true, 24),
+        db.finish_workflow_mcp(&lease, "áβ💡", true, || 24),
         Err(Error::StaleLease)
     );
     assert!(tick(&mut db, &PureExecutor, "ordinary", || 25).unwrap());
@@ -379,7 +386,7 @@ fn restored_receipt_requires_new_authority_and_replay_requires_new_approval() {
         ..authority(&scope)
     };
     assert!(matches!(
-        restored.reserve_workflow_mcp(run, NODE, generation, &new, "w", 22),
+        restored.reserve_workflow_mcp(run, NODE, generation, &new, "w", || Ok(22)),
         Err(Error::Forbidden)
     ));
     let proposal = restored.mcp_proposal(run, NODE).unwrap();
@@ -388,13 +395,13 @@ fn restored_receipt_requires_new_authority_and_replay_requires_new_approval() {
         .unwrap();
     assert!(
         restored
-            .reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", 24)
+            .reserve_workflow_mcp(run, NODE, generation, &authority(&scope), "w", || Ok(24))
             .is_err()
     );
     restored.cancel(run, 25).unwrap();
     assert!(
         restored
-            .reserve_workflow_mcp(run, NODE, replacement.generation, &new, "w", 26)
+            .reserve_workflow_mcp(run, NODE, replacement.generation, &new, "w", || Ok(26))
             .is_err()
     );
     assert!(matches!(restored.replay(run, 27), Err(Error::Forbidden)));
@@ -406,15 +413,22 @@ fn restored_receipt_requires_new_authority_and_replay_requires_new_approval() {
     assert_eq!(replay_proposal.generation, 0);
     let generation = approve(&mut restored, replay.run_id, &scope, 29);
     let lease = restored
-        .reserve_workflow_mcp(replay.run_id, NODE, generation, &authority(&scope), "w", 30)
+        .reserve_workflow_mcp(
+            replay.run_id,
+            NODE,
+            generation,
+            &authority(&scope),
+            "w",
+            || Ok(30),
+        )
         .unwrap();
     restored.cancel(replay.run_id, 31).unwrap();
     assert_eq!(
-        restored.fail_workflow_mcp(&lease, McpFailure::Failed, 32),
+        restored.fail_workflow_mcp(&lease, McpFailure::Failed, || 32),
         Err(Error::StaleLease)
     );
     assert_eq!(
-        restored.finish_workflow_mcp(&lease, "áβ💡", true, 32),
+        restored.finish_workflow_mcp(&lease, "áβ💡", true, || 32),
         Err(Error::StaleLease)
     );
 }
