@@ -1087,3 +1087,14 @@ attempt budget untouched. Retention policy management is the
 next product increment.
 [Handoff and evidence](docs/phase-1/rades-github-attestation.md) ·
 [Checkpoint](docs/rades/rades-github-attestation-state.json)
+
+## F1-WORKFLOW-RUN-RETENTION-API
+
+The operator configures retention and confirms a reviewed batch.
+SQLite v29 binds freshly issued plans to the authenticated login
+and workflow. A completed receipt supports idempotent retry by
+the same operator after restart. HTTP acceptance covers forged
+plans, policy changes and races with replay, effects and session
+revocation. The next increment exposes the review in Studio.
+[API and evidence](docs/phase-1/workflow-run-retention-api.md) ·
+[Checkpoint](docs/rades/workflow-run-retention-api-state.json)

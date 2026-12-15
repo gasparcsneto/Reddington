@@ -439,3 +439,194 @@ fn workflow_run_retention_preserves_both_members_of_a_call_tree() {
     assert_eq!(store.run(child).unwrap().parent_run, Some(root));
     assert!(!store.events(root, 0, 200).unwrap().is_empty());
 }
+
+#[test]
+fn issued_retention_review_is_session_bound_and_expires_at_its_deadline() {
+    use reddington::mcp_approval::Scope;
+
+    let database = Database::new();
+    let mut store = database.open();
+    setup(&mut store);
+    let run = completed(&mut store, None);
+    configured(&mut store);
+    let original = Scope {
+        operator: "operator".into(),
+        login_scope: [1; 32],
+    };
+    let renewed = Scope {
+        operator: "operator".into(),
+        login_scope: [2; 32],
+    };
+    let other = Scope {
+        operator: "different".into(),
+        login_scope: [1; 32],
+    };
+    let planned = preview(&store);
+    assert!(matches!(
+        store.apply_issued_run_retention(&original, &planned.plan, &planned.confirmation, || Ok(
+            100
+        )),
+        Err(Error::Conflict(_))
+    ));
+    let issued = store
+        .issue_run_retention_review(&original, "retained", None, 100)
+        .unwrap();
+    for scope in [&renewed, &other] {
+        assert!(matches!(
+            store.apply_issued_run_retention(scope, &issued.plan, &issued.confirmation, || Ok(100)),
+            Err(Error::Conflict(_))
+        ));
+    }
+    assert!(matches!(
+        store.apply_issued_run_retention(&original, &issued.plan, &issued.confirmation, || Ok(
+            300_100
+        )),
+        Err(Error::Conflict(_))
+    ));
+    assert_eq!(store.run(run).unwrap().state, "succeeded");
+    let valid = store
+        .issue_run_retention_review(&renewed, "retained", None, 300_100)
+        .unwrap();
+    assert!(
+        !store
+            .apply_issued_run_retention(&renewed, &valid.plan, &valid.confirmation, || Ok(300_100))
+            .unwrap()
+            .reused
+    );
+    assert!(matches!(
+        store.apply_issued_run_retention(&other, &valid.plan, &valid.confirmation, || Ok(300_100)),
+        Err(Error::Conflict(_))
+    ));
+    assert!(
+        database
+            .open()
+            .apply_issued_run_retention(&original, &valid.plan, &valid.confirmation, || Ok(700_000))
+            .unwrap()
+            .reused
+    );
+}
+
+#[test]
+fn issued_retention_review_caps_its_registry_and_releases_expired_slots() {
+    use reddington::mcp_approval::Scope;
+
+    let database = Database::new();
+    let mut store = database.open();
+    setup(&mut store);
+    let run = completed(&mut store, None);
+    configured(&mut store);
+    let control = Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    control
+        .execute_batch(
+            "
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<128)
+        INSERT INTO workflow_run_retention_reviews(actor,workflow_id,login_digest,sha256,expires_ms)
+        SELECT 'operator-'||i,'retained',zeroblob(32),printf('%064d',i),101 FROM n;
+    ",
+        )
+        .unwrap();
+    let scope = Scope {
+        operator: "operator".into(),
+        login_scope: [1; 32],
+    };
+    assert!(matches!(
+        store.issue_run_retention_review(&scope, "retained", None, 100),
+        Err(Error::Conflict(_))
+    ));
+    let new = store
+        .issue_run_retention_review(&scope, "retained", None, 101)
+        .unwrap();
+    let count: i64 = control
+        .query_row(
+            "SELECT count(*) FROM workflow_run_retention_reviews",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(
+        store
+            .apply_issued_run_retention(&scope, &new.plan, &new.confirmation, || Ok(101))
+            .unwrap()
+            .run_ids,
+        [run]
+    );
+    let count: i64 = control
+        .query_row(
+            "SELECT count(*) FROM workflow_run_retention_reviews",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn issued_retention_review_migrates_v28_and_preserves_prior_receipt() {
+    use super::remove_workflow_retention_review_schema;
+    use reddington::mcp_approval::Scope;
+
+    let database = Database::new();
+    let mut store = database.open();
+    setup(&mut store);
+    let run = completed(&mut store, None);
+    configured(&mut store);
+    let page = preview(&store);
+    store
+        .apply_run_retention(OPERATOR, &page.plan, &page.confirmation, 100)
+        .unwrap();
+    drop(store);
+    let control = Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    remove_workflow_retention_review_schema(&control);
+    control.pragma_update(None, "user_version", 28).unwrap();
+    let mut store = database.open();
+    let version: i64 = control
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    let scope = Scope {
+        operator: "operator".into(),
+        login_scope: [3; 32],
+    };
+    let receipt = store
+        .apply_issued_run_retention(&scope, &page.plan, &page.confirmation, || Ok(101))
+        .unwrap();
+    assert!(receipt.reused);
+    assert_eq!(receipt.run_ids, [run]);
+    assert!(matches!(store.run(run), Err(Error::Gone)));
+}
+
+#[test]
+fn issued_retention_review_rolls_back_if_session_expires_before_commit() {
+    use reddington::mcp_approval::Scope;
+    use std::cell::Cell;
+
+    let database = Database::new();
+    let mut store = database.open();
+    setup(&mut store);
+    let run = completed(&mut store, None);
+    configured(&mut store);
+    let scope = Scope {
+        operator: "operator".into(),
+        login_scope: [1; 32],
+    };
+    let page = store
+        .issue_run_retention_review(&scope, "retained", None, 100)
+        .unwrap();
+    let checked = Cell::new(false);
+    let outcome = store.apply_issued_run_retention(&scope, &page.plan, &page.confirmation, || {
+        if checked.replace(true) {
+            Err(Error::Forbidden)
+        } else {
+            Ok(100)
+        }
+    });
+    assert!(matches!(outcome, Err(Error::Forbidden)));
+    assert_eq!(store.run(run).unwrap().state, "succeeded");
+    assert!(
+        !store
+            .apply_issued_run_retention(&scope, &page.plan, &page.confirmation, || Ok(101))
+            .unwrap()
+            .reused
+    );
+}

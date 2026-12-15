@@ -1,0 +1,28 @@
+{
+  "baseline": "63e85049ead2debcd67e715b8af16f557db3b789",
+  "baseline_ci": 49673796153,
+  "owner_instruction": "https://github.com/gasparcsneto/Reddington/pull/105#issuecomment-7753313923",
+  "matrix_id": "N8-022",
+  "sqlite_schema": 29,
+  "new_rust_cases": 4,
+  "rust_passed": 198,
+  "rust_ignored": 2,
+  "limits": {"run_details_per_batch": 16, "pending_reviews": 128, "review_ttl_ms": 300000},
+  "checks": [
+    "policy_disabled_by_default_and_revision_guard",
+    "operator_only_and_workflow_bound_preview_and_pagination",
+    "new_login_cannot_use_unconsumed_previous_login_review",
+    "fabricated_plan_with_valid_client_digest_refused",
+    "modified_plan_with_recomputed_client_digest_refused",
+    "race_with_replay_and_effect_link_admission",
+    "race_with_session_revocation",
+    "session_expiry_before_commit_rolls_back",
+    "effect_peer_received_no_calls",
+    "expired_run_detail_events_and_replay_status_410",
+    "idempotent_receipt_after_restart_under_same_operator",
+    "review_capacity_deadline_and_v28_migration",
+    "portable_workflow_bundle_http_regression"
+  ],
+  "scope": "Controlled local HTTP and SQLite only. Expiration removes run details logically. Physical erasure, automatic collection and production data changes were outside this test.",
+  "next_task": "F1-WORKFLOW-RUN-RETENTION-STUDIO"
+}

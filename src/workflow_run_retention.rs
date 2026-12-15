@@ -1,5 +1,6 @@
 //! Bounded compaction of terminal workflow runs after operator confirmation.
 
+use crate::mcp_approval::Scope;
 use crate::model::{Error, MAX_JSON_REVISION, Result, valid_id};
 use crate::profile_routines::validate_ms;
 use crate::skills::SkillAccess;
@@ -10,6 +11,9 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 pub(crate) const SCHEMA_VERSION: i64 = 28;
+pub(crate) const REVIEW_SCHEMA_VERSION: i64 = 29;
+const REVIEW_TTL_MS: i64 = 5 * 60 * 1000;
+const MAX_REVIEWS: usize = 128;
 const SCAN: usize = 128;
 const MAX_BATCH: usize = 16;
 
@@ -35,6 +39,25 @@ CREATE TABLE workflow_run_retention_receipts (
 );
 PRAGMA user_version=28;
 ";
+
+pub(crate) const REVIEW_SCHEMA: &str = "
+CREATE TABLE workflow_run_retention_reviews (
+    actor TEXT NOT NULL,
+    workflow_id TEXT NOT NULL REFERENCES workflows(id),
+    login_digest BLOB NOT NULL CHECK(length(login_digest)=32),
+    sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+    expires_ms INTEGER NOT NULL,
+    PRIMARY KEY(actor,workflow_id)
+);
+PRAGMA user_version=29;
+";
+
+fn login_digest(scope: &Scope) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(b"reddington.retention-review-login-v1:");
+    digest.update(scope.login_scope);
+    digest.finalize().into()
+}
 
 const CANDIDATES: &str = "
 SELECT r.id,r.revision,r.state,r.finished_ms,(
@@ -277,6 +300,69 @@ impl SqliteStore {
         })
     }
 
+    pub fn issue_run_retention_review(
+        &mut self,
+        scope: &Scope,
+        workflow_id: &str,
+        after: Option<RetentionCursor>,
+        now: i64,
+    ) -> Result<RetentionPage> {
+        let page = self.preview_run_retention(
+            SkillAccess::Operator(&scope.operator),
+            workflow_id,
+            after,
+            now,
+        )?;
+        let tx = self.write()?;
+        tx.execute(
+            "DELETE FROM workflow_run_retention_reviews WHERE expires_ms<=?1",
+            [now],
+        )?;
+        if page.plan.candidates.is_empty() {
+            tx.execute(
+                "DELETE FROM workflow_run_retention_reviews WHERE actor=?1 AND workflow_id=?2",
+                params![scope.operator, workflow_id],
+            )?;
+        } else {
+            let previous: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workflow_run_retention_reviews WHERE actor=?1 AND workflow_id=?2)",
+                params![scope.operator, workflow_id],
+                |row| row.get(0),
+            )?;
+            if !previous {
+                let reviews: usize = tx.query_row(
+                    "SELECT count(*) FROM workflow_run_retention_reviews",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if reviews >= MAX_REVIEWS {
+                    return Err(Error::Conflict(
+                        "workflow retention review capacity reached".into(),
+                    ));
+                }
+            }
+            tx.execute(
+                "INSERT INTO workflow_run_retention_reviews(actor,workflow_id,login_digest,sha256,expires_ms)
+                 VALUES(?1,?2,?3,?4,?5) ON CONFLICT(actor,workflow_id) DO UPDATE SET
+                   login_digest=excluded.login_digest,sha256=excluded.sha256,expires_ms=excluded.expires_ms",
+                params![scope.operator, workflow_id, &login_digest(scope)[..], page.confirmation, now + REVIEW_TTL_MS],
+            )?;
+        }
+        tx.commit()?;
+        Ok(page)
+    }
+
+    pub fn apply_issued_run_retention(
+        &mut self,
+        scope: &Scope,
+        plan: &RetentionPlan,
+        confirmation: &str,
+        clock: impl Fn() -> Result<i64>,
+    ) -> Result<RetentionReceipt> {
+        let actor = SkillAccess::Operator(&scope.operator).operator()?;
+        self.apply_retention(actor, plan, confirmation, clock, Some(login_digest(scope)))
+    }
+
     pub fn apply_run_retention(
         &mut self,
         access: SkillAccess<'_>,
@@ -284,8 +370,17 @@ impl SqliteStore {
         confirmation: &str,
         now: i64,
     ) -> Result<RetentionReceipt> {
-        let actor = access.operator()?;
-        validate_ms(now)?;
+        self.apply_retention(access.operator()?, plan, confirmation, || Ok(now), None)
+    }
+
+    fn apply_retention(
+        &mut self,
+        actor: &str,
+        plan: &RetentionPlan,
+        confirmation: &str,
+        clock: impl Fn() -> Result<i64>,
+        issued_login: Option<[u8; 32]>,
+    ) -> Result<RetentionReceipt> {
         let run_ids: Vec<_> = plan.candidates.iter().map(|item| item.run_id).collect();
         if !(1..=MAX_BATCH).contains(&run_ids.len())
             || run_ids.iter().collect::<BTreeSet<_>>().len() != run_ids.len()
@@ -296,19 +391,38 @@ impl SqliteStore {
             ));
         }
         let tx = self.write()?;
-        let previous: Option<(String, i64)> = tx.query_row(
-            "SELECT run_ids,applied_ms FROM workflow_run_retention_receipts WHERE sha256=?1 AND workflow_id=?2",
+        let now = validate_ms(clock()?)?;
+        let previous: Option<(String, i64, String)> = tx.query_row(
+            "SELECT run_ids,applied_ms,actor FROM workflow_run_retention_receipts WHERE sha256=?1 AND workflow_id=?2",
             params![confirmation, plan.workflow_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
-        if let Some((previous_ids, applied_ms)) = previous {
+        if let Some((previous_ids, applied_ms, receipt_actor)) = previous {
+            if issued_login.is_some() && receipt_actor != actor {
+                return Err(Error::Conflict(
+                    "workflow retention receipt belongs to another operator".into(),
+                ));
+            }
             let run_ids = decode(&previous_ids)?;
+            clock()?;
             tx.commit()?;
             return Ok(RetentionReceipt {
                 run_ids,
                 applied_ms,
                 reused: true,
             });
+        }
+        if let Some(login) = issued_login {
+            let consumed = tx.execute(
+                "DELETE FROM workflow_run_retention_reviews
+                 WHERE actor=?1 AND workflow_id=?2 AND login_digest=?3 AND sha256=?4 AND expires_ms>?5",
+                params![actor, plan.workflow_id, &login[..], confirmation, now],
+            )?;
+            if consumed != 1 {
+                return Err(Error::Conflict(
+                    "workflow retention review is missing, expired or replaced".into(),
+                ));
+            }
         }
         let policy = policy(&tx, &plan.workflow_id)?;
         if plan.policy_revision != policy.revision || plan.cutoff_ms > cutoff(&policy, now)? {
@@ -363,6 +477,7 @@ impl SqliteStore {
             "INSERT INTO workflow_run_retention_receipts(sha256,workflow_id,run_ids,applied_ms,actor) VALUES(?1,?2,?3,?4,?5)",
             params![confirmation, plan.workflow_id, encode(&run_ids)?, now, actor],
         )?;
+        clock()?;
         tx.commit()?;
         Ok(RetentionReceipt {
             run_ids,
