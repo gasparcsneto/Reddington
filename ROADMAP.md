@@ -812,3 +812,12 @@ and managed backup. The next increment connects this store to the
 explicitly enabled local scheduler.
 [Store and evidence](docs/phase-1/workflow-schedule-store.md) ·
 [Checkpoint](docs/rades/workflow-schedule-store-state.json)
+
+## F1-WORKFLOW-SCHEDULE-RUNTIME
+
+The authenticated HTTP server can opt in to supervising due UTC schedules.
+Process acceptance exercises shared queue capacity, transactional rollback,
+restart, and revision-pinned execution by an independent worker. The next
+increment exposes authenticated schedule management and history.
+[Runtime and evidence](docs/phase-1/workflow-schedule-runtime.md) ·
+[Checkpoint](docs/rades/workflow-schedule-runtime-state.json)

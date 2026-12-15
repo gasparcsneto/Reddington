@@ -506,6 +506,17 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Read-only check before acquiring the writer lock on an idle pass.
+    pub fn has_due_workflow_schedules(&self, now: i64) -> Result<bool> {
+        let now = validate_ms(now)?;
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workflow_schedules
+             WHERE enabled=1 AND next_ms IS NOT NULL AND next_ms<=?1)",
+            [now],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn plan_workflow_schedules(
         &mut self,
         scheduler_enabled: bool,

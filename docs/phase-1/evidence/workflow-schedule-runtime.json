@@ -1,0 +1,27 @@
+{
+  "baseline": "d7397a78cb7f8cbd9cd9bacecaa43e7c59a274e3",
+  "baseline_ci": 49608343704,
+  "schema": 20,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/workflow_schedule_runtime_smoke.py",
+    "python3 tests/process_smoke.py",
+    "python3 tests/profile_routines_supervisor_smoke.py",
+    "python3 -m rades.handoff"
+  ],
+  "rust_passed": 134,
+  "rust_ignored": 2,
+  "checks": [
+    "disabled_by_default",
+    "rejects_invalid_or_unauthenticated_opt_in",
+    "shared_manual_capacity",
+    "real_write_failure_rollback",
+    "sanitized_error",
+    "restart_and_unique_admission",
+    "pinned_revision_executed_by_independent_worker"
+  ],
+  "scope": "Local supervised admission of pure workflows, SQLite queue and independent worker on loopback. The process test seeds the schedule via SQLite. Management HTTP follows in the next increment.",
+  "next_task": "F1-WORKFLOW-SCHEDULE-API"
+}
