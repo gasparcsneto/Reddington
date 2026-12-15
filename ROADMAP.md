@@ -408,3 +408,13 @@ receipts and collection across restarts. The next lot integrates
 retention controls in Studio.
 [API and evidence](docs/phase-1/profile-memory-retention-api.md) ·
 [Checkpoint](docs/rades/profile-memory-retention-api-state.json)
+
+## F1-MEMORY-RETENTION-STUDIO
+
+The Studio loads a profile note and lets the user set or remove an
+absolute UTC expiry. The editor clears its draft when the profile or
+key changes. A Chromium smoke test exercises the real API on desktop
+and smartphone viewports. The next lot specifies scoped text search
+over active notes.
+[Studio and evidence](docs/phase-1/studio-memory-retention.md) ·
+[Checkpoint](docs/rades/studio-memory-retention-state.json)

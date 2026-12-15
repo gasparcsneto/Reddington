@@ -90,6 +90,16 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .agent-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge); }
 .agent-panel summary { cursor: pointer; font-size: .94rem; font-weight: 650; }
 .agent-panel button { margin-top: 8px; font-size: .8rem; }
+#agent-memory-editor {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: #fffdfa;
+}
+#agent-memory-editor button { min-height: 38px; }
+#memory-scope { margin: 8px 0 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+#memory-expiry { max-width: 100%; min-width: 0; }
 #agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 #agent-model-receipt { margin-top: 14px; }
 #agent-model-receipt button { min-height: 38px; }

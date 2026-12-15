@@ -5,6 +5,7 @@ let effect
 let effectRequest
 let session
 let agentSending = false
+const memoryEditor = { target: '', busy: false }
 const agentSkill = { catalog: [], review: null, selection: null, busy: false, stale: false }
 const chooseSkillAgain = '?'
 const skillAdmin = { review: null, grant: null, busy: false }
@@ -631,9 +632,95 @@ byId('agent-tool').onchange = () => {
   byId('tool-config').hidden = !byId('agent-tool').value
   byId('tool-argument').value = byId('agent-tool').value === 'math.sum' ? '[2,3]' : '"hello"'
 }
-byId('memory-save').onclick = action(async () => {
-  const key = scope('memory-key')
-  await request(`/api/memory/${scope('agent-profile')}/${key}`, { value: byId('memory-value').value }, 'PUT')
+function renderMemoryEditor() {
+  const legacyLocal = !session && byId('agent-model').value === 'llama-local'
+  byId('agent-profile').disabled = legacyLocal || memoryEditor.busy || session?.principal.role === 'profile'
+  byId('memory-fields').disabled = legacyLocal || memoryEditor.busy
+  byId('memory-retention-controls').hidden = !session
+  byId('memory-expiry-control').hidden = !session || byId('memory-retention').value !== 'until'
+}
+
+function displayMemoryExpiry(time, expires) {
+  const date = new Date(expires)
+  if (Number.isSafeInteger(expires) && Number.isFinite(date.getTime())) {
+    time.dateTime = date.toISOString()
+    time.textContent = `${date.toLocaleString(undefined, { timeZone: 'UTC' })} UTC`
+    return true
+  }
+  time.removeAttribute('datetime')
+  time.textContent = ''
+  return false
+}
+
+function showMemoryNote(note) {
+  const time = byId('memory-stored-expiry')
+  const timed = displayMemoryExpiry(time, note?.expires_ms)
+  byId('memory-value').value = note?.value ?? ''
+  byId('memory-stored-policy').hidden = !note
+  time.hidden = !timed
+  byId('memory-stored-indefinite').hidden = timed
+  byId('memory-retention').value = timed ? 'until' : 'keep'
+  byId('memory-expiry').value = timed ? time.dateTime.slice(0, -1) : ''
+  renderMemoryEditor()
+}
+
+function updateMemoryScope() {
+  const profile = byId('agent-profile').value.trim()
+  const key = byId('memory-key').value.trim()
+  const target = `Profile ${profile || '—'} · Memory ${key || '—'}`
+  if (target !== memoryEditor.target) {
+    memoryEditor.target = target
+    byId('memory-scope').textContent = target
+    showMemoryNote(null)
+  }
+}
+
+byId('agent-profile').addEventListener('input', updateMemoryScope)
+byId('memory-key').oninput = updateMemoryScope
+byId('memory-retention').onchange = renderMemoryEditor
+
+function memoryAction(operation) {
+  return action(async (event) => {
+    if (memoryEditor.busy || byId('memory-fields').disabled) return
+    const profile = scope('agent-profile')
+    const key = scope('memory-key')
+    const button = event.currentTarget
+    const focused = document.activeElement === button
+    memoryEditor.busy = true
+    renderAgentSkills()
+    try {
+      await operation(`/api/memory/${profile}/${key}`, key, profile)
+    } finally {
+      memoryEditor.busy = false
+      renderAgentSkills()
+      if (focused && document.activeElement === document.body) button.focus()
+    }
+  })
+}
+
+byId('memory-load').onclick = memoryAction(async (path, key, profile) => {
+  try {
+    showMemoryNote(await request(path, undefined, 'GET'))
+    message(`Loaded memory ${key} for profile ${profile}.`)
+  } catch (error) {
+    if (error.cause?.error !== 'not_found') throw error
+    showMemoryNote(null)
+    message(`No active memory ${key} for profile ${profile}.`)
+  }
+})
+
+byId('memory-save').onclick = memoryAction(async (path, key) => {
+  const payload = { value: byId('memory-value').value }
+  const mode = byId('memory-retention').value
+  if (session && mode === 'until') {
+    const date = byId('memory-expiry').value
+    const expires_ms = date ? Date.parse(`${date}Z`) : NaN
+    if (!Number.isSafeInteger(expires_ms)) throw new Error('Enter an expiry date and time in UTC.')
+    payload.retention = { mode, expires_ms }
+  } else if (session && mode === 'until_deleted') {
+    payload.retention = { mode }
+  }
+  showMemoryNote(await request(path, payload, 'PUT'))
   message(`Saved memory ${key}.`)
 })
 
@@ -647,10 +734,10 @@ function allowsProfileModelContext() {
 
 function modelControls() {
   const local = byId('agent-model').value === 'llama-local'
-  for (const id of ['agent-profile', 'memory-key', 'memory-value', 'memory-save', 'agent-tool', 'tool-argument']) {
+  for (const id of ['agent-tool', 'tool-argument']) {
     byId(id).disabled = local
   }
-  if (session?.principal.role === 'profile') byId('agent-profile').disabled = true
+  updateMemoryScope()
   renderAgentSkills()
 }
 
@@ -674,10 +761,10 @@ function renderAgentSkills() {
   byId('agent-skill-review').disabled = busy || agentSkill.stale || !skillCandidate()
   byId('agent-skill-preview').hidden = !agentSkill.review
   byId('agent-skill-use').disabled = busy || !agentSkill.review || Boolean(agentSkill.selection)
-  byId('agent-model').disabled = busy
+  byId('agent-model').disabled = busy || memoryEditor.busy
   const profileModel = usesProfileInference()
   const profileContext = allowsProfileModelContext()
-  byId('agent-memory-editor').hidden = profileContext
+  renderMemoryEditor()
   byId('agent-context-memory-control').hidden = !profileContext
   byId('agent-context-memory-key').disabled = busy || !profileContext
   byId('agent-session').disabled = (profileModel && busy) ||
@@ -1041,8 +1128,11 @@ function showModelTurn(turn) {
 
 function showRecordedMemory(memory) {
   const time = byId('agent-memory-recorded-time')
+  const expires = displayMemoryExpiry(byId('agent-memory-recorded-expiry'), memory?.expires_ms)
   byId('agent-memory-receipt').hidden = !memory
   byId('agent-memory-recorded').textContent = memory?.key ?? ''
+  byId('agent-memory-expiry-label').hidden = !expires
+  byId('agent-memory-expiry-value').hidden = !expires
   if (memory) {
     const updated = new Date(memory.updated_ms)
     time.dateTime = updated.toISOString()
@@ -1176,6 +1266,7 @@ async function infer(prompt, focusCancel, skill) {
 }
 
 byId('agent-model').onchange = () => {
+  byId('agent-memory-editor').open = byId('agent-model').value !== 'llama-local'
   byId('agent-skill-choice').value = ''
   byId('agent-context-memory-key').value = ''
   clearReviewedSkill()
