@@ -1,0 +1,36 @@
+{
+  "baseline": "cb0a3e3b4734011a01303bf743dffa40eea834dd",
+  "baseline_ci": 49603683454,
+  "upstream": {
+    "project": "n8n",
+    "version": "n8n@3.5.6",
+    "sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+    "feature": "N8-018",
+    "evidence_reused": "static only"
+  },
+  "runtime": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "validation": {
+    "target": "python3 -m unittest discover -s tests -p test_workflow_schedule_contract.py -v",
+    "contract_passed": 11,
+    "python_suite_passed": 183,
+    "suite_network": "isolated loopback",
+    "checks": [
+      "live_operator_and_server_opt_in",
+      "validated_pure_publication",
+      "pinned_revision_and_reviewed_replacement",
+      "pause_clock_regression_and_revocation",
+      "concurrent_admission_and_reopen",
+      "event_failure_rolls_back_whole_batch",
+      "compact_late_occurrence_policy",
+      "shared_capacity_and_cursor_retry",
+      "separate_manual_and_scheduled_identity",
+      "bounded_scan_and_one_shot",
+      "managed_snapshot_requires_explicit_resume"
+    ]
+  },
+  "scope": "Independent SQLite reference for schedule decisions, run admission and queue event. Pure graph validity is a synthetic fixture. Production scheduling and workflow execution are outside this increment.",
+  "next_task": "F1-WORKFLOW-SCHEDULE-STORE"
+}

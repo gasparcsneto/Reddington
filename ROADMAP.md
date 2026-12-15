@@ -793,3 +793,12 @@ and smartphone viewports. The next increment specifies durable scheduling
 for pure local workflows with revision binding and idempotent admission.
 [Studio and evidence](docs/phase-1/studio-profile-routine-delivery.md) ·
 [Checkpoint](docs/rades/studio-profile-routine-delivery-state.json)
+
+## F1-WORKFLOW-SCHEDULE-CONTRACT
+
+The SQLite reference specifies revision-pinned admission of pure local
+workflows from UTC schedules. It exercises operator scope, occurrence
+identity, shared queue capacity, revocation, rollback and managed
+restoration. The next increment implements the Rust store and migration.
+[Contract and evidence](docs/phase-1/workflow-schedule-contract.md) ·
+[Checkpoint](docs/rades/workflow-schedule-contract-state.json)
