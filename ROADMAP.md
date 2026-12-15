@@ -890,3 +890,12 @@ replay, and existing IR v1 workflows. The next increment implements and
 validates this contract in the Rust runtime.
 [Contract and evidence](docs/phase-1/workflow-conditions-contract.md) ·
 [Checkpoint](docs/rades/workflow-conditions-contract-state.json)
+
+## F1-WORKFLOW-CONDITIONS-ENGINE
+
+The Rust runtime admits pure IR v3 workflows manually and persists branch
+choices, skipped subtrees and leaf results in SQLite v22. Exact JSON type
+checks run through HTTP, storage, a worker and replay. The next increment
+adds conditional graph editing and number-preserving inputs to Studio.
+[Engine and evidence](docs/phase-1/workflow-conditions-engine.md) ·
+[Checkpoint](docs/rades/workflow-conditions-engine-state.json)

@@ -1,6 +1,6 @@
 # Contrato de condições para workflows puros
 
-O IR v3 proposto acrescenta a condição binária `condition` aos nós
+O IR v3 acrescenta a condição binária `condition` aos nós
 `manual` e `set`. Uma condição avalia um predicado declarativo sobre
 o objeto recebido e encaminha o mesmo objeto pelo ramo escolhido.
 O nó usa apenas a entrada, a publicação fixada e operações puras.
@@ -61,8 +61,8 @@ seleciona exatamente uma porta.
 | `lt` | Recebe literal inteiro exato. O campo é um inteiro exato estritamente menor. |
 
 Inteiros exatos têm magnitude até `9007199254740991`, o intervalo
-representável no editor e no motor. Números com parte decimal ou
-expoente são valores de ponto flutuante para este contrato. Booleanos
+representável no editor e no motor. Números com parte decimal, expoente ou zero com sinal negativo são
+valores de ponto flutuante no runtime. [Qualificação numérica](workflow-conditions-engine.md) Booleanos
 e strings têm tipos próprios. A comparação de texto usa os caracteres
 exatos, independentemente de locale. Tipo incompatível, valor ausente
 ou número fora do intervalo seleciona `false`, salvo a regra de
@@ -122,10 +122,9 @@ revisão.
 O modelo usa SQLite real e confirma tipagem, portas, validação do
 grafo, ramificação aninhada, fan-out, ramo sem conexão, transação,
 retry, esgotamento de leases, retomada, replay e leitura de runs v1.
-A integração de produção deve selecionar o executor pela versão da
-publicação. O executor Rust, a migração dos estados e as rotas de
-publicação e leitura serão verificados no incremento seguinte. A
-primeira implementação qualifica a admissão manual. Agenda e webhook
+O executor Rust foi qualificado para admissão manual com SQLite v22,
+revisão fixada, migração de execuções existentes e verificação numérica
+por HTTP. [Motor Rust](workflow-conditions-engine.md) Agenda e webhook
 local mantêm sua elegibilidade para IR v1 até qualificação específica.
 
 A auditoria N8-015 observou dois itens encaminhados acima do limiar e
