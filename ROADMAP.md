@@ -821,3 +821,13 @@ restart, and revision-pinned execution by an independent worker. The next
 increment exposes authenticated schedule management and history.
 [Runtime and evidence](docs/phase-1/workflow-schedule-runtime.md) ·
 [Checkpoint](docs/rades/workflow-schedule-runtime-state.json)
+
+## F1-WORKFLOW-SCHEDULE-API
+
+Authenticated operators can create, list, change and pause local schedules,
+inspect paged decisions, and revoke scheduled admission for a specific
+publication. Loopback acceptance exercises competing revisions, pause,
+revocation, pinned execution and history after restart. The next increment
+adds the workflow schedule controls and decision history to Studio.
+[API and evidence](docs/phase-1/workflow-schedule-api.md) ·
+[Checkpoint](docs/rades/workflow-schedule-api-state.json)

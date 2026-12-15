@@ -1,0 +1,31 @@
+{
+  "baseline": "79371ba9abfa86d119809823c1cef7ede326bcd0",
+  "baseline_ci": 49610257223,
+  "schema": 20,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 -m unittest discover -s tests -v",
+    "python3 tests/workflow_schedule_api_smoke.py",
+    "python3 tests/workflow_schedule_runtime_smoke.py",
+    "python3 tests/identity_smoke.py",
+    "python3 -m rades.handoff"
+  ],
+  "rust_passed": 134,
+  "rust_ignored": 2,
+  "python_passed": 183,
+  "checks": [
+    "operator_login_and_signout",
+    "profile_and_unconfigured_scope_denied",
+    "strict_http_inputs",
+    "bounded_catalog_and_history_pages",
+    "concurrent_revision_conflict",
+    "pause_prevents_admission",
+    "revision_pinned_real_run",
+    "revocation_prevents_only_scheduled_admission",
+    "persisted_decisions"
+  ],
+  "scope": "HTTP management and persisted decisions for pure local UTC schedules. No built-in Studio controls are exercised by this increment.",
+  "next_task": "F1-WORKFLOW-SCHEDULE-STUDIO"
+}

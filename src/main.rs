@@ -15,6 +15,7 @@ mod profile_routines_api;
 mod profile_routines_supervisor;
 mod skills_api;
 mod supervision_cadence;
+mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
@@ -720,6 +721,7 @@ fn app(
 
     let protected = Router::new()
         .merge(skills_api::routes())
+        .merge(workflow_schedule_api::routes())
         .merge(profile_inference::routes())
         .merge(delegation_api::routes())
         .merge(profile_goals_api::routes())

@@ -41,3 +41,12 @@ a reinicialização e um worker independente consumindo a
 revisão fixada. O contrato de administração HTTP permanece
 no próximo incremento.
 [Runtime e aceitação](../phase-1/workflow-schedule-runtime.md)
+
+A Continuidade 082 habilita gestão HTTP por operador e
+revalida a autoridade na operação do SQLite. A lista usa
+cursor exclusivo pela chave e o histórico usa o início da
+janela de decisão. Os comandos preservam a revisão esperada
+da agenda. A revogação identifica uma publicação do workflow
+e conserva a admissão manual. O teste HTTP prepara as agendas
+pelas rotas públicas do servidor e observa decisões reais.
+[Contrato HTTP e evidências](../phase-1/workflow-schedule-api.md)

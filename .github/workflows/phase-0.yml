@@ -37,6 +37,7 @@ jobs:
           cargo build --locked
           python3 tests/process_smoke.py
           python3 tests/workflow_schedule_runtime_smoke.py
+          python3 tests/workflow_schedule_api_smoke.py
           python3 tests/effects_smoke.py
           python3 tests/identity_smoke.py
           python3 tests/memory_retention_api_smoke.py
