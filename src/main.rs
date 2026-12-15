@@ -6,6 +6,7 @@ mod mcp_preview;
 mod mcp_workflow;
 mod memory_semantic_api;
 mod memory_sharing_api;
+mod profile_goals_api;
 mod profile_inference;
 mod skills_api;
 
@@ -687,6 +688,7 @@ fn app(
         .merge(skills_api::routes())
         .merge(profile_inference::routes())
         .merge(delegation_api::routes())
+        .merge(profile_goals_api::routes())
         .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))

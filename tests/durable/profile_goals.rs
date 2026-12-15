@@ -276,3 +276,26 @@ fn event_failure_rolls_back_state_and_managed_backup_preserves_committed_history
         history
     );
 }
+
+#[test]
+fn auth_expiry_at_commit_discards_state_and_event() {
+    let mut store = SqliteStore::open(":memory:").unwrap();
+    let alpha = scope("alpha", "member");
+    store.create_goal(alpha, "a", definition(), 1).unwrap();
+    let probes = std::cell::Cell::new(0);
+    let result = store.change_goal_with_clock(alpha, "a", 1, GoalCommand::Activate {}, || {
+        let attempt = probes.get();
+        probes.set(attempt + 1);
+        if attempt == 0 {
+            Ok(2)
+        } else {
+            Err(Error::Forbidden)
+        }
+    });
+    assert!(matches!(result, Err(Error::Forbidden)));
+    assert_eq!(probes.get(), 2);
+    let history = store.goal_history(alpha, "a", None, 10).unwrap();
+    assert_eq!(history.goal.summary.revision, 1);
+    assert_eq!(history.goal.summary.state, GoalState::Draft);
+    assert_eq!(history.events.len(), 1);
+}
