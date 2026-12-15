@@ -774,3 +774,12 @@ revocation, profile isolation and same-profile inbox delivery. The next
 increment exposes grants and inbox history to authenticated profile members.
 [Runtime and evidence](docs/phase-1/profile-routines-delivery-runtime.md) ·
 [Checkpoint](docs/rades/profile-routines-delivery-runtime-state.json)
+
+## F1-PROFILE-ROUTINES-DELIVERY-API
+
+The authenticated API exposes generation-checked grants and the local
+inbox to members of the owning profile. Loopback acceptance covers real
+publication and readback, competing grants, revocation and fixed pagination.
+The next increment adds grant review and inbox history to Studio.
+[API and evidence](docs/phase-1/profile-routines-delivery-api.md) ·
+[Checkpoint](docs/rades/profile-routines-delivery-api-state.json)

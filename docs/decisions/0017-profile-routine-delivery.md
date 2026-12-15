@@ -40,3 +40,11 @@ Consultas de leitura evitam adquirir o lock de escrita
 quando as filas estão vazias. A falha de publicação
 mantém pendências recuperáveis no reinício.
 [Supervisor de entrega e testes de processo](../phase-1/profile-routines-delivery-runtime.md)
+
+A Continuidade 077 expõe concessões e a caixa por HTTP
+autenticado para o perfil dono da rotina. O comando exige
+a geração esperada e o servidor determina o destino único.
+A caixa expõe somente os campos do item paginado. O teste
+HTTP percorre concessão, publicação por supervisor e
+leitura da caixa no processo real.
+[API, respostas e validação](../phase-1/profile-routines-delivery-api.md)

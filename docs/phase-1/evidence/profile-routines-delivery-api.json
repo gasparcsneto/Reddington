@@ -1,0 +1,29 @@
+{
+  "baseline": "ed2137a1c75fef417867845a90f1e12d404672a5",
+  "baseline_ci": 49599498611,
+  "schema": 19,
+  "transport": "authenticated HTTP on isolated loopback",
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/profile_routine_delivery_api_smoke.py",
+    "python3 tests/profile_routine_delivery_runtime_smoke.py",
+    "python3 tests/profile_routines_api_smoke.py"
+  ],
+  "rust_passed": 124,
+  "rust_ignored": 2,
+  "checks": [
+    "live_profile_scope",
+    "fixed_destination_and_strict_envelopes",
+    "concurrent_generation",
+    "revocation_and_regrant",
+    "real_supervisor_to_http_inbox",
+    "bounded_fixed_fields",
+    "separate_same_key_profiles",
+    "revocation_preserves_published_history",
+    "no_dispatch"
+  ],
+  "process_fixture": "The HTTP API creates schedules and grants. A SQLite fixture moves the scheduled times into a controlled short window before supervised process startup. The actual supervisor captures and publishes the occurred items.",
+  "next_task": "F1-PROFILE-ROUTINES-DELIVERY-STUDIO"
+}
