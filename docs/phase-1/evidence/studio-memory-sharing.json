@@ -1,0 +1,36 @@
+{
+  "baseline": "8b541cf4d97476d9affc8f0a59c6445927fca4cf",
+  "browser": "Chromium 156.0.8078.79",
+  "timezone": "America/Sao_Paulo",
+  "method": "Reddington HTTP e SQLite reais em loopback com namespace de rede isolado",
+  "command": "python3 tests/studio_memory_sharing_smoke.py",
+  "synthetic_inputs": true,
+  "sharing_studio": "passed",
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "stale_review_blocked": true,
+  "literal_explicit_read": true,
+  "same_profile_peer_denied": true,
+  "confirmed_revocation": true,
+  "catalog_pagination": true,
+  "checks": [
+    "keyboard_focus_after_review_open_and_revocation",
+    "source_revision_recipient_permission_and_utc_expiry_in_review",
+    "no_post_before_confirm_and_no_delete_before_confirm",
+    "non_affiliated_profile_hides_sharing",
+    "no_horizontal_overflow_or_page_errors"
+  ],
+  "regressions_passed": [
+    "studio_memory_search_smoke.py",
+    "studio_memory_retention_smoke.py",
+    "memory_sharing_api_smoke.py"
+  ]
+}

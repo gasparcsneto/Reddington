@@ -7,6 +7,8 @@ let session
 let agentSending = false
 const memoryEditor = { profile: '', target: '', busy: false }
 const memorySearch = { next: null, pending: null }
+const sharePath = '/api/memory-shares'
+const memorySharing = { pending: null, review: null, revoke: null, incoming: null, outgoing: null }
 const agentSkill = { catalog: [], review: null, selection: null, busy: false, stale: false }
 const chooseSkillAgain = '?'
 const skillAdmin = { review: null, grant: null, busy: false }
@@ -823,6 +825,197 @@ byId('memory-save').onclick = memoryAction(async (path, key) => {
   message(`Saved memory ${key}.`)
 })
 
+function shareStatus(text) { byId('memory-share-status').textContent = text }
+
+function renderShareControls() {
+  const panel = byId('memory-share-panel')
+  const busy = Boolean(memorySharing.pending)
+  byId('memory-share-review').hidden = !memorySharing.review
+  byId('memory-share-revoke').hidden = !memorySharing.revoke
+  byId('memory-share-fields').disabled = busy
+  for (const button of panel.querySelectorAll('button')) button.disabled = busy
+  for (const direction of ['incoming', 'outgoing']) {
+    byId(`memory-share-more-${direction}`).hidden = !memorySharing[direction]?.next_after
+  }
+}
+
+function shareAction(operation) {
+  return async (event) => {
+    event?.preventDefault()
+    if (!session?.memory_sharing || memorySharing.pending) return
+    const focus = document.activeElement
+    let next = focus
+    const controller = new AbortController()
+    memorySharing.pending = controller
+    shareStatus('')
+    renderShareControls()
+    try {
+      next = await operation(controller.signal) ?? focus
+    } catch (error) {
+      if (!controller.signal.aborted) shareStatus(error.message)
+    } finally {
+      memorySharing.pending = null
+      renderShareControls()
+      if (!controller.signal.aborted && (document.activeElement === focus || document.activeElement === document.body)) {
+        next?.focus()
+      }
+    }
+  }
+}
+
+function shareTime(expires) {
+  const time = document.createElement('time')
+  displayMemoryExpiry(time, expires)
+  return time
+}
+
+function grantPermission(usage) {
+  return usage === 'read_and_local_turn' ? 'Read and permit future local turns' : 'Read only'
+}
+
+function clearSharedReading() {
+  byId('memory-share-reading').hidden = true
+  byId('memory-share-value').textContent = ''
+}
+
+function shareEntry(direction, entry) {
+  const incoming = direction === 'incoming'
+  const share = incoming ? entry : entry.share
+  const item = document.createElement('li')
+  const button = document.createElement('button')
+  button.type = 'button'
+  const details = document.createElement('p')
+  if (incoming) {
+    button.textContent = `Open ${share.key} from ${share.owner}`
+    button.onclick = shareAction(async (signal) => {
+      clearSharedReading()
+      const opened = await request(`${sharePath}/${share.id}`, undefined, 'GET', signal)
+      if (signal.aborted) return
+      byId('memory-share-reading').hidden = false
+      byId('memory-share-reading-title').textContent = `${opened.share.key} · ${opened.share.owner}`
+      const value = byId('memory-share-value')
+      value.textContent = opened.value
+      return value
+    })
+  } else {
+    button.textContent = `Revoke access to ${share.key}`
+    button.onclick = () => {
+      memorySharing.revoke = entry
+      byId('memory-share-revoke-scope').textContent = `${share.key} · ${entry.recipient} in ${entry.recipient_profile}`
+      renderShareControls()
+      byId('memory-share-revoke-confirm').focus()
+    }
+    details.append(`${entry.recipient} in ${entry.recipient_profile} · `)
+  }
+  details.append(`${grantPermission(share.usage)} · Expires `, shareTime(share.expires_ms))
+  item.append(button, details)
+  return item
+}
+
+async function loadSharePage(direction, signal, more = false) {
+  const after = more ? memorySharing[direction]?.next_after : null
+  if (more && !after) return
+  const path = direction === 'outgoing' ? `${sharePath}/outgoing` : sharePath
+  const query = after ? `?after=${encodeURIComponent(after)}` : ''
+  const page = await request(path + query, undefined, 'GET', signal)
+  if (signal.aborted) return
+  const list = byId(`memory-share-${direction}`)
+  const items = page.items.map((entry) => shareEntry(direction, entry))
+  if (!more) list.replaceChildren()
+  list.append(...items)
+  if (!list.childElementCount) {
+    const empty = document.createElement('li')
+    empty.textContent = direction === 'incoming' ? 'No received notes.' : 'No active sent grants.'
+    list.append(empty)
+  }
+  memorySharing[direction] = page
+  return items[0]?.querySelector('button') ?? byId('memory-share-refresh')
+}
+
+const refreshShareLists = shareAction(async (signal) => {
+  clearSharedReading()
+  memorySharing.revoke = null
+  await Promise.all([loadSharePage('incoming', signal), loadSharePage('outgoing', signal)])
+  shareStatus('Shared memory refreshed.')
+})
+
+byId('memory-share-panel').ontoggle = () => {
+  if (byId('memory-share-panel').open && !memorySharing.incoming) refreshShareLists()
+}
+byId('memory-share-refresh').onclick = refreshShareLists
+for (const direction of ['incoming', 'outgoing']) {
+  byId(`memory-share-more-${direction}`).onclick = shareAction((signal) => loadSharePage(direction, signal, true))
+}
+
+byId('memory-share-form').oninput = () => {
+  memorySharing.review = null
+  shareStatus('')
+  renderShareControls()
+}
+
+byId('memory-share-form').onsubmit = shareAction(async (signal) => {
+  memorySharing.review = null
+  renderShareControls()
+  const key = scope('memory-share-key')
+  const recipient = scope('memory-share-recipient')
+  const recipient_profile = scope('memory-share-destination')
+  const usage = byId('memory-share-usage').value
+  const expires_ms = Date.parse(`${byId('memory-share-expiry').value}Z`)
+  if (!Number.isSafeInteger(expires_ms) || expires_ms <= Date.now()) throw new Error('Enter a future grant expiry in UTC.')
+  if (recipient_profile === session.principal.profile) throw new Error('Choose a recipient in another profile.')
+  const source = await request(`${sharePath}/source/${key}`, undefined, 'GET', signal)
+  if (signal.aborted) return
+  if (source.note.expires_ms && expires_ms > source.note.expires_ms) throw new Error('The grant must expire by the note deadline.')
+  memorySharing.review = { key, revision: source.revision, recipient, recipient_profile, usage, expires_ms,
+    request_key: crypto.randomUUID() }
+  const fields = byId('memory-share-reviewed-fields')
+  fields.replaceChildren()
+  for (const [label, content] of [
+    ['Source', `${session.principal.profile} / ${source.note.key}`], ['Revision', source.revision],
+    ['Recipient', `${recipient} in ${recipient_profile}`], ['Permission', grantPermission(usage)],
+    ['Grant expiry', shareTime(expires_ms)],
+  ]) {
+    const term = document.createElement('dt')
+    term.textContent = label
+    const value = document.createElement('dd')
+    value.append(content)
+    fields.append(term, value)
+  }
+  return byId('memory-share-confirm')
+})
+
+byId('memory-share-confirm').onclick = shareAction(async (signal) => {
+  if (!memorySharing.review) return
+  try {
+    await request(sharePath, memorySharing.review, 'POST', signal)
+  } catch (error) {
+    if (error.cause?.error === 'conflict') memorySharing.review = null
+    throw error
+  }
+  if (signal.aborted) return
+  memorySharing.review = null
+  shareStatus('Memory shared.')
+  await loadSharePage('outgoing', signal)
+  return byId('memory-share-refresh')
+})
+
+byId('memory-share-revoke-cancel').onclick = () => {
+  memorySharing.revoke = null
+  renderShareControls()
+  byId('memory-share-refresh').focus()
+}
+
+byId('memory-share-revoke-confirm').onclick = shareAction(async (signal) => {
+  const entry = memorySharing.revoke
+  if (!entry) return
+  await request(`${sharePath}/${entry.share.id}`, undefined, 'DELETE', signal)
+  if (signal.aborted) return
+  memorySharing.revoke = null
+  shareStatus('Grant revoked.')
+  await loadSharePage('outgoing', signal)
+  return byId('memory-share-refresh')
+})
+
 function usesProfileInference() {
   return byId('agent-model').selectedOptions[0]?.dataset.transport === 'profile'
 }
@@ -1622,6 +1815,7 @@ async function startWorkspace() {
   byId('workspace').hidden = false
   byId('signin').hidden = true
   byId('sign-out').hidden = !session
+  byId('memory-share-panel').hidden = !session?.memory_sharing
   byId('workflow-actions').hidden = profileOnly
   if (profileOnly) {
     byId('workspace').dataset.role = 'profile'
@@ -1629,6 +1823,7 @@ async function startWorkspace() {
     document.querySelector('.library').hidden = true
     byId('node-controls').hidden = true
     byId('agent-profile').value = session.principal.profile
+    byId('memory-share-profile').textContent = `Profile ${session.principal.profile}`
     message(`Signed in to profile ${session.principal.profile}.`)
   } else {
     if (session?.principal.role === 'operator') {
@@ -1664,6 +1859,8 @@ byId('sign-out').onclick = action(async () => {
   stopStream()
   inference?.abort()
   clearMemorySearch()
+  memorySharing.pending?.abort()
+  clearSharedReading()
   await request('/api/session', undefined, 'DELETE')
   location.reload()
 })

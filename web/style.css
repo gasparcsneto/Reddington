@@ -90,7 +90,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .agent-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge); }
 .agent-panel summary { cursor: pointer; font-size: .94rem; font-weight: 650; }
 .agent-panel button { margin-top: 8px; font-size: .8rem; }
-#agent-memory-editor {
+#agent-memory-editor, #memory-share-panel {
   margin-top: 12px;
   padding: 12px;
   border: 1px solid var(--edge);
@@ -98,6 +98,17 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
   background: #fffdfa;
 }
 #agent-memory-editor button { min-height: 38px; }
+#memory-share-panel button { min-height: 44px; overflow-wrap: anywhere; }
+#memory-share-profile, #memory-share-status, #memory-share-revoke-scope { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+#memory-share-status:empty { margin: 0; }
+#memory-share-create { margin-top: 12px; }
+#memory-share-expiry { min-width: 0; max-width: 100%; }
+#memory-share-review, #memory-share-reading, #memory-share-revoke, .memory-share-section { margin-top: 12px; }
+.memory-share-section ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.memory-share-section li { padding: 8px 0; border-bottom: 1px solid var(--edge); }
+.memory-share-section li button { width: 100%; text-align: left; }
+.memory-share-section li p { color: var(--muted); font-size: .75rem; margin: 4px 0; overflow-wrap: anywhere; }
+#memory-share-value { background: var(--paper); border: 1px solid var(--edge); border-radius: 6px; padding: 8px; overflow: auto; max-height: 200px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #memory-scope { margin: 8px 0 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 #memory-search { padding-bottom: 12px; border-bottom: 1px solid var(--edge); }
 #memory-search-status { margin: 8px 0 0; color: var(--muted); font-size: .8rem; }

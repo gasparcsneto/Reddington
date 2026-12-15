@@ -24,7 +24,10 @@ DELAY = """
         if (path === '/api/memory-search/alpha' && JSON.parse(options.body).query === 'hold this response') {
             // Hold an already-read real response so a late success can arrive even after abort.
             const buffered = new Response(await response.text(), {status: response.status, headers: response.headers});
-            await new Promise(resolve => { window.releaseMemorySearch = resolve; });
+            await new Promise(resolve => {
+                window.releaseMemorySearch = resolve;
+                document.documentElement.dataset.memorySearchHeld = 'true';
+            });
             return buffered;
         }
         return response;
@@ -51,6 +54,7 @@ def release_late_response(page):
     page.evaluate("""async () => {
         const release = window.releaseMemorySearch;
         window.releaseMemorySearch = null;
+        delete document.documentElement.dataset.memorySearchHeld;
         release();
         await new Promise(resolve => setTimeout(resolve, 0));
     }""")
@@ -109,7 +113,7 @@ def exercise(page, base, tokens):
 
     query.fill(HELD_TERM)
     query.press("Enter")
-    page.wait_for_function("typeof window.releaseMemorySearch === 'function'")
+    expect(page.locator("html")).to_have_attribute("data-memory-search-held", "true")
     query.fill("absent")
     expect(results).to_be_hidden()
     query.press("Enter")
@@ -120,7 +124,7 @@ def exercise(page, base, tokens):
 
     query.fill(HELD_TERM)
     query.press("Enter")
-    page.wait_for_function("typeof window.releaseMemorySearch === 'function'")
+    expect(page.locator("html")).to_have_attribute("data-memory-search-held", "true")
     profile.fill("beta")
     expect(query).to_have_value("")
     expect(value).to_have_value("")

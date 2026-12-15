@@ -163,6 +163,63 @@
             <button id="memory-save" type="button">Save memory</button>
           </fieldset>
         </details>
+        <details id="memory-share-panel" hidden>
+          <summary>Shared memory</summary>
+          <p id="memory-share-profile"></p>
+          <details id="memory-share-create">
+            <summary>Share a note</summary>
+            <form id="memory-share-form" aria-label="Share a note">
+              <fieldset id="memory-share-fields" class="preview-fields" aria-describedby="memory-share-profile">
+                <label for="memory-share-key">Source note key
+                  <input id="memory-share-key" maxlength="64" spellcheck="false" autocomplete="off" required>
+                </label>
+                <label for="memory-share-recipient">Recipient account
+                  <input id="memory-share-recipient" maxlength="64" spellcheck="false" autocomplete="off" required>
+                </label>
+                <label for="memory-share-destination">Recipient profile
+                  <input id="memory-share-destination" maxlength="64" spellcheck="false" autocomplete="off" required>
+                </label>
+                <label for="memory-share-usage"><span id="memory-share-usage-label">Grant permission</span>
+                  <select id="memory-share-usage" aria-labelledby="memory-share-usage-label">
+                    <option value="read">Read only</option>
+                    <option value="read_and_local_turn">Read and permit future local turns</option>
+                  </select>
+                </label>
+                <label for="memory-share-expiry">Grant expiry (UTC)
+                  <input type="datetime-local" id="memory-share-expiry" step="0.001" required>
+                </label>
+                <button type="submit">Review grant</button>
+              </fieldset>
+            </form>
+            <section id="memory-share-review" aria-labelledby="memory-share-review-title" hidden>
+              <h2 id="memory-share-review-title">Review grant</h2>
+              <dl id="memory-share-reviewed-fields" class="catalog-meta"></dl>
+              <button id="memory-share-confirm" type="button">Confirm sharing</button>
+            </section>
+          </details>
+          <button id="memory-share-refresh" type="button">Refresh shares</button>
+          <p id="memory-share-status" role="status"></p>
+          <section class="memory-share-section" aria-labelledby="memory-share-incoming-title">
+            <h2 id="memory-share-incoming-title">Received notes</h2>
+            <ul id="memory-share-incoming" aria-label="Received notes"></ul>
+            <button id="memory-share-more-incoming" type="button" hidden>More received notes</button>
+            <section id="memory-share-reading" aria-labelledby="memory-share-reading-title" hidden>
+              <h2 id="memory-share-reading-title">Shared note</h2>
+              <pre id="memory-share-value" aria-label="Shared note value" tabindex="-1"></pre>
+            </section>
+          </section>
+          <section class="memory-share-section" aria-labelledby="memory-share-outgoing-title">
+            <h2 id="memory-share-outgoing-title">Sent grants</h2>
+            <ul id="memory-share-outgoing" aria-label="Sent grants"></ul>
+            <button id="memory-share-more-outgoing" type="button" hidden>More sent grants</button>
+            <section id="memory-share-revoke" aria-labelledby="memory-share-revoke-title" hidden>
+              <h2 id="memory-share-revoke-title">Revoke grant</h2>
+              <p id="memory-share-revoke-scope"></p>
+              <button id="memory-share-revoke-cancel" type="button">Cancel revocation</button>
+              <button id="memory-share-revoke-confirm" type="button">Confirm revocation</button>
+            </section>
+          </section>
+        </details>
         <label for="agent-tool">Pure tool
           <select id="agent-tool"><option value="">No tool</option></select>
         </label>
