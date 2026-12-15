@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const MAX_PACKAGE_BYTES: usize = 128 * 1024;
+pub const MAX_SKILL_PACKAGE_BYTES: usize = 128 * 1024;
 const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
 
 pub(crate) const SCHEMA: &str = "
@@ -115,7 +115,7 @@ fn text_valid(text: &str, limit: usize, controls: &[u8]) -> bool {
 
 impl Package {
     fn parse(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() > MAX_PACKAGE_BYTES {
+        if bytes.len() > MAX_SKILL_PACKAGE_BYTES {
             return Err(Error::Invalid("skill package exceeds 128 KiB".into()));
         }
         let package: Self = serde_json::from_slice(bytes)
@@ -191,6 +191,7 @@ pub struct GrantChange<'a> {
 pub struct SkillCatalogEntry {
     pub reference: SkillReference,
     pub title: String,
+    pub generation: i64,
 }
 
 /// A resolution hint tied to the live profile of a future attachment request.
@@ -201,7 +202,13 @@ pub struct SkillAdmission {
     generation: i64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+impl SkillAdmission {
+    pub fn generation(&self) -> i64 {
+        self.generation
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct SkillAttachment {
     pub profile: String,
     pub reference: SkillReference,
@@ -452,7 +459,7 @@ impl SqliteStore {
     ) -> Result<Vec<SkillCatalogEntry>> {
         access.require_profile(profile)?;
         let mut query = self.connection.prepare(
-            "SELECT grant.skill_id,grant.revision,grant.package_sha256,revision.title
+            "SELECT grant.skill_id,grant.revision,grant.package_sha256,revision.title,grant.generation
              FROM skill_grants AS grant JOIN skill_revisions AS revision
                   USING (skill_id,revision,package_sha256)
              WHERE grant.profile=?1 ORDER BY grant.skill_id",
@@ -461,6 +468,7 @@ impl SqliteStore {
             Ok(SkillCatalogEntry {
                 reference: read_reference(row, 0)?,
                 title: row.get(3)?,
+                generation: row.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

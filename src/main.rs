@@ -3,6 +3,7 @@ mod inference;
 mod mcp_catalog;
 mod mcp_preview;
 mod mcp_workflow;
+mod skills_api;
 
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -580,6 +581,7 @@ fn app(
         );
 
     let protected = Router::new()
+        .merge(skills_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))

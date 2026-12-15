@@ -32,6 +32,7 @@ jobs:
           python3 tests/process_smoke.py
           python3 tests/effects_smoke.py
           python3 tests/identity_smoke.py
+          python3 tests/skills_api_smoke.py
           python3 tests/mcp_catalog_smoke.py
           python3 tests/mcp_approval_smoke.py
           python3 tests/mcp_workflow_smoke.py

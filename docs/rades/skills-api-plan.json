@@ -1,0 +1,83 @@
+{
+  "objective": "Validar a API autenticada de skills e preparar a montagem controlada do contexto de turno.",
+  "tasks": [
+    {
+      "id": "F1-MCP-WORKFLOW-SPEC",
+      "title": "Especificar aprovação MCP vinculada a workflow versionado",
+      "acceptance": "Contrato registra identidade, revisão, argumentos e esquema e define limites de recuperação e testes de aceitação de um nó puro",
+      "role": "Architect",
+      "priority": 1,
+      "after": []
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-STORE",
+      "title": "Implementar aprovação de passo e reserva atômica em SQLite",
+      "acceptance": "Aprovação ligada à revisão e ao login, disputa entre conexões e fencing verificados em testes de store antes de ligar o subprocesso ao workflow",
+      "role": "Engineer",
+      "priority": 2,
+      "after": [
+        "F1-MCP-WORKFLOW-SPEC"
+      ]
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-DISPATCH",
+      "title": "Integrar o supervisor autenticado à fixture MCP fixada",
+      "acceptance": "Revogação, cancelamento, pacote imutável, limite de concorrência e indisponibilidade de sandbox validados com fixture local controlada",
+      "role": "Engineer",
+      "priority": 3,
+      "after": [
+        "F1-MCP-WORKFLOW-STORE"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-MCP-WORKFLOW",
+      "title": "Revisar e executar o nó MCP puro no Studio",
+      "acceptance": "Workflow v2 no editor com proposta fixada, aprovação e despacho explícitos, eventos e resultados observáveis, acessibilidade por teclado e validação em desktop e smartphone, recibo obsoleto e replay, cancelamento em isolamento real com medição, proteção contra commit tardio e liberação da vaga",
+      "role": "UX",
+      "priority": 4,
+      "after": [
+        "F1-MCP-WORKFLOW-DISPATCH"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-CONTRACT",
+      "title": "Especificar skills locais, versionadas e vinculadas a perfis",
+      "acceptance": "Contrato de artefato, publicação e revisão local com revisão imutável, proveniência e limites de confiança. Casos executáveis para acesso cruzado e tentativa de ampliar permissões através de conteúdo",
+      "role": "Architect",
+      "priority": 5,
+      "after": [
+        "F1-STUDIO-MCP-WORKFLOW"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-STORE",
+      "title": "Implementar registro e concessões locais de skills em SQLite",
+      "acceptance": "Migração e revisões imutáveis, publicação concorrente, revogação com geração, acesso por perfil e auditoria testados em conexões SQLite independentes, incluindo reabertura e fencing",
+      "role": "Engineer",
+      "priority": 6,
+      "after": [
+        "F1-SKILLS-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-API",
+      "title": "Expor o registro de skills pela API autenticada",
+      "acceptance": "Operador publica, concede e revoga por referência e geração; perfil lê somente a concessão ativa; logout, acesso cruzado e geração obsoleta recusados em testes HTTP locais; respostas de auditoria sanitizadas",
+      "role": "Engineer",
+      "priority": 7,
+      "after": [
+        "F1-SKILLS-STORE"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-TURN-CONTEXT",
+      "title": "Admitir uma skill selecionada ao contexto de um turno local",
+      "acceptance": "Referência e geração explícitas, validação da sessão e vínculo no momento do turno, anexo de confiança limitada no provedor determinístico, recibo com proveniência e ensaios de replay, revogação e política de ferramentas",
+      "role": "Engineer",
+      "priority": 8,
+      "after": [
+        "F1-SKILLS-API"
+      ]
+    }
+  ]
+}
