@@ -202,6 +202,91 @@
         </details>
       </section>
     </details>
+    <details id="profile-routines" class="routine-workspace" hidden>
+      <summary>Routines</summary>
+      <p id="routine-status" role="status"></p>
+      <div class="routine-toolbar">
+        <ul id="routine-list" aria-label="Saved routines"></ul>
+        <div class="routine-actions">
+          <button id="routine-prev" type="button" hidden>Previous routines</button>
+          <button id="routine-next" type="button" hidden>Next routines</button>
+          <button id="routine-refresh" type="button">Refresh routines</button>
+          <button id="routine-new" type="button">New routine</button>
+        </div>
+      </div>
+      <form id="routine-form" class="routine-card" aria-labelledby="routine-form-heading" hidden>
+        <h2 id="routine-form-heading"></h2>
+        <fieldset id="routine-form-fields" class="preview-fields">
+          <label id="routine-key-field" for="routine-key">Routine key
+            <input id="routine-key" maxlength="64" pattern="[a-zA-Z0-9_\-]{1,64}" autocomplete="off" spellcheck="false" required>
+          </label>
+          <label for="routine-title">Routine title
+            <input id="routine-title" maxlength="160" autocomplete="off" required>
+          </label>
+          <label for="routine-start">Start date and time (UTC)
+            <input id="routine-start" type="datetime-local" min="1970-01-01T00:00" max="9999-12-31T23:59:59.999" step="0.001" required>
+          </label>
+          <label for="routine-frequency"><span id="routine-frequency-label">Frequency</span>
+            <select id="routine-frequency" aria-labelledby="routine-frequency-label">
+              <option value="once">Once</option>
+              <option value="interval">Fixed interval</option>
+            </select>
+          </label>
+          <label id="routine-period-field" for="routine-period" hidden>Interval (seconds)
+            <input id="routine-period" type="number" min="60" max="31536000" step="0.001" value="60" required disabled>
+          </label>
+          <label for="routine-grace">Late tolerance (seconds)
+            <input id="routine-grace" type="number" min="0" max="60" step="0.001" value="60" required>
+          </label>
+          <label for="routine-policy"><span id="routine-policy-label">Missed occurrence policy</span>
+            <select id="routine-policy" aria-labelledby="routine-policy-label">
+              <option value="skip">Skip missed time</option>
+              <option value="coalesce_latest">Record latest missed time within 24 hours</option>
+            </select>
+          </label>
+        </fieldset>
+        <div class="routine-actions">
+          <button id="routine-save" type="submit"></button>
+          <button id="routine-form-back" type="button">Close editor</button>
+        </div>
+      </form>
+      <section id="routine-detail" class="routine-card" aria-labelledby="routine-heading" hidden>
+        <header class="routine-toolbar">
+          <div>
+            <h2 id="routine-heading" tabindex="-1"></h2>
+            <p id="routine-meta"></p>
+          </div>
+          <div class="routine-actions">
+            <button id="routine-edit" type="button">Edit schedule</button>
+            <button id="routine-enable" type="button">Enable routine</button>
+            <button id="routine-pause" type="button">Pause routine</button>
+          </div>
+        </header>
+        <dl class="routine-definition">
+          <div><dt>Starts (UTC)</dt><dd id="routine-anchor"></dd></div>
+          <div><dt>Frequency</dt><dd id="routine-interval"></dd></div>
+          <div><dt>Late tolerance</dt><dd id="routine-tolerance"></dd></div>
+          <div><dt>Missed times</dt><dd id="routine-misfire"></dd></div>
+          <div><dt>Next time (UTC)</dt><dd id="routine-next-time"></dd></div>
+        </dl>
+        <details id="routine-history">
+          <summary>Routine history</summary>
+          <label for="routine-history-kind"><span id="routine-history-kind-label">History type</span>
+            <select id="routine-history-kind" aria-labelledby="routine-history-kind-label">
+              <option value="decisions">Planning decisions</option>
+              <option value="occurrences">Recorded occurrences</option>
+              <option value="configurations">Configuration changes</option>
+            </select>
+          </label>
+          <p id="routine-history-empty" hidden>No records in this history.</p>
+          <ol id="routine-records" aria-label="Routine records" tabindex="-1"></ol>
+          <div class="routine-actions">
+            <button id="routine-history-prev" type="button" hidden>Previous records</button>
+            <button id="routine-history-next" type="button" hidden>Next records</button>
+          </div>
+        </details>
+      </section>
+    </details>
     <aside class="inspector" aria-label="Node inspector">
       <div id="node-controls">
       <h2 id="node-title">Inspector</h2>

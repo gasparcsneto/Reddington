@@ -272,3 +272,27 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #skill-admin-catalog-status { margin: 9px 0 0; color: var(--muted); font-size: .8rem; }
 #skill-admin-catalog-list button { margin: 0; text-align: start; overflow-wrap: anywhere; }
 #skill-admin-catalog-list span { color: var(--muted); }
+
+.routine-workspace { max-width: 1120px; margin: auto; padding: 20px clamp(12px, 3vw, 28px); }
+.routine-workspace summary { cursor: pointer; font-weight: 650; }
+.routine-workspace button { min-height: 44px; overflow-wrap: anywhere; }
+.routine-workspace h2 { font-size: 1.1rem; overflow-wrap: anywhere; }
+.routine-toolbar, .routine-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.routine-toolbar { margin: 10px 0; justify-content: space-between; }
+#routine-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; list-style: none; min-width: 0; }
+#routine-list li { max-width: 100%; }
+#routine-list button[aria-current="true"] { border-color: var(--accent); background: #f2e2db; }
+.routine-card { margin-top: 12px; padding: clamp(12px, 3vw, 20px); border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; min-width: 0; }
+#routine-form-fields, .routine-definition { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr)); gap: 10px 16px; }
+#routine-form-fields { margin: 12px 0; min-width: 0; }
+#routine-form-fields input, #routine-form-fields select { min-height: 44px; min-width: 0; }
+.routine-definition { margin: 14px 0; }
+.routine-definition div { min-width: 0; }
+.routine-definition dt, #routine-meta, #routine-status, #routine-history-empty { font-size: .8rem; color: var(--muted); }
+.routine-definition dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: .88rem; }
+#routine-history { border-top: 1px solid var(--edge); padding-top: 12px; }
+#routine-history label { max-width: 280px; margin-top: 12px; }
+#routine-records { padding-inline-start: 21px; font-size: .84rem; overflow-wrap: anywhere; }
+#routine-records li { margin: 6px 0; }
+#routine-meta { margin: 6px 0 0; overflow-wrap: anywhere; }
+#routine-status:empty { margin: 0; }

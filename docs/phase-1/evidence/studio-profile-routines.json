@@ -1,0 +1,32 @@
+{
+  "baseline": "2a3dedc7c1ed34faf8beab20fc54c3d899d28403",
+  "baseline_ci": 49590374293,
+  "browser": {
+    "studio_routines": "passed",
+    "chromium": "156.0.8078.79",
+    "viewports": [[1440, 900], [390, 844]],
+    "browser_timezone": "America/Sao_Paulo",
+    "checks": [
+      "profile_scope",
+      "keyboard",
+      "utc_milliseconds",
+      "schedule_policy",
+      "enable_pause_and_revision_conflict",
+      "list_pagination",
+      "independent_history_pagination",
+      "late_response_on_signout",
+      "no_horizontal_overflow"
+    ]
+  },
+  "browser_regression": {
+    "studio_goals": "passed",
+    "studio_kanban": "passed",
+    "viewports": [[1440, 900], [390, 844]]
+  },
+  "browser_command": "python3 tests/studio_profile_routines_smoke.py --screenshots /tmp/reddington-c73-screens",
+  "browser_network": "isolated loopback with Chromium, Rust server and SQLite",
+  "history_fixture": "The browser populates schedules through authenticated HTTP. Decisions and occurrences are seeded for independent paging. The process test covers actual planning.",
+  "rust_passed_locally": 114,
+  "rust_ignored_locally": 2,
+  "next_task": "F1-PROFILE-ROUTINES-DELIVERY-CONTRACT"
+}
