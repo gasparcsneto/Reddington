@@ -1,0 +1,63 @@
+{
+  "objective": "Continuar F1-OPS e fronteiras de agentes, com testes locais e execução determinística.",
+  "tasks": [
+    {
+      "id": "C5-PREFLIGHT",
+      "title": "Verificar o checkpoint referência e separar o incremento",
+      "role": "Engineer",
+      "priority": 0,
+      "after": [],
+      "acceptance": "SHA, CI, PR e ledger conferidos"
+    },
+    {
+      "id": "C5-OPS",
+      "title": "Exercitar efeitos locais autorizados e reconciliação",
+      "role": "Engineer",
+      "priority": 1,
+      "after": [
+        "C5-PREFLIGHT"
+      ],
+      "acceptance": "Permissão, aprovação, outbox, fencing e falhas de um sink controlado"
+    },
+    {
+      "id": "C5-ACP",
+      "title": "Executar contrato ACP com processo supervisionado",
+      "role": "Engineer",
+      "priority": 2,
+      "after": [
+        "C5-OPS"
+      ],
+      "acceptance": "Sessão, stream, autorização, cancelamento e recuperação testados sem credenciais"
+    },
+    {
+      "id": "C5-MODELS",
+      "title": "Expor contrato e inventário de providers",
+      "role": "Engineer",
+      "priority": 3,
+      "after": [
+        "C5-ACP"
+      ],
+      "acceptance": "Roteamento e capacidades sem tornar fornecedor obrigatório; evidência de disponibilidade real"
+    },
+    {
+      "id": "C5-STUDIO",
+      "title": "Configurar e inspecionar o recorte suportado",
+      "role": "Engineer",
+      "priority": 4,
+      "after": [
+        "C5-MODELS"
+      ],
+      "acceptance": "Validação de conexão e uso dos controles em desktop e smartphone"
+    },
+    {
+      "id": "C5-VERIFY",
+      "title": "Publicar incremento, verificar CI e registrar próximo passo",
+      "role": "Engineer",
+      "priority": 5,
+      "after": [
+        "C5-STUDIO"
+      ],
+      "acceptance": "PR em rascunho e validação no SHA exato"
+    }
+  ]
+}

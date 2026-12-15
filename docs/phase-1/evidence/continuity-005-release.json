@@ -1,0 +1,21 @@
+{
+  "build": "release",
+  "runs": 30,
+  "nodes": 20,
+  "concurrent_clients": 4,
+  "server_bind_ready_ms": 6.69,
+  "latency_ms": {
+    "median": 87.53,
+    "p95": 136.94
+  },
+  "completed_runs_per_second": 41.1,
+  "server_cpu_seconds": 0.29,
+  "server_rss_kib": {
+    "before": 5432,
+    "after": 6692
+  },
+  "sqlite_wal_and_shm_growth_bytes": 4283288,
+  "graceful_restart_verify_and_stop_ms": 5.25,
+  "provider_token_usage": null,
+  "poll_interval_ms": 20
+}

@@ -91,7 +91,7 @@ PRAGMA user_version=3;
 ";
 
 pub struct SqliteStore {
-    connection: Connection,
+    pub(crate) connection: Connection,
 }
 
 impl From<rusqlite::Error> for Error {
@@ -147,7 +147,7 @@ impl SqliteStore {
         )?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !(0..=4).contains(&version) {
+        if !(0..=5).contains(&version) {
             return Err(Error::Storage("unsupported database schema version".into()));
         }
         if version == 0 {
@@ -161,11 +161,14 @@ impl SqliteStore {
         if version < 4 {
             tx.execute_batch("ALTER TABLE events ADD COLUMN worker TEXT; PRAGMA user_version=4;")?;
         }
+        if version < 5 {
+            tx.execute_batch(crate::effects::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
 
-    fn write(&mut self) -> Result<Transaction<'_>> {
+    pub(crate) fn write(&mut self) -> Result<Transaction<'_>> {
         Ok(self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?)

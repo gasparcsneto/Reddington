@@ -252,7 +252,7 @@ fn sqlite_migrates_existing_runs_without_changing_checkpoints() {
     assert!(tick(&mut db, &PureExecutor, "w1", || 1).unwrap());
     drop(db);
     let old = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
-    old.execute_batch("DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
+    old.execute_batch("DROP TABLE effect_audit; DROP TABLE effects; DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
         .unwrap();
     drop(old);
     let mut db = path.open();
@@ -386,7 +386,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        4
+        5
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -395,4 +395,128 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
         json!(23)
     );
     assert_eq!(db.run(run.run_id).unwrap().state, "running");
+}
+
+#[test]
+fn external_effects_require_approval_and_fence_expired_dispatches() {
+    use reddington::agent::{DeterministicProvider, TurnRequest};
+    use reddington::effects::{EffectRequest, Grant, Policy, TOOL};
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    let run = db.submit(admission(None), 1).unwrap();
+    assert!(tick(&mut db, &PureExecutor, "w1", || 2).unwrap());
+    assert!(tick(&mut db, &PureExecutor, "w1", || 3).unwrap());
+    let turn = db
+        .agent_turn(
+            "alpha",
+            "session",
+            TurnRequest {
+                request_key: "one".into(),
+                input: "sample".into(),
+                recall_key: None,
+                tool: None,
+            },
+            &DeterministicProvider,
+            4,
+        )
+        .unwrap();
+    let mut policy = Policy {
+        socket: "/tmp/private-test.sock".into(),
+        replay_safe: true,
+        grants: vec![Grant {
+            profile: "beta".into(),
+            workflow: "demo".into(),
+            revision: 1,
+            tool: TOOL.into(),
+            compensate: true,
+        }],
+    };
+    let request = || EffectRequest {
+        run_id: run.run_id,
+        turn_id: turn.id,
+        request_key: "key-a".into(),
+        reservation: "fixture".into(),
+        compensate_of: None,
+    };
+    assert!(matches!(
+        db.request_effect(request(), &policy, 5),
+        Err(Error::Forbidden)
+    ));
+    policy.grants[0].profile = "alpha".into();
+    let effect = db.request_effect(request(), &policy, 6).unwrap();
+    assert_eq!(
+        db.request_effect(request(), &policy, 7).unwrap().id,
+        effect.id
+    );
+    assert!(db.claim_effect(&policy, 8).unwrap().is_none());
+    db.decide_effect(effect.id, true, &policy, 9).unwrap();
+    let lease = db.claim_effect(&policy, 10).unwrap().unwrap();
+    assert!(db.claim_effect(&policy, 11).unwrap().is_none());
+    assert!(matches!(
+        db.decide_effect(effect.id, false, &policy, 12),
+        Err(Error::Conflict(_))
+    ));
+    drop(db);
+    let mut db = path.open();
+    let replacement = db.claim_effect(&policy, 3010).unwrap().unwrap();
+    assert_eq!(lease.key, replacement.key);
+    assert!(replacement.epoch > lease.epoch);
+    assert_eq!(
+        db.settle_effect(&lease, true, &policy, 3011),
+        Err(Error::StaleLease)
+    );
+    db.settle_effect(&replacement, true, &policy, 3012).unwrap();
+    assert_eq!(db.effect(effect.id).unwrap().state, "confirmed");
+    assert_eq!(
+        db.effect_audit(effect.id)
+            .unwrap()
+            .iter()
+            .map(|e| e.kind.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "requested",
+            "approved",
+            "claimed",
+            "retry_scheduled",
+            "claimed",
+            "confirmed"
+        ]
+    );
+
+    let cancelled = db
+        .request_effect(
+            EffectRequest {
+                request_key: "cancel".into(),
+                ..request()
+            },
+            &policy,
+            3013,
+        )
+        .unwrap();
+    db.decide_effect(cancelled.id, true, &policy, 3014).unwrap();
+    assert_eq!(
+        db.decide_effect(cancelled.id, false, &policy, 3015)
+            .unwrap()
+            .state,
+        "cancelled"
+    );
+    assert!(db.claim_effect(&policy, 3016).unwrap().is_none());
+
+    policy.replay_safe = false;
+    let ambiguous = db
+        .request_effect(
+            EffectRequest {
+                request_key: "ambiguous".into(),
+                ..request()
+            },
+            &policy,
+            3017,
+        )
+        .unwrap();
+    db.decide_effect(ambiguous.id, true, &policy, 3018).unwrap();
+    let dispatch = db.claim_effect(&policy, 3019).unwrap().unwrap();
+    db.settle_effect(&dispatch, false, &policy, 3020).unwrap();
+    assert_eq!(db.effect(ambiguous.id).unwrap().state, "dead_letter");
+    assert!(db.claim_effect(&policy, 3021).unwrap().is_none());
 }

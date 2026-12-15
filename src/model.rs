@@ -15,6 +15,7 @@ pub const LEASE_MS: i64 = 5_000;
 pub enum Error {
     Invalid(String),
     NotFound,
+    Forbidden,
     Conflict(String),
     Capacity,
     StaleLease,
@@ -27,6 +28,7 @@ impl fmt::Display for Error {
             Self::Invalid(detail) | Self::Conflict(detail) | Self::Storage(detail) => {
                 formatter.write_str(detail)
             }
+            Self::Forbidden => formatter.write_str("operation is not allowed"),
             Self::NotFound => formatter.write_str("resource not found"),
             Self::Capacity => formatter.write_str("local execution queue is full"),
             Self::StaleLease => formatter.write_str("worker lease is no longer valid"),

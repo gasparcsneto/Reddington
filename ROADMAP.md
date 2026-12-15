@@ -10,7 +10,7 @@
 7. Security, recovery, observability and benchmarks.
 8. Distributed execution and experimental reasoning engines.
 
-Each phase requires acceptance tests and review. Proposed stack: Rust/Axum/Tokio, React, SQLite initially; all choices subject to ADRs. No implementation is claimed yet.
+Each phase requires acceptance tests and review. The local product uses Rust, Axum, Tokio and SQLite with an independent browser editor. ADRs record the current stack and deferred alternatives.
 
 ## Phase 0 checkpoint
 
@@ -42,3 +42,23 @@ through the Rust/SQLite engine. It also exposes the deterministic agent,
 profile memory, core tools and an optional ACP handshake to Hermes. The next
 operational increment covers stronger isolation, external effects and
 multi-host execution. [Implementation record](docs/phase-1/implementation.md)
+
+
+## Continuity 005
+
+The local effect broker exercises approval, lease fencing, bounded retries,
+idempotent delivery to a controlled receiver and separately approved
+compensation. The ACP supervisor negotiates sessions in an isolated process.
+The Studio exposes the local provider, memory recalls, pure tools and JSON
+ports. [Operational evidence and next actions](docs/phase-1/continuity-005.md)
+
+1. Route one offline model through an authorized transport and verify its stream,
+   cancel, real usage if present, and approved tool calls.
+2. Add operator identity and authorization before exposing memory, audit,
+   effects or model routes to multiple operators. Bound aggregate peer resources.
+3. Extend workflow IR and editor with approval and tool nodes, then evaluate
+   MCP manifests and scoped skills.
+4. Measure graph rendering and recovery under controlled interruption, then
+   use the evidence to scope distributed deployment.
+
+[Resumable RADES checkpoint](docs/rades/continuity-005-state.json)

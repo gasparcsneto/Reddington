@@ -12,9 +12,9 @@ function message(text, error = false) {
   status.dataset.error = String(error)
 }
 
-async function request(path, data) {
+async function request(path, data, method = 'POST') {
   const response = await fetch(path, data === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   })
   const payload = await response.json()
   if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`)
@@ -109,6 +109,12 @@ function draw() {
     const kind = document.createElement('span')
     kind.textContent = node.kind === 'manual' ? 'Manual trigger' : 'Set fields'
     element.append(name, kind)
+    for (const port of node.kind === 'manual' ? ['output'] : ['input', 'output']) {
+      const dot = document.createElement('span')
+      dot.className = `port port-${port}`
+      dot.setAttribute('aria-hidden', 'true')
+      element.append(dot)
+    }
     place(element, node)
     element.addEventListener('click', () => select(node))
     element.addEventListener('keydown', (event) => {
@@ -151,6 +157,8 @@ function renderInspector() {
   const previous = byId('previous')
   previous.replaceChildren()
   previous.disabled = !editable
+  previous.setAttribute('aria-describedby', 'port-types')
+  byId('port-types').textContent = editable ? 'Input and output · JSON object' : 'Output · JSON object'
   if (editable) {
     const parent = state.doc.edges.find((edge) => edge.to === selected.id)?.from
     const descendants = new Set([selected.id])
@@ -281,7 +289,9 @@ function drawRun(run) {
   pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
   byId('result').textContent = JSON.stringify({
     output: run.output,
-    steps: run.steps.map(({ node_id, state, attempt, failure }) => ({ node_id, state, attempt, ...(failure ? { failure } : {}) })),
+    steps: run.steps.map(({ node_id, state, attempt, output, failure }) => ({ node_id, state, attempt,
+      ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
+    })),
   }, null, 2)
 }
 
@@ -342,6 +352,9 @@ byId('workflow-name').oninput = markDirty
 byId('fields').onchange = action(() => storeFields())
 byId('previous').onchange = action(({ target }) => {
   const node = selectedNode()
+  if (node?.kind !== 'set' || !target.value || !Array.from(target.options).some(({ value }) => value === target.value)) {
+    throw new Error('Select an available JSON output.')
+  }
   state.doc.edges = state.doc.edges.filter((edge) => edge.to !== node.id)
   state.doc.edges.push({ from: target.value, to: node.id })
   drawWires()
@@ -386,6 +399,55 @@ byId('run').onclick = action(async () => {
   }
 })
 
+function scope(id, optional = false) {
+  const value = byId(id).value.trim()
+  if (!value && optional) return null
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(value)) throw new Error('Use letters, numbers, underscores or hyphens for IDs.')
+  return value
+}
+
+byId('agent-tool').onchange = () => {
+  byId('tool-config').hidden = !byId('agent-tool').value
+  byId('tool-argument').value = byId('agent-tool').value === 'math.sum' ? '[2,3]' : '"hello"'
+}
+byId('memory-save').onclick = action(async () => {
+  const key = scope('memory-key')
+  await request(`/api/memory/${scope('agent-profile')}/${key}`, { value: byId('memory-value').value }, 'PUT')
+  message(`Saved memory ${key}.`)
+})
+byId('agent-send').onclick = action(async () => {
+  const button = byId('agent-send')
+  button.disabled = true
+  try {
+    const id = byId('agent-tool').value
+    let tool = null
+    if (id) {
+      try {
+        tool = { id, argument: JSON.parse(byId('tool-argument').value) }
+      } catch {
+        throw new Error('Tool argument must be valid JSON.')
+      }
+    }
+    const turn = await request(`/api/agents/${scope('agent-profile')}/${scope('agent-session')}/turns`, {
+      request_key: crypto.randomUUID(), input: byId('agent-input').value,
+      recall_key: scope('memory-key', true), tool,
+    })
+    byId('agent-result').textContent = JSON.stringify({
+      profile: turn.profile, session: turn.session, ...turn.reply,
+    }, null, 2)
+    message(`Recorded turn #${turn.id}.`)
+  } finally {
+    button.disabled = false
+  }
+})
+
+async function loadAgentCatalog() {
+  const [models, tools] = await Promise.all([request('/api/models'), request('/api/tools')])
+  for (const model of models) byId('agent-model').add(new Option(model.id, model.id))
+  for (const tool of tools) byId('agent-tool').add(new Option(tool.id, tool.id))
+  byId('agent-send').disabled = models.length === 0
+}
+
 try {
   const saved = await listWorkflows()
   if (saved.length) await openWorkflow(saved[0].id)
@@ -394,3 +456,4 @@ try {
   newDocument()
   message(error.message, true)
 }
+loadAgentCatalog().catch((error) => message(error.message, true))

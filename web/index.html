@@ -59,6 +59,7 @@
       <label for="previous">Previous node
         <select id="previous"></select>
       </label>
+      <p id="port-types" class="port-types"></p>
       <label for="fields">Set fields
         <textarea id="fields" rows="7" spellcheck="false"></textarea>
       </label>
@@ -71,6 +72,36 @@
 }</textarea>
         </label>
       </section>
+      <details class="agent-panel">
+        <summary>Local agent</summary>
+        <label for="agent-profile">Profile
+          <input id="agent-profile" maxlength="64" value="local">
+        </label>
+        <label for="agent-session">Session
+          <input id="agent-session" maxlength="64" value="session-1">
+        </label>
+        <label for="agent-model">Provider
+          <select id="agent-model" disabled></select>
+        </label>
+        <label for="memory-key">Memory key
+          <input id="memory-key" maxlength="64">
+        </label>
+        <label for="memory-value">Memory value
+          <textarea id="memory-value" rows="2" maxlength="4096"></textarea>
+        </label>
+        <button id="memory-save" type="button">Save memory</button>
+        <label for="agent-tool">Pure tool
+          <select id="agent-tool"><option value="">No tool</option></select>
+        </label>
+        <label id="tool-config" for="tool-argument" hidden>Tool argument
+          <input id="tool-argument" value="null">
+        </label>
+        <label for="agent-input">Prompt
+          <textarea id="agent-input" rows="3" maxlength="8192"></textarea>
+        </label>
+        <button id="agent-send" type="button" disabled>Send turn</button>
+        <pre id="agent-result" aria-label="Agent result" aria-live="polite"></pre>
+      </details>
     </aside>
   </main>
   <footer id="status" role="status" aria-live="polite">Loading local workspace</footer>

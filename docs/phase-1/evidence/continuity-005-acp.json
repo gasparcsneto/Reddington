@@ -1,0 +1,24 @@
+{
+  "reference": "Hermes Agent v1.0.3",
+  "sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+  "profile": "fresh and without credentials; outbound network namespace isolated",
+  "protocol_version": 1,
+  "load_session_capability": true,
+  "session_new": "passed",
+  "session_load_after_process_restart": true,
+  "initial_unwrapped_session_new": "8-second deadline exceeded",
+  "offline_prompt_probe": {
+    "return_code": 1,
+    "types": [
+      "initialized",
+      "session",
+      "text"
+    ],
+    "model_failure_marker": false,
+    "stop_reason": null,
+    "usage": null,
+    "transport_error": null
+  },
+  "real_model_completion_verified": false,
+  "isolation_smoke": "passed"
+}
