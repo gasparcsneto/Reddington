@@ -880,3 +880,13 @@ and credential cleanup. The next increment specifies deterministic
 conditions and branching for pure workflows.
 [Studio and evidence](docs/phase-1/studio-workflow-webhooks.md) ·
 [Checkpoint](docs/rades/studio-workflow-webhooks-state.json)
+
+## F1-WORKFLOW-CONDITIONS-CONTRACT
+
+The proposed IR v3 adds typed binary conditions, explicit source ports,
+and durable decisions for pure workflows. The SQLite reference covers
+branch fan-out, skipped subtrees, rollback, lease recovery, revision-pinned
+replay, and existing IR v1 workflows. The next increment implements and
+validates this contract in the Rust runtime.
+[Contract and evidence](docs/phase-1/workflow-conditions-contract.md) ·
+[Checkpoint](docs/rades/workflow-conditions-contract-state.json)
