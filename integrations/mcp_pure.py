@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 import tempfile
 import time
 
@@ -14,10 +15,13 @@ MAX_ARGUMENT_BYTES = 16_384
 
 
 def read_arguments(path):
-    if not path.is_file():
-        raise ValueError("preview arguments must be a local regular file")
-    with path.open("rb") as source:
-        data = source.read(MAX_ARGUMENT_BYTES + 1)
+    if path == Path("-"):
+        data = sys.stdin.buffer.read(MAX_ARGUMENT_BYTES + 1)
+    else:
+        if not path.is_file():
+            raise ValueError("preview arguments must be a local regular file")
+        with path.open("rb") as source:
+            data = source.read(MAX_ARGUMENT_BYTES + 1)
     if len(data) > MAX_ARGUMENT_BYTES:
         raise ValueError("preview arguments exceed the file limit")
     return parse_json(data)
@@ -43,7 +47,7 @@ def call_preview(client, tool, arguments):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tool", required=True, choices=[TOOL])
-    parser.add_argument("--arguments", required=True, type=Path, help="Local JSON arguments file")
+    parser.add_argument("--arguments", required=True, type=Path, help="Local JSON file or - for stdin")
     args = parser.parse_args()
 
     try:

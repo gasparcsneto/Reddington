@@ -147,7 +147,7 @@ impl SqliteStore {
         )?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !(0..=5).contains(&version) {
+        if !(0..=6).contains(&version) {
             return Err(Error::Storage("unsupported database schema version".into()));
         }
         if version == 0 {
@@ -163,6 +163,9 @@ impl SqliteStore {
         }
         if version < 5 {
             tx.execute_batch(crate::effects::SCHEMA)?;
+        }
+        if version < 6 {
+            tx.execute_batch(crate::mcp_approval::SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })

@@ -25,7 +25,7 @@ fn read_only(path: &Path) -> Result<Connection> {
 
 fn check(connection: &Connection) -> Result<BackupReport> {
     let schema_version = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if !(1..=5).contains(&schema_version) {
+    if !(1..=6).contains(&schema_version) {
         return Err(Error::Invalid(
             "unsupported Reddington database schema".into(),
         ));

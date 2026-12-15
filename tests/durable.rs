@@ -252,7 +252,7 @@ fn sqlite_migrates_existing_runs_without_changing_checkpoints() {
     assert!(tick(&mut db, &PureExecutor, "w1", || 1).unwrap());
     drop(db);
     let old = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
-    old.execute_batch("DROP TABLE effect_audit; DROP TABLE effects; DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
+    old.execute_batch("DROP TABLE mcp_pure_approvals; DROP TABLE effect_audit; DROP TABLE effects; DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
         .unwrap();
     drop(old);
     let mut db = path.open();
@@ -386,7 +386,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        5
+        6
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -528,4 +528,42 @@ fn external_effects_require_approval_and_fence_expired_dispatches() {
     db.settle_effect(&dispatch, false, &policy, 3020).unwrap();
     assert_eq!(db.effect(ambiguous.id).unwrap().state, "dead_letter");
     assert!(db.claim_effect(&policy, 3021).unwrap().is_none());
+}
+
+#[test]
+fn preview_receipt_can_be_consumed_once_across_connections() {
+    use reddington::mcp_approval::{Approval, Arguments, SCHEMA_SHA256, Scope, TOOL};
+    use std::sync::Barrier;
+
+    let database = Database::new();
+    let scope = Scope {
+        operator: "operator".into(),
+        login_scope: [1; 32],
+    };
+    let draft: Approval = serde_json::from_value(json!({
+        "tool": TOOL, "schema_sha256": SCHEMA_SHA256, "arguments": {"text":"probe", "limit":2}
+    }))
+    .unwrap();
+    let receipt = database.open().approve_preview(&scope, draft, 10).unwrap();
+    let receipt = serde_json::to_value(receipt).unwrap();
+    let id = receipt["id"].as_str().unwrap();
+    let barrier = Barrier::new(2);
+    let consume = || {
+        let args: Arguments = serde_json::from_value(json!({"text":"probe", "limit":2})).unwrap();
+        let mut store = database.open();
+        barrier.wait();
+        store.consume_preview(&scope, id, &args, 11)
+    };
+    std::thread::scope(|threads| {
+        let other = threads.spawn(consume);
+        let outcomes = [consume(), other.join().unwrap()];
+        assert_eq!(outcomes.iter().filter(|r| r.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|r| matches!(r, Err(Error::Conflict(_))))
+                .count(),
+            1
+        );
+    });
 }

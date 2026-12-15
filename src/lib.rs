@@ -2,6 +2,7 @@ pub mod agent;
 pub mod backup;
 pub mod effects;
 pub mod hermes;
+pub mod mcp_approval;
 pub mod model;
 pub mod ports;
 pub mod sqlite;
