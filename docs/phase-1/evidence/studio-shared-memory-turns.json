@@ -1,0 +1,71 @@
+{
+  "baseline": "e668a4eca1727eedd578b88d97fdf93198e1c35d",
+  "browser": "Chromium 156.0.8078.79",
+  "synthetic_inputs": true,
+  "network": "loopback em namespace isolado",
+  "fixture": {
+    "studio_shared_turn": "passed",
+    "engine": "fixture",
+    "cases": [
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "usage": {
+          "prompt_tokens": 500,
+          "completion_tokens": 1
+        }
+      },
+      {
+        "viewport": [
+          390,
+          844
+        ],
+        "usage": {
+          "prompt_tokens": 500,
+          "completion_tokens": 1
+        }
+      }
+    ],
+    "revoked_selection": "refused",
+    "cancelled_after_first_text": true,
+    "historical_receipt_without_text": true
+  },
+  "real": {
+    "studio_shared_turn": "passed",
+    "engine": "llama.cpp b7966",
+    "cases": [
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "usage": {
+          "prompt_tokens": 132,
+          "completion_tokens": 13
+        }
+      },
+      {
+        "viewport": [
+          390,
+          844
+        ],
+        "usage": {
+          "prompt_tokens": 132,
+          "completion_tokens": 13
+        }
+      }
+    ],
+    "revoked_selection": "refused",
+    "cancelled_after_first_text": true,
+    "historical_receipt_without_text": true,
+    "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+    "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df"
+  },
+  "provider_usage_scope": "Somente turnos concluídos. Os turnos cancelados não retornaram contagem.",
+  "browser_regressions": {
+    "studio_profile_context_smoke.py": "passed with pinned local model",
+    "studio_memory_sharing_smoke.py": "passed"
+  }
+}

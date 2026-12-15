@@ -505,3 +505,13 @@ state, finish reason and available token counts. Studio selection follows
 in the next increment.
 [API and evidence](docs/phase-1/shared-memory-local-turns.md) ·
 [Checkpoint](docs/rades/shared-memory-local-turn-state.json)
+
+## F1-MEMORY-SHARING-TURN-STUDIO
+
+An eligible received grant can be selected for one guarded local turn.
+The Studio streams the model response and exposes a separate receipt type
+for recipient-scoped provenance and usage. Browser checks cover revocation
+and cancellation on desktop and smartphone viewports. The next increment
+specifies local semantic search with profile scope and retention.
+[Studio and evidence](docs/phase-1/studio-shared-memory-turns.md) ·
+[Checkpoint](docs/rades/studio-shared-memory-turn-state.json)

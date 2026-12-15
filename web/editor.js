@@ -8,7 +8,7 @@ let agentSending = false
 const memoryEditor = { profile: '', target: '', busy: false }
 const memorySearch = { next: null, pending: null }
 const sharePath = '/api/memory-shares'
-const memorySharing = { pending: null, review: null, revoke: null, incoming: null, outgoing: null }
+const memorySharing = { pending: null, review: null, revoke: null, incoming: null, outgoing: null, turn: null }
 const agentSkill = { catalog: [], review: null, selection: null, busy: false, stale: false }
 const chooseSkillAgain = '?'
 const skillAdmin = { review: null, grant: null, busy: false }
@@ -834,6 +834,10 @@ function renderShareControls() {
   byId('memory-share-revoke').hidden = !memorySharing.revoke
   byId('memory-share-fields').disabled = busy
   for (const button of panel.querySelectorAll('button')) button.disabled = busy
+  for (const button of panel.querySelectorAll('[data-use-shared]')) {
+    button.hidden = !canUseSharedNote()
+    button.disabled = busy || agentSending || agentSkill.busy
+  }
   for (const direction of ['incoming', 'outgoing']) {
     byId(`memory-share-more-${direction}`).hidden = !memorySharing[direction]?.next_after
   }
@@ -870,7 +874,7 @@ function shareTime(expires) {
 }
 
 function grantPermission(usage) {
-  return usage === 'read_and_local_turn' ? 'Read and permit future local turns' : 'Read only'
+  return usage === 'read_and_local_turn' ? 'Read and permit local turns' : 'Read only'
 }
 
 function clearSharedReading() {
@@ -909,6 +913,25 @@ function shareEntry(direction, entry) {
   }
   details.append(`${grantPermission(share.usage)} · Expires `, shareTime(share.expires_ms))
   item.append(button, details)
+  if (incoming && share.usage === 'read_and_local_turn') {
+    const use = document.createElement('button')
+    use.type = 'button'
+    use.dataset.useShared = ''
+    use.textContent = `Use ${share.key} from ${share.owner} in local turn`
+    use.onclick = () => {
+      if (!canUseSharedNote() || agentSending || memorySharing.pending) return
+      if (share.expires_ms <= Date.now()) {
+        shareStatus('This grant has expired. Refresh shares.')
+        return
+      }
+      memorySharing.turn = share
+      const details = byId('agent-shared-selection-details')
+      details.replaceChildren(`${share.owner} / ${share.key} · Expires `, shareTime(share.expires_ms))
+      renderAgentSkills()
+      byId('agent-input').focus()
+    }
+    item.append(use)
+  }
   return item
 }
 
@@ -934,6 +957,8 @@ async function loadSharePage(direction, signal, more = false) {
 
 const refreshShareLists = shareAction(async (signal) => {
   clearSharedReading()
+  memorySharing.turn = null
+  renderAgentSkills()
   memorySharing.revoke = null
   await Promise.all([loadSharePage('incoming', signal), loadSharePage('outgoing', signal)])
   shareStatus('Shared memory refreshed.')
@@ -1024,6 +1049,16 @@ function allowsProfileModelContext() {
   return usesProfileInference() && byId('agent-model').selectedOptions[0].dataset.attachments === 'true'
 }
 
+function canUseSharedNote() {
+  return Boolean(session?.memory_sharing && allowsProfileModelContext())
+}
+
+byId('agent-shared-selection-clear').onclick = () => {
+  memorySharing.turn = null
+  renderAgentSkills()
+  byId('agent-input').focus()
+}
+
 function modelControls() {
   const local = byId('agent-model').value === 'llama-local'
   for (const id of ['agent-tool', 'tool-argument']) {
@@ -1044,7 +1079,8 @@ function skillCandidate() {
 }
 
 function renderAgentSkills() {
-  const enabled = hasAgentSkillPanel()
+  const shared = Boolean(memorySharing.turn && canUseSharedNote())
+  const enabled = hasAgentSkillPanel() && !shared
   const busy = agentSending || agentSkill.busy
   const picked = byId('agent-skill-choice').value
   byId('agent-skill-panel').hidden = !enabled
@@ -1057,11 +1093,16 @@ function renderAgentSkills() {
   const profileModel = usesProfileInference()
   const profileContext = allowsProfileModelContext()
   renderMemoryEditor()
-  byId('agent-context-memory-control').hidden = !profileContext
-  byId('agent-context-memory-key').disabled = busy || !profileContext
+  renderShareControls()
+  byId('agent-context-memory-control').hidden = !profileContext || shared
+  byId('agent-context-memory-key').disabled = busy || !profileContext || shared
+  byId('agent-shared-selection').hidden = !shared
+  byId('agent-shared-selection-clear').disabled = busy
   byId('agent-session').disabled = (profileModel && busy) ||
     (byId('agent-model').value === 'llama-local' && !profileModel)
   byId('agent-model-receipt').hidden = !profileModel
+  byId('agent-receipt-kind-field').hidden = !session?.memory_sharing
+  byId('agent-receipt-kind').disabled = busy
   byId('agent-model-turn-key').disabled = busy
   byId('agent-model-turn-check').disabled = busy || !byId('agent-model-turn-key').value.trim()
   byId('agent-send').disabled = !byId('agent-model').value || busy ||
@@ -1400,8 +1441,8 @@ function changeAdminGrant(operation) {
 byId('skill-admin-grant').onclick = () => changeAdminGrant('grant')
 byId('skill-admin-revoke').onclick = () => changeAdminGrant('revoke')
 
-function profileModelPath() {
-  return `/api/agents/${scope('agent-profile')}/${scope('agent-session')}/model-turns`
+function profileModelPath(shared = false) {
+  return `/api/agents/${scope('agent-profile')}/${scope('agent-session')}/${shared ? 'shared-model-turns' : 'model-turns'}`
 }
 
 function formatInferenceResult(text, usage) {
@@ -1415,7 +1456,29 @@ function showModelTurn(turn) {
   byId('agent-result').textContent = turn.result ? formatInferenceResult(turn.result.text, turn.result.usage) : ''
   showRecordedSkill(turn.context?.skill)
   showRecordedMemory(turn.context?.memory)
+  byId('agent-shared-receipt').hidden = true
   message(turn.state === 'succeeded' ? 'Local inference completed.' : `Model turn: ${label.toLowerCase()}.`)
+}
+
+function showSharedModelTurn(turn, keepLiveText = false) {
+  const label = { running: 'Running', succeeded: 'Completed', cancelled: 'Cancelled',
+    failed: 'Failed', interrupted: 'Interrupted' }[turn.state]
+  const source = turn.provenance
+  byId('agent-model-turn-state').textContent = `Shared turn #${turn.id} · ${label}`
+  if (!keepLiveText) byId('agent-result').textContent = ''
+  showRecordedSkill(null)
+  showRecordedMemory(null)
+  byId('agent-shared-recorded').textContent = `${source.owner} / ${source.key}`
+  byId('agent-shared-recorded-revision').textContent = source.revision
+  byId('agent-shared-recorded-grant').textContent = source.grant_id
+  displayMemoryExpiry(byId('agent-shared-recorded-deadline'), turn.deadline_ms)
+  byId('agent-shared-recorded-outcome').textContent = turn.completion?.finish ?? turn.reason ?? label
+  const usage = turn.completion?.usage
+  byId('agent-shared-recorded-usage').textContent = usage
+    ? `${usage.prompt_tokens ?? '—'} input · ${usage.completion_tokens ?? '—'} output`
+    : 'Unavailable'
+  byId('agent-shared-receipt').hidden = false
+  message(keepLiveText ? 'Local inference completed.' : 'Shared turn receipt loaded.')
 }
 
 function showRecordedMemory(memory) {
@@ -1440,12 +1503,14 @@ function clearModelTurnOutput() {
   byId('agent-result').textContent = ''
   showRecordedSkill(null)
   showRecordedMemory(null)
+  byId('agent-shared-receipt').hidden = true
 }
 
 byId('agent-model-turn-key').oninput = () => {
   clearModelTurnOutput()
   renderAgentSkills()
 }
+byId('agent-receipt-kind').onchange = clearModelTurnOutput
 byId('agent-session').oninput = () => {
   if (!usesProfileInference()) return
   byId('agent-model-turn-key').value = ''
@@ -1455,26 +1520,36 @@ byId('agent-session').oninput = () => {
 byId('agent-model-turn-check').onclick = action(async () => {
   if (!usesProfileInference() || agentSending) return
   const key = scope('agent-model-turn-key')
+  const shared = Boolean(session?.memory_sharing && byId('agent-receipt-kind').value === 'shared')
   agentSending = true
   renderAgentSkills()
   try {
-    showModelTurn(await request(`${profileModelPath()}/${key}`))
+    const turn = await request(`${profileModelPath(shared)}/${key}`, undefined, 'GET')
+    if (shared) showSharedModelTurn(turn)
+    else showModelTurn(turn)
   } finally {
     agentSending = false
     renderAgentSkills()
   }
 })
 
-async function infer(prompt, focusCancel, skill) {
+async function infer(prompt, focusCancel, skill, sharedNote) {
   const profile = usesProfileInference()
-  const path = profile ? profileModelPath() : '/api/inference'
+  const shared = Boolean(sharedNote)
+  if (shared && (!canUseSharedNote() || sharedNote.expires_ms <= Date.now())) {
+    throw new Error('The selected grant is unavailable. Refresh shares before trying again.')
+  }
+  const path = profile ? profileModelPath(shared) : '/api/inference'
   const turnState = byId('agent-model-turn-state')
-  const memory = allowsProfileModelContext() ? scope('agent-context-memory-key', true) : null
+  const memory = !shared && allowsProfileModelContext() ? scope('agent-context-memory-key', true) : null
   const payload = profile ? {
     request_key: crypto.randomUUID(), input: prompt,
-    ...(memory ? { recall_key: memory } : {}), ...(skill ? { skill } : {}),
+    ...(shared ? { grant_id: sharedNote.id } : {
+      ...(memory ? { recall_key: memory } : {}), ...(skill ? { skill } : {}),
+    }),
   } : { prompt }
   if (profile) {
+    byId('agent-receipt-kind').value = shared ? 'shared' : 'private'
     byId('agent-model-turn-key').value = payload.request_key
     turnState.textContent = 'Starting…'
   }
@@ -1499,7 +1574,9 @@ async function infer(prompt, focusCancel, skill) {
       throw new Error(detail?.message ?? `Local inference request failed (${response.status}).`, { cause: detail })
     }
     if (profile && response.status === 200) {
-      showModelTurn((await response.json()).turn)
+      const { turn } = await response.json()
+      if (shared) showSharedModelTurn(turn)
+      else showModelTurn(turn)
       return
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -1525,13 +1602,15 @@ async function infer(prompt, focusCancel, skill) {
       }
       if (!terminal) throw new Error('Local stream closed before completion.')
       output.textContent = formatInferenceResult(output.textContent, terminal.usage)
-      if (profile) turnState.textContent = `Turn #${turnId} · Saved`
+      if (profile) turnState.textContent = shared ? `Shared turn #${turnId} · Completed` : `Turn #${turnId} · Saved`
       message('Local inference completed.')
-      if (profile && (skill || memory)) {
+      if (profile && (shared || skill || memory)) {
         try {
           const receipt = await apiFetch(`${path}/${payload.request_key}`, { signal: controller.signal })
           if (!receipt.ok) throw new Error('Receipt unavailable')
-          showModelTurn(await receipt.json())
+          const turn = await receipt.json()
+          if (shared) showSharedModelTurn(turn, true)
+          else showModelTurn(turn)
         } catch {
           message('Local inference completed. Check turn for context provenance.')
         }
@@ -1558,6 +1637,7 @@ async function infer(prompt, focusCancel, skill) {
 }
 
 byId('agent-model').onchange = () => {
+  memorySharing.turn = null
   byId('agent-memory-editor').open = byId('agent-model').value !== 'llama-local'
   byId('agent-skill-choice').value = ''
   byId('agent-context-memory-key').value = ''
@@ -1573,12 +1653,12 @@ byId('agent-send').onclick = action(async () => {
   const focused = document.activeElement === button
   agentSending = true
   renderAgentSkills()
-  const skill = hasAgentSkillPanel() ? agentSkill.selection : null
+  const shared = memorySharing.turn
+  const skill = !shared && hasAgentSkillPanel() ? agentSkill.selection : null
   try {
     if (byId('agent-model').value === 'llama-local') {
-      showRecordedSkill(null)
-      showRecordedMemory(null)
-      await infer(byId('agent-input').value, focused, skill)
+      clearModelTurnOutput()
+      await infer(byId('agent-input').value, focused, skill, shared)
       return
     }
     const id = byId('agent-tool').value
@@ -1605,6 +1685,7 @@ byId('agent-send').onclick = action(async () => {
     if (skill && error.cause?.error === 'forbidden') staleAgentSkill()
     throw error
   } finally {
+    if (shared) memorySharing.turn = null
     agentSending = false
     renderAgentSkills()
   }

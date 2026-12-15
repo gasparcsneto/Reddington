@@ -41,7 +41,8 @@ e `REDDINGTON_TEST_GGUF`. Execute o modo real em namespace só com loopback.
 Os dois ensaios verificaram cancelamento após o primeiro fragmento de texto.
 No turno local concluído, o provedor registrou 132 tokens de entrada e 13
 de saída. O recibo não registra contagem para o turno cancelado.
-O próximo incremento liga os turnos compartilhados à seleção no Studio.
+O Studio permite selecionar a concessão e recuperar o recibo compartilhado.
+[Studio](studio-shared-memory-turns.md)
 [Ensaio](../../tests/shared_model_turn_smoke.py) ·
 [Evidências](evidence/shared-memory-local-turns.json) ·
 [Checkpoint](../rades/shared-memory-local-turn-state.json)

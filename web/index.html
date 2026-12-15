@@ -182,7 +182,7 @@
                 <label for="memory-share-usage"><span id="memory-share-usage-label">Grant permission</span>
                   <select id="memory-share-usage" aria-labelledby="memory-share-usage-label">
                     <option value="read">Read only</option>
-                    <option value="read_and_local_turn">Read and permit future local turns</option>
+                    <option value="read_and_local_turn">Read and permit local turns</option>
                   </select>
                 </label>
                 <label for="memory-share-expiry">Grant expiry (UTC)
@@ -248,6 +248,11 @@
           </div>
           <p id="agent-skill-status" role="status"></p>
         </section>
+        <section id="agent-shared-selection" aria-labelledby="agent-shared-selection-title" hidden>
+          <h2 id="agent-shared-selection-title">Shared note for next turn</h2>
+          <p id="agent-shared-selection-details"></p>
+          <button type="button" id="agent-shared-selection-clear">Clear shared note</button>
+        </section>
         <label for="agent-input">Prompt
           <textarea id="agent-input" rows="3" maxlength="8192"></textarea>
         </label>
@@ -256,6 +261,12 @@
         <pre id="agent-result" aria-label="Agent result" aria-live="polite"></pre>
         <section id="agent-model-receipt" aria-labelledby="agent-model-receipt-title" hidden>
           <h2 id="agent-model-receipt-title">Model turn</h2>
+          <label id="agent-receipt-kind-field" for="agent-receipt-kind" hidden><span id="agent-receipt-kind-label">Receipt type</span>
+            <select id="agent-receipt-kind" aria-labelledby="agent-receipt-kind-label">
+              <option value="private">Private turn</option>
+              <option value="shared">Shared-memory turn</option>
+            </select>
+          </label>
           <label for="agent-model-turn-key">Turn request key
             <input id="agent-model-turn-key" maxlength="64" spellcheck="false" autocomplete="off">
           </label>
@@ -266,6 +277,14 @@
             <dt>Memory last updated</dt><dd><time id="agent-memory-recorded-time"></time></dd>
             <dt id="agent-memory-expiry-label" hidden>Memory expiry at admission</dt>
             <dd id="agent-memory-expiry-value" hidden><time id="agent-memory-recorded-expiry"></time></dd>
+          </dl>
+          <dl id="agent-shared-receipt" class="catalog-meta" aria-label="Recorded shared memory provenance" hidden>
+            <dt>Shared note</dt><dd id="agent-shared-recorded"></dd>
+            <dt>Note revision</dt><dd><code id="agent-shared-recorded-revision"></code></dd>
+            <dt>Grant</dt><dd><code id="agent-shared-recorded-grant"></code></dd>
+            <dt>Turn deadline</dt><dd><time id="agent-shared-recorded-deadline"></time></dd>
+            <dt>Outcome</dt><dd id="agent-shared-recorded-outcome"></dd>
+            <dt>Token usage</dt><dd id="agent-shared-recorded-usage"></dd>
           </dl>
         </section>
         <dl id="agent-skill-receipt" class="catalog-meta" aria-label="Recorded skill provenance" hidden>
