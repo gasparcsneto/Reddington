@@ -968,3 +968,13 @@ incomplete connections, history, and compatibility. The next
 increment specifies bounded batch processing and durable cursors.
 [Studio and evidence](docs/phase-1/studio-workflow-join.md) ·
 [Checkpoint](docs/rades/studio-workflow-join-state.json)
+
+## F1-WORKFLOW-BATCH-CONTRACT
+
+The proposed IR v6 divides a pinned input list into bounded batches.
+Its SQLite model commits a durable cursor, retries the current batch,
+and emits the ordered result only after completion. Acceptance
+covers the 5/5/1 split, interrupted workers, cancellation, shared
+capacity, and replay. The next increment integrates the Rust queue.
+[Contract and evidence](docs/phase-1/workflow-batch-contract.md) ·
+[Checkpoint](docs/rades/workflow-batch-contract-state.json)
