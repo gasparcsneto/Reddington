@@ -3,6 +3,7 @@ mod inference;
 mod mcp_catalog;
 mod mcp_preview;
 mod mcp_workflow;
+mod profile_inference;
 mod skills_api;
 
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
@@ -455,11 +456,25 @@ async fn models(
         "context_tokens": null,
         "usage": false
     })];
-    if model.is_some() && access.operator() {
-        models.push(
-            json!({"id":"llama-local","streaming":true,"tool_calls":false,
-                           "max_input_bytes":4096,"context_tokens":null,"usage":true}),
-        );
+    if let Some(model) = model {
+        let profile_stream = access
+            .profile()
+            .is_some_and(|profile| model.allows_profile(profile));
+        if access.operator() || profile_stream {
+            let mut capability = json!({
+                "id": reddington::model_turns::PROVIDER,
+                "streaming": true,
+                "tool_calls": false,
+                "max_input_bytes": reddington::model_turns::MAX_MODEL_INPUT_BYTES,
+                "context_tokens": null,
+                "usage": true
+            });
+            if profile_stream {
+                capability["turn_transport"] = json!("profile");
+                capability["context_attachments"] = json!(false);
+            }
+            models.push(capability);
+        }
     }
     Json(models)
 }
@@ -599,6 +614,7 @@ fn app(
 
     let protected = Router::new()
         .merge(skills_api::routes())
+        .merge(profile_inference::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -747,8 +763,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
-    let model = inference::LocalModel::load()?;
     let identity = identity::Identity::load()?;
+    let model = inference::LocalModel::load(identity.as_deref())?;
+    if model.is_some() {
+        store
+            .lock()
+            .map_err(|_| "store lock failed")?
+            .recover_model_turns(now_ms())?;
+    }
     if identity.is_none()
         && store
             .lock()

@@ -1133,7 +1133,9 @@ async function loadAgentCatalog(profileOnly) {
   const [models, tools, effects] = await Promise.all([
     request('/api/models'), request('/api/tools'), profileOnly ? { enabled: false } : request('/api/effects'),
   ])
-  for (const model of models) byId('agent-model').add(new Option(model.id, model.id))
+  for (const model of models) {
+    if (model.turn_transport !== 'profile') byId('agent-model').add(new Option(model.id, model.id))
+  }
   for (const tool of tools) byId('agent-tool').add(new Option(tool.id, tool.id))
   byId('effect-panel').hidden = !effects.enabled
   modelControls()

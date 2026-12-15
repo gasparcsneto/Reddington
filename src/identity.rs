@@ -5,6 +5,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use reddington::mcp_approval::Scope;
 use reddington::model::{Error, Result as StoreResult, valid_id};
+use reddington::model_turns::ModelTurnLogin;
 use reddington::skills::SkillAccess;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -71,6 +72,11 @@ impl Session {
 pub struct Access(Option<Session>);
 
 impl Access {
+    pub fn profile(&self) -> Option<&str> {
+        let session = self.0.as_ref()?;
+        session.principal.profile.as_deref()
+    }
+
     pub fn actor(&self) -> &str {
         self.0
             .as_ref()
@@ -174,6 +180,26 @@ impl Identity {
                 }
             };
             operation(scope)
+        })
+    }
+
+    pub fn with_live_model_login<T>(
+        &self,
+        access: &Access,
+        profile: &str,
+        operation: impl FnOnce(ModelTurnLogin<'_>) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        self.with_live_session(access, |session| {
+            if session.principal.role != Role::Profile
+                || session.principal.profile.as_deref() != Some(profile)
+            {
+                return Err(Error::Forbidden);
+            }
+            operation(ModelTurnLogin {
+                access: SkillAccess::Profile(profile),
+                profile,
+                scope_nonce: &session.approval_scope,
+            })
         })
     }
 
@@ -380,6 +406,8 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                 Some("/api/models" | "/api/tools") => {}
                 Some(
                     "/api/agents/{profile}/{session}/turns"
+                    | "/api/agents/{profile}/{session}/model-turns"
+                    | "/api/agents/{profile}/{session}/model-turns/{request_key}"
                     | "/api/memory/{profile}/{key}"
                     | "/api/agents/{profile}/skills"
                     | "/api/agents/{profile}/skills/read",
