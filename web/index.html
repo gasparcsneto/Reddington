@@ -10,13 +10,26 @@
 <body>
   <header class="masthead">
     <img src="/brand.png" width="118" height="39" alt="Reddington">
-    <div class="toolbar">
+    <div class="toolbar" id="workflow-actions">
       <span id="revision-label">Draft</span>
       <button id="save" type="button">Save revision</button>
       <button id="run" class="primary" type="button">Run workflow</button>
     </div>
+    <button id="sign-out" type="button" hidden>Sign out</button>
   </header>
-  <main class="layout">
+  <section class="signin" id="signin" hidden aria-labelledby="signin-title">
+    <h1 id="signin-title">Sign in to Reddington</h1>
+    <form id="signin-form">
+      <label for="operator-id">Operator or profile ID
+        <input id="operator-id" autocomplete="username" maxlength="64" required>
+      </label>
+      <label for="operator-token">Access token
+        <input id="operator-token" type="password" autocomplete="current-password" minlength="64" maxlength="64" required>
+      </label>
+      <button id="sign-in" type="submit">Sign in</button>
+    </form>
+  </section>
+  <main class="layout" id="workspace" hidden>
     <aside class="library" aria-label="Workflow library">
       <div class="line">
         <h1>Workflows</h1>
@@ -55,6 +68,7 @@
       </div>
     </section>
     <aside class="inspector" aria-label="Node inspector">
+      <div id="node-controls">
       <h2 id="node-title">Inspector</h2>
       <label for="previous">Previous node
         <select id="previous"></select>
@@ -72,6 +86,7 @@
 }</textarea>
         </label>
       </section>
+      </div>
       <details class="agent-panel">
         <summary>Local agent</summary>
         <label for="agent-profile">Profile

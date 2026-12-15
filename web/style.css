@@ -91,3 +91,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .agent-panel button { margin-top: 8px; font-size: .8rem; }
 #agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 [hidden] { display: none !important; }
+.signin { background: var(--paper); max-width: 460px; margin: 28px auto; padding: 24px; border-radius: 8px; }
+.signin label { margin-block: 14px; }
+.layout[data-role="profile"] { display: block; }
+.layout[data-role="profile"] .inspector { border: 0; max-width: 520px; margin: auto; }

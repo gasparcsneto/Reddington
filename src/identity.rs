@@ -1,0 +1,328 @@
+use axum::Json;
+use axum::extract::{Extension, FromRequestParts, MatchedPath, Path, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use reddington::model::valid_id;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+use std::fs::File;
+use std::io::Read;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+
+const TTL: Duration = Duration::from_secs(1_800);
+type DigestBytes = [u8; 32];
+pub type Config = Option<Arc<Identity>>;
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Role {
+    Operator,
+    Profile,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Principal {
+    id: String,
+    role: Role,
+    profile: Option<String>,
+}
+
+struct Account {
+    principal: Principal,
+    verifier: DigestBytes,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountConfig {
+    id: String,
+    role: Role,
+    profile: Option<String>,
+    token_sha256: String,
+}
+
+#[derive(Clone)]
+struct Session {
+    principal: Principal,
+    expires: Instant,
+    revoked: Arc<AtomicBool>,
+}
+
+impl Session {
+    fn active(&self, now: Instant) -> bool {
+        !self.revoked.load(Ordering::Acquire) && now < self.expires
+    }
+}
+
+#[derive(Clone)]
+pub struct Access(Option<Session>);
+
+impl Access {
+    pub fn actor(&self) -> &str {
+        self.0
+            .as_ref()
+            .map_or("local-operator", |session| session.principal.id.as_str())
+    }
+
+    pub fn operator(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|session| session.principal.role == Role::Operator)
+    }
+
+    pub fn active(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|session| session.active(Instant::now()))
+    }
+}
+
+pub struct Identity {
+    accounts: HashMap<String, Account>,
+    sessions: Mutex<HashMap<DigestBytes, Session>>,
+}
+
+fn hex_digest(value: &str) -> Option<DigestBytes> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+fn token_digest(token: &str) -> Option<DigestBytes> {
+    if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(Sha256::digest(token.as_bytes()).into())
+    } else {
+        None
+    }
+}
+
+impl Identity {
+    pub fn load() -> Result<Config, Box<dyn std::error::Error>> {
+        let Some(path) = std::env::var_os("REDDINGTON_AUTH_FILE") else {
+            return Ok(None);
+        };
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 {
+                return Err("operator configuration must have private file permissions".into());
+            }
+        }
+        if !metadata.is_file() || metadata.len() > 16_384 {
+            return Err("operator configuration must be a regular file of at most 16 KiB".into());
+        }
+        let mut data = Vec::new();
+        file.take(16_385).read_to_end(&mut data)?;
+        if data.len() > 16_384 {
+            return Err("operator configuration exceeds 16 KiB".into());
+        }
+        let configs: Vec<AccountConfig> =
+            serde_json::from_slice(&data).map_err(|_| "invalid operator configuration JSON")?;
+        Ok(Some(Arc::new(Self::from_accounts(configs)?)))
+    }
+
+    fn from_accounts(configs: Vec<AccountConfig>) -> Result<Self, &'static str> {
+        if configs.is_empty() || configs.len() > 32 {
+            return Err("configure between one and 32 principals");
+        }
+        let mut accounts = HashMap::new();
+        let mut verifiers = HashSet::new();
+        for AccountConfig {
+            id,
+            role,
+            profile,
+            token_sha256,
+        } in configs
+        {
+            let valid_scope = match role {
+                Role::Operator => profile.is_none(),
+                Role::Profile => profile.as_deref().is_some_and(valid_id),
+            };
+            if !valid_scope
+                || !valid_id(&id)
+                || matches!(id.as_str(), "dispatcher" | "local-operator")
+                || accounts.contains_key(&id)
+            {
+                return Err("invalid or repeated principal");
+            }
+            let verifier = hex_digest(&token_sha256).ok_or("invalid principal verifier")?;
+            if !verifiers.insert(verifier) {
+                return Err("each principal requires a distinct token");
+            }
+            accounts.insert(
+                id.clone(),
+                Account {
+                    principal: Principal { id, role, profile },
+                    verifier,
+                },
+            );
+        }
+        if !accounts
+            .values()
+            .any(|a| a.principal.role == Role::Operator)
+        {
+            return Err("configure at least one operator");
+        }
+        Ok(Self {
+            accounts,
+            sessions: Mutex::default(),
+        })
+    }
+
+    fn session(&self, key: DigestBytes) -> Option<Session> {
+        self.sessions
+            .lock()
+            .ok()?
+            .get(&key)
+            .filter(|session| session.active(Instant::now()))
+            .cloned()
+    }
+
+    fn issue(&self, principal: &Principal) -> Result<String, StatusCode> {
+        let mut bytes = [0; 32];
+        File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut bytes))
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let mut token = String::with_capacity(64);
+        for byte in bytes {
+            write!(token, "{byte:02x}").expect("write to string");
+        }
+        let mut sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let now = Instant::now();
+        sessions.retain(|_, session| session.active(now));
+        // Retain only the newest login for each principal. Revocation also closes live event streams.
+        sessions.retain(|_, session| {
+            let previous = session.principal.id == principal.id;
+            if previous {
+                session.revoked.store(true, Ordering::Release);
+            }
+            !previous
+        });
+        sessions.insert(
+            Sha256::digest(token.as_bytes()).into(),
+            Session {
+                principal: principal.clone(),
+                expires: now + TTL,
+                revoked: Arc::default(),
+            },
+        );
+        Ok(token)
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<DigestBytes> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let (scheme, value) = values.next()?.to_str().ok()?.split_once(' ')?;
+    if values.next().is_some() || !scheme.eq_ignore_ascii_case("Bearer") {
+        return None;
+    }
+    token_digest(value)
+}
+
+fn failure(status: StatusCode, message: &str) -> Response {
+    let mut response = (status, Json(json!({"message":message}))).into_response();
+    if status == StatusCode::UNAUTHORIZED {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, "Bearer".parse().unwrap());
+    }
+    response
+}
+
+pub async fn mode(Extension(config): Extension<Config>) -> Json<serde_json::Value> {
+    Json(json!({"required":config.is_some()}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Login {
+    id: String,
+    token: String,
+}
+
+pub async fn login(Extension(config): Extension<Config>, Json(login): Json<Login>) -> Response {
+    let Some(config) = config else {
+        return failure(StatusCode::FORBIDDEN, "Local sign-in is disabled");
+    };
+    let (Some(proof), Some(account)) = (token_digest(&login.token), config.accounts.get(&login.id))
+    else {
+        return failure(StatusCode::UNAUTHORIZED, "Invalid operator credentials");
+    };
+    if !bool::from(proof.ct_eq(&account.verifier)) {
+        return failure(StatusCode::UNAUTHORIZED, "Invalid operator credentials");
+    }
+    match config.issue(&account.principal) {
+        Ok(token) => {
+            Json(json!({"token":token,"principal":account.principal,"expires_in":TTL.as_secs()}))
+                .into_response()
+        }
+        Err(status) => failure(status, "Local session unavailable"),
+    }
+}
+
+pub async fn logout(
+    Extension(config): Extension<Config>,
+    headers: HeaderMap,
+) -> Json<serde_json::Value> {
+    if let (Some(config), Some(key)) = (config, bearer(&headers))
+        && let Ok(mut sessions) = config.sessions.lock()
+        && let Some(session) = sessions.remove(&key)
+    {
+        session.revoked.store(true, Ordering::Release);
+    }
+    Json(json!({"signed_out":true}))
+}
+
+pub async fn authorize(State(config): State<Config>, mut request: Request, next: Next) -> Response {
+    if let Some(config) = config {
+        let Some(session) = bearer(request.headers()).and_then(|key| config.session(key)) else {
+            return failure(StatusCode::UNAUTHORIZED, "Sign in to the local workspace");
+        };
+        if session.principal.role == Role::Profile {
+            let pattern = request
+                .extensions()
+                .get::<MatchedPath>()
+                .map(MatchedPath::as_str);
+            match pattern {
+                Some("/api/models" | "/api/tools") => {}
+                Some("/api/agents/{profile}/{session}/turns" | "/api/memory/{profile}/{key}") => {
+                    let (mut parts, body) = request.into_parts();
+                    let path = Path::<(String, String)>::from_request_parts(&mut parts, &()).await;
+                    if !matches!(path, Ok(Path((profile, _))) if session.principal.profile.as_ref() == Some(&profile))
+                    {
+                        return failure(
+                            StatusCode::FORBIDDEN,
+                            "This profile is outside the session scope",
+                        );
+                    }
+                    request = Request::from_parts(parts, body);
+                }
+                _ => return failure(StatusCode::FORBIDDEN, "Operator access required"),
+            }
+        }
+        request.extensions_mut().insert(Access(Some(session)));
+    } else {
+        request.extensions_mut().insert(Access(None));
+    }
+    next.run(request).await
+}

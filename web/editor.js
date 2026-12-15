@@ -3,6 +3,7 @@ const state = { doc: null, revision: null, selected: null, dirty: false, run: nu
 let inference
 let effect
 let effectRequest
+let session
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
 const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
@@ -15,10 +16,23 @@ function message(text, error = false) {
   status.dataset.error = String(error)
 }
 
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers)
+  if (session) headers.set('Authorization', `Bearer ${session.token}`)
+  const response = await fetch(path, { ...options, headers })
+  if (session && response.status === 401 && path !== '/api/session') {
+    location.reload()
+    throw new Error('Local session ended.')
+  }
+  return response
+}
+
 async function request(path, data, method = 'POST') {
-  const response = await fetch(path, data === undefined ? {} : {
-    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
-  })
+  const options = data === undefined && method === 'POST' ? {} : {
+    method, headers: { 'Content-Type': 'application/json' },
+    ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
+  }
+  const response = await apiFetch(path, options)
   const payload = await response.json()
   if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`)
   return payload
@@ -305,6 +319,55 @@ function appendEvent(event) {
   byId('events').append(line)
 }
 
+async function updateRunEvent(id, source, event) {
+  if (state.stream !== source) return
+  appendEvent(event)
+  if (!event.kind.startsWith('run.')) return
+  const current = await request(`/api/runs/${id}`)
+  if (state.stream !== source) return
+  drawRun(current)
+  if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
+    stopStream()
+    await refreshHistory()
+  }
+}
+
+async function signedEvents(id, source, signal) {
+  let lastId = ''
+  for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+    const response = await apiFetch(`/api/runs/${id}/stream`, {
+      signal, headers: lastId ? { 'Last-Event-ID': lastId } : {},
+    })
+    if (!response.ok) throw new Error('Live updates are unavailable.')
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        buffer += chunk.value
+        const frames = buffer.split('\n\n')
+        buffer = frames.pop()
+        for (const frame of frames) {
+          if (signal.aborted) return
+          const lines = frame.split('\n')
+          const data = lines.find((line) => line.startsWith('data: '))
+          if (lines.includes('event: store_error')) throw new Error('Live updates are unavailable.')
+          if (!data) continue
+          lastId = lines.find((line) => line.startsWith('id: '))?.slice(4) ?? lastId
+          await updateRunEvent(id, source, JSON.parse(data.slice(6)))
+        }
+      }
+    } finally {
+      await reader.cancel()
+    }
+  }
+  if (!signal.aborted && state.stream === source) {
+    stopStream()
+    message('Live updates paused. Open the run in history to refresh.', true)
+  }
+}
+
 async function watch(id) {
   stopStream()
   state.run = id
@@ -318,21 +381,21 @@ async function watch(id) {
     await refreshHistory()
     return
   }
+  if (session) {
+    const controller = new AbortController()
+    const source = { close: () => controller.abort() }
+    state.stream = source
+    signedEvents(id, source, controller.signal).catch((error) => {
+      if (!controller.signal.aborted && state.stream === source) {
+        stopStream()
+        message(error.message, true)
+      }
+    })
+    return
+  }
   const source = new EventSource(`/api/runs/${id}/stream`)
   state.stream = source
-  source.onmessage = action(async ({ data }) => {
-    if (state.stream !== source) return
-    const event = JSON.parse(data)
-    appendEvent(event)
-    if (!event.kind.startsWith('run.')) return
-    const current = await request(`/api/runs/${id}`)
-    if (state.stream !== source) return
-    drawRun(current)
-    if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
-      stopStream()
-      await refreshHistory()
-    }
-  })
+  source.onmessage = action(({ data }) => updateRunEvent(id, source, JSON.parse(data)))
   source.addEventListener('store_error', () => {
     stopStream()
     message('Live updates paused. Open the run in history to refresh.', true)
@@ -425,6 +488,7 @@ function modelControls() {
   for (const id of ['agent-profile', 'agent-session', 'memory-key', 'memory-value', 'memory-save', 'agent-tool', 'tool-argument']) {
     byId(id).disabled = local
   }
+  if (session?.principal.role === 'profile') byId('agent-profile').disabled = true
 }
 
 async function infer(prompt) {
@@ -434,7 +498,7 @@ async function infer(prompt) {
   const output = byId('agent-result')
   output.textContent = ''
   try {
-    const response = await fetch('/api/inference', {
+    const response = await apiFetch('/api/inference', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt }), signal: controller.signal,
     })
@@ -541,8 +605,10 @@ byId('effect-approve').onclick = action(async () => showEffect(await request(`/a
 byId('effect-deny').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}/cancel`, {})))
 byId('effect-refresh').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}`)))
 
-async function loadAgentCatalog() {
-  const [models, tools, effects] = await Promise.all([request('/api/models'), request('/api/tools'), request('/api/effects')])
+async function loadAgentCatalog(profileOnly) {
+  const [models, tools, effects] = await Promise.all([
+    request('/api/models'), request('/api/tools'), profileOnly ? { enabled: false } : request('/api/effects'),
+  ])
   for (const model of models) byId('agent-model').add(new Option(model.id, model.id))
   for (const tool of tools) byId('agent-tool').add(new Option(tool.id, tool.id))
   byId('agent-send').disabled = models.length === 0
@@ -550,12 +616,58 @@ async function loadAgentCatalog() {
   modelControls()
 }
 
+async function startWorkspace() {
+  const profileOnly = session?.principal.role === 'profile'
+  byId('workspace').hidden = false
+  byId('signin').hidden = true
+  byId('sign-out').hidden = !session
+  byId('workflow-actions').hidden = profileOnly
+  if (profileOnly) {
+    byId('workspace').dataset.role = 'profile'
+    document.querySelector('.workbench').hidden = true
+    document.querySelector('.library').hidden = true
+    byId('node-controls').hidden = true
+    byId('agent-profile').value = session.principal.profile
+    message(`Signed in to profile ${session.principal.profile}.`)
+  } else {
+    const saved = await listWorkflows()
+    if (saved.length) await openWorkflow(saved[0].id)
+    else newDocument()
+  }
+  await loadAgentCatalog(profileOnly)
+}
+
+byId('signin-form').onsubmit = action(async (event) => {
+  event.preventDefault()
+  const button = byId('sign-in')
+  button.disabled = true
+  try {
+    session = await request('/api/session', {
+      id: byId('operator-id').value.trim(), token: byId('operator-token').value,
+    })
+    await startWorkspace()
+  } finally {
+    byId('operator-token').value = ''
+    button.disabled = false
+  }
+})
+
+byId('sign-out').onclick = action(async () => {
+  stopStream()
+  inference?.abort()
+  await request('/api/session', undefined, 'DELETE')
+  location.reload()
+})
+
 try {
-  const saved = await listWorkflows()
-  if (saved.length) await openWorkflow(saved[0].id)
-  else newDocument()
+  const { required } = await request('/api/session')
+  if (required) {
+    byId('signin').hidden = false
+    byId('workflow-actions').hidden = true
+    message('Sign in to open the local workspace.')
+  } else {
+    await startWorkspace()
+  }
 } catch (error) {
-  newDocument()
   message(error.message, true)
 }
-loadAgentCatalog().catch((error) => message(error.message, true))

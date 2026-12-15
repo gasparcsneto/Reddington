@@ -31,9 +31,11 @@ class ReadinessTest(unittest.TestCase):
         lock = tomllib.loads(lockfile.read_text())
         actual = {(p["name"], p["version"], p["checksum"])
                   for p in lock["package"] if p.get("source")}
-        with (ROOT / "audit/licensing/f1-dependencies.csv").open(newline="") as data:
-            audited = {(r["nome"],r["versao"],r["sha256_distribuicao"]) for r in csv.DictReader(data)}
-        self.assertEqual(actual,audited)
+        audited = set()
+        for name in ("f1-dependencies.csv", "identity-dependencies.csv"):
+            with (ROOT / "audit/licensing" / name).open(newline="") as data:
+                audited.update((r["nome"], r["versao"], r["sha256_distribuicao"]) for r in csv.DictReader(data))
+        self.assertEqual(actual, audited)
 
     def test_successor_plan_has_qualified_gate(self):
         plan = json.loads((ROOT / "docs/rades/continuity-004-plan.json").read_text())

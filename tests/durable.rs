@@ -440,21 +440,26 @@ fn external_effects_require_approval_and_fence_expired_dispatches() {
         compensate_of: None,
     };
     assert!(matches!(
-        db.request_effect(request(), &policy, 5),
+        db.request_effect(request(), &policy, 5, "local-operator"),
         Err(Error::Forbidden)
     ));
     policy.grants[0].profile = "alpha".into();
-    let effect = db.request_effect(request(), &policy, 6).unwrap();
+    let effect = db
+        .request_effect(request(), &policy, 6, "local-operator")
+        .unwrap();
     assert_eq!(
-        db.request_effect(request(), &policy, 7).unwrap().id,
+        db.request_effect(request(), &policy, 7, "local-operator")
+            .unwrap()
+            .id,
         effect.id
     );
     assert!(db.claim_effect(&policy, 8).unwrap().is_none());
-    db.decide_effect(effect.id, true, &policy, 9).unwrap();
+    db.decide_effect(effect.id, true, &policy, 9, "local-operator")
+        .unwrap();
     let lease = db.claim_effect(&policy, 10).unwrap().unwrap();
     assert!(db.claim_effect(&policy, 11).unwrap().is_none());
     assert!(matches!(
-        db.decide_effect(effect.id, false, &policy, 12),
+        db.decide_effect(effect.id, false, &policy, 12, "local-operator"),
         Err(Error::Conflict(_))
     ));
     drop(db);
@@ -492,11 +497,13 @@ fn external_effects_require_approval_and_fence_expired_dispatches() {
             },
             &policy,
             3013,
+            "local-operator",
         )
         .unwrap();
-    db.decide_effect(cancelled.id, true, &policy, 3014).unwrap();
+    db.decide_effect(cancelled.id, true, &policy, 3014, "local-operator")
+        .unwrap();
     assert_eq!(
-        db.decide_effect(cancelled.id, false, &policy, 3015)
+        db.decide_effect(cancelled.id, false, &policy, 3015, "local-operator")
             .unwrap()
             .state,
         "cancelled"
@@ -512,9 +519,11 @@ fn external_effects_require_approval_and_fence_expired_dispatches() {
             },
             &policy,
             3017,
+            "local-operator",
         )
         .unwrap();
-    db.decide_effect(ambiguous.id, true, &policy, 3018).unwrap();
+    db.decide_effect(ambiguous.id, true, &policy, 3018, "local-operator")
+        .unwrap();
     let dispatch = db.claim_effect(&policy, 3019).unwrap().unwrap();
     db.settle_effect(&dispatch, false, &policy, 3020).unwrap();
     assert_eq!(db.effect(ambiguous.id).unwrap().state, "dead_letter");

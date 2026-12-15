@@ -6,3 +6,6 @@ configuration are recorded in audit/licensing/f1-dependencies.csv and
 audit/licensing/f1-third-party.txt. The Reddington logo was supplied by
 the project owner. Trademark rights are addressed by section 6 of the
 Apache License, Version 2.0.
+
+Additional local identity dependencies and their notices are recorded in
+audit/licensing/identity-dependencies.csv and audit/licensing/identity-third-party.txt.

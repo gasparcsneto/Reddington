@@ -1,0 +1,17 @@
+{
+  "objective": "Validar a identidade local e preparar a descoberta MCP por operador com escopo explícito.",
+  "tasks": [
+    {
+      "id": "F1-IDENTITY",
+      "title": "Autenticar operadores e restringir acesso a perfis, execuções e auditoria",
+      "acceptance": "Sessão, autorização no servidor, trilhas atribuídas e revogação validadas localmente e na CI",
+      "role": "Security", "priority": 1, "after": []
+    },
+    {
+      "id": "F1-TOOL-MCP",
+      "title": "Verificar descoberta MCP em transporte local controlado",
+      "acceptance": "Fixar versão do protocolo, validar descoberta e recusar capabilities sem manifesto ou permissão",
+      "role": "Integration", "priority": 2, "after": ["F1-IDENTITY"]
+    }
+  ]
+}

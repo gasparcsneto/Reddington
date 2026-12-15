@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-identity",
+  "predecessor": "docs/rades/continuity-006-state.json",
+  "baseline": "1228a99485fbe07a83a44b8bc45cb7526441d07b",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-identity",
+  "plan_digest": "d800b676b034c532c652d53a270e59b142ee02be019d69d2eb5c9470e623a580",
+  "completed": {
+    "F1-IDENTITY": "docs/phase-1/identity.md"
+  }
+}
