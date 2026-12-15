@@ -1,0 +1,39 @@
+{
+  "baseline": "c328bc2983ec2fc3ea7eb657dbcafc88ca0db0a0",
+  "baseline_ci": 49632758632,
+  "proposed_workflow_ir": 4,
+  "local_model_environment": { "python": "3.12.14", "sqlite": "3.53.1" },
+  "reference": {
+    "project": "n8n",
+    "version": "3.5.6",
+    "sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+    "matrix_id": "N8-019",
+    "observation_reused": "Static evidence for time, webhook and form wait modes. No upstream runtime observation was recorded for this requirement."
+  },
+  "contract_limits": { "min_wait_ms": 1, "max_wait_ms": 86400000, "wake_batch": 32, "shared_open_runs": 128 },
+  "test_commands": [
+    "python3 -m unittest discover -s tests -p 'test_workflow_wait_contract.py' -v",
+    "python3 -m unittest discover -s tests -v",
+    "python3 -m rades.handoff",
+    "git diff --check"
+  ],
+  "contract_tests_passed": 13,
+  "python_passed": 217,
+  "checks": [
+    "version_typed_duration_and_ports",
+    "deadline_and_lease_release",
+    "absolute_utc_boundary",
+    "expired_arm_lease_fencing",
+    "concurrent_wake_after_reopen",
+    "atomic_arm_and_wake_rollback",
+    "idempotent_cancellation_before_and_after_due",
+    "parallel_failure_cancels_pending_timer",
+    "simultaneous_cancellation_and_wake",
+    "branch_decision_and_replay_pinned_revision",
+    "bounded_due_order",
+    "shared_queue_capacity",
+    "legacy_and_conditional_checkpoints"
+  ],
+  "scope": "Independent Python/SQLite model with an injected clock and real concurrent connections. Rust execution, migration, process restart and time-to-resume measurements follow in later increments.",
+  "next_task": "F1-WORKFLOW-WAIT-ENGINE"
+}
