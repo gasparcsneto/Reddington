@@ -87,10 +87,11 @@ def studio_guard(base, tokens):
         browser = app.chromium.launch(executable_path=os.environ.get("REDDINGTON_TEST_CHROMIUM", "/usr/bin/chromium"),
                                       args=["--no-sandbox"])
         page = browser.new_page()
+        page.add_init_script("Object.defineProperty(JSON, 'rawJSON', { value: undefined })")
         sign_in(page, base, tokens, "operator")
         expect(page.locator("#workflow-name")).to_have_value("Studio legacy workflow")
         page.get_by_role("button", name="Branch numeric types", exact=True).press("Enter")
-        expect(page.locator("#status")).to_contain_text("preserve its numeric types")
+        expect(page.locator("#status")).to_contain_text("without exact JSON number support")
         expect(page.locator("#workflow-name")).to_have_value("Studio legacy workflow")
         browser.close()
 

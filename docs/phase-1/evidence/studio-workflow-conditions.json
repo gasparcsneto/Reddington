@@ -1,0 +1,38 @@
+{
+  "baseline": "6f6447642160559265f4dd5b8b14c9f191d84768",
+  "baseline_ci": 49630071719,
+  "workflow_ir": 3,
+  "local_browser": {
+    "chromium": "156.0.8078.79",
+    "viewports": [[1440, 900], [390, 844]],
+    "backend": "Rust and SQLite on isolated loopback",
+    "result": "passed"
+  },
+  "test_commands": [
+    "node --input-type=module --check < web/editor.js",
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/studio_workflow_conditions_smoke.py",
+    "python3 tests/workflow_conditions_smoke.py --studio",
+    "python3 tests/studio_workflow_schedules_smoke.py",
+    "python3 tests/studio_workflow_webhooks_smoke.py",
+    "python3 tests/studio_mcp_workflow_smoke.py",
+    "python3 -m rades.handoff"
+  ],
+  "rust_passed": 147,
+  "rust_ignored": 2,
+  "checks": [
+    "keyboard_graph_editing",
+    "typed_predicate_and_invalid_literal",
+    "true_false_source_ports",
+    "integer_decimal_exponent_request_bytes",
+    "large_integer_edit_round_trip",
+    "durable_branch_and_skipped_steps",
+    "pinned_replay",
+    "no_horizontal_overflow",
+    "explicit_guard_without_browser_number_support"
+  ],
+  "scope": "Local Chromium acceptance. Hosted CI exercises JavaScript syntax and the raw HTTP conditions flow. The editor preserves the numeric token sent to the server, whose stored JSON can canonicalize floating point notation.",
+  "next_task": "F1-WORKFLOW-WAIT-CONTRACT"
+}

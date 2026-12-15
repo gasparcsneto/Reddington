@@ -30,3 +30,10 @@ HTTP verifica a classificação numérica após persistência, worker e
 replay. O runtime usa decodificação JSON com `float_roundtrip` para
 conservar o valor de ponto flutuante entre leituras.
 [Motor e evidências](../phase-1/workflow-conditions-engine.md)
+
+A Continuidade 090 integra portas de origem e configuração do
+predicado ao Studio. A edição detecta suporte do navegador a tokens
+numéricos de origem e transporte JSON bruto. A publicação e a execução
+manual conservam inteiros, decimais e expoentes na transmissão. A
+interface de execução mostra a decisão e a origem dos passos ignorados.
+[Studio e aceitação](../phase-1/studio-workflow-conditions.md)

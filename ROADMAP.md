@@ -899,3 +899,13 @@ checks run through HTTP, storage, a worker and replay. The next increment
 adds conditional graph editing and number-preserving inputs to Studio.
 [Engine and evidence](docs/phase-1/workflow-conditions-engine.md) ·
 [Checkpoint](docs/rades/workflow-conditions-engine-state.json)
+
+## F1-WORKFLOW-CONDITIONS-STUDIO
+
+Studio creates and edits pure conditions with explicit branch ports and
+typed predicates. Manual submission preserves numeric tokens and execution
+history exposes the chosen port and skipped steps. Chromium acceptance
+covers desktop, smartphone and replay of a distinct pinned revision.
+The next increment specifies durable timed waits for pure workflows.
+[Studio and evidence](docs/phase-1/studio-workflow-conditions.md) ·
+[Checkpoint](docs/rades/studio-workflow-conditions-state.json)

@@ -5,8 +5,8 @@ puros. Cada condição aplica um predicado tipado e escolhe a saída
 `true` ou `false`. A validação da revisão exige uma porta de origem
 válida para cada aresta do IR v3. A admissão fixa a revisão e a entrada.
 Os caminhos de agendamento e webhook continuam qualificados para IR v1.
-O Studio orienta operadores de IR v3 a usar a API até a integração
-de edição com preservação dos tipos numéricos.
+O Studio oferece edição do IR v3 em navegadores que preservam
+tokens numéricos do JSON. [Configuração e limites do Studio](studio-workflow-conditions.md)
 [Contrato IR v3](workflow-conditions-contract.md) ·
 [Validador](../../src/model.rs)
 
@@ -50,8 +50,8 @@ original, preservando a decisão.
 Cinco testes Rust exercitam migração, rollback, fencing de lease,
 retomada, replay, passos ignorados, folhas sem conexão e recusa de IR v3
 no agendamento e webhook. O teste de processo cobre 20 casos
-por HTTP e três replays, com verificação local do bloqueio de edição no
-Studio.
+por HTTP e três replays. A validação local do Studio inclui um navegador
+sem suporte às operações de JSON necessárias para editar IR v3.
 [Testes Rust](../../tests/durable/workflow_conditions.rs) ·
 [Teste de processo](../../tests/workflow_conditions_smoke.py) ·
 [Evidência](evidence/workflow-conditions-engine.json) ·
