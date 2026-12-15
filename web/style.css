@@ -90,6 +90,26 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .agent-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge); }
 .agent-panel summary { cursor: pointer; font-size: .94rem; font-weight: 650; }
 .agent-panel button { margin-top: 8px; font-size: .8rem; }
+#profile-goals button { min-height: 44px; overflow-wrap: anywhere; }
+#goal-status, #goal-meta, #goal-events { font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+#goal-status:empty { margin: 0; }
+#goal-create, #goal-history { margin-top: 14px; }
+#goal-detail, #goal-review {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: #fffdfa;
+  overflow-wrap: anywhere;
+}
+#goal-list { margin: 10px 0 0; }
+#goal-list:empty { margin: 0; }
+#goal-list button { width: 100%; margin: 0; text-align: left; }
+#goal-list button[aria-current="true"] { border-color: var(--accent); }
+#goal-criteria, #goal-review-context { white-space: pre-wrap; }
+#goal-events { padding-inline-start: 20px; }
+#goal-events li { padding: 4px 0; }
+.goal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 #agent-memory-editor, #memory-share-panel {
   margin-top: 12px;
   padding: 12px;

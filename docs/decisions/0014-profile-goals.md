@@ -37,3 +37,9 @@ A rota mantém o vínculo de autoridade durante a operação e o
 store verifica o prazo do login antes de confirmar a transação.
 Novas sessões no perfil recuperam o estado confirmado.
 [API autenticada](../phase-1/profile-goals-api.md)
+
+A Continuidade 064 apresenta objetivos no Studio. A interface usa a
+revisão da API para cada comando e carrega a versão atual quando
+recebe um conflito. A confirmação de conclusão fica vinculada à
+revisão apresentada ao membro do perfil.
+[Studio e evidência](../phase-1/studio-profile-goals.md)

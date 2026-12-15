@@ -668,6 +668,15 @@ fn app(
             }),
         )
         .route(
+            "/profile-goals.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/profile-goals.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (

@@ -1,0 +1,57 @@
+{
+  "baseline": "e7574bc4f262787680c1af4803f7ad87f708d7ff",
+  "baseline_ci": 49569844847,
+  "browser": {
+    "studio_goals": "passed",
+    "chromium": "156.0.8078.79",
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ]
+    ],
+    "checks": [
+      "profile_scope",
+      "keyboard",
+      "creation",
+      "revision_conflict",
+      "explicit_completion",
+      "explicit_cancellation",
+      "list_pagination",
+      "event_pagination",
+      "late_response_on_signout",
+      "no_horizontal_overflow"
+    ]
+  },
+  "delegation_browser_regression": {
+    "chromium": "156.0.8078.79",
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ]
+    ],
+    "model": "synthetic_loopback_parent",
+    "checks": [
+      "opt_in",
+      "keyboard",
+      "review_invalidation",
+      "exact_i64",
+      "scoped_late_receipt",
+      "queued_cancel",
+      "reauthentication",
+      "no_horizontal_overflow"
+    ]
+  },
+  "browser_command": "python3 tests/studio_profile_goals_smoke.py --screenshots /tmp/reddington-c64-screens",
+  "network": "Playwright and Rust/SQLite server in isolated loopback namespace",
+  "next_task": "F1-PROFILE-KANBAN-CONTRACT"
+}
