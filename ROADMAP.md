@@ -627,3 +627,14 @@ transition. Reopening the store after an injected audit failure exposes
 the last committed state. The next increment implements the Rust store.
 [Contract and evidence](docs/phase-1/profile-goals-contract.md) ·
 [Checkpoint](docs/rades/profile-goals-contract-state.json)
+
+## F1-PROFILE-GOALS-STORE
+
+SQLite v16 stores profile goals and revisioned events in the same
+transaction. Migration, competing writers, pagination, rollback and
+managed backup recovery are covered by Rust tests. The RADES handoff
+now persists CI wait and claim ownership across invocations. The next
+increment adds the authenticated HTTP API.
+[Store](docs/phase-1/profile-goals-store.md) ·
+[CI continuity](docs/rades/ci-continuity.md) ·
+[Checkpoint](docs/rades/profile-goals-store-state.json)

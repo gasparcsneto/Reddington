@@ -1,0 +1,37 @@
+{
+  "baseline": "06d44c8fa1175d22936ea18c0d50c6823a846db6",
+  "sqlite_schema": 16,
+  "rust_passed": 94,
+  "rust_ignored": 2,
+  "python_passed": 140,
+  "rust_store_checks": [
+    "v15_migration",
+    "profile_scope",
+    "pagination",
+    "strict_commands",
+    "revision_race",
+    "audit_rollback",
+    "managed_backup"
+  ],
+  "rades_simulation_cases": [
+    "queued_then_approved",
+    "approved_after_session_exit",
+    "failed",
+    "cancelled",
+    "transient_api",
+    "two_runners",
+    "changed_head",
+    "orchestrator_restart"
+  ],
+  "rades_simulation_cases_passed": 10,
+  "continuity_probe": {
+    "pr": 58,
+    "head": "06d44c8fa1175d22936ea18c0d50c6823a846db6",
+    "run": 49536978350,
+    "status": "success",
+    "polls": 1
+  },
+  "prior_gate_attestation": "https://github.com/gasparcsneto/Reddington/pull/58#issuecomment-7738608575",
+  "environment_blocker": "Hermes cgroup_read_only",
+  "next_task": "F1-PROFILE-GOALS-API"
+}

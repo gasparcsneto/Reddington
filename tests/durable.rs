@@ -32,7 +32,14 @@ impl Drop for Database {
     }
 }
 
+fn remove_profile_goal_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch("DROP TABLE profile_goal_events; DROP TABLE profile_goals;")
+        .unwrap();
+}
+
 fn remove_delegation_schema(connection: &rusqlite::Connection) {
+    remove_profile_goal_schema(connection);
     connection.execute_batch(
         "DROP TABLE agent_delegation_events; DROP TABLE agent_delegation_payloads; DROP TABLE agent_delegations;",
     ).unwrap();
@@ -414,7 +421,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        15
+        16
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -632,3 +639,6 @@ mod memory_sharing;
 
 #[path = "durable/shared_model_turns.rs"]
 mod shared_model_turns;
+
+#[path = "durable/profile_goals.rs"]
+mod profile_goals;

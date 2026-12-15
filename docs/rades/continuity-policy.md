@@ -33,3 +33,8 @@ e à condição de nova verificação. O handoff registra a tarefa como bloquead
 no ledger e seleciona uma independente. Ao qualificar um executor novo,
 registre o preflight, revise o plano e o checkpoint e inicialize um ledger
 sucessor. Preserve o registro do bloqueio anterior.
+
+A Continuidade 062 mantém a espera de CI entre sessões. Use
+`python3 -m rades.handoff --pr N --wait-ci 300` para observar o SHA
+do checkout e `--claim` ao reservar a próxima tarefa autorizada.
+[Operação, limites e recuperação](ci-continuity.md)
