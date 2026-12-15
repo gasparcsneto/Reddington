@@ -86,7 +86,9 @@ pub fn routes() -> Router<Store> {
         .route("/api/agents/{profile}/delegation-tools", get(tools))
         .route(
             "/api/agents/{profile}/{session}/model-turns/{parent}/delegations",
-            post(approve).layer(DefaultBodyLimit::max(16 * 1024)),
+            get(turn_tools)
+                .post(approve)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
         )
         .route(
             "/api/agents/{profile}/{session}/model-turns/{parent}/delegations/{id}",
@@ -184,14 +186,8 @@ struct CatalogEntry {
     descriptor: ToolDescriptor,
 }
 
-async fn tools(
-    Extension(identity): Extension<identity::Config>,
-    Extension(config): Extension<Config>,
-    Extension(access): Extension<Access>,
-    Path(profile): Path<String>,
-) -> HttpResult<Json<Vec<CatalogEntry>>> {
-    let caller = Caller::new(identity, config, access, profile)?;
-    let catalog = DelegationTool::ALL
+fn catalog() -> StoreResult<Vec<CatalogEntry>> {
+    DelegationTool::ALL
         .into_iter()
         .map(|tool| {
             Ok(CatalogEntry {
@@ -200,9 +196,42 @@ async fn tools(
                 descriptor: tool.descriptor()?,
             })
         })
-        .collect::<StoreResult<Vec<_>>>()
-        .map_err(|error| response_error(&caller.access, ApiError(error)))?;
-    Ok(Json(catalog))
+        .collect()
+}
+
+async fn tools(
+    Extension(identity): Extension<identity::Config>,
+    Extension(config): Extension<Config>,
+    Extension(access): Extension<Access>,
+    Path(profile): Path<String>,
+) -> HttpResult<Json<Vec<CatalogEntry>>> {
+    let caller = Caller::new(identity, config, access, profile)?;
+    catalog()
+        .map(Json)
+        .map_err(|error| response_error(&caller.access, ApiError(error)))
+}
+
+async fn turn_tools(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(config): Extension<Config>,
+    Extension(access): Extension<Access>,
+    Path((profile, session, parent)): Path<(String, String, String)>,
+) -> HttpResult<Json<Vec<CatalogEntry>>> {
+    Caller::new(identity, config, access, profile)?
+        .in_store(store, move |s, scope, authority| {
+            s.verify_delegation_parent(
+                DelegationParent {
+                    scope,
+                    session: &session,
+                    request_key: &parent,
+                },
+                authority,
+            )?;
+            catalog()
+        })
+        .await
+        .map(Json)
 }
 
 async fn approve(

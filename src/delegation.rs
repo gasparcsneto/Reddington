@@ -500,6 +500,14 @@ impl DelegationParent<'_> {
 }
 
 impl SqliteStore {
+    pub fn verify_delegation_parent(
+        &self,
+        origin: DelegationParent<'_>,
+        authority: &DelegationAuthority<'_>,
+    ) -> Result<()> {
+        origin.resolve(&self.connection, authority).map(|_| ())
+    }
+
     pub fn admit_delegation(
         &mut self,
         origin: DelegationParent<'_>,

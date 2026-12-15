@@ -20,6 +20,8 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Validate next task and RADES checkpoint
         run: python3 -m rades.handoff
+      - name: Check Studio JavaScript
+        run: node --input-type=module --check < web/editor.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust

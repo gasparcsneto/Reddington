@@ -292,6 +292,34 @@
             <dt>Outcome</dt><dd id="agent-shared-recorded-outcome"></dd>
             <dt>Token usage</dt><dd id="agent-shared-recorded-usage"></dd>
           </dl>
+          <section id="delegation-panel" aria-labelledby="delegation-title" hidden>
+            <h2 id="delegation-title">Delegate a local task</h2>
+            <label for="delegation-tool">Pure tool
+              <select id="delegation-tool"></select>
+            </label>
+            <label for="delegation-argument">Argument (JSON)
+              <textarea id="delegation-argument" maxlength="8192" rows="3" spellcheck="false" autocomplete="off"></textarea>
+            </label>
+            <p id="delegation-hint"></p>
+            <button id="delegation-review" type="button">Review delegation</button>
+            <div id="delegation-review-details" hidden>
+              <dl class="catalog-meta">
+                <dt>Reviewed tool</dt><dd id="delegation-reviewed-tool"></dd>
+                <dt>Manifest SHA-256</dt><dd><code id="delegation-manifest"></code></dd>
+              </dl>
+              <pre id="delegation-preview" class="delegation-value" aria-label="Reviewed argument" tabindex="0"></pre>
+              <button id="delegation-approve" type="button">Approve and run</button>
+            </div>
+            <p id="delegation-status" role="status"></p>
+            <div id="delegation-receipt" hidden>
+              <div class="agent-skill-actions">
+                <button id="delegation-cancel" type="button">Cancel delegation</button>
+                <button id="delegation-refresh" type="button">Refresh delegation</button>
+              </div>
+              <pre id="delegation-result" class="delegation-value" aria-label="Delegation result" tabindex="0" hidden></pre>
+              <ol id="delegation-events" aria-label="Delegation events"></ol>
+            </div>
+          </section>
         </section>
         <dl id="agent-skill-receipt" class="catalog-meta" aria-label="Recorded skill provenance" hidden>
           <dt>Recorded skill</dt><dd id="agent-skill-recorded"></dd>

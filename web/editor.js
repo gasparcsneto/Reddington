@@ -4,7 +4,9 @@ let inference
 let effect
 let effectRequest
 let session
+let signingOut = false
 let agentSending = false
+let delegation
 const memoryEditor = { profile: '', target: '', busy: false }
 const memorySearch = { next: null, pending: null }
 const sharePath = '/api/memory-shares'
@@ -1468,6 +1470,180 @@ function formatInferenceResult(text, usage) {
   return usage ? `${text}\n\n${JSON.stringify(usage)}` : text
 }
 
+function clearDelegation() {
+  delegation?.controller.abort()
+  clearTimeout(delegation?.timer)
+  delegation = undefined
+  byId('delegation-panel').hidden = true
+  byId('delegation-tool').replaceChildren()
+  byId('delegation-argument').value = ''
+  for (const id of ['hint', 'reviewed-tool', 'manifest', 'preview', 'status', 'result', 'events']) {
+    byId(`delegation-${id}`).replaceChildren()
+  }
+}
+
+function renderDelegation(view) {
+  const { review, receipt, busy } = view
+  const running = receipt && ['queued', 'running'].includes(receipt.state)
+  byId('delegation-review-details').hidden = !review
+  byId('delegation-reviewed-tool').textContent = review?.tool ?? ''
+  byId('delegation-manifest').textContent = review?.manifest_sha256 ?? ''
+  byId('delegation-preview').textContent = review?.argument ?? ''
+  for (const id of ['tool', 'argument', 'review']) byId(`delegation-${id}`).disabled = busy || Boolean(running)
+  byId('delegation-approve').disabled = busy || Boolean(running)
+  byId('delegation-receipt').hidden = !receipt
+  byId('delegation-cancel').hidden = !running
+  byId('delegation-cancel').disabled = busy
+  byId('delegation-refresh').disabled = busy
+  const result = byId('delegation-result')
+  result.hidden = receipt?.result == null
+  result.textContent = result.hidden ? '' : receipt.exactResult
+  const status = byId('delegation-status')
+  const label = receipt ? `Delegation #${receipt.id} · ${receipt.state}` : ''
+  const text = view.message || label
+  if (status.textContent !== text) status.textContent = text
+}
+
+function setDelegationTool(view) {
+  const sum = byId('delegation-tool').value === 'math.sum'
+  byId('delegation-hint').textContent = sum
+    ? 'Enter up to 128 signed 64-bit integers as a JSON array.'
+    : 'Enter a JSON string of up to 2,048 UTF-8 bytes.'
+  byId('delegation-argument').value = sum ? '[2, 3]' : '"hello"'
+  view.review = null
+  view.message = ''
+  renderDelegation(view)
+}
+
+async function openDelegation(path, key) {
+  if (signingOut || session?.principal.role !== 'profile') return
+  const base = `${path}/${key}/delegations`
+  if (delegation?.base === base) return
+  clearDelegation()
+  const view = { base, controller: new AbortController(), catalog: [] }
+  delegation = view
+  try {
+    const entries = await request(base, undefined, 'GET', view.controller.signal)
+    if (delegation !== view) return
+    view.catalog = entries.filter(entry => entry.descriptor.effect === 'pure' &&
+      ['math.sum', 'text.uppercase'].includes(entry.tool))
+    if (!view.catalog.length) return
+    byId('delegation-tool').replaceChildren(...view.catalog.map(({ tool }) => new Option(tool, tool)))
+    byId('delegation-panel').hidden = false
+    setDelegationTool(view)
+  } catch {
+    // The scoped catalog requires an opted-in profile and a turn from this login.
+    if (delegation === view) clearDelegation()
+  }
+}
+
+function reviewedArgument(tool, source) {
+  const value = JSON.parse(source)
+  if (tool === 'text.uppercase') {
+    if (typeof value === 'string' && new TextEncoder().encode(value).length <= 2048) return JSON.stringify(value)
+    throw new Error('Enter a JSON string up to 2,048 UTF-8 bytes.')
+  }
+  // JSON.parse validates the grammar. Keep the original integer digits beyond JS's safe range.
+  if (Array.isArray(value) && value.length <= 128) {
+    const integers = source.trim().slice(1, -1).split(',').map(item => item.trim())
+    const bound = 2n ** 63n
+    if (!value.length || integers.every(item => /^-?\d+$/.test(item) && BigInt(item) >= -bound && BigInt(item) < bound)) {
+      return value.length ? `[${integers.join(', ')}]` : '[]'
+    }
+  }
+  throw new Error('Enter a JSON array of up to 128 signed 64-bit integers.')
+}
+
+byId('delegation-tool').onchange = () => setDelegationTool(delegation)
+byId('delegation-argument').oninput = () => {
+  delegation.review = null
+  delegation.message = ''
+  renderDelegation(delegation)
+}
+byId('delegation-review').onclick = () => {
+  const view = delegation
+  const entry = view.catalog.find(({ tool }) => tool === byId('delegation-tool').value)
+  try {
+    const argument = reviewedArgument(entry.tool, byId('delegation-argument').value)
+    view.review = { tool: entry.tool, manifest_sha256: entry.manifest_sha256,
+      argument, request_key: crypto.randomUUID() }
+    view.message = ''
+    renderDelegation(view)
+    byId('delegation-approve').focus()
+  } catch (error) {
+    view.review = null
+    view.message = error instanceof SyntaxError ? 'Enter a valid JSON argument.' : error.message
+    renderDelegation(view)
+  }
+}
+
+async function delegationReceipt(view, path, options) {
+  const response = await apiFetch(path, { ...options, signal: view.controller.signal })
+  const text = await response.text()
+  // The receipt has a scalar result. Preserve its decimal representation before JSON rounds i64.
+  const receipt = JSON.parse(text, (key, value, context) => {
+    if (key !== 'result' || typeof value !== 'number') return value
+    if (context) return context.source
+    if (!Number.isSafeInteger(value)) throw new Error('This browser cannot display the full integer result.')
+    return value
+  })
+  if (!response.ok) throw new Error(receipt.message ?? `Delegation request failed (${response.status}).`)
+  receipt.exactResult = typeof receipt.result === 'string' ? receipt.result : JSON.stringify(receipt.result)
+  return receipt
+}
+
+async function updateDelegation(view, operation, focus = false) {
+  if (!view || view.busy) return
+  clearTimeout(view.timer)
+  view.busy = true
+  view.message = ''
+  renderDelegation(view)
+  try {
+    const receipt = await operation(view)
+    if (delegation !== view) return
+    const events = await request(`${view.base}/${receipt.id}/events`, undefined, 'GET', view.controller.signal)
+    if (delegation !== view) return
+    view.receipt = receipt
+    if (receipt.request_key === view.review?.request_key) view.review = null
+    byId('delegation-events').replaceChildren(...events.map(event => {
+      const item = document.createElement('li')
+      item.textContent = event.kind.replaceAll('_', ' ')
+      return item
+    }))
+    if (['queued', 'running'].includes(receipt.state)) {
+      view.timer = setTimeout(() => refreshDelegation(view), 500)
+    }
+  } catch (error) {
+    if (delegation !== view) return
+    if (view.receipt) view.receipt.result = null
+    view.message = error.message
+  } finally {
+    if (delegation === view) {
+      view.busy = false
+      renderDelegation(view)
+      if (focus && view.receipt) byId('delegation-refresh').focus()
+    }
+  }
+}
+
+function refreshDelegation(view, cancel = false) {
+  return updateDelegation(view, () => delegationReceipt(view,
+    `${view.base}/${view.receipt.id}${cancel ? '/cancel' : ''}`,
+    { method: cancel ? 'POST' : 'GET' }), cancel)
+}
+
+byId('delegation-approve').onclick = () => updateDelegation(delegation, view => {
+  const { argument, ...approval } = view.review
+  const metadata = JSON.stringify({ ...approval, approved: true })
+  return delegationReceipt(view, view.base, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: `${metadata.slice(0, -1)},"argument":${argument}}`,
+  })
+}, true)
+byId('delegation-refresh').onclick = () => refreshDelegation(delegation)
+byId('delegation-cancel').onclick = () => refreshDelegation(delegation, true)
+
 function showModelTurn(turn) {
   const label = { running: 'Running', succeeded: 'Saved', cancelled: 'Cancelled',
     failed: 'Failed', interrupted: 'Interrupted' }[turn.state]
@@ -1476,6 +1652,7 @@ function showModelTurn(turn) {
   showRecordedSkill(turn.context?.skill)
   showRecordedMemory(turn.context?.memory)
   byId('agent-shared-receipt').hidden = true
+  if (turn.state === 'succeeded') openDelegation(profileModelPath(), turn.request_key)
   message(turn.state === 'succeeded' ? 'Local inference completed.' : `Model turn: ${label.toLowerCase()}.`)
 }
 
@@ -1518,6 +1695,7 @@ function showRecordedMemory(memory) {
 }
 
 function clearModelTurnOutput() {
+  clearDelegation()
   byId('agent-model-turn-state').textContent = ''
   byId('agent-result').textContent = ''
   showRecordedSkill(null)
@@ -1540,6 +1718,7 @@ byId('agent-model-turn-check').onclick = action(async () => {
   if (!usesProfileInference() || agentSending) return
   const key = scope('agent-model-turn-key')
   const shared = Boolean(session?.memory_sharing && byId('agent-receipt-kind').value === 'shared')
+  clearDelegation()
   agentSending = true
   renderAgentSkills()
   try {
@@ -1553,6 +1732,7 @@ byId('agent-model-turn-check').onclick = action(async () => {
 })
 
 async function infer(prompt, focusCancel, skill, sharedNote) {
+  clearDelegation()
   const profile = usesProfileInference()
   const shared = Boolean(sharedNote)
   if (shared && (!canUseSharedNote() || sharedNote.expires_ms <= Date.now())) {
@@ -1622,6 +1802,9 @@ async function infer(prompt, focusCancel, skill, sharedNote) {
       if (!terminal) throw new Error('Local stream closed before completion.')
       output.textContent = formatInferenceResult(output.textContent, terminal.usage)
       if (profile) turnState.textContent = shared ? `Shared turn #${turnId} · Completed` : `Turn #${turnId} · Saved`
+      if (profile && !shared && !controller.signal.aborted) {
+        openDelegation(path, payload.request_key)
+      }
       message('Local inference completed.')
       if (profile && (shared || skill || memory)) {
         try {
@@ -1957,13 +2140,20 @@ byId('signin-form').onsubmit = action(async (event) => {
 })
 
 byId('sign-out').onclick = action(async () => {
+  signingOut = true
   stopStream()
   inference?.abort()
   clearMemorySearch()
+  clearDelegation()
   memorySharing.pending?.abort()
   clearSharedReading()
-  await request('/api/session', undefined, 'DELETE')
-  location.reload()
+  try {
+    await request('/api/session', undefined, 'DELETE')
+    location.reload()
+  } catch (error) {
+    signingOut = false
+    throw error
+  }
 })
 
 try {

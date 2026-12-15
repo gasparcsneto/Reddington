@@ -80,8 +80,11 @@ def test_http(base, tokens, requests, database):
 
     approved = request("math.sum", catalog["math.sum"], "sum", [2, 3, -1])
     post = lambda body, expected: raw(base, PARENT, alpha, json.dumps(body).encode(), expected)
+    call(base, PARENT, token=alpha, status=404)
     post(approved, 404)
     confirm_parent(base, alpha, "parent")
+    assert {entry["tool"]: entry for entry in call(base, PARENT, token=alpha)} == catalog
+    call(base, PARENT, token=colleague, status=404)
     raw(base, PARENT, colleague, json.dumps(approved).encode(), 404)
     post(approved | {"approved": False}, 400)
     post(approved | {"manifest_sha256": "0" * 64}, 409)
@@ -125,6 +128,7 @@ def test_http(base, tokens, requests, database):
 
     replacement = signin(base, "alpha", tokens["alpha"])
     call(base, path, token=alpha, status=401)
+    call(base, PARENT, token=replacement, status=404)
     call(base, path, token=replacement, status=404)
     raw(base, PARENT, replacement, json.dumps(approved).encode(), 404)
 
