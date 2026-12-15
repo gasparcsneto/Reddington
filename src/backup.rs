@@ -79,6 +79,15 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
             .to_str()
             .ok_or_else(|| Error::Invalid("backup path must be UTF-8".into()))?;
         connection.execute("VACUUM INTO ?1", [path])?;
+        // This artifact is used directly for managed recovery. Preserve deduplication
+        // tombstones while making the snapshot unable to restore sharing authority.
+        let snapshot = Connection::open_with_flags(&temporary, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let version: i64 = snapshot.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version >= crate::memory_sharing::SCHEMA_VERSION {
+            snapshot.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;")?;
+            snapshot.execute("UPDATE memory_shares SET revoked=1 WHERE revoked=0", [])?;
+        }
+        drop(snapshot);
         let report = verify(&temporary)?;
         File::open(&temporary)
             .and_then(|file| file.sync_all())

@@ -32,6 +32,15 @@ impl Drop for Database {
     }
 }
 
+fn remove_memory_sharing_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TRIGGER memory_note_revision_insert; DROP TRIGGER memory_note_revision_update;
+         DROP TABLE memory_note_revisions; DROP TABLE memory_shares;",
+        )
+        .unwrap();
+}
+
 fn workflow(value: i64) -> Workflow {
     serde_json::from_value(json!({
         "schema_version":1,"id":"demo","name":"Counter",
@@ -252,6 +261,7 @@ fn sqlite_migrates_existing_runs_without_changing_checkpoints() {
     assert!(tick(&mut db, &PureExecutor, "w1", || 1).unwrap());
     drop(db);
     let old = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
+    remove_memory_sharing_schema(&old);
     old.execute_batch("DROP TABLE model_turns; DROP TABLE skill_events; DROP TABLE skill_grants; DROP TABLE skill_publications; DROP TABLE skill_revisions; DROP TABLE workflow_mcp_approvals; DROP TABLE workflow_mcp_steps; ALTER TABLE revisions DROP COLUMN ir_version; ALTER TABLE events DROP COLUMN approval_generation; ALTER TABLE events DROP COLUMN operator; DROP TABLE mcp_pure_approvals; DROP TABLE effect_audit; DROP TABLE effects; DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
         .unwrap();
     drop(old);
@@ -387,7 +397,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        10
+        11
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -593,3 +603,6 @@ mod memory_retention;
 
 #[path = "durable/memory_search.rs"]
 mod memory_search;
+
+#[path = "durable/memory_sharing.rs"]
+mod memory_sharing;

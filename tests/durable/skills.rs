@@ -333,7 +333,7 @@ fn failed_audit_rolls_back_revocation_and_restored_tombstone_fences_old_admissio
         reddington::backup::create(&source, &backup)
             .unwrap()
             .schema_version,
-        10
+        11
     );
     let mut restored = SqliteStore::open(backup).unwrap();
     assert_eq!(
@@ -382,6 +382,7 @@ fn v7_database_upgrades_with_workflow_checkpoints_and_memory_intact() {
     drop(db);
 
     let previous = rusqlite::Connection::open(&source).unwrap();
+    super::remove_memory_sharing_schema(&previous);
     previous
         .execute_batch(
             "DROP INDEX profile_memory_expiry; ALTER TABLE profile_memory DROP COLUMN expires_ms;
@@ -413,7 +414,7 @@ fn v7_database_upgrades_with_workflow_checkpoints_and_memory_intact() {
         .unwrap();
     assert_eq!(
         reddington::backup::verify(&source).unwrap().schema_version,
-        10
+        11
     );
 }
 
