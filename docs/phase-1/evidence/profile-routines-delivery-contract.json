@@ -1,0 +1,36 @@
+{
+  "baseline": "1c9e7767eac9f6ba0d14b0d33fd01d4fc167c4df",
+  "baseline_ci": 49592814591,
+  "upstream": {
+    "project": "Hermes Agent",
+    "version": "v1.0.3",
+    "sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+    "feature": "HE-026",
+    "evidence_reused": true
+  },
+  "runtime": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "validation": {
+    "target": "python3 -m unittest discover -s tests -p test_profile_routines_delivery_contract.py -v",
+    "contract_passed": 11,
+    "python_suite_passed": 172,
+    "suite_network": "isolated loopback",
+    "checks": [
+      "no_backfill_of_existing_occurrences",
+      "old_scheduled_time_suppressed_after_new_grant",
+      "catch_up_condition",
+      "same_profile_destination_and_live_member",
+      "generation_revoke_and_regrant",
+      "pause_and_new_schedule_revision",
+      "two_concurrent_consumers",
+      "audit_failure_rollback_and_restart",
+      "atomic_occurrence_and_ticket_capture",
+      "bounded_batch_and_sanitized_inbox_page",
+      "revocation_races_with_delivery"
+    ]
+  },
+  "scope": "Independent SQLite reference with synthetic schedules and a same-profile local inbox. No execution or product integration in this increment.",
+  "next_task": "F1-PROFILE-ROUTINES-DELIVERY-STORE"
+}
