@@ -135,6 +135,16 @@
         <button id="effect-deny" type="button" hidden>Deny reservation</button>
         <button id="effect-refresh" type="button" hidden>Refresh status</button>
       </details>
+      <details class="agent-panel" id="mcp-catalog" hidden>
+        <summary>MCP catalog</summary>
+        <dl class="catalog-meta">
+          <dt>Peer</dt><dd id="mcp-peer"></dd>
+          <dt>Protocol</dt><dd id="mcp-protocol"></dd>
+          <dt>Excluded declarations</dt><dd id="mcp-denied"></dd>
+          <dt>Snapshot SHA-256</dt><dd><code id="mcp-sha"></code></dd>
+        </dl>
+        <ul id="mcp-tools" class="catalog-tools" aria-label="Verified tools and schema hashes"></ul>
+      </details>
     </aside>
   </main>
   <footer id="status" role="status" aria-live="polite">Loading local workspace</footer>

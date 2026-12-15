@@ -616,6 +616,29 @@ async function loadAgentCatalog(profileOnly) {
   modelControls()
 }
 
+async function loadMcpCatalog() {
+  if (session?.principal.role !== 'operator') return
+  const snapshot = await request('/api/mcp/catalog')
+  if (!snapshot) return
+  const { catalog, sha256 } = snapshot
+  byId('mcp-peer').textContent = catalog.peer
+  byId('mcp-protocol').textContent = catalog.protocol
+  byId('mcp-denied').textContent = String(catalog.denied)
+  byId('mcp-sha').textContent = sha256
+  const tools = byId('mcp-tools')
+  tools.replaceChildren()
+  for (const tool of catalog.tools) {
+    const row = document.createElement('li')
+    const name = document.createElement('strong')
+    name.textContent = tool.name
+    const digest = document.createElement('code')
+    digest.textContent = tool.schema_sha256
+    row.append(name, digest)
+    tools.append(row)
+  }
+  byId('mcp-catalog').hidden = false
+}
+
 async function startWorkspace() {
   const profileOnly = session?.principal.role === 'profile'
   byId('workspace').hidden = false
@@ -635,6 +658,7 @@ async function startWorkspace() {
     else newDocument()
   }
   await loadAgentCatalog(profileOnly)
+  await loadMcpCatalog()
 }
 
 byId('signin-form').onsubmit = action(async (event) => {

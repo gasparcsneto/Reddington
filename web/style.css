@@ -95,3 +95,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .signin label { margin-block: 14px; }
 .layout[data-role="profile"] { display: block; }
 .layout[data-role="profile"] .inspector { border: 0; max-width: 520px; margin: auto; }
+.catalog-meta { display: grid; gap: 3px; font-size: .79rem; overflow-wrap: anywhere; }
+.catalog-meta dt { color: var(--muted); }
+.catalog-meta dd { margin: 0 0 6px; }
+.catalog-tools { list-style: none; padding: 0; margin: 0; font-size: .79rem; overflow-wrap: anywhere; }
+.catalog-tools li { display: grid; gap: 4px; border-top: 1px solid var(--edge); padding: 8px 0; }

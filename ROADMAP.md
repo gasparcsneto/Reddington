@@ -93,3 +93,12 @@ a catalog. The next lot exposes the verified catalog to authenticated Studio
 operators. Tool execution remains a separate milestone.
 [Discovery evidence and limits](docs/phase-1/mcp-discovery.md) ·
 [Checkpoint](docs/rades/mcp-state.json)
+
+## F1-MCP-CATALOG
+
+An authenticated operator can inspect an MCP discovery snapshot in the
+Studio and API. Startup verifies its pinned SHA-256 and validates its data,
+and the server keeps the reviewed snapshot in memory. The next task validates
+an explicitly selected pure call in a controlled local fixture.
+[Catalog contract and reproduction](docs/phase-1/mcp-catalog.md) ·
+[Checkpoint](docs/rades/mcp-catalog-state.json)
