@@ -928,3 +928,13 @@ concurrent workers, branch decisions, and a worker restart over HTTP.
 The next increment edits and inspects timed waits in Studio.
 [Engine and evidence](docs/phase-1/workflow-wait-engine.md) ·
 [Checkpoint](docs/rades/workflow-wait-engine-state.json)
+
+## F1-WORKFLOW-WAIT-STUDIO
+
+Studio creates and edits timed waits, shows live UTC deadlines and
+events, and retains pinned revisions in history and replay. Chromium
+acceptance covers keyboard use on desktop and smartphone, legacy
+publications, exact numbers, waiting, resumption and cancellation. The next
+increment specifies deterministic branch joins for pure workflows.
+[Studio and evidence](docs/phase-1/studio-workflow-wait.md) ·
+[Checkpoint](docs/rades/studio-workflow-wait-state.json)

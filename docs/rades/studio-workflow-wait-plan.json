@@ -1,0 +1,845 @@
+{
+  "objective": "Editar, publicar e inspecionar esperas IR v4 em Studio com preservação de revisões e números exatos.",
+  "tasks": [
+    {
+      "id": "F1-MCP-WORKFLOW-SPEC",
+      "title": "Especificar aprovação MCP vinculada a workflow versionado",
+      "acceptance": "Contrato registra identidade, revisão, argumentos e esquema e define limites de recuperação e testes de aceitação de um nó puro",
+      "role": "Architect",
+      "priority": 1,
+      "after": []
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-STORE",
+      "title": "Implementar aprovação de passo e reserva atômica em SQLite",
+      "acceptance": "Aprovação ligada à revisão e ao login, disputa entre conexões e fencing verificados em testes de store antes de ligar o subprocesso ao workflow",
+      "role": "Engineer",
+      "priority": 2,
+      "after": [
+        "F1-MCP-WORKFLOW-SPEC"
+      ]
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-DISPATCH",
+      "title": "Integrar o supervisor autenticado à fixture MCP fixada",
+      "acceptance": "Revogação, cancelamento, pacote imutável, limite de concorrência e indisponibilidade de sandbox validados com fixture local controlada",
+      "role": "Engineer",
+      "priority": 3,
+      "after": [
+        "F1-MCP-WORKFLOW-STORE"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-MCP-WORKFLOW",
+      "title": "Revisar e executar o nó MCP puro no Studio",
+      "acceptance": "Workflow v2 no editor com proposta fixada, aprovação e despacho explícitos, eventos e resultados observáveis, acessibilidade por teclado e validação em desktop e smartphone, recibo obsoleto e replay, cancelamento em isolamento real com medição, proteção contra commit tardio e liberação da vaga",
+      "role": "UX",
+      "priority": 4,
+      "after": [
+        "F1-MCP-WORKFLOW-DISPATCH"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-CONTRACT",
+      "title": "Especificar skills locais, versionadas e vinculadas a perfis",
+      "acceptance": "Contrato de artefato, publicação e revisão local com revisão imutável, proveniência e limites de confiança. Casos executáveis para acesso cruzado e tentativa de ampliar permissões através de conteúdo",
+      "role": "Architect",
+      "priority": 5,
+      "after": [
+        "F1-STUDIO-MCP-WORKFLOW"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-STORE",
+      "title": "Implementar registro e concessões locais de skills em SQLite",
+      "acceptance": "Migração e revisões imutáveis, publicação concorrente, revogação com geração, acesso por perfil e auditoria testados em conexões SQLite independentes, incluindo reabertura e fencing",
+      "role": "Engineer",
+      "priority": 6,
+      "after": [
+        "F1-SKILLS-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-API",
+      "title": "Expor o registro de skills pela API autenticada",
+      "acceptance": "Operador publica, concede e revoga por referência e geração; perfil lê somente a concessão ativa; logout, acesso cruzado e geração obsoleta recusados em testes HTTP locais; respostas de auditoria sanitizadas",
+      "role": "Engineer",
+      "priority": 7,
+      "after": [
+        "F1-SKILLS-STORE"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-TURN-CONTEXT",
+      "title": "Admitir uma skill selecionada ao contexto de um turno local",
+      "acceptance": "Referência e geração explícitas, validação da sessão e vínculo no momento do turno, anexo de confiança limitada no provedor determinístico, recibo com proveniência e ensaios de replay, revogação e política de ferramentas",
+      "role": "Engineer",
+      "priority": 8,
+      "after": [
+        "F1-SKILLS-API"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-SKILL-TURN",
+      "title": "Selecionar skills por perfil no turno do Studio",
+      "acceptance": "Catálogo concedido e visualização literal da revisão, seleção explícita, proveniência no resultado, recusa após revogação e ensaios de teclado em desktop e smartphone",
+      "role": "UX",
+      "priority": 9,
+      "after": [
+        "F1-SKILLS-TURN-CONTEXT"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-SKILL-ADMIN",
+      "title": "Revisar, publicar e conceder skills pelo Studio",
+      "acceptance": "Operador faz revisão literal com proveniência, publica revisão fixa e concede ou revoga acesso com geração explícita. Perfil separado confirma catálogo, revisão, turno e revogação. Verificar teclado, viewport de smartphone e concorrência de operadores.",
+      "role": "UX",
+      "priority": 10,
+      "after": [
+        "F1-STUDIO-SKILL-TURN"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-ADMIN-CATALOG",
+      "title": "Descobrir revisões de skills no catálogo do operador",
+      "acceptance": "Operador reabre registros existentes pela interface após nova sessão. Catálogo paginado apresenta referência, proveniência e publicação sem Markdown; acesso fora do papel é recusado. A seleção abre a revisão exata e os conflitos de head continuam protegidos.",
+      "role": "Engineer",
+      "priority": 11,
+      "after": [
+        "F1-STUDIO-SKILL-ADMIN"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-CONTRACT",
+      "title": "Especificar inferência local com identidade de perfil e contexto autorizado",
+      "acceptance": "Mapear a ponte de inferência existente e o turno determinístico, definir contrato incremental com sessão viva, contexto de skill e memória com proveniência, cancelamento, limites e isolamento entre perfis. Registrar a estratégia de testes com fixture e modelo local real sem habilitar ferramentas externas.",
+      "role": "Architect",
+      "priority": 12,
+      "after": [
+        "F1-SKILLS-ADMIN-CATALOG"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-STORE",
+      "title": "Persistir admissão e estados de inferência local no SQLite",
+      "acceptance": "Migração preserva turnos anteriores. Admissão congela referências e memória no escopo do perfil. Testes em conexões independentes verificam unicidade, cancelamento, fencing, expiração e consulta de resultado privado. Nenhum processo de modelo é necessário para testar o store.",
+      "role": "Engineer",
+      "priority": 13,
+      "after": [
+        "F1-PROFILE-INFERENCE-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-BRIDGE",
+      "title": "Conectar a inferência local à admissão autenticada",
+      "acceptance": "Rota autenticada com opt-in, streaming e consulta. Fixture local verifica isolamento, liveness, limites, cancelamento e recuperação sem execução de ferramentas. Habilitar anexos somente com evidência de limite de contexto efetivo.",
+      "role": "Engineer",
+      "priority": 14,
+      "after": [
+        "F1-PROFILE-INFERENCE-STORE"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-PROFILE-INFERENCE",
+      "title": "Validar streaming de modelo local por perfil no Studio",
+      "acceptance": "Perfil habilitado executa prompt com modelo GGUF fixado, acompanha stream, cancela e consulta admissão e resultado. Outra sessão de perfil é recusada. Registrar medidas do provedor quando disponíveis e testar desktop e smartphone.",
+      "role": "UX",
+      "priority": 15,
+      "after": [
+        "F1-PROFILE-INFERENCE-BRIDGE"
+      ]
+    },
+    {
+      "id": "F1-LOCAL-MODEL-CONTEXT-PROBE",
+      "title": "Verificar o limite efetivo de contexto da ponte local",
+      "acceptance": "Reusar os artefatos CPU fixados e testar mensagens sob, no e acima do limite com template de chat e reserva de saída. Diferenciar contagem medida, truncamento e recusa. Exercitar apenas texto sintético em loopback. Documentar as condições que permitem incluir memória e skill sem exceder o contexto e manter anexos indisponíveis onde a evidência não sustenta a admissão.",
+      "role": "Engineer",
+      "priority": 16,
+      "after": [
+        "F1-STUDIO-PROFILE-INFERENCE"
+      ]
+    },
+    {
+      "id": "F1-LOCAL-MODEL-CONTEXT-GUARD",
+      "title": "Validar o orçamento efetivo de contexto antes da geração local",
+      "acceptance": "Em configuração local explicitamente habilitada, medir a mensagem serializada com o template e o tokenizer do peer validado. Preservar o teto de bytes e a reserva de saída. Recusar antes da geração quando faltar margem, houver divergência de configuração ou a contagem não estiver disponível. Comparar casos de borda com a evidência b7966 e provar no teste que a recusa não aciona completions. Manter anexos indisponíveis até validar o caminho composto.",
+      "role": "Engineer",
+      "priority": 17,
+      "after": [
+        "F1-LOCAL-MODEL-CONTEXT-PROBE"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS",
+      "title": "Admitir memória e skills de perfil na inferência local com orçamento verificado",
+      "acceptance": "Usar o instantâneo privado do SQLite e compor uma única mensagem com proveniência, limites e tratamento de texto reservado conforme o template. Validar escopo de perfil, geração revogada, ausência de ponte protegida, excesso de contexto e preservação do recibo. Demonstrar por fixture e peer real que os anexos são dados sem autoridade de ferramentas e só chegam à geração após a verificação.",
+      "role": "Engineer",
+      "priority": 18,
+      "after": [
+        "F1-LOCAL-MODEL-CONTEXT-GUARD"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-PROFILE-CONTEXT",
+      "title": "Selecionar memória e skills autorizadas no Studio com modelo local",
+      "acceptance": "O Studio oferece anexos somente quando o perfil e a ponte anunciam suporte. O perfil escolhe chave de memória e confirma revisão literal com digest e geração. O recibo exibe proveniência no turno e na nova autenticação. Validar revogação, contexto excedido, teclado e viewport de smartphone em testes locais.",
+      "role": "UX",
+      "priority": 19,
+      "after": [
+        "F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-TEXT-PROBE",
+      "title": "Verificar um turno de texto do Hermes ACP com modelo local",
+      "acceptance": "Retomar a versão e SHA de Hermes fixados e o registro da Continuidade 005. Exercitar descoberta, sessão, streaming e cancelamento em sandbox com rota de modelo explícita somente em loopback, sem credenciais de serviço e sem autorização de ferramentas. Distinguir conclusão de prompt real, fixture e bloqueio de configuração, preservando hashes, evidências e próximo incremento.",
+      "role": "Engineer",
+      "priority": 20,
+      "after": [
+        "F1-STUDIO-PROFILE-CONTEXT"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-BOUNDARY",
+      "title": "Especificar a rota local Hermes ACP com autoridade apenas de texto",
+      "acceptance": "Definir manifesto fixado e preflight da janela real, escopo e isolamento do perfil, limites agregados, admissão sem ferramentas, encerramento com recuperação do slot e sem fallback externo. Registrar critérios para counters atribuíveis ao turno e testes negativos para permissões, limites e cancelamento.",
+      "role": "Architect",
+      "priority": 21,
+      "after": [
+        "F1-ACP-LOCAL-TEXT-PROBE"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-BROKER",
+      "title": "Implementar e testar o broker restrito de inferência local ACP",
+      "acceptance": "Validar protocolo do socket Unix, um POST por tentativa, autoridade de texto, template e janela efetiva antes da geração, limites de frames e tokens e atribuição de contadores sob fixtures locais. Cobrir negativas, inclusive backend indisponível, pedido com ferramentas e encerramento após preflight sem retry.",
+      "role": "Engineer",
+      "priority": 22,
+      "after": [
+        "F1-ACP-LOCAL-BOUNDARY"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-SUPERVISOR-CORE",
+      "title": "Implementar reserva, contenção, recuperação e relay do supervisor Hermes ACP",
+      "acceptance": "Validar o preflight que recusa cgroup somente leitura, os controles de reserva e recuperação em fixtures, e o transporte entre duas cápsulas com os artefatos fixados em ensaio isolado.",
+      "role": "Engineer",
+      "priority": 23,
+      "after": [
+        "F1-ACP-LOCAL-BROKER"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-OPERATOR",
+      "title": "Ligar o broker e as cápsulas à rota do operador com manifesto fixado",
+      "acceptance": "Ativar o caminho do operador somente após preflight de artefatos, recursos, topologia e autorização. Ligar a reserva, relay, broker e ACP em um ciclo único. Exercitar o caminho declaradamente indisponível sem delegação e as falhas recuperáveis em fixtures obtidas sem bypass de produção.",
+      "role": "Engineer",
+      "priority": 24,
+      "after": [
+        "F1-ACP-LOCAL-SUPERVISOR-CORE"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION",
+      "title": "Qualificar a supervisão ACP com cgroup v2 delegado",
+      "acceptance": "Em executor compatível, rodar inferência real com o manifesto fixado e verificar agregados de CPU, RAM, processos e escrita, cancelamento e liberação do slot somente após árvore vazia, conexões fechadas e perfil removido. Registrar evidências do SHA exato antes de integrar perfis.",
+      "role": "QA",
+      "priority": 49,
+      "after": [
+        "F1-ACP-LOCAL-OPERATOR"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-RETENTION-CONTRACT",
+      "title": "Especificar retenção e exclusão da memória persistente por perfil",
+      "acceptance": "Mapear caminhos existentes da memória por perfil, definir prazo, remoção, escopo e tratamento de recibos históricos, verificar o comportamento esperado para registros antigos, concorrência e isolamento em casos determinísticos. Preservar o gate da qualificação operacional Hermes.",
+      "role": "Architect",
+      "priority": 25,
+      "after": [
+        "F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS",
+        "F1-ACP-LOCAL-OPERATOR"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-RETENTION-STORE",
+      "title": "Implementar migração e operações SQLite de retenção por perfil",
+      "acceptance": "Migrar DB v9 e histórico legado, implementar prazo por nota, filtro comum de recuperação e admissão, exclusão e coleta limitada. Preservar leitura e replay legados, evitar duplicar o valor de notas expiráveis em novos recibos determinísticos e testar concorrência e reinício no Rust.",
+      "role": "Engineer",
+      "priority": 26,
+      "after": [
+        "F1-MEMORY-RETENTION-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-RETENTION-API",
+      "title": "Integrar política de retenção à API autenticada",
+      "acceptance": "Aceitar o prazo absoluto na gravação autenticada, preservar o PUT legado sem política, validar expiração e autorização nos endpoints existentes e acionar a coleta em lotes por caminho operacional testável.",
+      "role": "Engineer",
+      "priority": 27,
+      "after": [
+        "F1-MEMORY-RETENTION-STORE"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-RETENTION-STUDIO",
+      "title": "Exibir e gerenciar prazos de memória no Studio",
+      "acceptance": "Permitir consultar, definir e remover prazo com confirmação clara de escopo, manter navegação por teclado e validar a experiência em desktop e mobile com a API real.",
+      "role": "UX",
+      "priority": 28,
+      "after": [
+        "F1-MEMORY-RETENTION-API"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-TEXT-SEARCH-CONTRACT",
+      "title": "Especificar busca textual de memória por perfil",
+      "acceptance": "Definir consulta literal e paginação limitada com ordenação determinística, autorização no perfil, filtro de expiração, respostas sem vazamento e casos executáveis de compatibilidade e isolamento.",
+      "role": "Architect",
+      "priority": 29,
+      "after": [
+        "F1-MEMORY-RETENTION-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-TEXT-SEARCH-STORE",
+      "title": "Implementar busca textual no store SQLite",
+      "acceptance": "Consulta literal e parametrizada, ordenação por chave e resultado só com metadados. Testar SQLite v10, vigência, legado migrado, limite, cursor após exclusão e leituras com escritas concorrentes.",
+      "role": "Engineer",
+      "priority": 30,
+      "after": [
+        "F1-MEMORY-TEXT-SEARCH-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-TEXT-SEARCH-API",
+      "title": "Expor a busca textual pela API autenticada",
+      "acceptance": "Validar escopo, login vivo, limites e forma antes de servir a página. Testar offline dono, vizinho, operador, logout, modo legado, respostas sem conteúdo de notas e compatibilidade da chave search.",
+      "role": "Engineer",
+      "priority": 31,
+      "after": [
+        "F1-MEMORY-TEXT-SEARCH-STORE"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-TEXT-SEARCH-STUDIO",
+      "title": "Descobrir notas vigentes no Studio",
+      "acceptance": "Buscar e paginar metadados com escopo visível. Abrir valores pelo GET existente após seleção. Descartar resultados obsoletos e verificar teclado e viewport móvel com a API real.",
+      "role": "UX",
+      "priority": 32,
+      "after": [
+        "F1-MEMORY-TEXT-SEARCH-API"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SHARING-CONTRACT",
+      "title": "Especificar compartilhamento autorizado de memória entre perfis",
+      "acceptance": "Definir concessão explícita de leitura, escopo, proveniência, expiração e revogação em memória e novos turnos. Especificar limites, isolamento, compatibilidade dos recibos e casos de aceitação determinísticos antes de criar rotas ou permissões.",
+      "role": "Architect",
+      "priority": 33,
+      "after": [
+        "F1-MEMORY-TEXT-SEARCH-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SHARING-STORE",
+      "title": "Persistir revisões de nota e concessões explícitas no SQLite",
+      "acceptance": "Migrar as notas, criar e revogar concessões pinadas com limites, verificar integridade e deduplicação em conexões independentes, preservar o perfil privado e invalidar concessões na restauração gerenciada.",
+      "role": "Engineer",
+      "priority": 34,
+      "after": [
+        "F1-MEMORY-SHARING-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SHARING-API",
+      "title": "Integrar concessões de memória à identidade e à API autenticada",
+      "acceptance": "Confirmar filiações do emissor e do destinatário, impedir acesso por conta vizinha, verificar expiração, rejeição de modo legado e revogação concorrente com leituras. Auditar operações sem valores de notas.",
+      "role": "Engineer",
+      "priority": 35,
+      "after": [
+        "F1-MEMORY-SHARING-STORE"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SHARING-STUDIO",
+      "title": "Revisar e usar concessões pelo Studio",
+      "acceptance": "Exibir origem, revisão, destinatário, escopo e prazo antes da concessão. Descobrir e abrir notas compartilhadas com seleção explícita e testar revogação, teclado e viewport móvel.",
+      "role": "UX",
+      "priority": 36,
+      "after": [
+        "F1-MEMORY-SHARING-API"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SHARING-LOCAL-TURN",
+      "title": "Admitir uma referência compartilhada em turno local",
+      "acceptance": "Verificar escopo de turno explícito, prazo efetivo, proveniência, namespace de recibos por destinatário e replay sem novo despacho. Testar cancelamento com fixture e modelo local controlado.",
+      "role": "Engineer",
+      "priority": 37,
+      "after": [
+        "F1-MEMORY-SHARING-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SHARING-TURN-STUDIO",
+      "title": "Selecionar uma concessão autorizada para turno local no Studio",
+      "acceptance": "Selecionar explicitamente uma referência vigente com permissão de turno, usar o stream compartilhado, exibir o recibo por destinatário e testar revogação, cancelamento, teclado e viewport móvel sem persistir o transcript.",
+      "role": "UX",
+      "priority": 38,
+      "after": [
+        "F1-MEMORY-SHARING-LOCAL-TURN"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SEMANTIC-SEARCH-CONTRACT",
+      "title": "Especificar busca semântica local de notas por perfil",
+      "acceptance": "Definir escopo privado, geração local de embeddings, identificação e invalidação de modelo, retenção das representações derivadas, limites, comparação reproduzível com a busca textual e ações de recuperação antes de expor um índice.",
+      "role": "Architect",
+      "priority": 39,
+      "after": [
+        "F1-MEMORY-SHARING-TURN-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SEMANTIC-SEARCH-PROVIDER-PROBE",
+      "title": "Qualificar um provedor local de embeddings",
+      "acceptance": "Executar corpus sintético com artefatos fixados, licenças verificadas e processo isolado. Registrar dimensões, relevância comparada com busca literal, latência, memória, CPU e comportamento após cancelamento. Registrar limitações que impeçam ativação.",
+      "role": "Performance",
+      "priority": 40,
+      "after": [
+        "F1-MEMORY-SEMANTIC-SEARCH-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SEMANTIC-SEARCH-STORE",
+      "title": "Persistir o índice derivado no SQLite",
+      "acceptance": "Verificar publicação concorrente, fencing por revisão e geração, limites, vigência, retomada e backups gerenciados sem vetores.",
+      "role": "Engineer",
+      "priority": 41,
+      "after": [
+        "F1-MEMORY-SEMANTIC-SEARCH-PROVIDER-PROBE"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SEMANTIC-SEARCH-RUNTIME",
+      "title": "Supervisionar embeddings locais com artefatos autorizados",
+      "acceptance": "Provar ativação opt-in com manifesto fixado, limites de tokens de entrada, resposta e orçamento, uma vaga, caps de CPU e RAM, rede isolada, encerramento do processo filho, logs sanitizados e rejeição de artefatos alterados.",
+      "role": "Engineer",
+      "priority": 42,
+      "after": [
+        "F1-MEMORY-SEMANTIC-SEARCH-STORE"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SEMANTIC-SEARCH-API",
+      "title": "Expor a busca semântica privada por perfil",
+      "acceptance": "Validar conta e configuração antes do provedor e após o cálculo. Testar limites, tempo, estados de cobertura e resposta restrita a metadados em loopback.",
+      "role": "Engineer",
+      "priority": 43,
+      "after": [
+        "F1-MEMORY-SEMANTIC-SEARCH-RUNTIME"
+      ]
+    },
+    {
+      "id": "F1-MEMORY-SEMANTIC-SEARCH-STUDIO",
+      "title": "Descobrir notas privadas por similaridade no Studio",
+      "acceptance": "Oferecer escolha explícita da modalidade, abrir a nota após seleção e testar teclado, viewport móvel e descarte de resultados obsoletos.",
+      "role": "UX",
+      "priority": 44,
+      "after": [
+        "F1-MEMORY-SEMANTIC-SEARCH-API"
+      ]
+    },
+    {
+      "id": "F1-AGENT-DELEGATION-CONTRACT",
+      "title": "Especificar delegação supervisionada no próprio perfil",
+      "acceptance": "Definir escopo de identidade e autorização explícita, contexto mínimo, tarefas puras, orçamento, cancelamento, trilha de ações, armazenamento durável e critérios verificáveis antes de permitir execução de subagentes.",
+      "role": "Architect",
+      "priority": 45,
+      "after": [
+        "F1-MEMORY-SEMANTIC-SEARCH-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-AGENT-DELEGATION-STORE",
+      "title": "Persistir a delegação supervisionada em SQLite",
+      "acceptance": "Migrar sem alterar recibos existentes. Testar vínculo ao turno e ao login, repetição, limites, claim por geração, prazo, cancelamento, retomada, expurgo e backup sanitizado em conexões independentes. Usar dados sintéticos.",
+      "role": "Engineer",
+      "priority": 46,
+      "after": [
+        "F1-AGENT-DELEGATION-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-AGENT-DELEGATION-DISPATCH",
+      "title": "Despachar tarefas puras com sessão e revisão verificadas",
+      "acceptance": "Integrar autorização antes e depois da execução, seleção explícita das duas ferramentas locais, prazo, liberação de vaga e falhas controladas. Verificar ausência de capacidades externas no executor.",
+      "role": "Engineer",
+      "priority": 47,
+      "after": [
+        "F1-AGENT-DELEGATION-STORE"
+      ]
+    },
+    {
+      "id": "F1-AGENT-DELEGATION-STUDIO",
+      "title": "Revisar e acompanhar delegações no Studio",
+      "acceptance": "Expor revisão de ferramenta e argumento, aprovação, estado, cancelamento e ocultação de resultados antigos após troca de login. Validar teclado e smartphone.",
+      "role": "UX",
+      "priority": 48,
+      "after": [
+        "F1-AGENT-DELEGATION-DISPATCH"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-GOALS-CONTRACT",
+      "title": "Especificar objetivos persistentes por perfil",
+      "acceptance": "Definir autoridade por perfil, estados, transições explícitas, revisão otimista, recuperação e trilha sanitizada. Exercitar invariantes em um modelo determinístico e separar a persistência dos futuros agendadores e da execução de ferramentas.",
+      "role": "Architect",
+      "priority": 49,
+      "after": [
+        "F1-AGENT-DELEGATION-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-GOALS-STORE",
+      "title": "Persistir objetivos por perfil no store Rust",
+      "acceptance": "Migrar SQLite preservando registros existentes. Validar estado e evento na mesma transação, isolamento por perfil, revisão otimista, corrida entre conexões, paginação limitada e recuperação após reabrir. Manter ativação sem despacho.",
+      "role": "Engineer",
+      "priority": 50,
+      "after": [
+        "F1-PROFILE-GOALS-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-GOALS-API",
+      "title": "Expor objetivos com autenticação e revisão no HTTP",
+      "acceptance": "Derivar escopo da sessão do perfil, limitar envelopes e páginas, verificar revogação no acesso, distinguir conflito de revisão e ausência, e testar o histórico sanitizado em loopback.",
+      "role": "Engineer",
+      "priority": 51,
+      "after": [
+        "F1-PROFILE-GOALS-STORE",
+        "F1-RADES-CI-WAIT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-GOALS-STUDIO",
+      "title": "Criar e acompanhar objetivos persistentes no Studio",
+      "acceptance": "Exercitar criação, pausa, revisão e confirmação de conclusão com teclado em desktop e smartphone. Tratar conflitos e esconder respostas de sessão anterior.",
+      "role": "UX",
+      "priority": 52,
+      "after": [
+        "F1-PROFILE-GOALS-API"
+      ]
+    },
+    {
+      "id": "F1-RADES-CI-WAIT",
+      "title": "Persistir espera e reserva após CI no SHA exato",
+      "acceptance": "Verificar retomada após saída, transições de CI, falha transitória, mudança do SHA, concorrência e limite independente das tentativas de implementação.",
+      "role": "Engineer",
+      "priority": 50,
+      "after": [
+        "F1-PROFILE-GOALS-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-KANBAN-CONTRACT",
+      "title": "Especificar Kanban por perfil e dependências de cartões",
+      "acceptance": "Definir escopo, estados e transições manuais, revisão otimista, histórico e invariantes de um grafo acíclico por quadro. Exercitar concorrência e recuperação em modelo determinístico. Manter os cartões separados das filas de execução.",
+      "role": "Architect",
+      "priority": 53,
+      "after": [
+        "F1-PROFILE-GOALS-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-KANBAN-STORE",
+      "title": "Persistir quadros e cartões Kanban no store Rust",
+      "acceptance": "Migrar SQLite preservando dados. Exercitar escopo por perfil, revisão compartilhada, rejeição de ciclos, prontidão, paginação e rollback do evento. Confirmar recuperação no backup gerenciado.",
+      "role": "Engineer",
+      "priority": 54,
+      "after": [
+        "F1-PROFILE-KANBAN-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-KANBAN-API",
+      "title": "Expor quadros Kanban autenticados via HTTP",
+      "acceptance": "Derivar o perfil do login vigente, limitar as consultas, revalidar a autoridade e exercitar conflito de revisão e grafo no loopback.",
+      "role": "Engineer",
+      "priority": 55,
+      "after": [
+        "F1-PROFILE-KANBAN-STORE"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-KANBAN-STUDIO",
+      "title": "Adicionar quadros Kanban ao Studio",
+      "acceptance": "Visualizar colunas e bloqueios. Validar transições manuais, vínculos, recuperação de revisão e interação por teclado em desktop e smartphone.",
+      "role": "UX",
+      "priority": 56,
+      "after": [
+        "F1-PROFILE-KANBAN-API"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-CONTRACT",
+      "title": "Especificar rotinas persistentes por perfil",
+      "acceptance": "Definir escopo, habilitação, horário e política de ocorrências perdidas. Exercitar cálculo determinístico, reinício, conflito e deduplicação em modelo de referência. Separar agenda e execução de ferramentas.",
+      "role": "Architect",
+      "priority": 57,
+      "after": [
+        "F1-PROFILE-KANBAN-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-STORE",
+      "title": "Persistir rotinas e ocorrências no store Rust",
+      "acceptance": "Migrar SQLite preservando dados. Validar limites UTC, revisão, cursor, política de perdas e ocorrência única sob concorrência e reinício. Restaurar rotina e histórico pelo backup.",
+      "role": "Engineer",
+      "priority": 58,
+      "after": [
+        "F1-PROFILE-ROUTINES-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-API",
+      "title": "Expor configuração e histórico autenticado de rotinas",
+      "acceptance": "Derivar o perfil da sessão vigente, recusar acesso cruzado, validar a revisão nos comandos e paginar o histórico com campos fixos. Exercitar revogação via loopback.",
+      "role": "Engineer",
+      "priority": 59,
+      "after": [
+        "F1-PROFILE-ROUTINES-STORE"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-SUPERVISOR",
+      "title": "Ligar o planejador inerte ao supervisor local",
+      "acceptance": "Planejar apenas perfis autorizados pelo servidor. Verificar cadência ociosa, lote, falha de armazenamento e reinício com relógio controlado. Conservar ocorrências sem entrega nem efeitos.",
+      "role": "Engineer",
+      "priority": 60,
+      "after": [
+        "F1-PROFILE-ROUTINES-API"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-STUDIO",
+      "title": "Adicionar rotinas e ocorrências ao Studio",
+      "acceptance": "Configurar agenda UTC e política de perdas, habilitar e pausar com revisão e visualizar decisões paginadas. Validar teclado e viewport de smartphone.",
+      "role": "UX",
+      "priority": 61,
+      "after": [
+        "F1-PROFILE-ROUTINES-SUPERVISOR"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-DELIVERY-CONTRACT",
+      "title": "Especificar entrega condicional autorizada de ocorrências a um destino local",
+      "acceptance": "Definir condição silenciosa, destino local permitido, revogação, chave estável e fronteira transacional. Validar concorrência, repetição e recuperação em modelo SQLite independente de agentes, rede e ferramentas.",
+      "role": "Architect",
+      "priority": 62,
+      "after": [
+        "F1-PROFILE-ROUTINES-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-DELIVERY-STORE",
+      "title": "Persistir autorizações e entrega local de rotinas em Rust",
+      "acceptance": "Migrar SQLite preservando ocorrências existentes sem reprocessamento. Testar autorização por geração, captura atômica, revogação, unicidade, concorrência e recuperação por backup.",
+      "role": "Engineer",
+      "priority": 63,
+      "after": [
+        "F1-PROFILE-ROUTINES-DELIVERY-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-DELIVERY-RUNTIME",
+      "title": "Ligar a entrega local ao supervisor de rotinas",
+      "acceptance": "Processar lotes por perfil permitido e confirmar recuperação e revogação no processo real. Manter cadência limitada, isolamento e destino único local.",
+      "role": "Engineer",
+      "priority": 64,
+      "after": [
+        "F1-PROFILE-ROUTINES-DELIVERY-STORE"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-DELIVERY-API",
+      "title": "Expor concessões e caixa local por HTTP autenticado",
+      "acceptance": "Validar escopo de perfil, revisão de autorização e paginação da caixa. Exercitar revogação e rejeitar destinos fora do perfil no loopback.",
+      "role": "Engineer",
+      "priority": 65,
+      "after": [
+        "F1-PROFILE-ROUTINES-DELIVERY-RUNTIME"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-ROUTINES-DELIVERY-STUDIO",
+      "title": "Expor concessões e caixa de rotinas ao membro do perfil no Studio",
+      "acceptance": "Revisar destino fixo e política antes de conceder, revogar por geração, navegar na caixa paginada e resolver atualização concorrente. Exercitar sessão e teclado em desktop e smartphone.",
+      "role": "UX",
+      "priority": 66,
+      "after": [
+        "F1-PROFILE-ROUTINES-DELIVERY-API"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-SCHEDULE-CONTRACT",
+      "title": "Especificar admissão durável por agenda UTC para workflows puros locais",
+      "acceptance": "Definir publicação vinculada à revisão, autoridade, elegibilidade e chave de admissão. Validar pausa, revogação, ocorrências perdidas, concorrência e retomada em modelo independente, com passos puros e sem despacho externo.",
+      "role": "Architect",
+      "priority": 67,
+      "after": [
+        "F1-PROFILE-ROUTINES-DELIVERY-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-SCHEDULE-STORE",
+      "title": "Persistir agenda e admissão de workflows puros em Rust",
+      "acceptance": "Migrar SQLite preservando fila e revisões. Compartilhar validação e capacidade com admissão manual. Validar revisão vinculada, unicidade, transação, falhas, reinício e pausa em backup gerenciado.",
+      "role": "Engineer",
+      "priority": 68,
+      "after": [
+        "F1-WORKFLOW-SCHEDULE-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-SCHEDULE-RUNTIME",
+      "title": "Ligar a agenda de workflows puros ao runtime local",
+      "acceptance": "Ativar o avaliador por configuração de servidor, testar processo real, backpressure, reabertura e execução de workflow puro na revisão fixada.",
+      "role": "Engineer",
+      "priority": 69,
+      "after": [
+        "F1-WORKFLOW-SCHEDULE-STORE"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-SCHEDULE-API",
+      "title": "Expor agenda de workflows puros por HTTP autenticado",
+      "acceptance": "Revalidar sessão de operador, exigir revisão em comandos, paginar histórico e testar pausa, revogação e escopo em loopback.",
+      "role": "Engineer",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-SCHEDULE-RUNTIME"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-SCHEDULE-STUDIO",
+      "title": "Administrar agendas UTC e consultar decisões no Studio",
+      "acceptance": "Operador cria agenda pausada, revisa a fixação da publicação, aplica habilitação, pausa e revogação e consulta decisões paginadas. Testar controle de acesso, conflito de revisão e uso por teclado em desktop e smartphone.",
+      "role": "UX",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-SCHEDULE-API"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-WEBHOOK-CONTRACT",
+      "title": "Especificar admissão de workflows puros por webhook local autenticado",
+      "acceptance": "Contrato versionado e modelo SQLite exercitam vinculação à publicação pura, identidade dedicada e revogável, limites do corpo e da fila, idempotência, conflito, trilha sanitizada, concorrência e recuperação. Exposição pública depende de uma etapa separada de segurança.",
+      "role": "Architect",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-SCHEDULE-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-WEBHOOK-STORE",
+      "title": "Persistir identidade, credencial e recibos de webhook local no store Rust",
+      "acceptance": "Migração mantém dados existentes. A integração transacional reutiliza a fila e os passos do worker puro. Testar autoridade, rotação, revogação, rollback, backpressure, recibos após reabertura, isolamento entre registros e trilha sanitizada.",
+      "role": "Engineer",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-WEBHOOK-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-WEBHOOK-HTTP",
+      "title": "Conectar o webhook autenticado a um listener HTTP exclusivamente loopback",
+      "acceptance": "Entrada desativada por padrão, provisionamento explícito com CSPRNG e guardas de peer, método, origem e cabeçalhos. Testar em loopback limites antes da leitura, timeout, ausência de dados sensíveis nas respostas operacionais, revogação concorrente, reentrega, capacidade e uso do worker puro.",
+      "role": "Engineer",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-WEBHOOK-STORE"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-WEBHOOK-STUDIO",
+      "title": "Gerenciar webhooks locais e revisão fixada no Studio",
+      "acceptance": "Operador verifica o modo local, configura publicação, revisa habilitação, gira e revoga credenciais. A credencial emitida aparece somente na resposta corrente e é limpa ao sair. Testar perfil sem acesso, geração concorrente e uso por teclado em desktop e smartphone.",
+      "role": "UX",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-WEBHOOK-HTTP"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-CONDITIONS-CONTRACT",
+      "title": "Especificar condições determinísticas e ramificações em workflows puros",
+      "acceptance": "Especificação versionada e modelo executável definem predicados tipados, portas de ramos, ordem determinística, validação do grafo, passos ignorados, persistência, retry e replay. Verificar compatibilidade com IR v1 e com as publicações e runs existentes pelas evidências já registradas.",
+      "role": "Architect",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-WEBHOOK-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-CONDITIONS-ENGINE",
+      "title": "Implementar condições puras e ramificação durável no runtime Rust",
+      "acceptance": "Publicação e admissão manual selecionam o IR da revisão. Persistir decisão e subárvores ignoradas junto do checkpoint, preservando resultados e runs anteriores. Testar migração, saída de folha, retry, fencing, retomada, rollback e replay fixado.",
+      "role": "Engineer",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-CONDITIONS-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-CONDITIONS-STUDIO",
+      "title": "Editar e inspecionar condições do IR v3 no Studio",
+      "acceptance": "Criar condição e editar predicado tipado e portas de origem. Verificar execução manual, porta selecionada, passos ignorados, revisão fixada e teclado em desktop e smartphone. Preservar inteiros, decimais e expoentes no ciclo do editor ou rejeitar explicitamente uma representação que não possa ser preservada.",
+      "role": "UX",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-CONDITIONS-ENGINE"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-WAIT-CONTRACT",
+      "title": "Especificar espera temporizada e retomada durável em workflows puros",
+      "acceptance": "Contrato versionado e modelo executável definem espera limitada, persistência do prazo em UTC, retomada sem manter lease, concorrência com fencing, cancelamento, replay e recuperação após reabertura do banco. Preservar os fluxos IR v1 e as decisões condicionais já confirmadas.",
+      "role": "Architect",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-CONDITIONS-STUDIO"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-WAIT-ENGINE",
+      "title": "Implementar espera temporizada com retomada durável na fila Rust",
+      "acceptance": "Publicar IR v4 e admitir manualmente por revisão. Armar prazo UTC sob lease e retomar em lote limitado sem nova reivindicação. Validar HTTP, worker, concorrência, cancelamento, rollback, reabertura, replay, capacidade e compatibilidade com runs e decisões anteriores.",
+      "role": "Engineer",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-WAIT-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-WAIT-STUDIO",
+      "title": "Editar e inspecionar a espera temporizada do IR v4 no Studio",
+      "acceptance": "Criar e editar duração inteira sob limites, publicar e executar manualmente por revisão, inspecionar prazo e estado sleeping, confirmar eventos, retomada, cancelamento e replay. Preservar condições, números exatos e revisões anteriores. Verificar teclado em desktop e smartphone.",
+      "role": "UX",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-WAIT-ENGINE"
+      ]
+    },
+    {
+      "id": "F1-WORKFLOW-JOIN-CONTRACT",
+      "title": "Especificar junção determinística de ramos de workflows puros",
+      "acceptance": "Definir cardinalidade, portas de destino, ordenação, propagação de ramos ignorados e saídas fechadas. Validar a relação entre espera, falha terminal, cancelamento, concorrência e replay fixado em modelo executável. Preservar a semântica dos IR v1 a v4 e rastrear N8-016.",
+      "role": "Architect",
+      "priority": 70,
+      "after": [
+        "F1-WORKFLOW-WAIT-STUDIO"
+      ]
+    }
+  ]
+}
