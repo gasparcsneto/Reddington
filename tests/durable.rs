@@ -32,7 +32,14 @@ impl Drop for Database {
     }
 }
 
+fn remove_delegation_schema(connection: &rusqlite::Connection) {
+    connection.execute_batch(
+        "DROP TABLE agent_delegation_events; DROP TABLE agent_delegation_payloads; DROP TABLE agent_delegations;",
+    ).unwrap();
+}
+
 fn remove_memory_embedding_schema(connection: &rusqlite::Connection) {
+    remove_delegation_schema(connection);
     connection
         .execute_batch(
             "DROP TRIGGER invalidate_memory_embedding; DROP TABLE memory_embedding_jobs;
@@ -407,7 +414,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        14
+        15
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -616,6 +623,9 @@ mod memory_search;
 
 #[path = "durable/memory_embeddings.rs"]
 mod memory_embeddings;
+
+#[path = "durable/delegation.rs"]
+mod delegation;
 
 #[path = "durable/memory_sharing.rs"]
 mod memory_sharing;

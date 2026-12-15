@@ -587,3 +587,13 @@ leases and recovery. The next increment implements the durable store.
 [Contract and evidence](docs/phase-1/profile-agent-delegation-contract.md) ·
 [ADR](docs/decisions/0013-profile-agent-delegation.md) ·
 [Checkpoint](docs/rades/profile-agent-delegation-contract-state.json)
+
+## F1-AGENT-DELEGATION-STORE
+
+SQLite v15 persists approved pure tasks, binding reservations to the
+original login and rejecting stale completions. It retains sanitized
+receipts and events and removes delegation payloads from managed
+backups. The next increment integrates authenticated dispatch and the
+bounded pure tool executor.
+[Store and evidence](docs/phase-1/profile-agent-delegation-store.md) ·
+[Checkpoint](docs/rades/profile-agent-delegation-store-state.json)

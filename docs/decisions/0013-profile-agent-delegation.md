@@ -21,3 +21,10 @@ worker perdido durante a sessão. A perda do servidor invalida a
 autorização anterior. O backup preserva a trilha sanitizada e descarta
 payload e reservas ativas.
 [Contrato e aceitação](../phase-1/profile-agent-delegation-contract.md)
+
+O schema v15 materializa os vínculos e reserva uma vaga por geração.
+A limpeza de payload e a trilha de eventos compartilham a transação
+que decide o estado. O adaptador de API deverá revalidar a autoridade
+das sessões em cada operação e reconciliar o store após reiniciar o
+proprietário dessas sessões.
+[Store SQLite e evidência](../phase-1/profile-agent-delegation-store.md)

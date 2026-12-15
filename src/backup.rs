@@ -81,7 +81,8 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
         connection.execute("VACUUM INTO ?1", [path])?;
         // This artifact is used directly for managed recovery. Preserve deduplication
         // tombstones while making the snapshot unable to restore sharing authority.
-        let snapshot = Connection::open_with_flags(&temporary, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut snapshot =
+            Connection::open_with_flags(&temporary, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let version: i64 = snapshot.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version >= crate::memory_sharing::SHARE_SCHEMA_VERSION {
             snapshot.execute_batch(
@@ -89,12 +90,11 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
             )?;
             snapshot.execute("UPDATE memory_shares SET revoked=1 WHERE revoked=0", [])?;
         }
+        let mut compact = false;
         if version >= crate::memory_embeddings::SCHEMA_VERSION {
             snapshot.execute_batch("PRAGMA secure_delete=ON;")?;
             // The first VACUUM excludes free pages. Compact again if this snapshot stored models.
-            if snapshot.execute("DELETE FROM memory_embedding_models", [])? > 0 {
-                snapshot.execute_batch("VACUUM;")?;
-            }
+            compact = snapshot.execute("DELETE FROM memory_embedding_models", [])? > 0;
             let derived: bool = snapshot.query_row(
                 "SELECT EXISTS(SELECT 1 FROM memory_embedding_models)
                      OR EXISTS(SELECT 1 FROM memory_embedding_jobs)",
@@ -104,6 +104,15 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
             if derived {
                 return Err(Error::Storage("backup contains derived memory data".into()));
             }
+        }
+        if version >= crate::delegation::SCHEMA_VERSION {
+            compact |= crate::delegation::sanitize_backup(
+                &mut snapshot,
+                i64::try_from(nonce / 1_000_000).unwrap_or(i64::MAX),
+            )?;
+        }
+        if compact {
+            snapshot.execute_batch("VACUUM;")?;
         }
         drop(snapshot);
         let report = verify(&temporary)?;

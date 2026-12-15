@@ -92,7 +92,7 @@ fn v9_migration_preserves_legacy_notes_and_receipt_shape() {
     assert_eq!(serde_json::to_value(replay).unwrap(), original);
     assert_eq!(
         reddington::backup::verify(&file).unwrap().schema_version,
-        14
+        15
     );
 }
 
