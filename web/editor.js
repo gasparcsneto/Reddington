@@ -5,7 +5,8 @@ let effect
 let effectRequest
 let session
 let agentSending = false
-const memoryEditor = { target: '', busy: false }
+const memoryEditor = { profile: '', target: '', busy: false }
+const memorySearch = { next: null, pending: null }
 const agentSkill = { catalog: [], review: null, selection: null, busy: false, stale: false }
 const chooseSkillAgain = '?'
 const skillAdmin = { review: null, grant: null, busy: false }
@@ -36,12 +37,12 @@ async function apiFetch(path, options = {}) {
   return response
 }
 
-async function request(path, data, method = 'POST') {
+async function request(path, data, method = 'POST', signal) {
   const options = data === undefined && method === 'POST' ? {} : {
     method, headers: { 'Content-Type': 'application/json' },
     ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
   }
-  const response = await apiFetch(path, options)
+  const response = await apiFetch(path, { ...options, signal })
   const body = await response.text()
   const payload = body ? JSON.parse(body) : null
   if (!response.ok) throw new Error(payload?.message ?? `Request failed (${response.status})`, { cause: payload })
@@ -638,6 +639,29 @@ function renderMemoryEditor() {
   byId('memory-fields').disabled = legacyLocal || memoryEditor.busy
   byId('memory-retention-controls').hidden = !session
   byId('memory-expiry-control').hidden = !session || byId('memory-retention').value !== 'until'
+  renderMemorySearch()
+}
+
+function renderMemorySearch() {
+  byId('memory-search').hidden = !session
+  const results = byId('memory-search-results')
+  results.hidden = !results.childElementCount
+  results.setAttribute('aria-busy', String(Boolean(memorySearch.pending)))
+  const busy = memoryEditor.busy || Boolean(memorySearch.pending)
+  byId('memory-search-query').disabled = memoryEditor.busy
+  byId('memory-search-submit').disabled = busy
+  byId('memory-search-more').hidden = memorySearch.next === null
+  byId('memory-search-more').disabled = busy
+  for (const button of results.querySelectorAll('button')) button.disabled = busy
+}
+
+function clearMemorySearch() {
+  memorySearch.pending?.abort()
+  memorySearch.pending = null
+  memorySearch.next = null
+  byId('memory-search-results').replaceChildren()
+  byId('memory-search-status').textContent = ''
+  renderMemorySearch()
 }
 
 function displayMemoryExpiry(time, expires) {
@@ -666,6 +690,11 @@ function showMemoryNote(note) {
 
 function updateMemoryScope() {
   const profile = byId('agent-profile').value.trim()
+  if (profile !== memoryEditor.profile) {
+    memoryEditor.profile = profile
+    byId('memory-search-query').value = ''
+    clearMemorySearch()
+  }
   const key = byId('memory-key').value.trim()
   const target = `Profile ${profile || '—'} · Memory ${key || '—'}`
   if (target !== memoryEditor.target) {
@@ -679,10 +708,14 @@ byId('agent-profile').addEventListener('input', updateMemoryScope)
 byId('memory-key').oninput = updateMemoryScope
 byId('memory-retention').onchange = renderMemoryEditor
 
-function memoryAction(operation) {
+function memoryAction(operation, selectedKey) {
   return action(async (event) => {
     if (memoryEditor.busy || byId('memory-fields').disabled) return
     const profile = scope('agent-profile')
+    if (selectedKey !== undefined) {
+      byId('memory-key').value = selectedKey
+      updateMemoryScope()
+    }
     const key = scope('memory-key')
     const button = event.currentTarget
     const focused = document.activeElement === button
@@ -698,7 +731,7 @@ function memoryAction(operation) {
   })
 }
 
-byId('memory-load').onclick = memoryAction(async (path, key, profile) => {
+async function loadMemory(path, key, profile) {
   try {
     showMemoryNote(await request(path, undefined, 'GET'))
     message(`Loaded memory ${key} for profile ${profile}.`)
@@ -707,7 +740,73 @@ byId('memory-load').onclick = memoryAction(async (path, key, profile) => {
     showMemoryNote(null)
     message(`No active memory ${key} for profile ${profile}.`)
   }
-})
+}
+
+byId('memory-load').onclick = memoryAction(loadMemory)
+
+function memorySearchResult(note) {
+  const item = document.createElement('li')
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.textContent = note.key
+  button.onclick = memoryAction(loadMemory, note.key)
+  const dates = document.createElement('div')
+  dates.className = 'memory-search-dates'
+  for (const [label, millis] of [['Updated ', note.updated_ms], ['Expires ', note.expires_ms]]) {
+    const time = document.createElement('time')
+    if (displayMemoryExpiry(time, millis)) {
+      const line = document.createElement('span')
+      line.append(label, time)
+      dates.append(line)
+    }
+  }
+  item.append(button, dates)
+  return item
+}
+
+async function searchMemory(more) {
+  if (!session || memoryEditor.busy || memorySearch.pending || (more && memorySearch.next === null)) return
+  const status = byId('memory-search-status')
+  const queryField = byId('memory-search-query')
+  const query = queryField.value
+  const focus = document.activeElement
+  if (!more) clearMemorySearch()
+  const controller = new AbortController()
+  memorySearch.pending = controller
+  const results = byId('memory-search-results')
+  let nextFocus = focus
+  try {
+    const profile = scope('agent-profile')
+    if (new TextEncoder().encode(query).length > 256) throw new Error('Use at most 256 UTF-8 bytes for the search.')
+    status.textContent = 'Searching memory…'
+    renderMemorySearch()
+    const page = await request(`/api/memory-search/${profile}`, {
+      query, ...(more ? { after: memorySearch.next } : {}),
+    }, 'POST', controller.signal)
+    if (memorySearch.pending !== controller) return
+    const entries = page.items.map(memorySearchResult)
+    results.append(...entries)
+    memorySearch.next = page.next_after
+    const count = results.childElementCount
+    status.textContent = count ? `Showing ${count} matching ${count === 1 ? 'note' : 'notes'}.` : 'No matching notes.'
+    nextFocus = entries[0]?.querySelector('button') ?? (more && page.next_after === null ? queryField : focus)
+  } catch (error) {
+    if (memorySearch.pending === controller) status.textContent = error.message
+  } finally {
+    if (memorySearch.pending === controller) {
+      memorySearch.pending = null
+      renderMemorySearch()
+      if (document.activeElement === focus || document.activeElement === document.body) nextFocus?.focus()
+    }
+  }
+}
+
+byId('memory-search').onsubmit = (event) => {
+  event.preventDefault()
+  searchMemory(false)
+}
+byId('memory-search-query').oninput = clearMemorySearch
+byId('memory-search-more').onclick = () => searchMemory(true)
 
 byId('memory-save').onclick = memoryAction(async (path, key) => {
   const payload = { value: byId('memory-value').value }
@@ -1564,6 +1663,7 @@ byId('signin-form').onsubmit = action(async (event) => {
 byId('sign-out').onclick = action(async () => {
   stopStream()
   inference?.abort()
+  clearMemorySearch()
   await request('/api/session', undefined, 'DELETE')
   location.reload()
 })

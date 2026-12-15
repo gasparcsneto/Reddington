@@ -99,6 +99,13 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 }
 #agent-memory-editor button { min-height: 38px; }
 #memory-scope { margin: 8px 0 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+#memory-search { padding-bottom: 12px; border-bottom: 1px solid var(--edge); }
+#memory-search-status { margin: 8px 0 0; color: var(--muted); font-size: .8rem; }
+#memory-search-status:empty { margin: 0; }
+#memory-search-results { list-style: none; margin: 8px 0 0; padding: 0; }
+#memory-search-results li { padding-bottom: 8px; border-bottom: 1px solid var(--edge); }
+#memory-search-results button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.memory-search-dates { display: grid; gap: 2px; margin-top: 4px; color: var(--muted); font-size: .75rem; }
 #memory-expiry { max-width: 100%; min-width: 0; }
 #agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 #agent-model-receipt { margin-top: 14px; }

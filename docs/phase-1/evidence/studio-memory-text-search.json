@@ -1,0 +1,34 @@
+{
+  "baseline": "b79e3682631d796b10d132be163bca09eff6524d",
+  "browser": "Chromium 156.0.8078.79",
+  "timezone": "America/Sao_Paulo",
+  "api": "Reddington HTTP e SQLite temporário em loopback com worker externo e rede isolada",
+  "synthetic_inputs": true,
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "result": "passed",
+  "delayed_real_responses": true,
+  "legacy": "passed",
+  "checks_on_both_viewports": [
+    "keyboard_notices_and_focus_on_new_page",
+    "cursor_from_first_page_and_metadata_only",
+    "explicit_get_on_selection",
+    "expiry_timestamp_in_utc",
+    "late_response_discarded_after_term_change",
+    "late_response_discarded_after_profile_change",
+    "authenticated_profile_fixed_to_own_scope",
+    "no_horizontal_overflow_or_page_error"
+  ],
+  "browser_regressions_passed": [
+    "studio_memory_retention_smoke.py",
+    "browser_smoke.py"
+  ]
+}
