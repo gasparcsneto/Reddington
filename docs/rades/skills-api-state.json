@@ -1,0 +1,17 @@
+{
+  "branch": "feat/f1-skills-api",
+  "predecessor": "docs/rades/skills-store-state.json",
+  "baseline": "b382d413a00e0fe7fe64b4d69e04bd730ab0df8a",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-skills-api",
+  "plan_digest": "35984b955dbe2713f6d6798c09a6d5687973d193ef767b8a6317e90d36218178",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md",
+    "F1-MCP-WORKFLOW-DISPATCH": "docs/phase-1/mcp-workflow-dispatch.md",
+    "F1-STUDIO-MCP-WORKFLOW": "docs/phase-1/studio-mcp-workflow.md",
+    "F1-SKILLS-CONTRACT": "docs/phase-1/skills-contract.md",
+    "F1-SKILLS-STORE": "docs/phase-1/skills-store.md",
+    "F1-SKILLS-API": "docs/phase-1/skills-api.md"
+  }
+}

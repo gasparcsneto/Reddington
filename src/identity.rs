@@ -5,6 +5,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use reddington::mcp_approval::Scope;
 use reddington::model::{Error, Result as StoreResult, valid_id};
+use reddington::skills::SkillAccess;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -131,21 +132,56 @@ fn token_digest(token: &str) -> Option<DigestBytes> {
 }
 
 impl Identity {
+    fn with_live_session<T>(
+        &self,
+        access: &Access,
+        operation: impl FnOnce(&Session) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        let sessions = self.sessions.lock().map_err(|_| Error::Forbidden)?;
+        let session = access.0.as_ref().ok_or(Error::Forbidden)?;
+        if !session.active(Instant::now())
+            || !sessions
+                .values()
+                .any(|active| Arc::ptr_eq(&active.revoked, &session.revoked))
+        {
+            return Err(Error::Forbidden);
+        }
+        operation(session)
+    }
+
     pub fn with_live_operator<T>(
         &self,
         access: &Access,
         operation: impl FnOnce(&Scope) -> StoreResult<T>,
     ) -> StoreResult<T> {
-        let sessions = self.sessions.lock().map_err(|_| Error::Forbidden)?;
-        let session = access.operator_session().ok_or(Error::Forbidden)?;
-        if !sessions
+        self.with_live_session(access, |_| {
+            let scope = access.approval_scope().ok_or(Error::Forbidden)?;
+            operation(&scope)
+        })
+    }
+
+    pub fn with_live_skill_access<T>(
+        &self,
+        access: &Access,
+        operation: impl FnOnce(SkillAccess<'_>) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        self.with_live_session(access, |session| {
+            let principal = &session.principal;
+            let scope = match principal.role {
+                Role::Operator => SkillAccess::Operator(&principal.id),
+                Role::Profile => {
+                    SkillAccess::Profile(principal.profile.as_deref().ok_or(Error::Forbidden)?)
+                }
+            };
+            operation(scope)
+        })
+    }
+
+    pub fn configured_profiles(&self) -> Vec<&str> {
+        self.accounts
             .values()
-            .any(|active| Arc::ptr_eq(&active.revoked, &session.revoked))
-        {
-            return Err(Error::Forbidden);
-        }
-        let scope = access.approval_scope().ok_or(Error::Forbidden)?;
-        operation(&scope)
+            .filter_map(|account| account.principal.profile.as_deref())
+            .collect()
     }
 
     pub fn load() -> Result<Config, Box<dyn std::error::Error>> {
@@ -342,10 +378,18 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                 .map(MatchedPath::as_str);
             match pattern {
                 Some("/api/models" | "/api/tools") => {}
-                Some("/api/agents/{profile}/{session}/turns" | "/api/memory/{profile}/{key}") => {
+                Some(
+                    "/api/agents/{profile}/{session}/turns"
+                    | "/api/memory/{profile}/{key}"
+                    | "/api/agents/{profile}/skills"
+                    | "/api/agents/{profile}/skills/read",
+                ) => {
                     let (mut parts, body) = request.into_parts();
-                    let path = Path::<(String, String)>::from_request_parts(&mut parts, &()).await;
-                    if !matches!(path, Ok(Path((profile, _))) if session.principal.profile.as_ref() == Some(&profile))
+                    let path =
+                        Path::<HashMap<String, String>>::from_request_parts(&mut parts, &()).await;
+                    if !matches!(path, Ok(Path(params)) if params
+                        .get("profile")
+                        .is_some_and(|profile| Some(profile) == session.principal.profile.as_ref()))
                     {
                         return failure(
                             StatusCode::FORBIDDEN,
@@ -405,6 +449,46 @@ mod tests {
         assert_eq!(response.0["signed_out"], true);
         assert_eq!(
             identity.with_live_operator(&second_access, |_| Ok(())),
+            Err(Error::Forbidden)
+        );
+    }
+
+    #[tokio::test]
+    async fn skill_reading_uses_the_live_profile_scope_after_middleware() {
+        let identity = Arc::new(Identity {
+            accounts: HashMap::new(),
+            sessions: Mutex::default(),
+        });
+        let principal = Principal {
+            id: "notes-user".into(),
+            role: Role::Profile,
+            profile: Some("notes".into()),
+        };
+        let token = identity.issue(&principal).unwrap();
+        let captured = Access(identity.session(token_digest(&token).unwrap()));
+        assert!(
+            identity
+                .with_live_skill_access(&captured, |scope| {
+                    assert!(identity.sessions.try_lock().is_err());
+                    Ok(matches!(scope, SkillAccess::Profile("notes")))
+                })
+                .unwrap()
+        );
+        let replacement = identity.issue(&principal).unwrap();
+        assert_eq!(
+            identity.with_live_skill_access(&captured, |_| Ok(())),
+            Err(Error::Forbidden)
+        );
+        let current = Access(identity.session(token_digest(&replacement).unwrap()));
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {replacement}").parse().unwrap(),
+        );
+        let response = logout(Extension(Some(identity.clone())), headers).await;
+        assert_eq!(response.0["signed_out"], true);
+        assert_eq!(
+            identity.with_live_skill_access(&current, |_| Ok(())),
             Err(Error::Forbidden)
         );
     }

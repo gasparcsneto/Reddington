@@ -191,3 +191,12 @@ The next lot connects these operations to authenticated HTTP routes
 and checks profile access and session revocation.
 [SQLite registry and tests](docs/phase-1/skills-store.md) ·
 [Checkpoint](docs/rades/skills-store-state.json)
+
+## F1-SKILLS-API
+
+Authenticated local operators can draft, review, publish and grant
+versioned skills through HTTP. Profile-specific catalog and read
+routes verify the live session and exact grant generation. The next
+lot admits one explicitly selected skill to a deterministic agent turn.
+[Routes and acceptance evidence](docs/phase-1/skills-api.md) ·
+[Checkpoint](docs/rades/skills-api-state.json)

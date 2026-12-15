@@ -47,3 +47,11 @@ transação. A leitura de conteúdo usa perfil, digest, revisão e geração
 na mesma consulta. A integração HTTP deve fornecer identidade viva
 e alinhar a restauração de backups com as revogações posteriores.
 [Registro e evidências](../phase-1/skills-store.md)
+
+## Interface HTTP
+
+O operador publica e concede por funções explícitas da API. A leitura
+do perfil usa a referência e a geração fornecidas pelo catálogo, sob
+a barreira de sessão da identidade local. O upload passa o pacote
+JSON original para a validação do store, com limite de 128 KiB.
+[Evidência do contrato HTTP](../phase-1/skills-api.md)
