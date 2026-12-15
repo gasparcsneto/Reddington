@@ -330,3 +330,15 @@ specifies a governed local route and separates completed-turn usage from
 unverified counters on cancellation.
 [Experiment](docs/phase-1/hermes-acp-local-text-probe.md) ·
 [Checkpoint](docs/rades/hermes-acp-local-text-state.json)
+
+## F1-ACP-LOCAL-BOUNDARY
+
+The local text route contract defines an operator-pinned manifest, a
+broker between the Hermes and model sockets, context admission, per-turn
+usage and explicit cleanup before slot reuse. The serial contract tests
+cover policy, counters and cancellation fencing. The pinned backend
+reported its effective 4,096-token window through a Unix socket.
+Broker fixtures are next, followed by capsule supervision on an executor
+with delegated cgroups.
+[Contract and acceptance](docs/phase-1/hermes-acp-local-boundary.md) ·
+[Checkpoint](docs/rades/hermes-acp-local-boundary-state.json)

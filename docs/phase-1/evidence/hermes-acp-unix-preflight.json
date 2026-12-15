@@ -1,0 +1,23 @@
+{
+  "scope": "operator-to-model over Unix socket",
+  "llama_cpp": "b7966-8872ad212",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "unix_socket_health": "ok",
+  "context_tokens": 4096,
+  "total_slots": 1,
+  "chat_template_sha256": "872be49dbb638044ad01b60388f48d469ff2980e5f0dccdc22ec907db54d0788",
+  "generation_requested": false,
+  "llama_server_sha256": "2a2ab1d9ecea4243ae026c3bf196bf0b90d9bc79cae0e4437690d781703641bb",
+  "baseline": "c7fe87d875e52e61f9b0a531a3c84e5cb7b2b998",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "namespace": "Bubblewrap private namespace; host controller connected by explicit Unix socket",
+  "endpoints": [
+    "GET /health",
+    "GET /props"
+  ],
+  "cgroup_mount": {
+    "type": "cgroup2",
+    "read_only": true,
+    "aggregate_limits_tested": false
+  }
+}
