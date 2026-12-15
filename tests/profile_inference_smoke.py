@@ -91,10 +91,10 @@ def submit(base, token, key, prompt):
     return response
 
 
-def observed(base, token, key, state):
+def observed(base, token, key, state, *, route=ROUTE):
     deadline = monotonic() + 4
     while monotonic() < deadline:
-        turn = call(base, ROUTE + "/" + key, token=token)
+        turn = call(base, route + "/" + key, token=token)
         if turn["state"] == state:
             return turn
         sleep(.025)

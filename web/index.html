@@ -162,6 +162,14 @@
         <button id="agent-send" type="button" disabled>Send turn</button>
         <button id="agent-cancel" type="button" hidden>Cancel prompt</button>
         <pre id="agent-result" aria-label="Agent result" aria-live="polite"></pre>
+        <section id="agent-model-receipt" aria-labelledby="agent-model-receipt-title" hidden>
+          <h2 id="agent-model-receipt-title">Model turn</h2>
+          <label for="agent-model-turn-key">Turn request key
+            <input id="agent-model-turn-key" maxlength="64" spellcheck="false" autocomplete="off">
+          </label>
+          <button id="agent-model-turn-check" type="button">Check turn</button>
+          <p id="agent-model-turn-state" role="status"></p>
+        </section>
         <dl id="agent-skill-receipt" class="catalog-meta" aria-label="Recorded skill provenance" hidden>
           <dt>Recorded skill</dt><dd id="agent-skill-recorded"></dd>
           <dt>Package SHA-256</dt><dd><code id="agent-skill-recorded-digest"></code></dd>

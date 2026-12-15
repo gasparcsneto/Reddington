@@ -38,3 +38,11 @@ compartilha um slot entre a rota efêmera de operador e o turno durável
 do perfil. O fechamento do stream ou a revogação cancela o trabalho e
 o resultado terminal é persistido antes da confirmação. O transporte
 de perfil inicia com texto simples. [Ponte e ensaios](../phase-1/profile-inference-bridge.md)
+
+## Aceitação no Studio
+
+O provedor de perfil envia um prompt textual à rota autenticada e expõe
+a chave do pedido para consultar o recibo na mesma sessão lógica. Dois
+viewports do Chromium confirmaram fluxo real, cancelamento e nova
+consulta. A habilitação de anexos depende de evidência específica sobre
+o contexto efetivo. [Ensaio e contadores](../phase-1/studio-profile-inference.md)

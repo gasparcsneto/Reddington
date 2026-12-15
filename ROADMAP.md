@@ -269,3 +269,13 @@ recovery. The next lot connects the Studio and validates a real model
 with an authenticated profile.
 [Bridge and acceptance evidence](docs/phase-1/profile-inference-bridge.md) ·
 [Checkpoint](docs/rades/profile-inference-bridge-state.json)
+
+## F1-STUDIO-PROFILE-INFERENCE
+
+An enabled profile can stream a real local GGUF in Studio, cancel a
+prompt, and retrieve a confirmed result by request key after signing in
+again. The desktop and mobile Chromium cases cover scope isolation and
+recovery of the model slot after cancellation. The next lot measures the
+effective context boundary before enabling text attachments.
+[Studio and real-model evidence](docs/phase-1/studio-profile-inference.md) ·
+[Checkpoint](docs/rades/studio-profile-inference-state.json)

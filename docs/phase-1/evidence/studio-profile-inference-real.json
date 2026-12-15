@@ -1,0 +1,44 @@
+{
+  "computer": "linux-cpu",
+  "build": "debug",
+  "llama_cpp": "b7966",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "weights": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "weights_revision": "09816acd5d99df7be770d85ea30822623dab342c",
+  "context_tokens": 768,
+  "model_threads": 1,
+  "browser_cases": [
+    {
+      "viewport": [
+        1440,
+        900
+      ],
+      "streamed_text_before_cancel": true,
+      "post_cancel_success": true,
+      "confirmed_result_after_new_login": true,
+      "other_profile_denied": true,
+      "provider_usage": {
+        "prompt_tokens": 37,
+        "completion_tokens": 31
+      }
+    },
+    {
+      "viewport": [
+        390,
+        844
+      ],
+      "streamed_text_before_cancel": true,
+      "post_cancel_success": true,
+      "confirmed_result_after_new_login": true,
+      "other_profile_denied": true,
+      "provider_usage": {
+        "prompt_tokens": 37,
+        "completion_tokens": 26
+      }
+    }
+  ],
+  "network_interfaces": [
+    "lo"
+  ]
+}

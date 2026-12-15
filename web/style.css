@@ -91,6 +91,10 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .agent-panel summary { cursor: pointer; font-size: .94rem; font-weight: 650; }
 .agent-panel button { margin-top: 8px; font-size: .8rem; }
 #agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+#agent-model-receipt { margin-top: 14px; }
+#agent-model-receipt button { min-height: 38px; }
+#agent-model-turn-state { font-size: .8rem; color: var(--muted); }
+#agent-model-turn-state:empty { margin: 0; }
 [hidden] { display: none !important; }
 .signin { background: var(--paper); max-width: 460px; margin: 28px auto; padding: 24px; border-radius: 8px; }
 .signin label { margin-block: 14px; }
