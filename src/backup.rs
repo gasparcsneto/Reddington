@@ -123,6 +123,12 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
                 i64::try_from(nonce / 1_000_000).unwrap_or(i64::MAX),
             )?;
         }
+        if version >= crate::workflow_webhook::SCHEMA_VERSION {
+            compact |= crate::workflow_webhook::sanitize_backup(
+                &mut snapshot,
+                i64::try_from(nonce / 1_000_000).unwrap_or(i64::MAX),
+            )?;
+        }
         if compact {
             snapshot.execute_batch("VACUUM;")?;
         }

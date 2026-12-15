@@ -1,0 +1,29 @@
+{
+  "baseline": "807bddd46be3fe39bae72ae3cf3217ccb11fc31c",
+  "baseline_ci": 49617033684,
+  "schema": 21,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/process_smoke.py",
+    "python3 tests/workflow_schedule_runtime_smoke.py",
+    "python3 tests/workflow_schedule_api_smoke.py",
+    "python3 -m rades.handoff"
+  ],
+  "webhook_store_tests_passed": 8,
+  "rust_passed": 142,
+  "rust_ignored": 2,
+  "checks": [
+    "migration_from_v20_preserves_runs_and_schedules",
+    "operator_authority_and_pinned_ir_v1",
+    "old_revision_executed_by_existing_pure_worker",
+    "rotation_and_revocation_fence_stale_authority",
+    "shared_queue_capacity_keeps_idempotency_key_available",
+    "body_bounds_validation_and_sanitized_audit",
+    "independent_connections_and_transactional_rollback",
+    "managed_backup_removes_verifiers_but_preserves_receipts"
+  ],
+  "scope": "Rust and SQLite store, existing queue and backup, and pure worker execution. The HTTP listener and production credential issuance follow in the next increment.",
+  "next_task": "F1-WORKFLOW-WEBHOOK-HTTP"
+}
