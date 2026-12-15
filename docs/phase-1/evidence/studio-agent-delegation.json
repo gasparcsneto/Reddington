@@ -1,0 +1,97 @@
+{
+  "baseline": "ac37e87794aa4304024a331e7e72b08c43e66394",
+  "browser": {
+    "chromium": "156.0.8078.79",
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ]
+    ],
+    "model": "synthetic_loopback_parent",
+    "checks": [
+      "opt_in",
+      "keyboard",
+      "review_invalidation",
+      "exact_i64",
+      "scoped_late_receipt",
+      "queued_cancel",
+      "reauthentication",
+      "no_horizontal_overflow"
+    ]
+  },
+  "browser_command": "python3 tests/studio_delegation_smoke.py --screenshots /tmp/reddington-c60-screens",
+  "http": {
+    "delegation_api": "passed",
+    "provider": "synthetic_loopback_parent",
+    "checks": [
+      "closed_catalog",
+      "origin_login",
+      "own_profile",
+      "bounded_body",
+      "approved_only",
+      "idempotency",
+      "two_pure_results",
+      "single_http_owner",
+      "terminal_cancel",
+      "sanitized_events",
+      "parent_quota",
+      "replaced_login"
+    ]
+  },
+  "scoped_catalog_http": [
+    "404 before completion",
+    "200 for original login",
+    "404 for a different account or replacement login"
+  ],
+  "fixture": "Fixtures, servidor e Chromium executados sob namespace de rede sem acesso externo. A fixture SSE finaliza o turno pai. O dispatcher executa math.sum real. O banco de teste posterga text.uppercase para reproduzir cancelamento em fila.",
+  "next_task": "F1-PROFILE-GOALS-CONTRACT",
+  "suite_counts": {
+    "rust_passed": 89,
+    "rust_ignored": 2,
+    "python_passed": 123
+  },
+  "checks": [
+    "cargo fmt --all --check",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "node --input-type=module --check < web/editor.js",
+    "python3 -m rades.handoff"
+  ],
+  "rades": {
+    "environment_blocker": "cgroup_read_only",
+    "verified_by": "test_environment_blocker_defers_the_task_and_its_dependents"
+  },
+  "shared_turn_browser_regression": {
+    "studio_shared_turn": "passed",
+    "engine": "fixture",
+    "cases": [
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "usage": {
+          "prompt_tokens": 500,
+          "completion_tokens": 1
+        }
+      },
+      {
+        "viewport": [
+          390,
+          844
+        ],
+        "usage": {
+          "prompt_tokens": 500,
+          "completion_tokens": 1
+        }
+      }
+    ],
+    "revoked_selection": "refused",
+    "cancelled_after_first_text": true,
+    "historical_receipt_without_text": true
+  }
+}

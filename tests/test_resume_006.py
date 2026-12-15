@@ -35,6 +35,24 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs"):
             handoff.check_checkpoint(self.checkpoint, self.plan)
 
+    def test_environment_blocker_defers_the_task_and_its_dependents(self):
+        blocked = "F1-IDENTITY"
+        self.checkpoint["environment_blockers"] = {
+            blocked: {"status": "fixture", "evidence": "docs/phase-1/continuity-006.md",
+                      "recheck": "Repeat preflight on a compatible executor."}
+        }
+        self.plan["tasks"].append({
+            "id": "F1-INDEPENDENT", "title": "Independent fixture", "acceptance": "Fixture passes",
+            "role": "QA", "priority": 100, "after": [],
+        })
+        self.checkpoint["plan_digest"] = ledger.digest(ledger.canonical(self.plan))
+        self.assertEqual(handoff.check_checkpoint(self.checkpoint, self.plan), "F1-INDEPENDENT")
+        handoff.reconcile(self.db, self.plan, self.checkpoint, 10)
+        status = ledger.status(self.db)
+        self.assertEqual(next(task for task in status["tasks"] if task["id"] == blocked)["state"],
+                         "blocked")
+        self.assertEqual(handoff.claim(self.db, 10)["id"], "F1-INDEPENDENT")
+
     def test_latest_exact_ci_and_owner_are_required(self):
         sha = "d" * 40
         prs = [{"number": 3, "isDraft": True, "headRefOid": sha}]

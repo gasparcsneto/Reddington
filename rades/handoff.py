@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/profile-agent-delegation-dispatch-state.json")
-PLAN = Path("docs/rades/profile-agent-delegation-dispatch-plan.json")
-LEDGER = Path(".rades/profile-agent-delegation-dispatch.sqlite")
+CHECKPOINT = Path("docs/rades/studio-agent-delegation-state.json")
+PLAN = Path("docs/rades/studio-agent-delegation-plan.json")
+LEDGER = Path(".rades/studio-agent-delegation.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60
@@ -59,16 +59,21 @@ def check_checkpoint(state, plan):
     evidence = state["completed"]
     completed = set(evidence)
     tasks = {task["id"]: task for task in plan["tasks"]}
+    blockers = state.get("environment_blockers", {})
+    blocked = set(blockers)
     if (not completed <= tasks.keys() or
             any(not set(tasks[key]["after"]) <= completed for key in completed)):
         raise ValueError("Completed tasks must respect the dependency graph")
-    for reference in evidence.values():
+    if not blocked <= tasks.keys() or blocked & completed:
+        raise ValueError("Blocked tasks must be known and incomplete")
+    references = list(evidence.values()) + [item["evidence"] for item in blockers.values()]
+    for reference in references:
         path = Path(reference)
         if (not path.is_relative_to("docs/phase-1") or not path.is_file()
                 or not path.resolve().is_relative_to(Path("docs/phase-1").resolve())):
             raise ValueError("Checkpoint evidence must resolve to a tracked Phase 1 artifact")
     return next((item["id"] for item in sorted(plan["tasks"], key=lambda t: (t["priority"], t["id"]))
-                 if item["id"] not in completed and set(item["after"]) <= completed), None)
+                 if item["id"] not in completed | blocked and set(item["after"]) <= completed), None)
 
 
 def reconcile(db, plan, state, now):
@@ -81,6 +86,13 @@ def reconcile(db, plan, state, now):
         if task["state"] == "pending":
             db.execute("UPDATE task SET state='done' WHERE id=?", (task_id,))
             ledger.record(db, task_id, "verified_checkpoint", now, {"evidence": evidence})
+    for task_id, blocker in state.get("environment_blockers", {}).items():
+        task = db.execute("SELECT state FROM task WHERE id=?", (task_id,)).fetchone()
+        if task["state"] == "running":
+            raise ValueError("A blocked task still has a local lease. Reconcile that lease first.")
+        if task["state"] == "pending":
+            db.execute("UPDATE task SET state='blocked' WHERE id=?", (task_id,))
+            ledger.record(db, task_id, "environment_blocker", now, blocker)
 
 
 def reserve_github(task, head):

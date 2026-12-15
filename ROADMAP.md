@@ -607,3 +607,13 @@ loopback smoke covers both tools, replay, access boundaries and events.
 The next increment adds task review and tracking to Studio.
 [API and evidence](docs/phase-1/profile-agent-delegation-dispatch.md) ·
 [Checkpoint](docs/rades/profile-agent-delegation-dispatch-state.json)
+
+## F1-AGENT-DELEGATION-STUDIO
+
+After a completed private turn, enabled profiles can review the tool,
+manifest and exact argument, then approve and track the task from Studio.
+Switching turns or signing out clears results and aborts pending requests.
+The next increment defines profile-scoped persistent goals and their state
+transitions.
+[Studio and evidence](docs/phase-1/studio-agent-delegation.md) ·
+[Checkpoint](docs/rades/studio-agent-delegation-state.json)

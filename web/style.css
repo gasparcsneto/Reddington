@@ -122,6 +122,27 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 #agent-model-receipt { margin-top: 14px; }
 #agent-model-receipt button { min-height: 38px; }
+#delegation-panel {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: #fffdfa;
+}
+#delegation-panel button { min-height: 44px; }
+#delegation-hint, #delegation-status, #delegation-events { font-size: .8rem; overflow-wrap: anywhere; }
+#delegation-hint, #delegation-events { color: var(--muted); }
+#delegation-status:empty, #delegation-events:empty { margin: 0; }
+#delegation-events { padding-inline-start: 20px; }
+.delegation-value {
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 #agent-shared-selection { border: 1px solid var(--edge); border-radius: 7px; margin-top: 12px; padding: 10px; }
 #agent-shared-selection-details { margin: 6px 0 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 #agent-model-turn-state { font-size: .8rem; color: var(--muted); }

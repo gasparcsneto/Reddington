@@ -27,3 +27,9 @@ antes de mostrar a próxima tarefa. Uma execução autorizada usa `--claim`
 para obter um recibo único no GitHub e um lease privado no ledger. Em uma
 falha ambígua, confira o recibo e o PR antes de preparar um lote de recuperação.
 [Limites e evidências](../phase-1/continuity-006.md)
+
+Um impedimento em `environment_blockers` remete a uma evidência local
+e à condição de nova verificação. O handoff registra a tarefa como bloqueada
+no ledger e seleciona uma independente. Ao qualificar um executor novo,
+registre o preflight, revise o plano e o checkpoint e inicialize um ledger
+sucessor. Preserve o registro do bloqueio anterior.

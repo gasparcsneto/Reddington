@@ -35,3 +35,9 @@ O worker consulta a sessão antes do cálculo e sob a transação de
 conclusão. As duas funções puras usam o catálogo local, com execução
 fora dos locks de sessão e banco.
 [Despacho autenticado](../phase-1/profile-agent-delegation-dispatch.md)
+
+O Studio usa o catálogo vinculado ao turno concluído pelo login
+atual. A consulta emprega a mesma resolução de autoridade do
+despacho. O navegador envia a aprovação somente depois da revisão
+e abandona a consulta em andamento quando o operador muda de
+contexto. [Revisão e acompanhamento](../phase-1/studio-agent-delegation.md)
