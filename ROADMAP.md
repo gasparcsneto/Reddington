@@ -1108,3 +1108,13 @@ operator confirms its batch. Chromium checks desktop and mobile
 behavior. The next increment specifies pure workflow expressions.
 [Studio and evidence](docs/phase-1/studio-workflow-run-retention.md) ·
 [Checkpoint](docs/rades/workflow-run-retention-studio-state.json)
+
+## F1-WORKFLOW-EXPRESSIONS-CONTRACT
+
+The IR v8 proposal adds a pure transform node with typed
+expressions and snapshot-based field assignments. The SQLite
+model verifies preview equality, deterministic errors, fencing
+and replay. The next increment integrates Rust evaluation and
+the authenticated preview.
+[Contract and evidence](docs/phase-1/workflow-expressions-contract.md) ·
+[Checkpoint](docs/rades/workflow-expressions-contract-state.json)
