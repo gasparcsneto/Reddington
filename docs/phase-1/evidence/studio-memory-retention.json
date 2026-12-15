@@ -1,0 +1,19 @@
+{
+  "baseline": "9dc5f655ddccd4e9f2bc1b447806423993c35a5e",
+  "browser": "Chromium 156.0.8078.79",
+  "runner": "Playwright em namespace de rede isolado",
+  "timezone": "America/Sao_Paulo",
+  "api": "Reddington HTTP em loopback com SQLite temporário e worker externo",
+  "synthetic_inputs": true,
+  "viewports": [[1440, 900], [390, 844]],
+  "checks_passed_on_both_viewports": [
+    "keyboard_load_save_and_remove_expiry",
+    "require_datetime_before_put",
+    "exact_utc_milliseconds_in_browser_and_api",
+    "edit_across_sessions_without_extending_expiry",
+    "missing_note_clears_value_and_deadline",
+    "operator_profile_switch_clears_previous_note",
+    "no_horizontal_overflow_or_script_error"
+  ],
+  "browser_regressions_passed": ["identity_smoke.py --browser", "browser_smoke.py"]
+}

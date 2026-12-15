@@ -124,15 +124,36 @@
         <label for="agent-model">Provider
           <select id="agent-model"></select>
         </label>
-        <div id="agent-memory-editor">
-          <label for="memory-key">Memory key
-            <input id="memory-key" maxlength="64">
-          </label>
-          <label for="memory-value">Memory value
-            <textarea id="memory-value" rows="2" maxlength="4096"></textarea>
-          </label>
-          <button id="memory-save" type="button">Save memory</button>
-        </div>
+        <details id="agent-memory-editor" open>
+          <summary>Profile memory</summary>
+          <p id="memory-scope"></p>
+          <fieldset id="memory-fields" class="preview-fields" aria-label="Profile memory" aria-describedby="memory-scope">
+            <label for="memory-key">Memory key
+              <input id="memory-key" maxlength="64" spellcheck="false" autocomplete="off">
+            </label>
+            <button id="memory-load" type="button">Load memory</button>
+            <label for="memory-value">Memory value
+              <textarea id="memory-value" rows="2" maxlength="4096"></textarea>
+            </label>
+            <div id="memory-retention-controls" hidden>
+              <dl id="memory-stored-policy" class="catalog-meta" hidden>
+                <dt>Stored expiry</dt>
+                <dd><time id="memory-stored-expiry" hidden></time><span id="memory-stored-indefinite" hidden>Until deleted</span></dd>
+              </dl>
+              <label for="memory-retention"><span id="memory-retention-label">Retention</span>
+                <select id="memory-retention" aria-labelledby="memory-retention-label">
+                  <option value="keep">Keep current policy</option>
+                  <option value="until">Set expiry</option>
+                  <option value="until_deleted">Remove expiry</option>
+                </select>
+              </label>
+              <label id="memory-expiry-control" for="memory-expiry" hidden>Expiry (UTC)
+                <input id="memory-expiry" type="datetime-local" step="0.001">
+              </label>
+            </div>
+            <button id="memory-save" type="button">Save memory</button>
+          </fieldset>
+        </details>
         <label for="agent-tool">Pure tool
           <select id="agent-tool"><option value="">No tool</option></select>
         </label>
@@ -177,6 +198,8 @@
           <dl id="agent-memory-receipt" class="catalog-meta" aria-label="Recorded memory provenance" hidden>
             <dt>Recorded memory</dt><dd id="agent-memory-recorded"></dd>
             <dt>Memory last updated</dt><dd><time id="agent-memory-recorded-time"></time></dd>
+            <dt id="agent-memory-expiry-label" hidden>Memory expiry at admission</dt>
+            <dd id="agent-memory-expiry-value" hidden><time id="agent-memory-recorded-expiry"></time></dd>
           </dl>
         </section>
         <dl id="agent-skill-receipt" class="catalog-meta" aria-label="Recorded skill provenance" hidden>
