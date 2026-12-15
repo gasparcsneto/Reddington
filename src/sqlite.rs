@@ -10,14 +10,16 @@ use crate::model::{
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
-use crate::{workflow_batch, workflow_call, workflow_join, workflow_mcp, workflow_wait};
+use crate::{
+    workflow_batch, workflow_call, workflow_join, workflow_mcp, workflow_portability, workflow_wait,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = workflow_call::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = workflow_portability::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -243,6 +245,9 @@ impl SqliteStore {
         }
         if version < workflow_call::SCHEMA_VERSION {
             tx.execute_batch(workflow_call::SCHEMA)?;
+        }
+        if version < workflow_portability::SCHEMA_VERSION {
+            tx.execute_batch(workflow_portability::SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })

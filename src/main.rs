@@ -15,6 +15,7 @@ mod profile_routines_api;
 mod profile_routines_supervisor;
 mod skills_api;
 mod supervision_cadence;
+mod workflow_portability_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
 mod workflow_webhook_http;
@@ -743,6 +744,7 @@ fn app(
         .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
         .merge(workflow_schedule_api::routes())
+        .merge(workflow_portability_api::routes())
         .merge(profile_inference::routes())
         .merge(delegation_api::routes())
         .merge(profile_goals_api::routes())
