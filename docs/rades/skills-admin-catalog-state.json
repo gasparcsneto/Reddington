@@ -1,0 +1,21 @@
+{
+  "branch": "feat/f1-skills-admin-catalog",
+  "predecessor": "docs/rades/studio-skill-admin-state.json",
+  "baseline": "22049e6c3e24ac182f0a9a41e53a47d81f2433cd",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-skills-admin-catalog",
+  "plan_digest": "b54cc0bed477a9bdea7dd112d8816affdacdb6a721a7b5616699c19c44c40493",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md",
+    "F1-MCP-WORKFLOW-DISPATCH": "docs/phase-1/mcp-workflow-dispatch.md",
+    "F1-STUDIO-MCP-WORKFLOW": "docs/phase-1/studio-mcp-workflow.md",
+    "F1-SKILLS-CONTRACT": "docs/phase-1/skills-contract.md",
+    "F1-SKILLS-STORE": "docs/phase-1/skills-store.md",
+    "F1-SKILLS-API": "docs/phase-1/skills-api.md",
+    "F1-SKILLS-TURN-CONTEXT": "docs/phase-1/skills-turn-context.md",
+    "F1-STUDIO-SKILL-TURN": "docs/phase-1/studio-skill-turn.md",
+    "F1-STUDIO-SKILL-ADMIN": "docs/phase-1/studio-skill-admin.md",
+    "F1-SKILLS-ADMIN-CATALOG": "docs/phase-1/skills-admin-catalog.md"
+  }
+}

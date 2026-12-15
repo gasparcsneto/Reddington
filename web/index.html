@@ -169,6 +169,18 @@
       </details>
       <details class="agent-panel" id="skill-admin" hidden>
         <summary>Manage skills</summary>
+        <details class="skill-admin-step" id="skill-admin-catalog">
+          <summary>Saved revisions</summary>
+          <fieldset class="preview-fields" id="skill-admin-catalog-fields" aria-label="Saved revisions">
+            <p id="skill-admin-catalog-status" role="status"></p>
+            <ul id="skill-admin-catalog-list" class="catalog-tools" aria-label="Saved skill revisions" tabindex="0"></ul>
+            <div class="agent-skill-actions">
+              <button id="skill-admin-catalog-prev" type="button" disabled>Previous page</button>
+              <button id="skill-admin-catalog-next" type="button" disabled>Next page</button>
+              <button id="skill-admin-catalog-refresh" type="button">Refresh catalog</button>
+            </div>
+          </fieldset>
+        </details>
         <form id="skill-admin-draft">
           <fieldset class="preview-fields" id="skill-admin-draft-fields">
             <legend>Create a draft</legend>

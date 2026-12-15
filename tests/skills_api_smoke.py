@@ -12,7 +12,8 @@ from identity_smoke import auth_file, call, signin
 from server_harness import launch, test_binary
 
 SKILL = "outline-notes"
-DRAFTS = "/api/skills/revisions?expected_head="
+REVISIONS = "/api/skills/revisions"
+DRAFTS = REVISIONS + "?expected_head="
 PUBLICATIONS = "/api/skills/publications"
 EVENTS = "/api/skills/events"
 GRANT = f"/api/skills/grants/alpha/{SKILL}"
@@ -58,11 +59,41 @@ def read(base, token, reference, generation, status=200, profile="alpha"):
                 payload={"reference": reference, "generation": generation})
 
 
+def operator_catalog(base, operator, profile, original_refs):
+    call(base, REVISIONS, status=401)
+    call(base, REVISIONS, token=profile, status=403)
+    for query in ("after=bad", "after=alpha.0", "after=alpha.-1", "after=alpha.1&after=beta.1", "limit=999"):
+        raw(base, REVISIONS + "?" + query, None, method="GET", token=operator, status=400)
+
+    package = json.loads(FIXTURE)
+    package["manifest"] = {"schema_version": 1, "id": "early", "title": "Early notes"}
+    package["markdown"] = "Private catalog fixture content"
+    generated = [
+        call(base, DRAFTS + str(head), method="POST", payload=package, token=operator, status=201)
+        for head in range(11)
+    ]
+    # The page ends within one skill so the next page must compare both components.
+    page = call(base, REVISIONS, token=operator)
+    assert [row["reference"] for row in page["entries"]] == generated[:10]
+    assert page["next_after"] == "early.10"
+    tail = call(base, REVISIONS + "?after=" + page["next_after"], token=operator)
+    assert [row["reference"] for row in tail["entries"]] == generated[10:] + original_refs
+    assert tail["next_after"] is None
+    draft, *published = tail["entries"]
+    assert draft["submitted_by"] == "operator" and draft["source"] == "operator_upload"
+    assert draft["published_by"] is None and draft["published_ms"] is None
+    assert all(row["published_by"] == "operator" and row["published_ms"] > 0 for row in published)
+    expected = {"reference", "title", "source", "submitted_by", "submitted_ms", "published_by", "published_ms"}
+    assert all(set(row) == expected for row in page["entries"] + tail["entries"])
+    assert package["markdown"] not in json.dumps([page, tail])
+
+
 def exercise(base, tokens):
     operator = signin(base, "operator", tokens["operator"])
     alpha = signin(base, "alpha", tokens["alpha"])
     beta = signin(base, "beta", tokens["beta"])
     call(base, CATALOG, status=401)
+    assert call(base, REVISIONS, token=operator) == {"entries": [], "next_after": None}
 
     raw(base, DRAFTS + "0", FIXTURE, token=alpha, status=403)
     raw(base, DRAFTS + "0", FIXTURE, token=operator, status=400, content_type="text/plain")
@@ -150,8 +181,10 @@ def exercise(base, tokens):
     serialized = json.dumps(audit, ensure_ascii=False)
     for value in [allowed["markdown"], second_doc["markdown"], alpha, operator, *tokens.values()]:
         assert value not in serialized
+    operator_catalog(base, operator, alpha, [first, second])
     call(base, "/api/session", token=operator, method="DELETE")
     call(base, EVENTS, token=operator, status=401)
+    call(base, REVISIONS, token=operator, status=401)
 
 
 def main():
@@ -167,7 +200,8 @@ def main():
             raw(base, DRAFTS + "0", FIXTURE, token=None, status=403)
             call(base, CATALOG, status=403)
             call(base, EVENTS, status=403)
-    print("Skills API smoke passed: strict package, review, profile isolation, ABA fencing, logout and private audit.")
+            call(base, REVISIONS, status=403)
+    print("Skills API smoke passed: strict package, paginated metadata, role isolation, ABA fencing, logout and audit.")
 
 
 if __name__ == "__main__":

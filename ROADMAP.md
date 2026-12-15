@@ -230,3 +230,12 @@ through the publication, grant, turn and revocation flow. The next lot
 adds a paginated operator catalog for discovering persisted revisions.
 [Studio administration evidence](docs/phase-1/studio-skill-admin.md) ·
 [Checkpoint](docs/rades/studio-skill-admin-state.json)
+
+## F1-SKILLS-ADMIN-CATALOG
+
+An authenticated operator can discover persisted drafts and published
+revisions through a paginated Studio catalog. The detail view fetches
+the exact package reference on demand. The next lot specifies a scoped
+profile turn backed by local inference.
+[Catalog and acceptance evidence](docs/phase-1/skills-admin-catalog.md) ·
+[Checkpoint](docs/rades/skills-admin-catalog-state.json)

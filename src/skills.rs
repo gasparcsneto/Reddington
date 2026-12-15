@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_SKILL_PACKAGE_BYTES: usize = 128 * 1024;
 const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
+const SKILL_REVISION_PAGE_SIZE: usize = 10;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE skill_revisions (
@@ -222,6 +223,23 @@ pub struct SkillRevision {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SkillRevisionSummary {
+    pub reference: SkillReference,
+    pub title: String,
+    pub source: &'static str,
+    pub submitted_by: String,
+    pub submitted_ms: i64,
+    pub published_by: Option<String>,
+    pub published_ms: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SkillRevisionPage {
+    pub entries: Vec<SkillRevisionSummary>,
+    pub next_after: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct SkillGrant {
     pub generation: i64,
     pub reference: Option<SkillReference>,
@@ -424,6 +442,56 @@ impl SqliteStore {
                 published_by: row.get(4)?, published_ms: row.get(5)?,
             }),
         ).optional()?.ok_or(Error::NotFound)
+    }
+
+    pub fn list_skill_revisions(
+        &self,
+        access: SkillAccess<'_>,
+        after: Option<&str>,
+    ) -> Result<SkillRevisionPage> {
+        access.operator()?;
+        let (skill_id, revision) = match after {
+            None => ("", 0),
+            Some(cursor) => cursor
+                .split_once('.')
+                .and_then(|(id, revision)| Some((id, revision.parse::<i64>().ok()?)))
+                .filter(|(id, revision)| valid_id(id) && *revision > 0)
+                .ok_or_else(|| Error::Invalid("invalid skill revision cursor".into()))?,
+        };
+        let mut query = self.connection.prepare(
+            "SELECT r.skill_id,r.revision,r.package_sha256,r.title,r.submitted_by,r.submitted_ms,
+                    p.published_by,p.published_ms
+             FROM skill_revisions AS r LEFT JOIN skill_publications AS p
+                  USING (skill_id,revision,package_sha256)
+             WHERE (r.skill_id,r.revision) > (?1,?2)
+             ORDER BY r.skill_id,r.revision LIMIT ?3",
+        )?;
+        let mut entries = query
+            .query_map(
+                params![skill_id, revision, SKILL_REVISION_PAGE_SIZE + 1],
+                |row| {
+                    Ok(SkillRevisionSummary {
+                        reference: read_reference(row, 0)?,
+                        title: row.get(3)?,
+                        source: "operator_upload",
+                        submitted_by: row.get(4)?,
+                        submitted_ms: row.get(5)?,
+                        published_by: row.get(6)?,
+                        published_ms: row.get(7)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let has_more = entries.len() > SKILL_REVISION_PAGE_SIZE;
+        entries.truncate(SKILL_REVISION_PAGE_SIZE);
+        let next_after = entries
+            .last()
+            .filter(|_| has_more)
+            .map(|entry| format!("{}.{}", entry.reference.skill_id, entry.reference.revision));
+        Ok(SkillRevisionPage {
+            entries,
+            next_after,
+        })
     }
 
     pub fn publish_skill(

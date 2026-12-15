@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use reddington::model::{Error, Result};
 use reddington::skills::{
     GrantChange, MAX_SKILL_PACKAGE_BYTES, SkillAccess, SkillAttachment, SkillCatalogEntry,
-    SkillEvent, SkillGrant, SkillReference, SkillRevision, SkillSelection,
+    SkillEvent, SkillGrant, SkillReference, SkillRevision, SkillRevisionPage, SkillSelection,
 };
 use reddington::sqlite::SqliteStore;
 use serde::Deserialize;
@@ -18,7 +18,9 @@ pub fn routes() -> Router<Store> {
     Router::new()
         .route(
             "/api/skills/revisions",
-            post(draft).layer(DefaultBodyLimit::max(MAX_SKILL_PACKAGE_BYTES)),
+            get(revisions)
+                .post(draft)
+                .layer(DefaultBodyLimit::max(MAX_SKILL_PACKAGE_BYTES)),
         )
         .route("/api/skills/revisions/{id}/{revision}", get(inspect))
         .route("/api/skills/publications", post(publish))
@@ -66,6 +68,28 @@ async fn draft(
     })
     .await?;
     Ok((StatusCode::CREATED, Json(reference)))
+}
+
+async fn revisions(
+    State(store): State<Store>,
+    Extension(config): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<SkillRevisionPage>> {
+    Ok(Json(
+        authorized(store, config, access, move |s, scope, _| {
+            let after = query
+                .as_deref()
+                .map(|query| {
+                    query
+                        .strip_prefix("after=")
+                        .ok_or_else(|| Error::Invalid("expected after cursor".into()))
+                })
+                .transpose()?;
+            s.list_skill_revisions(scope, after)
+        })
+        .await?,
+    ))
 }
 
 async fn inspect(
