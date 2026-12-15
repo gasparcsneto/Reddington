@@ -81,7 +81,7 @@
           <input id="agent-session" maxlength="64" value="session-1">
         </label>
         <label for="agent-model">Provider
-          <select id="agent-model" disabled></select>
+          <select id="agent-model"></select>
         </label>
         <label for="memory-key">Memory key
           <input id="memory-key" maxlength="64">
@@ -100,7 +100,25 @@
           <textarea id="agent-input" rows="3" maxlength="8192"></textarea>
         </label>
         <button id="agent-send" type="button" disabled>Send turn</button>
+        <button id="agent-cancel" type="button" hidden>Cancel prompt</button>
         <pre id="agent-result" aria-label="Agent result" aria-live="polite"></pre>
+      </details>
+      <details class="agent-panel" id="effect-panel" hidden>
+        <summary>Tool approval</summary>
+        <label for="effect-run">Completed run ID
+          <input id="effect-run" type="number" min="1">
+        </label>
+        <label for="effect-turn">Saved agent turn ID
+          <input id="effect-turn" type="number" min="1">
+        </label>
+        <label for="effect-reservation">Reservation reference
+          <input id="effect-reservation" maxlength="64">
+        </label>
+        <button id="effect-request" type="button">Request reservation</button>
+        <pre id="effect-result" aria-label="Tool approval result" aria-live="polite"></pre>
+        <button id="effect-approve" type="button" hidden>Approve reservation</button>
+        <button id="effect-deny" type="button" hidden>Deny reservation</button>
+        <button id="effect-refresh" type="button" hidden>Refresh status</button>
       </details>
     </aside>
   </main>

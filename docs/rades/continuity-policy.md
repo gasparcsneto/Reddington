@@ -21,3 +21,9 @@ Confira a base, o HEAD do PR empilhado e as evidências do [checkpoint](continui
 Reateste os marcos usando os testes e artefatos registrados. Consulte a CI
 pelo SHA exato do checkout para confirmar o último marco. Prossiga usando
 a próxima ação do checkpoint quando concluir a validação.
+
+Na Continuidade 006, `python3 -m rades.handoff --pr N` valida o SHA e a CI
+antes de mostrar a próxima tarefa. Uma execução autorizada usa `--claim`
+para obter um recibo único no GitHub e um lease privado no ledger. Em uma
+falha ambígua, confira o recibo e o PR antes de preparar um lote de recuperação.
+[Limites e evidências](../phase-1/continuity-006.md)

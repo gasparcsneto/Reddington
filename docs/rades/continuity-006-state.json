@@ -1,0 +1,12 @@
+{
+  "branch": "feat/continuity-006",
+  "predecessor": "docs/rades/continuity-005-state.json",
+  "baseline": "679879aea18199deefc888b5c70b1cc54bffdf5f",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "plan_digest": "95479e6cba6a37a1a60dd1552a3108ae1c82161b1ca4f80eeda9881187dba170",
+  "completed": {
+    "C6-OFFLINE": "docs/phase-1/continuity-006.md",
+    "C6-APPROVAL": "docs/phase-1/continuity-006.md",
+    "C6-RESUME": "docs/phase-1/continuity-006.md"
+  }
+}

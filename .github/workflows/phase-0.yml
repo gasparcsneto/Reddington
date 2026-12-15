@@ -18,6 +18,8 @@ jobs:
         run: git rev-parse HEAD
       - name: Validate Phase 0
         run: python3 -m unittest discover -s tests -v
+      - name: Validate next task and RADES checkpoint
+        run: python3 -m rades.handoff
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust
