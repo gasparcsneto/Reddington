@@ -63,3 +63,14 @@ servers and keeps it inside the namespace. Any operational route must
 validate the pinned runtime and the endpoint's effective window, bound
 process and model-slot lifetime, and enforce the text-only policy.
 [Experiment](../phase-1/hermes-acp-local-text-probe.md)
+
+### Governed local ACP route
+
+The contract proposes two separate Unix sockets. The Hermes loopback
+listener reaches the broker's input socket. Only the trusted broker
+can reach the model socket. A direct shared-loopback model would let
+the ACP peer bypass admission and accounting. The pinned llama.cpp
+binary passed a health and context check through its Unix socket. The
+broker boundary, aggregated cgroup limits and recovery after
+cancellation are acceptance gates for the operational route.
+[Contract and acceptance](../phase-1/hermes-acp-local-boundary.md)
