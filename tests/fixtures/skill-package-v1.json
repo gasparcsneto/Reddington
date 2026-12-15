@@ -1,0 +1,8 @@
+{
+  "manifest": {
+    "schema_version": 1,
+    "id": "outline-notes",
+    "title": "Resumo de notas"
+  },
+  "markdown": "# Resumo de notas\n\nOrganize as notas em fatos, dúvidas e próximas ações.\n"
+}
