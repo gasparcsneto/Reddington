@@ -214,6 +214,16 @@
           <button id="routine-new" type="button">New routine</button>
         </div>
       </div>
+      <details id="routine-inbox" class="routine-card">
+        <summary>Local routine inbox</summary>
+        <p id="routine-inbox-empty" hidden>No deliveries in this inbox.</p>
+        <ol id="routine-inbox-list" aria-label="Routine inbox items" tabindex="-1"></ol>
+        <div class="routine-actions">
+          <button id="routine-inbox-prev" type="button" hidden>Previous inbox page</button>
+          <button id="routine-inbox-next" type="button" hidden>Next inbox page</button>
+          <button id="routine-inbox-refresh" type="button">Refresh inbox</button>
+        </div>
+      </details>
       <form id="routine-form" class="routine-card" aria-labelledby="routine-form-heading" hidden>
         <h2 id="routine-form-heading"></h2>
         <fieldset id="routine-form-fields" class="preview-fields">
@@ -269,6 +279,33 @@
           <div><dt>Missed times</dt><dd id="routine-misfire"></dd></div>
           <div><dt>Next time (UTC)</dt><dd id="routine-next-time"></dd></div>
         </dl>
+        <details id="routine-delivery">
+          <summary>Local delivery</summary>
+          <p id="routine-delivery-meta" tabindex="-1"></p>
+          <label id="routine-delivery-policy-field" for="routine-delivery-policy" hidden>
+            <span id="routine-delivery-policy-label">Delivery policy</span>
+            <select id="routine-delivery-policy" aria-labelledby="routine-delivery-policy-label">
+              <option value="on_time">Scheduled occurrences</option>
+              <option value="all_occurrences">Scheduled and recovered occurrences</option>
+            </select>
+          </label>
+          <div class="routine-actions">
+            <button id="routine-delivery-review-open" type="button" hidden>Review delivery authorization</button>
+            <button id="routine-delivery-revoke" type="button" hidden>Revoke delivery</button>
+            <button id="routine-delivery-refresh" type="button">Refresh delivery</button>
+          </div>
+          <section id="routine-delivery-review" class="routine-card" aria-labelledby="routine-delivery-review-heading" hidden>
+            <h3 id="routine-delivery-review-heading" tabindex="-1">Confirm delivery authorization</h3>
+            <dl class="routine-definition">
+              <div><dt>Destination</dt><dd>Local inbox for this profile</dd></div>
+              <div><dt>Policy</dt><dd id="routine-delivery-review-policy"></dd></div>
+            </dl>
+            <div class="routine-actions">
+              <button id="routine-delivery-confirm" type="button">Authorize delivery</button>
+              <button id="routine-delivery-review-back" type="button">Back to delivery</button>
+            </div>
+          </section>
+        </details>
         <details id="routine-history">
           <summary>Routine history</summary>
           <label for="routine-history-kind"><span id="routine-history-kind-label">History type</span>

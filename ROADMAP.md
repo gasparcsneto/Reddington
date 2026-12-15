@@ -783,3 +783,13 @@ publication and readback, competing grants, revocation and fixed pagination.
 The next increment adds grant review and inbox history to Studio.
 [API and evidence](docs/phase-1/profile-routines-delivery-api.md) ·
 [Checkpoint](docs/rades/profile-routines-delivery-api-state.json)
+
+## F1-PROFILE-ROUTINES-DELIVERY-STUDIO
+
+Studio displays the fixed local destination and selected policy before
+authorization, handles generation conflicts and exposes the paged profile
+inbox. Chromium acceptance covers keyboard and session isolation in desktop
+and smartphone viewports. The next increment specifies durable scheduling
+for pure local workflows with revision binding and idempotent admission.
+[Studio and evidence](docs/phase-1/studio-profile-routine-delivery.md) ·
+[Checkpoint](docs/rades/studio-profile-routine-delivery-state.json)

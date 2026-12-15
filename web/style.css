@@ -296,3 +296,13 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #routine-records li { margin: 6px 0; }
 #routine-meta { margin: 6px 0 0; overflow-wrap: anywhere; }
 #routine-status:empty { margin: 0; }
+#routine-inbox { margin-top: 12px; }
+#routine-inbox-list { padding-inline-start: 22px; font-size: .84rem; overflow-wrap: anywhere; }
+#routine-inbox-list:empty { margin: 0; }
+#routine-inbox-list li { margin: 8px 0; }
+#routine-inbox-empty, #routine-delivery-meta { color: var(--muted); font-size: .84rem; overflow-wrap: anywhere; }
+#routine-delivery { border-top: 1px solid var(--edge); padding: 12px 0; }
+#routine-delivery-policy-field { max-width: 320px; margin-bottom: 10px; }
+#routine-delivery-policy { min-height: 44px; }
+#routine-delivery-review { background: var(--paper); }
+#routine-delivery-review-heading { font-size: .95rem; margin: 0; }

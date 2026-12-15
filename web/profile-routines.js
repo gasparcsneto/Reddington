@@ -9,6 +9,7 @@ const policyLabels = { skip: 'Skip missed time', coalesce_latest: 'Record latest
 const dispositionLabels = { scheduled: 'On time', catch_up: 'Recovered', skipped: 'Skipped' }
 const configurationLabels = { create: 'Created', replace: 'Schedule edited', enable: 'Enabled', pause: 'Paused' }
 const actionLabels = { replace: 'Schedule saved.', enable: 'Routine enabled.', pause: 'Routine paused.' }
+const deliveryPolicies = { on_time: 'Scheduled occurrences', all_occurrences: 'Scheduled and recovered occurrences' }
 
 function state(routine) {
   if (!routine.enabled) return 'Paused'
@@ -79,6 +80,31 @@ export function profileRoutines(request) {
   const panel = document.getElementById('profile-routines')
   let current
 
+  function deliveryControls(view) {
+    const { grant, deliveryReview, busy } = view
+    const active = Boolean(grant && grant.revoked_ms == null)
+    const canAuthorize = grant !== undefined && !active && !deliveryReview
+    byId('delivery-policy-field').hidden = !canAuthorize
+    byId('delivery-review-open').hidden = !canAuthorize
+    byId('delivery-revoke').hidden = !active
+    byId('delivery-review').hidden = !deliveryReview
+    byId('delivery-review-policy').textContent = deliveryReview ? deliveryPolicies[deliveryReview.policy] : ''
+    const grantMeta = byId('delivery-meta')
+    if (grant === undefined) grantMeta.textContent = ''
+    else if (grant === null) grantMeta.textContent = 'Delivery off'
+    else if (active) grantMeta.textContent = `Authorized · Generation ${grant.generation} · ${deliveryPolicies[grant.policy]}`
+    else {
+      const status = grant.revocation_reason === 'backup' ? 'Revoked in backup' : 'Revoked'
+      grantMeta.textContent = `${status} · Generation ${grant.generation}`
+    }
+    byId('inbox-prev').hidden = view.inboxPages.length < 2
+    byId('inbox-next').hidden = view.inbox?.next_after == null
+    for (const id of ['delivery-policy', 'delivery-review-open', 'delivery-revoke', 'delivery-refresh',
+      'delivery-confirm', 'delivery-review-back', 'inbox-prev', 'inbox-next', 'inbox-refresh']) {
+      byId(id).disabled = busy
+    }
+  }
+
   function controls(view) {
     const routine = view.snapshot?.routine
     const editing = Boolean(view.form)
@@ -108,9 +134,35 @@ export function profileRoutines(request) {
     byId('next').hidden = view.page?.next_after == null
     byId('history-prev').hidden = view.historyPages[type].length < 2
     byId('history-next').hidden = view.snapshot?.[type].next_after == null
+    deliveryControls(view)
     for (const button of byId('list').querySelectorAll('button')) {
       button.disabled = view.busy
       button.setAttribute('aria-current', String(button.dataset.key === routine?.key))
+    }
+  }
+
+  async function loadPendingPanels(view) {
+    for (const load of view.panelLoads) {
+      view.panelLoads.delete(load)
+      try {
+        await load(view)
+      } catch (error) {
+        if (current === view) byId('status').textContent = error.message
+      }
+      if (current !== view) break
+    }
+  }
+
+  function loadOnOpen(details, load) {
+    details.ontoggle = () => {
+      const view = current
+      if (!view) return
+      if (!details.open) {
+        view.panelLoads.delete(load)
+        return
+      }
+      view.panelLoads.add(load)
+      if (!view.busy) void run(() => {})()
     }
   }
 
@@ -127,6 +179,7 @@ export function profileRoutines(request) {
       } catch (error) {
         if (current === view) byId('status').textContent = error.message
       } finally {
+        if (current === view && view.panelLoads.size) await loadPendingPanels(view)
         if (current === view) {
           view.busy = false
           controls(view)
@@ -200,10 +253,82 @@ export function profileRoutines(request) {
     if (!page.items.length) byId('status').textContent = 'No routines on this page.'
   }
 
+  function clearDelivery(view) {
+    view.grant = undefined
+    view.deliveryReview = null
+    byId('delivery').open = false
+    byId('delivery-policy').value = 'on_time'
+    byId('delivery-meta').textContent = ''
+    byId('delivery-review-policy').textContent = ''
+    byId('delivery-review').hidden = true
+  }
+
+  function deliveryPath(view) {
+    return `${detailPath(view, view.snapshot.routine.key)}/delivery`
+  }
+
+  async function loadGrant(view) {
+    const grant = await get(view, deliveryPath(view))
+    if (current === view) {
+      view.grant = grant
+      view.deliveryReview = null
+    }
+  }
+
+  async function changeGrant(view, expectedGeneration, change) {
+    let next
+    try {
+      next = await post(view, deliveryPath(view), { expected_generation: expectedGeneration, change })
+    } catch (error) {
+      if (current !== view) return
+      view.deliveryReview = null
+      view.grant = undefined
+      if (error.cause?.error === 'conflict') {
+        try {
+          await loadGrant(view)
+        } catch {
+          throw new Error('Delivery authorization changed. Refresh delivery before trying again.')
+        }
+        if (current === view) {
+          byId('status').textContent = 'Delivery authorization changed. Review the latest generation before trying again.'
+        }
+        return byId('delivery-meta')
+      }
+      throw new Error(`${error.message} Refresh delivery before trying again.`)
+    }
+    if (current !== view) return
+    view.grant = next
+    view.deliveryReview = null
+    byId('status').textContent = change.command === 'authorize' ? 'Delivery authorized.' : 'Delivery revoked.'
+    return byId('delivery-meta')
+  }
+
+  function drawInbox(view) {
+    const items = view.inbox?.items ?? []
+    byId('inbox-list').replaceChildren(...items.map(item => {
+      const row = document.createElement('li')
+      const label = document.createElement('strong')
+      label.textContent = item.routine_key
+      row.append(label, ` · ${dispositionLabels[item.kind]} · Scheduled `, utcTime(item.scheduled_ms),
+        ' · Published ', utcTime(item.published_ms))
+      return row
+    }))
+    byId('inbox-empty').hidden = !view.inbox || items.length !== 0
+  }
+
+  async function loadInbox(view, pages) {
+    const inbox = await get(view, listPage(view.inboxPath, pages))
+    if (current !== view) return
+    view.inbox = inbox
+    view.inboxPages = pages
+    drawInbox(view)
+  }
+
   async function loadRoutine(view, key, pages = firstHistoryPages()) {
     const snapshot = await get(view, snapshotPage(detailPath(view, key), pages))
     if (current !== view) return
     if (view.snapshot?.routine.key !== key) {
+      clearDelivery(view)
       byId('history').open = false
       byId('history-kind').value = 'decisions'
     }
@@ -265,8 +390,8 @@ export function profileRoutines(request) {
     }, key, actionLabels[name])
   }
 
-  panel.ontoggle = run(async view => {
-    if (panel.open && !view.page) await loadList(view, [null])
+  loadOnOpen(panel, async view => {
+    if (!view.page) await loadList(view, [null])
   })
   byId('refresh').onclick = run(async view => {
     await loadList(view, [null])
@@ -338,6 +463,44 @@ export function profileRoutines(request) {
     })
   }
 
+  loadOnOpen(byId('delivery'), async view => {
+    if (view.snapshot) await loadGrant(view)
+  })
+  byId('delivery-refresh').onclick = run(async view => {
+    await loadGrant(view)
+    return byId('delivery-meta')
+  })
+  byId('delivery-review-open').onclick = run(view => {
+    view.deliveryReview = {
+      generation: view.grant?.generation ?? 0,
+      policy: byId('delivery-policy').value,
+    }
+    return byId('delivery-review-heading')
+  })
+  byId('delivery-review-back').onclick = run(view => {
+    view.deliveryReview = null
+    return byId('delivery-review-open')
+  })
+  byId('delivery-confirm').onclick = run(view => {
+    const { generation, policy } = view.deliveryReview
+    return changeGrant(view, generation, { command: 'authorize', policy })
+  })
+  byId('delivery-revoke').onclick = run(view => changeGrant(view, view.grant.generation, { command: 'revoke' }))
+  loadOnOpen(byId('inbox'), async view => {
+    if (!view.inbox) await loadInbox(view, [null])
+  })
+  byId('inbox-refresh').onclick = run(async view => {
+    await loadInbox(view, [null])
+    return byId('inbox-refresh')
+  })
+  for (const [id, forward] of [['inbox-prev', false], ['inbox-next', true]]) {
+    byId(id).onclick = run(async view => {
+      const pages = forward ? [...view.inboxPages, view.inbox.next_after] : view.inboxPages.slice(0, -1)
+      await loadInbox(view, pages)
+      return byId('inbox-list')
+    })
+  }
+
   function reset() {
     current?.controller.abort()
     current = null
@@ -349,6 +512,9 @@ export function profileRoutines(request) {
     byId('detail').hidden = true
     byId('history').open = false
     byId('history-kind').value = 'decisions'
+    byId('inbox').open = false
+    clearDelivery({})
+    drawInbox({})
     drawList({})
     drawRoutine({})
   }
@@ -359,8 +525,11 @@ export function profileRoutines(request) {
       reset()
       current = {
         path: `/api/agents/${encodeURIComponent(profile)}/routines/schedules`,
+        inboxPath: `/api/agents/${encodeURIComponent(profile)}/routines/inbox`,
         controller: new AbortController(),
         listPages: [null],
+        inboxPages: [null],
+        panelLoads: new Set(),
         historyPages: firstHistoryPages(),
       }
       controls(current)
