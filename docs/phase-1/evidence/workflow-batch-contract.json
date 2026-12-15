@@ -1,0 +1,40 @@
+{
+  "baseline": "6e29ab54328b7d63e4ad0a2246b8bd37cd0ed5c5",
+  "baseline_ci": 49652068376,
+  "matrix_id": "N8-014",
+  "workflow_ir_proposal": 6,
+  "model_environment": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "limits": {
+    "items": 256,
+    "max_items_per_pass": 64,
+    "max_payload_bytes": 65536,
+    "open_runs": 128
+  },
+  "new_contract_tests": 13,
+  "python_passed": 243,
+  "checks": [
+    "eleven_items_in_5_5_1",
+    "ordered_json_types",
+    "empty_and_max_input",
+    "payload_budget",
+    "bounded_single_lease_pass",
+    "cursor_and_checkpoint_rollback",
+    "per_range_retry_budget",
+    "independent_claim_contention",
+    "expired_lease_and_reopen",
+    "cancel",
+    "pinned_replay",
+    "shared_capacity",
+    "prior_join_revisions"
+  ],
+  "upstream": {
+    "version": "3.5.6",
+    "sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+    "observation": "Continuity 002 tested three items in unit batches and four invocations including finalization."
+  },
+  "scope": "Independent SQLite model for a pure node with a durable cursor. Rust, HTTP, Studio and general graph loops are pending.",
+  "next_task": "F1-WORKFLOW-BATCH-ENGINE"
+}
