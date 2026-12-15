@@ -128,6 +128,12 @@ impl From<&MemoryNote> for RecalledMemory {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MemorySearchPage {
+    pub items: Vec<RecalledMemory>,
+    pub next_after: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryRetention {
     Until { expires_ms: i64 },

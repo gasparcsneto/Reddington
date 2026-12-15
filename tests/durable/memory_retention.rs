@@ -68,6 +68,13 @@ fn v9_migration_preserves_legacy_notes_and_receipt_shape() {
         serde_json::to_value(note).unwrap(),
         json!({"key":"note","value":MARKER,"updated_ms":10})
     );
+    let search = upgraded
+        .search_memory("alpha", MARKER, 10, None, || Ok(i64::MAX))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(search).unwrap(),
+        json!({"items":[{"key":"note","updated_ms":10}],"next_after":null})
+    );
     let history = upgraded
         .agent_history("alpha", "session", i64::MAX)
         .unwrap();

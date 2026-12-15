@@ -590,3 +590,6 @@ mod model_turns;
 
 #[path = "durable/memory_retention.rs"]
 mod memory_retention;
+
+#[path = "durable/memory_search.rs"]
+mod memory_search;

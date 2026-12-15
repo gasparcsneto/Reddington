@@ -1,0 +1,73 @@
+{
+  "baseline": "041c9e5a0db6baf03df992d72e1c50db321d8446",
+  "synthetic_inputs": true,
+  "rust_integration_checks": [
+    "migration_from_v9",
+    "literal_utf8_search_after_reopen",
+    "profile_filtering_and_exact_expiry",
+    "metadata_only",
+    "binary_key_order_and_deleted_cursor",
+    "bounded_inputs_and_injected_clock",
+    "independent_reader_during_write"
+  ],
+  "benchmark": {
+    "probe": "tests/durable/memory_search.rs::search_store_latency",
+    "platform": "Linux 6.18.64 x86_64",
+    "cpu_model": "AMD EPYC 9V74",
+    "cpu_quota_equivalent_cores": 4,
+    "memory_cgroup_limit_bytes": 17179869184,
+    "rustc": "1.92.0",
+    "store": "SQLite 3.50.2 local database with WAL and warmed single connection",
+    "notes": 32,
+    "bytes_per_note": 4096,
+    "page_size": 10,
+    "time": "wall clock, nanoseconds per call, excludes setup and HTTP",
+    "observed_runs_per_build": 1,
+    "profiles": {
+      "debug": [
+        {
+          "debug_assertions": true,
+          "p50_ns": 476398,
+          "p95_ns": 580262,
+          "p99_ns": 680301,
+          "samples": 1000,
+          "scenario": "absent",
+          "sqlite": "3.50.2",
+          "warmup": 100
+        },
+        {
+          "debug_assertions": true,
+          "p50_ns": 263201,
+          "p95_ns": 328228,
+          "p99_ns": 2304452,
+          "samples": 1000,
+          "scenario": "match",
+          "sqlite": "3.50.2",
+          "warmup": 100
+        }
+      ],
+      "release": [
+        {
+          "debug_assertions": false,
+          "p50_ns": 451931,
+          "p95_ns": 534083,
+          "p99_ns": 636926,
+          "samples": 1000,
+          "scenario": "absent",
+          "sqlite": "3.50.2",
+          "warmup": 100
+        },
+        {
+          "debug_assertions": false,
+          "p50_ns": 130484,
+          "p95_ns": 159657,
+          "p99_ns": 245024,
+          "samples": 1000,
+          "scenario": "match",
+          "sqlite": "3.50.2",
+          "warmup": 100
+        }
+      ]
+    }
+  }
+}

@@ -427,3 +427,12 @@ reference verifies visibility, legacy notes and cursor behavior. Next comes
 the Rust store, followed by the authenticated endpoint and Studio.
 [Contract and evidence](docs/phase-1/profile-memory-text-search.md) ·
 [Checkpoint](docs/rades/profile-memory-text-search-contract-state.json)
+
+## F1-MEMORY-TEXT-SEARCH-STORE
+
+The Rust store queries active SQLite notes by profile and returns only
+metadata. Tests cover migration, restart, literal matching, exclusive key
+cursors, and a read during an independent write. The next increment
+applies session and scope checks at the HTTP boundary.
+[Store and evidence](docs/phase-1/profile-memory-text-search-store.md) ·
+[Checkpoint](docs/rades/profile-memory-text-search-store-state.json)
