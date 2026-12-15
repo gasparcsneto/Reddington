@@ -1,10 +1,10 @@
 # Busca textual de memória por perfil
 
 **Estado** · Contrato e casos executáveis de referência C41 sobre
-`363ce5ec2aaaa9de329683aae50b8d77c72b4c99`. A busca ainda aguarda integração
-no store e na API. O SQLite v10 já separa as notas pela chave primária
+`363ce5ec2aaaa9de329683aae50b8d77c72b4c99`. O lote C42 implementou a consulta
+Rust. A integração com a API está prevista para o próximo lote. O SQLite v10 separa as notas pela chave primária
 `(profile, key)`, limita cada perfil a 32 notas e cada nota a 4.096 bytes.
-[Store](../../src/sqlite.rs) · [Retenção na API](profile-memory-retention-api.md)
+[Implementação do store](profile-memory-text-search-store.md) · [Retenção na API](profile-memory-retention-api.md)
 
 ## Consulta e resposta
 

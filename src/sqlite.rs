@@ -1,6 +1,6 @@
 use crate::agent::{
     AgentProvider, MAX_MEMORIES_PER_PROFILE, MAX_MEMORY_BYTES, MemoryNote, MemoryRetention,
-    RecalledMemory, ToolRegistry, TurnContext, TurnRecord, TurnRequest,
+    MemorySearchPage, RecalledMemory, ToolRegistry, TurnContext, TurnRecord, TurnRequest,
 };
 use crate::model::{
     Admission, Claim, EngineStats, Error, Event, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Payload,
@@ -19,6 +19,8 @@ use std::time::{Duration, UNIX_EPOCH};
 pub(crate) const SCHEMA_VERSION: i64 = 10;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
+const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
+const MEMORY_SEARCH_MAX_PAGE: usize = 16;
 
 const SCHEMA: &str = "
 CREATE TABLE workflows (
@@ -908,6 +910,59 @@ impl SqliteStore {
     pub fn recall_at(&self, profile: &str, key: &str, now: i64) -> Result<MemoryNote> {
         check_scope(profile, key)?;
         memory_note(&self.connection, profile, key, now)?.ok_or(Error::NotFound)
+    }
+
+    /// Search an authorized profile. The caller must validate the session and profile scope.
+    pub fn search_memory(
+        &self,
+        profile: &str,
+        query: &str,
+        limit: usize,
+        after: Option<&str>,
+        clock: impl FnOnce() -> Result<i64>,
+    ) -> Result<MemorySearchPage> {
+        if !valid_id(profile) || after.is_some_and(|key| !valid_id(key)) {
+            return Err(Error::Invalid(
+                "invalid memory search scope or cursor".into(),
+            ));
+        }
+        if query.len() > MEMORY_SEARCH_MAX_QUERY_BYTES
+            || query.contains('\0')
+            || query
+                .trim_matches([' ', '\t', '\r', '\n', '\x0b', '\x0c'])
+                .is_empty()
+        {
+            return Err(Error::Invalid("invalid memory search query".into()));
+        }
+        if !(1..=MEMORY_SEARCH_MAX_PAGE).contains(&limit) {
+            return Err(Error::Invalid("invalid memory search page size".into()));
+        }
+
+        let mut statement = self.connection.prepare_cached(
+            "SELECT key,updated_ms,expires_ms FROM profile_memory
+             WHERE profile=?1 AND key COLLATE BINARY>?2
+                 AND (expires_ms IS NULL OR expires_ms>?3)
+                 AND (instr(key,?4)>0 OR instr(value,?4)>0)
+             ORDER BY key COLLATE BINARY LIMIT ?5",
+        )?;
+        let now = clock()?;
+        let rows = statement.query_map(
+            params![profile, after.unwrap_or(""), now, query, limit + 1],
+            |row| {
+                Ok(RecalledMemory {
+                    key: row.get(0)?,
+                    updated_ms: row.get(1)?,
+                    expires_ms: row.get(2)?,
+                })
+            },
+        )?;
+        let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut next_after = None;
+        if items.len() > limit {
+            items.truncate(limit);
+            next_after = items.last().map(|item| item.key.clone());
+        }
+        Ok(MemorySearchPage { items, next_after })
     }
 
     pub fn forget(&mut self, profile: &str, key: &str) -> Result<()> {
