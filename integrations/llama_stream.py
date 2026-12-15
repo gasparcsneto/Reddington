@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import signal
 import sys
 
 MAX_LINE = 16_384
@@ -73,6 +74,7 @@ def stream(port, prompt):
 
 
 if __name__ == "__main__":
+    signal.alarm(45)
     try:
         prompt = sys.stdin.buffer.read(MAX_PROMPT + 1)
         if not prompt.strip() or len(prompt) > MAX_PROMPT:

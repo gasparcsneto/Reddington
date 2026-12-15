@@ -30,3 +30,11 @@ A migração v9 guarda o vínculo privado do login em digest próprio
 e confirma a saída com uma atualização condicional. A consulta do
 resultado exige perfil autenticado. O caminho de recuperação encerra
 tentativas vencidas e não reabre uma chave. [Store e testes](../phase-1/profile-inference-store.md)
+
+## Ponte de streaming
+
+A configuração inclui uma concessão explícita de perfis. O supervisor
+compartilha um slot entre a rota efêmera de operador e o turno durável
+do perfil. O fechamento do stream ou a revogação cancela o trabalho e
+o resultado terminal é persistido antes da confirmação. O transporte
+de perfil inicia com texto simples. [Ponte e ensaios](../phase-1/profile-inference-bridge.md)

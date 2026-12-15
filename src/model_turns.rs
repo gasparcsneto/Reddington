@@ -102,14 +102,14 @@ pub struct ModelTurnContext {
     pub memory: Option<RecalledMemory>,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelFinish {
     Stop,
     Length,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ModelUsage {
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
@@ -152,6 +152,7 @@ pub enum ModelTurnAdmission {
     Existing(ModelTurn),
 }
 
+#[derive(Clone, Copy)]
 pub enum ModelTurnStop {
     Disconnected,
     SessionEnded,
@@ -162,6 +163,10 @@ pub enum ModelTurnStop {
 }
 
 impl ModelTurnStop {
+    pub fn code(self) -> &'static str {
+        self.terminal().1
+    }
+
     fn terminal(self) -> (&'static str, &'static str) {
         match self {
             Self::Disconnected => ("cancelled", "disconnected"),

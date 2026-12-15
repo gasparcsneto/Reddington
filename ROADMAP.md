@@ -259,3 +259,13 @@ grant generation, session fencing and recovery from a restored backup.
 The next lot connects the store to authenticated streaming.
 [Store and acceptance evidence](docs/phase-1/profile-inference-store.md) ·
 [Checkpoint](docs/rades/profile-inference-store-state.json)
+
+## F1-PROFILE-INFERENCE-BRIDGE
+
+The guarded model route streams scoped local text and records the final
+receipt in SQLite. The loopback test runs the bundled bridge against
+a simulated SSE peer and verifies cancellation, logout and restart
+recovery. The next lot connects the Studio and validates a real model
+with an authenticated profile.
+[Bridge and acceptance evidence](docs/phase-1/profile-inference-bridge.md) ·
+[Checkpoint](docs/rades/profile-inference-bridge-state.json)
