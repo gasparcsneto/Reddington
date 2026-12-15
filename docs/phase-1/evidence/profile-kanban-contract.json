@@ -1,0 +1,38 @@
+{
+  "baseline": "868a80c30e795903a9ee00405c75e410a55b2103",
+  "baseline_ci": 49572510016,
+  "upstream": {
+    "project": "Hermes Agent",
+    "version": "v1.0.3",
+    "sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+    "feature": "HE-031"
+  },
+  "runtime": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "validation": {
+    "target": "python3 -m unittest discover -s tests -p test_profile_kanban_contract.py -v",
+    "contract_passed": 10,
+    "python_suite_passed": 151,
+    "suite_network": "isolated loopback",
+    "checks": [
+      "authorization_and_board_foreign_key",
+      "diamond_readiness",
+      "cancelled_prerequisite",
+      "cycles",
+      "opposite_edge_concurrency",
+      "audit_rollback_and_reopen",
+      "sanitized_history",
+      "strict_envelopes",
+      "graph_caps"
+    ]
+  },
+  "proposed_caps": {
+    "cards_per_board": 256,
+    "edges_per_board": 1024,
+    "direct_prerequisites_per_card": 16
+  },
+  "scope": "Independent SQLite reference with synthetic inputs. Product store and transport are later increments.",
+  "next_task": "F1-PROFILE-KANBAN-STORE"
+}

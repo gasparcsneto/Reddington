@@ -657,3 +657,12 @@ on desktop and smartphone viewports. The next increment defines
 profile-scoped Kanban boards and dependency validation.
 [Studio and evidence](docs/phase-1/studio-profile-goals.md) ·
 [Checkpoint](docs/rades/studio-profile-goals-state.json)
+
+## F1-PROFILE-KANBAN-CONTRACT
+
+The executable SQLite reference defines profile-owned boards, a shared
+optimistic revision and manual card transitions. It verifies dependency
+cycles, prerequisites, competing writers and rollback when an audit
+event fails. The next increment implements the Rust store.
+[Contract and evidence](docs/phase-1/profile-kanban-contract.md) ·
+[Checkpoint](docs/rades/profile-kanban-contract-state.json)
