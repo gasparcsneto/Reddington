@@ -10,6 +10,7 @@ pub mod memory_sharing;
 pub mod model;
 pub mod model_turns;
 pub mod ports;
+pub mod profile_goals;
 pub mod shared_model_turns;
 pub mod skills;
 pub mod sqlite;

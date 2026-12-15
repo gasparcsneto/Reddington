@@ -24,3 +24,10 @@ representa o objetivo registrado. Reservas, checkpoints de execução
 e dependências de Kanban pertencem às suas respectivas interfaces.
 [Contrato e aceitação](../phase-1/profile-goals-contract.md) ·
 [Contratos de runtime](0004-runtime-contracts.md)
+
+A Continuidade 062 materializa a decisão no esquema SQLite v16.
+O índice único de perfil e chave e o histórico por revisão
+sustentam páginas limitadas. O backup gerenciado preserva os
+registros do objetivo e a trilha. O adaptador HTTP vai fornecer
+ao store a autoridade derivada de um login vigente.
+[Store e testes](../phase-1/profile-goals-store.md)
