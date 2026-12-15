@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = workflow_portability::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_run_retention::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -249,6 +249,9 @@ impl SqliteStore {
         if version < workflow_portability::SCHEMA_VERSION {
             tx.execute_batch(workflow_portability::SCHEMA)?;
         }
+        if version < crate::workflow_run_retention::SCHEMA_VERSION {
+            tx.execute_batch(crate::workflow_run_retention::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -334,12 +337,12 @@ impl WorkflowStore for SqliteStore {
 type RunRow = (String, i64, String, i64, Option<i64>, String, Option<i64>);
 
 fn run_row(connection: &Connection, id: i64) -> Result<RunRow> {
-    connection
+    let (row, expired): (RunRow, Option<i64>) = connection
         .query_row(
-            "SELECT workflow_id,revision,state,created_ms,finished_ms,input,replay_of FROM runs WHERE id=?1",
+            "SELECT workflow_id,revision,state,created_ms,finished_ms,input,replay_of,expired_ms FROM runs WHERE id=?1",
             [id],
             |r| {
-                Ok((
+                Ok(((
                     r.get(0)?,
                     r.get(1)?,
                     r.get(2)?,
@@ -347,11 +350,15 @@ fn run_row(connection: &Connection, id: i64) -> Result<RunRow> {
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
-                ))
+                ), r.get(7)?))
             },
         )
         .optional()?
-        .ok_or(Error::NotFound)
+        .ok_or(Error::NotFound)?;
+    if expired.is_some() {
+        return Err(Error::Gone);
+    }
+    Ok(row)
 }
 
 pub(crate) fn terminal_failure(
@@ -533,6 +540,9 @@ impl SqliteStore {
         }
         let input = encode(&request.input)?;
         let tx = self.write()?;
+        if let Some(source) = replay_of {
+            crate::workflow_run_retention::ensure_available(&tx, source)?;
+        }
         if let Some(key) = &request.idempotency_key {
             let prior = tx.query_row(
                 "SELECT id,revision,input FROM runs WHERE workflow_id=?1 AND idempotency_key=?2",
@@ -754,7 +764,7 @@ impl ExecutionQueue for SqliteStore {
 
     fn runs(&self, workflow_id: &str, before: i64) -> Result<Vec<RunSummary>> {
         let mut statement = self.connection.prepare(
-            "SELECT id,revision,state,created_ms FROM runs
+            "SELECT id,revision,state,created_ms,expired_ms FROM runs
              WHERE workflow_id=?1 AND id<?2 ORDER BY id DESC LIMIT 50",
         )?;
         let rows = statement.query_map(params![workflow_id, before], |r| {
@@ -763,6 +773,7 @@ impl ExecutionQueue for SqliteStore {
                 revision: r.get(1)?,
                 state: r.get(2)?,
                 created_ms: r.get(3)?,
+                expired_ms: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -968,8 +979,9 @@ pub(crate) fn finish_step(
 
 impl ExecutionEvents for SqliteStore {
     fn events(&self, run_id: i64, after: i64, limit: u32) -> Result<Vec<Event>> {
-        run_row(&self.connection, run_id)?;
-        let mut statement = self.connection.prepare(
+        let tx = self.connection.unchecked_transaction()?;
+        crate::workflow_run_retention::ensure_available(&tx, run_id)?;
+        let mut statement = tx.prepare(
             "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision,wake_ms,batch_first,batch_next,related_run FROM events
              WHERE run_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
         )?;
@@ -994,6 +1006,9 @@ impl ExecutionEvents for SqliteStore {
                 related_run: r.get(13)?,
             });
         }
+        drop(rows);
+        drop(statement);
+        tx.commit()?;
         Ok(events)
     }
 }

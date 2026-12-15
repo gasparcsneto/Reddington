@@ -1066,3 +1066,14 @@ runs and effect evidence. The next increment adds the Rust store and
 validates migration and recovery before exposing an operator API.
 [Contract and evidence](docs/phase-1/workflow-run-retention-contract.md) ·
 [Checkpoint](docs/rades/workflow-run-retention-contract-state.json)
+
+## F1-WORKFLOW-RUN-RETENTION-STORE
+
+SQLite v28 adds a disabled-by-default retention policy, bounded
+previews and atomic compaction receipts. Runtime checks protect
+run identity, event cursors, replay, effect audit and subworkflow
+links. The RADES will first reduce GitHub lookup cost after a
+timeout while listing over one hundred open PRs. The next product
+increment exposes the retention policy to authenticated operators.
+[Store and evidence](docs/phase-1/workflow-run-retention-store.md) ·
+[Checkpoint](docs/rades/workflow-run-retention-store-state.json)

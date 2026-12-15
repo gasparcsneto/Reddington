@@ -197,6 +197,7 @@ impl SqliteStore {
         }
         let target = policy.target()?;
         let tx = self.write()?;
+        crate::workflow_run_retention::ensure_available(&tx, request.run_id)?;
         // Effects remain detached from workflow execution. The persisted revision and turn
         // provide scope without allowing prompts or checkpoints to grant permissions.
         let (profile, workflow, revision): (String, String, i64) = tx
