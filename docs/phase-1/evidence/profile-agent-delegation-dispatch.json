@@ -1,0 +1,36 @@
+{
+  "baseline": "10045207943a325bc369826b0dc785d4f4d5e1ca",
+  "rust_toolchain": "1.92.0",
+  "commands": {
+    "rust": "cargo test --locked --offline --all-targets",
+    "lint": "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python": "python3 -m unittest discover -s tests",
+    "loopback": "bwrap --unshare-net --die-with-parent --bind / / --dev-bind /dev /dev --proc /proc python3 tests/delegation_api_smoke.py"
+  },
+  "suite_counts": {
+    "rust_passed": 89,
+    "rust_ignored": 2,
+    "python_passed": 122
+  },
+  "runtime_authority_test": "identity::tests::replacing_login_during_delegation_discards_the_result",
+  "http": {
+    "delegation_api": "passed",
+    "provider": "synthetic_loopback_parent",
+    "checks": [
+      "closed_catalog",
+      "origin_login",
+      "own_profile",
+      "bounded_body",
+      "approved_only",
+      "idempotency",
+      "two_pure_results",
+      "single_http_owner",
+      "terminal_cancel",
+      "sanitized_events",
+      "parent_quota",
+      "replaced_login"
+    ]
+  },
+  "execution_scope": "As duas ferramentas puras executaram código real. O serviço SSE do turno pai foi simulado em loopback. Hermes e inferência real ficaram fora deste incremento.",
+  "next_task": "F1-AGENT-DELEGATION-STUDIO"
+}

@@ -28,3 +28,10 @@ que decide o estado. O adaptador de API deverá revalidar a autoridade
 das sessões em cada operação e reconciliar o store após reiniciar o
 proprietário dessas sessões.
 [Store SQLite e evidência](../phase-1/profile-agent-delegation-store.md)
+
+O dispatcher C59 usa uma autoridade de sessão por arquivo de banco.
+A instância HTTP obtém uma trava consultiva antes de reconciliar a fila.
+O worker consulta a sessão antes do cálculo e sob a transação de
+conclusão. As duas funções puras usam o catálogo local, com execução
+fora dos locks de sessão e banco.
+[Despacho autenticado](../phase-1/profile-agent-delegation-dispatch.md)

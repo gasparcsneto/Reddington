@@ -597,3 +597,13 @@ backups. The next increment integrates authenticated dispatch and the
 bounded pure tool executor.
 [Store and evidence](docs/phase-1/profile-agent-delegation-store.md) ·
 [Checkpoint](docs/rades/profile-agent-delegation-store-state.json)
+
+## F1-AGENT-DELEGATION-DISPATCH
+
+Authenticated profiles can approve one of the fixed local pure tools
+against a completed turn from the same login. The dispatcher rechecks
+session authority and the lease before committing a result. The
+loopback smoke covers both tools, replay, access boundaries and events.
+The next increment adds task review and tracking to Studio.
+[API and evidence](docs/phase-1/profile-agent-delegation-dispatch.md) ·
+[Checkpoint](docs/rades/profile-agent-delegation-dispatch-state.json)
