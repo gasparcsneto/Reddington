@@ -455,3 +455,13 @@ of profile or search text discards requests and old results. The next lot
 specifies explicit read grants for shared memory between profiles.
 [Studio and evidence](docs/phase-1/studio-memory-text-search.md) ·
 [Checkpoint](docs/rades/studio-memory-text-search-state.json)
+
+## F1-MEMORY-SHARING-CONTRACT
+
+The proposal grants a named profile member access to one current note
+revision, with explicit scope and expiration. The reference tests establish
+recipient isolation, revocation, private turn receipts, and backup restore
+semantics. Next comes a SQLite store increment, followed by identity, API,
+Studio, and local turn admission.
+[Contract and evidence](docs/phase-1/profile-memory-sharing.md) ·
+[Checkpoint](docs/rades/profile-memory-sharing-contract-state.json)

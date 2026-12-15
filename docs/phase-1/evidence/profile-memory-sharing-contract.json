@@ -1,0 +1,17 @@
+{
+  "baseline": "deb9daf922f89d3cae3412bf0f9216db66749297",
+  "baseline_observation": "Leitura estática de identidade, busca e admissão no SHA de base",
+  "validation": "SQLite de referência executado em Python com identidades sintéticas",
+  "command": "python3 tests/test_memory_sharing_contract.py -v",
+  "passed": 7,
+  "modeled_cases": [
+    "isolamento do destinatário em relação a outra conta do mesmo perfil",
+    "troca de filiação invalida o acesso",
+    "alteração, exclusão e recriação exigem nova concessão",
+    "validade e fronteira temporal",
+    "repetição idempotente com revogação",
+    "admissão local explícita e replay de recibo sem rematerializar o conteúdo",
+    "restauração gerenciada invalida concessões da cópia"
+  ],
+  "production_status": "Especificação. Migrations, limites e caminhos de execução compartilhada aguardam implementação."
+}
