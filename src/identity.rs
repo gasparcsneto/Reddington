@@ -568,6 +568,8 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                     | "/api/agents/{profile}/routines/schedules"
                     | "/api/agents/{profile}/routines/schedules/{key}"
                     | "/api/agents/{profile}/routines/schedules/{key}/commands"
+                    | "/api/agents/{profile}/routines/schedules/{key}/delivery"
+                    | "/api/agents/{profile}/routines/inbox"
                     | "/api/agents/{profile}/delegation-tools"
                     | "/api/agents/{profile}/{session}/model-turns/{parent}/delegations"
                     | "/api/agents/{profile}/{session}/model-turns/{parent}/delegations/{id}"

@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/profile-routines-delivery-runtime-state.json")
-PLAN = Path("docs/rades/profile-routines-delivery-runtime-plan.json")
-LEDGER = Path(".rades/profile-routines-delivery-runtime.sqlite")
+CHECKPOINT = Path("docs/rades/profile-routines-delivery-api-state.json")
+PLAN = Path("docs/rades/profile-routines-delivery-api-plan.json")
+LEDGER = Path(".rades/profile-routines-delivery-api.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2

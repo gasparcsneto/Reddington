@@ -10,6 +10,7 @@ mod profile_goals_api;
 mod profile_inference;
 mod profile_kanban_api;
 mod profile_resource_api;
+mod profile_routine_delivery_api;
 mod profile_routines_api;
 mod profile_routines_supervisor;
 mod skills_api;
@@ -722,6 +723,7 @@ fn app(
         .merge(profile_goals_api::routes())
         .merge(profile_kanban_api::routes())
         .merge(profile_routines_api::routes())
+        .merge(profile_routine_delivery_api::routes())
         .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
