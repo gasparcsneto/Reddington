@@ -1028,3 +1028,12 @@ and replay with pinned revisions. The next increment specifies
 independent import and export for workflows.
 [Studio and evidence](docs/phase-1/studio-subworkflow.md) ·
 [Checkpoint](docs/rades/studio-subworkflow-state.json)
+
+## F1-WORKFLOW-PORTABILITY-CONTRACT
+
+The proposed portable bundle carries one pure publication and its
+pinned dependencies. The SQLite model checks the digested contents,
+read-only review, namespace conflicts, atomic import, and durable
+receipts. The next increment integrates the format with the Rust API.
+[Contract and evidence](docs/phase-1/workflow-portability-contract.md) ·
+[Checkpoint](docs/rades/workflow-portability-contract-state.json)

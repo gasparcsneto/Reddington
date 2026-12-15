@@ -1,0 +1,37 @@
+{
+  "baseline": "ece90e87a22e69a91a155760b0ce93e9577069bf",
+  "baseline_ci": 49664603395,
+  "matrix_id": "N8-029",
+  "format": "reddington.workflow-bundle",
+  "version": 1,
+  "limits": {
+    "bundle_bytes": 2097152,
+    "publication_bytes": 524288,
+    "publications": 16,
+    "json_depth": 96
+  },
+  "new_contract_tests": 13,
+  "python_passed": 271,
+  "checks": [
+    "deterministic_export",
+    "ten_nodes_nine_edges",
+    "literal_number_tokens",
+    "pinned_child_mapping",
+    "versions_1_and_3_through_7",
+    "closed_dependency_graph",
+    "operator_boundary",
+    "mutated_bundle_after_preview",
+    "duplicate_keys_and_corrupt_digest",
+    "conflicts_and_idempotent_receipt",
+    "concurrent_import",
+    "rollback_and_reopen",
+    "configuration_only"
+  ],
+  "upstream": {
+    "version": "3.5.6",
+    "sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+    "observation": "Continuity 002 imported and exported a JSON workflow with ten nodes and nine edges."
+  },
+  "scope": "Independent Python and SQLite model with operator scope simulated. Runtime Rust and HTTP import remain pending.",
+  "next_task": "F1-WORKFLOW-PORTABILITY-ENGINE"
+}
