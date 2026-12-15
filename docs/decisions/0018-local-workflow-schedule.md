@@ -25,3 +25,10 @@ habilitação de uma agenda requer nova ação de operador.
 [Contrato e aceitação](../phase-1/workflow-schedule-contract.md) ·
 [Contrato da agenda de perfil](0016-profile-routines.md) ·
 [Contrato de runtime](0004-runtime-contracts.md)
+
+A Continuidade 080 aplica o contrato no SQLite v20. O
+planejamento usa a mesma aritmética UTC das rotinas.
+A admissão compartilha validação de publicação, capacidade
+e gravação da fila com os caminhos existentes. A cópia
+de backup conserva as execuções e pausa as agendas.
+[Store Rust e migração](../phase-1/workflow-schedule-store.md)

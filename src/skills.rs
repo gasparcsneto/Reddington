@@ -68,7 +68,7 @@ pub enum SkillAccess<'a> {
 }
 
 impl<'a> SkillAccess<'a> {
-    fn operator(self) -> Result<&'a str> {
+    pub(crate) fn operator(self) -> Result<&'a str> {
         match self {
             Self::Operator(actor) if valid_id(actor) => Ok(actor),
             _ => Err(Error::Forbidden),

@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::profile_routine_delivery::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_schedule::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -222,6 +222,9 @@ impl SqliteStore {
         if version < crate::profile_routine_delivery::SCHEMA_VERSION {
             tx.execute_batch(crate::profile_routine_delivery::SCHEMA)?;
         }
+        if version < crate::workflow_schedule::SCHEMA_VERSION {
+            tx.execute_batch(crate::workflow_schedule::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -400,6 +403,64 @@ fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn open_run_count(tx: &Connection) -> Result<u32> {
+    Ok(tx.query_row(
+        "SELECT COUNT(*) FROM runs WHERE state IN ('queued','running')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn enqueue_run(
+    tx: &Transaction<'_>,
+    request: &StartRun,
+    selected: &Revision,
+    input: &str,
+    now: i64,
+    replay_of: Option<i64>,
+) -> Result<i64> {
+    tx.execute(
+        "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
+         VALUES (?1,?2,?3,?4,'queued',?5,?6)",
+        params![
+            request.workflow_id,
+            selected.revision,
+            request.idempotency_key,
+            input,
+            now,
+            replay_of
+        ],
+    )?;
+    let run_id = tx.last_insert_rowid();
+    for node in &selected.workflow.nodes {
+        let predecessor = selected
+            .workflow
+            .edges
+            .iter()
+            .find(|edge| edge.to == node.id);
+        let state = if predecessor.is_some() {
+            "waiting"
+        } else {
+            "ready"
+        };
+        tx.execute(
+            "INSERT INTO steps(run_id,node_id,parent_id,state,ready_ms) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                run_id,
+                node.id,
+                predecessor.map(|edge| &edge.from),
+                state,
+                now
+            ],
+        )?;
+    }
+    event(tx, run_id, None, "run.queued", now)?;
+    if replay_of.is_some() {
+        event(tx, run_id, None, "run.replayed", now)?;
+    }
+    Ok(run_id)
+}
+
 impl SqliteStore {
     fn submit_run(
         &mut self,
@@ -445,54 +506,10 @@ impl SqliteStore {
 
         let selected = revision(&tx, &request.workflow_id, request.revision)?;
         check_admission(&selected, fixture)?;
-        let open: u32 = tx.query_row(
-            "SELECT COUNT(*) FROM runs WHERE state IN ('queued','running')",
-            [],
-            |r| r.get(0),
-        )?;
-        if open >= MAX_OPEN_RUNS {
+        if open_run_count(&tx)? >= MAX_OPEN_RUNS {
             return Err(Error::Capacity);
         }
-
-        tx.execute(
-            "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
-             VALUES (?1,?2,?3,?4,'queued',?5,?6)",
-            params![
-                request.workflow_id,
-                selected.revision,
-                request.idempotency_key,
-                input,
-                now,
-                replay_of
-            ],
-        )?;
-        let run_id = tx.last_insert_rowid();
-        for node in &selected.workflow.nodes {
-            let predecessor = selected
-                .workflow
-                .edges
-                .iter()
-                .find(|edge| edge.to == node.id);
-            let state = if predecessor.is_some() {
-                "waiting"
-            } else {
-                "ready"
-            };
-            tx.execute(
-                "INSERT INTO steps(run_id,node_id,parent_id,state,ready_ms) VALUES(?1,?2,?3,?4,?5)",
-                params![
-                    run_id,
-                    node.id,
-                    predecessor.map(|edge| &edge.from),
-                    state,
-                    now
-                ],
-            )?;
-        }
-        event(&tx, run_id, None, "run.queued", now)?;
-        if replay_of.is_some() {
-            event(&tx, run_id, None, "run.replayed", now)?;
-        }
+        let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
         tx.commit()?;
         Ok(Admission {
             run_id,

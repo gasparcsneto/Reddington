@@ -117,6 +117,12 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
                 i64::try_from(nonce / 1_000_000).unwrap_or(i64::MAX),
             )?;
         }
+        if version >= crate::workflow_schedule::SCHEMA_VERSION {
+            crate::workflow_schedule::pause_backup(
+                &snapshot,
+                i64::try_from(nonce / 1_000_000).unwrap_or(i64::MAX),
+            )?;
+        }
         if compact {
             snapshot.execute_batch("VACUUM;")?;
         }
