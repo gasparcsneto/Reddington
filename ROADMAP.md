@@ -831,3 +831,13 @@ revocation, pinned execution and history after restart. The next increment
 adds the workflow schedule controls and decision history to Studio.
 [API and evidence](docs/phase-1/workflow-schedule-api.md) ·
 [Checkpoint](docs/rades/workflow-schedule-api-state.json)
+
+## F1-WORKFLOW-SCHEDULE-STUDIO
+
+Studio gives authenticated operators access to UTC schedule configuration,
+explicit review of pinned publications, and paged decision history.
+Chromium acceptance covers keyboard navigation, mobile layout, concurrent
+changes, and late responses after sign-out. The next increment specifies
+local authenticated webhook admission for pure workflow publications.
+[Studio and evidence](docs/phase-1/studio-workflow-schedules.md) ·
+[Checkpoint](docs/rades/studio-workflow-schedules-state.json)

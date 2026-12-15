@@ -1,12 +1,14 @@
 import { profileGoals } from './profile-goals.js'
 import { profileKanban } from './profile-kanban.js'
 import { profileRoutines } from './profile-routines.js'
+import { workflowSchedules } from './workflow-schedules.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
 const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
+const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 let inference
 let effect
 let effectRequest
@@ -2121,6 +2123,7 @@ async function startWorkspace() {
     message(`Signed in to profile ${session.principal.profile}.`)
   } else {
     if (session?.principal.role === 'operator') {
+      schedules.attach()
       byId('skill-admin').hidden = false
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
@@ -2154,6 +2157,7 @@ byId('sign-out').onclick = action(async () => {
   goals.reset()
   kanban.reset()
   routines.reset()
+  schedules.reset()
   stopStream()
   inference?.abort()
   clearMemorySearch()
@@ -2170,6 +2174,7 @@ byId('sign-out').onclick = action(async () => {
       kanban.attach(session.principal.profile)
       routines.attach(session.principal.profile)
     }
+    if (session?.principal.role === 'operator') schedules.attach()
     throw error
   }
 })

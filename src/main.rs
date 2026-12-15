@@ -703,6 +703,15 @@ fn app(
             }),
         )
         .route(
+            "/workflow-schedules.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-schedules.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (

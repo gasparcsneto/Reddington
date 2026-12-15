@@ -50,3 +50,10 @@ da agenda. A revogação identifica uma publicação do workflow
 e conserva a admissão manual. O teste HTTP prepara as agendas
 pelas rotas públicas do servidor e observa decisões reais.
 [Contrato HTTP e evidências](../phase-1/workflow-schedule-api.md)
+
+A Continuidade 083 apresenta o vínculo da publicação no Studio
+antes de habilitar ou revogar uma agenda. A revisão salva no
+início de uma edição acompanha seu comando mesmo que uma leitura
+posterior seja atualizada. Os resultados usam paginação por cursor
+em UTC e são descartados quando a sessão termina.
+[Interface e aceitação](../phase-1/studio-workflow-schedules.md)
