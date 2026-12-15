@@ -1,0 +1,36 @@
+{
+  "baseline": "de47f0818d38f75badd8e26773f109562cf11893",
+  "reference": {
+    "project": "Hermes Agent",
+    "version": "v1.0.3",
+    "sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+    "feature": "HE-027"
+  },
+  "scope": "Modelo SQLite de referência do contrato. Entradas e identidades sintéticas. Uso de evidência upstream já registrada.",
+  "local_runtime": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "validation": {
+    "contract": "python3 -m unittest discover -s tests -p test_profile_goals_contract.py -v",
+    "suite": "python3 -m unittest discover -s tests",
+    "suite_network": "namespace isolado com loopback",
+    "handoff": "python3 -m rades.handoff",
+    "contract_passed": 7,
+    "python_passed": 130,
+    "checks": [
+      "profile_login_scope",
+      "explicit_terminal_commands",
+      "definition_freeze",
+      "optimistic_revision_race",
+      "audit_rollback_and_reopen",
+      "sanitized_events",
+      "bounded_envelopes_and_utf8"
+    ]
+  },
+  "environment_blocker": {
+    "task": "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION",
+    "status": "cgroup_read_only"
+  },
+  "next_task": "F1-PROFILE-GOALS-STORE"
+}

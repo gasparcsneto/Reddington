@@ -617,3 +617,13 @@ The next increment defines profile-scoped persistent goals and their state
 transitions.
 [Studio and evidence](docs/phase-1/studio-agent-delegation.md) ·
 [Checkpoint](docs/rades/studio-agent-delegation-state.json)
+
+## F1-PROFILE-GOALS-CONTRACT
+
+The SQLite reference specifies profile-owned goals, revision-checked
+commands and an atomic audit event for every successful change.
+Two writers competing on the same revision produce one committed
+transition. Reopening the store after an injected audit failure exposes
+the last committed state. The next increment implements the Rust store.
+[Contract and evidence](docs/phase-1/profile-goals-contract.md) ·
+[Checkpoint](docs/rades/profile-goals-contract-state.json)
