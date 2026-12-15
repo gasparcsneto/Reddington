@@ -82,3 +82,11 @@ verify failure paths and a pinned llama.cpp instance confirmed the
 Unix-socket round trip. Capsule lifecycle and aggregate enforcement
 remain part of the supervisor increment.
 [Broker implementation and evidence](../phase-1/hermes-acp-local-broker.md)
+
+A launcher joins the attempt cgroup before executing its target. A
+durable local reservation spans process shutdown, an empty cgroup
+check and private profile removal. Recovery uses the same recorded
+deployment scope. The read-only executor rejected activation. The
+separate laboratory transport routed real ACP text through Bubblewrap
+and the two Unix socket endpoints.
+[Reservation and transport evidence](../phase-1/hermes-acp-local-supervision-core.md)

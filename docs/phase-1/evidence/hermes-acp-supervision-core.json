@@ -1,0 +1,98 @@
+{
+  "baseline": "937fa4cd2c0bf416c99c04c6e96ff042e1061461",
+  "operator_preflight": {
+    "mount": "cgroup2 ro,nosuid,nodev,noexec,relatime,nsdelegate",
+    "exit_code": 1,
+    "status": "unavailable",
+    "code": "cgroup_read_only"
+  },
+  "fixture_lifecycle": {
+    "scenario_count": 8,
+    "kernel_control_files": "synthetic",
+    "child_launch": "real local process",
+    "proven_aggregate_limits": false
+  },
+  "transport_probes": {
+    "complete": {
+      "hermes_sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+      "hermes_archive_sha256": "af15062fb9c3293e88c627da76b5e621ded98c222b14d462450c0246f9f1eb13",
+      "llama_cpp": "b7966",
+      "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+      "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+      "synthetic_input": true,
+      "mode": "complete",
+      "delegated_cgroup_enforced": false,
+      "metrics_attributable_to_completed_acp_turn": true,
+      "acp_version": 1,
+      "namespace_interfaces": [
+        "lo"
+      ],
+      "backend_socket_visible_to_hermes": false,
+      "frontend_socket_visible_to_hermes": true,
+      "turn": {
+        "stop_reason": "end_turn",
+        "chunks": 7,
+        "usage_reported_by_acp": {
+          "inputTokens": 552,
+          "outputTokens": 8
+        },
+        "cancel_sent_after_text": false
+      },
+      "broker_receipt": {
+        "status": "succeeded",
+        "finish_reason": "stop",
+        "usage": {
+          "prompt_tokens": 552,
+          "completion_tokens": 8,
+          "total_tokens": 560
+        }
+      },
+      "generation_requests": [
+        {
+          "model": "reddington-acp-fixture",
+          "stream": true,
+          "tool_count": 0
+        }
+      ],
+      "broker_socket_removed": true
+    },
+    "cancel": {
+      "hermes_sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+      "hermes_archive_sha256": "af15062fb9c3293e88c627da76b5e621ded98c222b14d462450c0246f9f1eb13",
+      "llama_cpp": "b7966",
+      "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+      "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+      "synthetic_input": true,
+      "mode": "cancel",
+      "delegated_cgroup_enforced": false,
+      "metrics_attributable_to_completed_acp_turn": false,
+      "acp_version": 1,
+      "namespace_interfaces": [
+        "lo"
+      ],
+      "backend_socket_visible_to_hermes": false,
+      "frontend_socket_visible_to_hermes": true,
+      "turn": {
+        "stop_reason": "cancelled",
+        "chunks": 2,
+        "usage_reported_by_acp": {
+          "inputTokens": 0,
+          "outputTokens": 0
+        },
+        "cancel_sent_after_text": true
+      },
+      "broker_receipt": {
+        "status": "failed",
+        "code": "model_stream"
+      },
+      "generation_requests": [
+        {
+          "model": "reddington-acp-fixture",
+          "stream": true,
+          "tool_count": 0
+        }
+      ],
+      "broker_socket_removed": true
+    }
+  }
+}

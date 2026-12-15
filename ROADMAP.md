@@ -353,3 +353,14 @@ completed one turn through the broker. The next increment combines
 the broker with the ACP capsule supervisor.
 [Broker and evidence](docs/phase-1/hermes-acp-local-broker.md) ·
 [Checkpoint](docs/rades/hermes-acp-local-broker-state.json)
+
+## F1-ACP-LOCAL-SUPERVISOR-CORE
+
+The supervisor now has a durable single-slot reservation, a guarded
+cgroup launcher, cleanup fencing and a loopback relay to the broker.
+Lifecycle fixtures and a real Hermes ACP transport probe validate the
+separate layers. The read-only cgroup in the current executor blocks
+qualification of aggregate limits. The next lot composes the operator
+route before qualification on a compatible host.
+[Supervisor core](docs/phase-1/hermes-acp-local-supervision-core.md) ·
+[Checkpoint](docs/rades/hermes-acp-local-supervision-core-state.json)
