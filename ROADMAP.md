@@ -1056,3 +1056,13 @@ and smartphone. The next increment specifies history retention and
 which durable references require protected runs.
 [Studio and evidence](docs/phase-1/studio-workflow-portability.md) ·
 [Checkpoint](docs/rades/workflow-portability-studio-state.json)
+
+## F1-WORKFLOW-RUN-RETENTION-CONTRACT
+
+The SQLite model covers opt-in expiration of details for independent
+terminal runs, keeping a compact record and the event sequence
+monotonic. Confirmed batches preserve replay, trigger receipts, child
+runs and effect evidence. The next increment adds the Rust store and
+validates migration and recovery before exposing an operator API.
+[Contract and evidence](docs/phase-1/workflow-run-retention-contract.md) ·
+[Checkpoint](docs/rades/workflow-run-retention-contract-state.json)

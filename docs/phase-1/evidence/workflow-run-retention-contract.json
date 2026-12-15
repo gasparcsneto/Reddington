@@ -1,0 +1,20 @@
+{
+  "baseline": "4d75b286a7404fb315d3810832052748d555b739",
+  "baseline_ci": 49670295276,
+  "matrix_id": "N8-022",
+  "new_contract_tests": 8,
+  "python_passed": 279,
+  "limits": {"scan_per_page": 128, "confirmed_runs": 16},
+  "checks": [
+    "operator_opt_in_and_strict_finished_at_cutoff",
+    "manual_unkeyed_pure_run_eligibility",
+    "protect_replay_schedules_webhooks_call_trees_and_effects",
+    "bounded_cursor_advances_over_protected_rows",
+    "exact_confirmation_and_stale_policy_cutoff_or_membership",
+    "sanitize_run_details_and_preserve_id_and_event_high_water",
+    "sqlite_rollback_and_idempotent_receipt_after_restart",
+    "concurrent_confirmation_and_replay_conflict"
+  ],
+  "scope": "Independent SQLite model and synthetic runs. No production records changed. Rust migration, runtime guards, HTTP and physical space measurements remain pending.",
+  "next_task": "F1-WORKFLOW-RUN-RETENTION-STORE"
+}
