@@ -1,0 +1,26 @@
+{
+  "baseline": "dd8d20ba6398519bf6457d100356ad5d79d241e2",
+  "reference": "tests/test_agent_delegation_contract.py",
+  "sqlite_version": "3.53.1",
+  "commands": {
+    "reference": "python3 tests/test_agent_delegation_contract.py -v",
+    "python": "python3 -m unittest discover -s tests"
+  },
+  "reference_tests_passed": [
+    "test_cancel_logout_deadline_and_catalog_change_refuse_late_output",
+    "test_capacity_and_exhaustion_bound_recoverable_attempts",
+    "test_claim_rejects_changed_argument_without_reaching_the_worker",
+    "test_explicit_retry_does_not_extend_the_deadline_and_invalid_output_is_terminal",
+    "test_managed_backup_preserves_sanitized_receipts_and_discards_payloads",
+    "test_parent_limit_persists_after_completion_and_replay_survives_catalog_change",
+    "test_requires_an_exact_approved_pure_tool_and_keeps_repeats_idempotent",
+    "test_requires_the_originating_login_and_a_confirmed_parent",
+    "test_two_connections_cannot_share_a_claim_and_new_epoch_fences_completion"
+  ],
+  "python_tests_passed": 122,
+  "matrix_columns_verified": 19,
+  "matrix_csv_repair": "HE-006 implementation state quoted with all existing text preserved",
+  "product_dispatch_exercised": false,
+  "synthetic_inputs": true,
+  "next_task": "F1-AGENT-DELEGATION-STORE"
+}

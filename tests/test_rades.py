@@ -133,6 +133,8 @@ class AuditArtifactsTest(unittest.TestCase):
         ids = set()
         projects = set()
         for row in rows:
+            self.assertNotIn(None, row, row["id"])
+            self.assertNotIn(None, row.values(), row["id"])
             self.assertNotIn(row["id"], ids)
             ids.add(row["id"])
             projects.add(row["origem"])
