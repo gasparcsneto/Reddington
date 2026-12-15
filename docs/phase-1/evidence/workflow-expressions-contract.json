@@ -1,0 +1,22 @@
+{
+  "baseline": "df485aaf4b8cd26e407948575ec48d49e576be76",
+  "baseline_ci": 49676908333,
+  "matrix_id": "N8-005",
+  "new_python_tests": 9,
+  "python_passed": 295,
+  "proposal_ir": 8,
+  "limits": {"assignments": 32, "ast_nodes": 128, "ast_depth": 16, "work": 256, "json_bytes": 65536},
+  "checks": [
+    "immutable_snapshot_and_literal_object_and_array_paths",
+    "missing_value_vs_explicit_null",
+    "exact_integer_arithmetic_and_typed_float_values",
+    "lazy_interpretation_with_eager_syntax_validation",
+    "duplicate_keys_and_bounded_value_output",
+    "syntax_depth_node_fuel_and_input_path_validation",
+    "preview_equals_sqlite_checkpoint_and_pinned_replay",
+    "rollback_and_expired_worker_lease",
+    "stable_error_code_without_operand_data"
+  ],
+  "scope": "Independent Python and SQLite reference model. The Rust runtime and Studio do not yet support the proposed IR v8.",
+  "next_task": "F1-WORKFLOW-EXPRESSIONS-ENGINE"
+}
