@@ -20,3 +20,4 @@ pub mod skills;
 pub mod sqlite;
 pub mod worker;
 pub mod workflow_mcp;
+pub mod workflow_schedule;

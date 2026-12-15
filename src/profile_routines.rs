@@ -77,14 +77,14 @@ pub enum MissedOccurrencePolicy {
 }
 
 impl MissedOccurrencePolicy {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Skip => "skip",
             Self::CoalesceLatest => "coalesce_latest",
         }
     }
 
-    fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
+    pub(crate) fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
         match row.get::<_, String>(index)?.as_str() {
             "skip" => Ok(Self::Skip),
             "coalesce_latest" => Ok(Self::CoalesceLatest),
@@ -109,7 +109,7 @@ fn default_grace_ms() -> i64 {
 }
 
 impl RoutineSchedule {
-    fn validate(self) -> Result<()> {
+    pub(crate) fn validate(self) -> Result<()> {
         validate_ms(self.anchor_ms)?;
         if !(0..=MAX_GRACE_MS).contains(&self.grace_ms)
             || self
@@ -121,7 +121,7 @@ impl RoutineSchedule {
         Ok(())
     }
 
-    fn first_at_or_after(self, lower: i64) -> Option<i64> {
+    pub(crate) fn first_at_or_after(self, lower: i64) -> Option<i64> {
         if self.anchor_ms >= lower {
             return Some(self.anchor_ms);
         }
@@ -349,11 +349,24 @@ struct DueRoutine {
     policy: MissedOccurrencePolicy,
 }
 
-fn consider(db: &Connection, due: &DueRoutine, now: i64) -> Result<()> {
-    let (considered, last, following) = match due.interval {
+pub(crate) struct DueWindow {
+    pub(crate) considered: i64,
+    pub(crate) last: i64,
+    pub(crate) following: Option<i64>,
+    pub(crate) disposition: RoutineDisposition,
+}
+
+pub(crate) fn due_window(
+    first: i64,
+    interval: Option<i64>,
+    grace: i64,
+    policy: MissedOccurrencePolicy,
+    now: i64,
+) -> DueWindow {
+    let (considered, last, following) = match interval {
         Some(interval) => {
-            let elapsed = (now - due.first) / interval;
-            let last = due.first + elapsed * interval;
+            let elapsed = (now - first) / interval;
+            let last = first + elapsed * interval;
             let following = last + interval;
             (
                 elapsed + 1,
@@ -361,16 +374,31 @@ fn consider(db: &Connection, due: &DueRoutine, now: i64) -> Result<()> {
                 (following <= MAX_MS).then_some(following),
             )
         }
-        None => (1, due.first, None),
+        None => (1, first, None),
     };
     let lateness = now - last;
-    let disposition = if lateness <= due.grace {
+    let disposition = if lateness <= grace {
         RoutineDisposition::Scheduled
-    } else if due.policy == MissedOccurrencePolicy::CoalesceLatest && lateness <= MAX_CATCH_UP_MS {
+    } else if policy == MissedOccurrencePolicy::CoalesceLatest && lateness <= MAX_CATCH_UP_MS {
         RoutineDisposition::CatchUp
     } else {
         RoutineDisposition::Skipped
     };
+    DueWindow {
+        considered,
+        last,
+        following,
+        disposition,
+    }
+}
+
+fn consider(db: &Connection, due: &DueRoutine, now: i64) -> Result<()> {
+    let DueWindow {
+        considered,
+        last,
+        following,
+        disposition,
+    } = due_window(due.first, due.interval, due.grace, due.policy, now);
     let records_occurrence = disposition != RoutineDisposition::Skipped;
     if records_occurrence {
         db.execute(

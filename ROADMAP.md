@@ -802,3 +802,13 @@ identity, shared queue capacity, revocation, rollback and managed
 restoration. The next increment implements the Rust store and migration.
 [Contract and evidence](docs/phase-1/workflow-schedule-contract.md) ·
 [Checkpoint](docs/rades/workflow-schedule-contract-state.json)
+
+## F1-WORKFLOW-SCHEDULE-STORE
+
+SQLite v20 persists UTC schedules and revision-pinned admissions.
+Scheduled and manual work share the local queue and its capacity.
+Tests cover v19 migration, native worker execution, rollback, contention
+and managed backup. The next increment connects this store to the
+explicitly enabled local scheduler.
+[Store and evidence](docs/phase-1/workflow-schedule-store.md) ·
+[Checkpoint](docs/rades/workflow-schedule-store-state.json)

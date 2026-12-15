@@ -1,0 +1,30 @@
+{
+  "baseline": "038f029efac11b60b17cd567a62608eb7124a11b",
+  "baseline_ci": 49605949609,
+  "schema": 20,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --test durable workflow_schedule",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/process_smoke.py",
+    "python3 tests/mcp_workflow_smoke.py",
+    "python3 tests/profile_routine_delivery_runtime_smoke.py"
+  ],
+  "workflow_schedule_store_tests": 8,
+  "rust_passed": 132,
+  "rust_ignored": 2,
+  "checks": [
+    "v19_migration_preserves_manual_queue",
+    "live_operator_and_ir_v1_validation",
+    "routine_clock_arithmetic_reused",
+    "revision_pin_and_existing_worker_execution",
+    "revocation_changes_only_scheduled_eligibility",
+    "shared_capacity_and_lateness_recovery",
+    "atomic_queue_and_cursor_rollback",
+    "concurrent_schedulers_and_reopen",
+    "managed_backup_pauses_schedules_and_retains_work"
+  ],
+  "scope": "Rust persistence, explicit scheduling pass and shared queue admission. Automatic scheduling and management HTTP are later increments.",
+  "next_task": "F1-WORKFLOW-SCHEDULE-RUNTIME"
+}
