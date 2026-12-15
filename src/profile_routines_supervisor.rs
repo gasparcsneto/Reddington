@@ -1,4 +1,4 @@
-//! Local supervision of inert profile occurrences.
+//! Local supervision of profile occurrences and same-profile inbox delivery.
 use crate::identity::Identity;
 use crate::{Store, db, now_ms};
 use reddington::model::Result as StoreResult;
@@ -57,6 +57,40 @@ fn plan_profile(
         .len())
 }
 
+fn deliver_profile(
+    store: &mut SqliteStore,
+    profile: &str,
+    profiles: &BTreeSet<String>,
+    clock: impl FnOnce() -> i64,
+) -> StoreResult<usize> {
+    if !store.has_pending_routine_deliveries(profile, profiles)? {
+        return Ok(0);
+    }
+    store.deliver_pending_routine_occurrences(profile, profiles, BATCH, || Ok(clock()))
+}
+
+#[derive(Default)]
+struct Pass {
+    failed: bool,
+    full_batch: bool,
+}
+
+fn process_profile(
+    store: &mut SqliteStore,
+    profile: &str,
+    profiles: &BTreeSet<String>,
+    clock: impl Fn() -> i64,
+) -> Pass {
+    // Separate transactions let either stage recover without discarding the other's commits.
+    let planned = plan_profile(store, profile, profiles, &clock);
+    let delivered = deliver_profile(store, profile, profiles, clock);
+    Pass {
+        failed: planned.is_err() || delivered.is_err(),
+        full_batch: planned.is_ok_and(|count| count == BATCH as usize)
+            || delivered.is_ok_and(|count| count == BATCH as usize),
+    }
+}
+
 #[derive(Default)]
 struct Cadence {
     consecutive_failures: u32,
@@ -83,16 +117,19 @@ pub async fn run(store: Store, profiles: Arc<BTreeSet<String>>) {
             let profile = profile.clone();
             let allowed = Arc::clone(&profiles);
             match db(store.clone(), move |store| {
-                plan_profile(store, &profile, &allowed, now_ms)
+                Ok(process_profile(store, &profile, &allowed, now_ms))
             })
             .await
             {
-                Ok(planned) => full_batch |= planned == BATCH as usize,
+                Ok(outcome) => {
+                    failed |= outcome.failed;
+                    full_batch |= outcome.full_batch;
+                }
                 Err(_) => failed = true,
             }
         }
         if failed {
-            eprintln!("routine planning could not complete a local pass");
+            eprintln!("routine supervisor could not complete a local pass");
         }
         tokio::time::sleep(cadence.delay(failed, full_batch)).await;
     }
@@ -102,6 +139,7 @@ pub async fn run(store: Store, profiles: Arc<BTreeSet<String>>) {
 mod tests {
     use super::*;
     use reddington::model::Error;
+    use reddington::profile_routine_delivery::RoutineDeliveryPolicy;
     use reddington::profile_routines::{
         MissedOccurrencePolicy, RoutineCommand, RoutineDefinition, RoutineHistoryCursors,
         RoutineSchedule,
@@ -291,5 +329,92 @@ mod tests {
         assert_eq!(snapshot.routine.next_ms, Some(180_000));
         assert_eq!(snapshot.decisions.items.len(), 1);
         assert_eq!(snapshot.occurrences.items[0].scheduled_ms, 120_000);
+    }
+    #[test]
+    fn coupled_pass_keeps_independent_batch_caps_and_releases_idle_writers() {
+        let database = Database::new();
+        let path = database.path();
+        let mut store = SqliteStore::open(&path).unwrap();
+        let profiles = BTreeSet::from(["alpha".into()]);
+        for index in 0..33 {
+            let key = format!("delivery{index:02}");
+            schedule(&mut store, "alpha", &key);
+            store
+                .authorize_routine_delivery(
+                    scope("alpha"),
+                    &key,
+                    0,
+                    RoutineDeliveryPolicy::OnTime,
+                    || Ok(110_000),
+                )
+                .unwrap();
+        }
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let idle = process_profile(&mut store, "alpha", &profiles, || 119_999);
+        assert!(!idle.failed && !idle.full_batch);
+        writer.execute_batch("ROLLBACK").unwrap();
+
+        let first = process_profile(&mut store, "alpha", &profiles, || 120_000);
+        assert!(!first.failed && first.full_batch);
+        let first_page = store.routine_inbox(scope("alpha"), None, 32).unwrap();
+        assert_eq!(first_page.items.len(), 32);
+        assert!(first_page.next_after.is_none());
+        let second = process_profile(&mut store, "alpha", &profiles, || 120_000);
+        assert!(!second.failed && !second.full_batch);
+        let first_page = store.routine_inbox(scope("alpha"), None, 32).unwrap();
+        let tail = store
+            .routine_inbox(scope("alpha"), first_page.next_after, 32)
+            .unwrap();
+        assert_eq!(tail.items.len(), 1);
+        assert_eq!(read_count(&path, "alpha"), 33);
+    }
+
+    #[test]
+    fn a_capture_failure_preserves_the_ability_to_drain_committed_deliveries() {
+        let database = Database::new();
+        let path = database.path();
+        let mut store = SqliteStore::open(&path).unwrap();
+        let profiles = BTreeSet::from(["alpha".into()]);
+        schedule(&mut store, "alpha", "review");
+        store
+            .authorize_routine_delivery(
+                scope("alpha"),
+                "review",
+                0,
+                RoutineDeliveryPolicy::OnTime,
+                || Ok(110_000),
+            )
+            .unwrap();
+        assert_eq!(
+            plan_profile(&mut store, "alpha", &profiles, || 120_000).unwrap(),
+            1
+        );
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TRIGGER broken_capture BEFORE INSERT ON profile_routine_delivery_tickets
+             BEGIN SELECT RAISE(ABORT,'capture fixture'); END;",
+        )
+        .unwrap();
+        let outcome = process_profile(&mut store, "alpha", &profiles, || 180_000);
+        assert!(outcome.failed && !outcome.full_batch);
+        let snapshot = store
+            .routine_snapshot(
+                scope("alpha"),
+                "review",
+                RoutineHistoryCursors::default(),
+                10,
+            )
+            .unwrap();
+        assert_eq!(snapshot.routine.next_ms, Some(180_000));
+        assert_eq!(snapshot.occurrences.items.len(), 1);
+        assert_eq!(
+            store
+                .routine_inbox(scope("alpha"), None, 10)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
     }
 }

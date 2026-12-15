@@ -765,3 +765,12 @@ in the copy. The next increment connects the bounded consumer to the
 local supervisor.
 [Store and evidence](docs/phase-1/profile-routines-delivery-store.md) ·
 [Checkpoint](docs/rades/profile-routines-delivery-store-state.json)
+
+## F1-PROFILE-ROUTINES-DELIVERY-RUNTIME
+
+The local supervisor now plans and consumes separate bounded batches for
+each configured profile. The process test demonstrates rollback, restart,
+revocation, profile isolation and same-profile inbox delivery. The next
+increment exposes grants and inbox history to authenticated profile members.
+[Runtime and evidence](docs/phase-1/profile-routines-delivery-runtime.md) ·
+[Checkpoint](docs/rades/profile-routines-delivery-runtime-state.json)
