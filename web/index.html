@@ -124,18 +124,23 @@
         <label for="agent-model">Provider
           <select id="agent-model"></select>
         </label>
-        <label for="memory-key">Memory key
-          <input id="memory-key" maxlength="64">
-        </label>
-        <label for="memory-value">Memory value
-          <textarea id="memory-value" rows="2" maxlength="4096"></textarea>
-        </label>
-        <button id="memory-save" type="button">Save memory</button>
+        <div id="agent-memory-editor">
+          <label for="memory-key">Memory key
+            <input id="memory-key" maxlength="64">
+          </label>
+          <label for="memory-value">Memory value
+            <textarea id="memory-value" rows="2" maxlength="4096"></textarea>
+          </label>
+          <button id="memory-save" type="button">Save memory</button>
+        </div>
         <label for="agent-tool">Pure tool
           <select id="agent-tool"><option value="">No tool</option></select>
         </label>
         <label id="tool-config" for="tool-argument" hidden>Tool argument
           <input id="tool-argument" value="null">
+        </label>
+        <label id="agent-context-memory-control" for="agent-context-memory-key" hidden>Recall note by key (optional)
+          <input id="agent-context-memory-key" maxlength="64" spellcheck="false" autocomplete="off">
         </label>
         <section id="agent-skill-panel" aria-labelledby="agent-skill-title" hidden>
           <h2 id="agent-skill-title">Turn skill</h2>
@@ -169,6 +174,10 @@
           </label>
           <button id="agent-model-turn-check" type="button">Check turn</button>
           <p id="agent-model-turn-state" role="status"></p>
+          <dl id="agent-memory-receipt" class="catalog-meta" aria-label="Recorded memory provenance" hidden>
+            <dt>Recorded memory</dt><dd id="agent-memory-recorded"></dd>
+            <dt>Memory last updated</dt><dd><time id="agent-memory-recorded-time"></time></dd>
+          </dl>
         </section>
         <dl id="agent-skill-receipt" class="catalog-meta" aria-label="Recorded skill provenance" hidden>
           <dt>Recorded skill</dt><dd id="agent-skill-recorded"></dd>

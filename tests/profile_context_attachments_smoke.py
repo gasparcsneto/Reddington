@@ -26,14 +26,14 @@ APPLY = "/apply-template"
 TOKENIZE = "/tokenize"
 
 
-def prepare(base, tokens):
+def prepare(base, tokens, *, markdown=SKILL_TEXT):
     operator = signin(base, "operator", tokens["operator"])
     alpha = signin(base, "alpha", tokens["alpha"])
     call(base, "/api/memory/alpha/note", token=alpha, method="PUT", payload={"value": NOTE})
     call(base, "/api/session", token=alpha, method="DELETE")
     alpha = signin(base, "alpha", tokens["alpha"])
     package = json.loads(FIXTURE)
-    package["markdown"] = SKILL_TEXT
+    package["markdown"] = markdown
     reference = raw(base, DRAFTS + "0", json.dumps(package).encode(), token=operator, status=201)
     call(base, PUBLICATIONS, token=operator, method="POST", payload=reference, status=201)
     assert grant(base, operator, reference, 0)["generation"] == 1

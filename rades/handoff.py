@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/profile-inference-context-attachments-state.json")
-PLAN = Path("docs/rades/profile-inference-context-attachments-plan.json")
-LEDGER = Path(".rades/profile-inference-context-attachments.sqlite")
+CHECKPOINT = Path("docs/rades/studio-profile-context-state.json")
+PLAN = Path("docs/rades/studio-profile-context-plan.json")
+LEDGER = Path(".rades/studio-profile-context.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60
