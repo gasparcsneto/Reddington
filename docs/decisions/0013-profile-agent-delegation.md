@@ -1,0 +1,23 @@
+# ADR 0013 · Delegação supervisionada vinculada ao turno
+
+**Estado** · Proposto para o recorte inicial da Fase 1.
+
+O primeiro caso de delegação usa uma tarefa pura autorizada pelo
+próprio login que iniciou o turno concluído. O limite de profundidade
+é um. O contexto do worker consiste no argumento revisado e na
+revisão da ferramenta. O registro permanece separado dos recibos
+de inferência e das filas de workflows e de efeitos externos.
+
+A separação conserva as semânticas existentes de cada fila. O
+SQLite pode reutilizar transações curtas, prazo absoluto, geração de
+reserva e gravação atômica de eventos. Um executor orientado por
+modelo ou uma fila compartilhada de agentes exigiria contratos
+adicionais para autoridade, orçamento e recuperação de contexto.
+Esses mecanismos ficam para incrementos com necessidades verificadas.
+
+Cancelamento e recuperação dependem da autoridade de sessão em
+memória. O ledger durável resolve disputa e permite reconciliar um
+worker perdido durante a sessão. A perda do servidor invalida a
+autorização anterior. O backup preserva a trilha sanitizada e descarta
+payload e reservas ativas.
+[Contrato e aceitação](../phase-1/profile-agent-delegation-contract.md)

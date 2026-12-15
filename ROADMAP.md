@@ -576,3 +576,14 @@ responses when the search mode changes. The next increment specifies
 supervised delegation within a profile.
 [Studio and evidence](docs/phase-1/studio-memory-semantic-search.md) ·
 [Checkpoint](docs/rades/studio-memory-semantic-search-state.json)
+
+## F1-AGENT-DELEGATION-CONTRACT
+
+The first supervised delegation is bound to the login that owns a
+completed turn. A reviewed argument selects one versioned local pure
+tool, with bounded attempts, cancellation, and a sanitized durable
+receipt. The SQLite reference exercises authorization, competing
+leases and recovery. The next increment implements the durable store.
+[Contract and evidence](docs/phase-1/profile-agent-delegation-contract.md) ·
+[ADR](docs/decisions/0013-profile-agent-delegation.md) ·
+[Checkpoint](docs/rades/profile-agent-delegation-contract-state.json)
