@@ -1,0 +1,41 @@
+{
+  "baseline": "ec17ee8e5f5efa2cb9ed2c44915fe7029435558d",
+  "baseline_ci": 49654545995,
+  "workflow_ir": 6,
+  "sqlite_schema": 25,
+  "matrix_id": "N8-014",
+  "contract": "docs/phase-1/workflow-batch-contract.md",
+  "new_rust_tests": 8,
+  "rust_passed": 170,
+  "rust_ignored": 2,
+  "python_passed": 243,
+  "process_tests": [
+    "workflow_batch_smoke.py",
+    "workflow_join_smoke.py",
+    "workflow_wait_smoke.py",
+    "workflow_conditions_smoke.py"
+  ],
+  "http_interruption": {
+    "worker_stopped_after_cursor": 5,
+    "items": 11,
+    "ranges": [
+      [
+        0,
+        5
+      ],
+      [
+        5,
+        10
+      ],
+      [
+        10,
+        11
+      ]
+    ],
+    "pinned_revision": 1,
+    "current_publication": 2,
+    "test_control": "SQLite trigger fenced the second claim before restart"
+  },
+  "scope": "Pure finite batches on manual IR v6 runs. Studio editing and general graph loops follow separately.",
+  "next_task": "F1-WORKFLOW-BATCH-STUDIO"
+}

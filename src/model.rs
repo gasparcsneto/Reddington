@@ -75,6 +75,10 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_path: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_size: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -87,6 +91,7 @@ pub enum NodeKind {
     Condition,
     Wait,
     Join,
+    Batch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +128,19 @@ pub fn validate_payload(payload: &Payload) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn valid_payload_path(path: &[String]) -> bool {
+    (1..=16).contains(&path.len()) && path.iter().all(|key| key.len() <= 64)
+}
+
+pub(crate) fn payload_at_path<'a>(
+    input: &'a Payload,
+    path: &[String],
+) -> Option<&'a serde_json::Value> {
+    let (first, rest) = path.split_first()?;
+    rest.iter()
+        .try_fold(input.get(first)?, |value, key| value.as_object()?.get(key))
+}
+
 impl Workflow {
     pub fn validate(&self) -> Result<()> {
         self.validate_with_fixture(None)
@@ -135,7 +153,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=5 => self.schema_version,
+            3..=6 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -167,6 +185,13 @@ impl Workflow {
             if !valid_id(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
             }
+            if node.kind != NodeKind::Batch
+                && (node.item_path.is_some() || node.batch_size.is_some())
+            {
+                return Err(Error::Invalid(
+                    "batch configuration requires a batch node".into(),
+                ));
+            }
             match (
                 node.kind,
                 &node.fields,
@@ -187,13 +212,24 @@ impl Workflow {
                 (NodeKind::Wait, None, None, None, Some(duration), None)
                     if expected_version >= 4
                         && (1..=crate::workflow_wait::MAX_DURATION_MS).contains(&duration) => {}
-                (NodeKind::Join, None, None, None, None, Some(inputs)) if expected_version == 5 => {
+                (NodeKind::Join, None, None, None, None, Some(inputs)) if expected_version >= 5 => {
                     if !(2..=8).contains(&inputs.len())
                         || inputs.iter().any(|port| !valid_id(port))
                         || inputs.iter().collect::<BTreeSet<_>>().len() != inputs.len()
                     {
                         return Err(Error::Invalid(
                             "join requires 2 to 8 distinct named input ports".into(),
+                        ));
+                    }
+                }
+                (NodeKind::Batch, None, None, None, None, None) if expected_version == 6 => {
+                    if !node.item_path.as_deref().is_some_and(valid_payload_path)
+                        || !node.batch_size.is_some_and(|size| {
+                            (1..=crate::workflow_batch::MAX_BATCH_SIZE).contains(&size)
+                        })
+                    {
+                        return Err(Error::Invalid(
+                            "batch requires an item path and an integer size from 1 to 64".into(),
                         ));
                     }
                 }
@@ -227,10 +263,11 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
-                (3..=5, NodeKind::Condition, Some(Port::True | Port::False))
-                    | (3..=5, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
-                    | (4 | 5, NodeKind::Wait, Some(Port::Main))
-                    | (5, NodeKind::Join, Some(Port::Main))
+                (3..=6, NodeKind::Condition, Some(Port::True | Port::False))
+                    | (3..=6, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
+                    | (4..=6, NodeKind::Wait, Some(Port::Main))
+                    | (5 | 6, NodeKind::Join, Some(Port::Main))
+                    | (6, NodeKind::Batch, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -239,8 +276,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => port,
-                (5, Some("main"), None) | (1..=4, None, _) => "main",
+                (5 | 6, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                    port
+                }
+                (5 | 6, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -345,6 +384,15 @@ pub struct StepView {
     pub wake_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<BatchProgress>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BatchProgress {
+    pub cursor: u32,
+    pub total: u32,
+    pub state: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -408,6 +456,10 @@ pub struct Event {
     pub decision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_first: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_next: Option<u32>,
 }
 
 #[cfg(test)]

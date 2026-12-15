@@ -978,3 +978,13 @@ covers the 5/5/1 split, interrupted workers, cancellation, shared
 capacity, and replay. The next increment integrates the Rust queue.
 [Contract and evidence](docs/phase-1/workflow-batch-contract.md) ·
 [Checkpoint](docs/rades/workflow-batch-contract-state.json)
+
+## F1-WORKFLOW-BATCH-ENGINE
+
+Rust publishes and manually runs IR v6. SQLite v25 persists the
+cursor and completed ranges of pure batches. Tests verify a
+worker restart after a committed range, pinned replay, capacity,
+attempt budgets, rollback, and compatibility with the prior IR.
+The next increment edits and inspects batch progress in Studio.
+[Engine and evidence](docs/phase-1/workflow-batch-engine.md) ·
+[Checkpoint](docs/rades/workflow-batch-engine-state.json)
