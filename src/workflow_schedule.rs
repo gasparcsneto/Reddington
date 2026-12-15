@@ -159,6 +159,12 @@ pub struct WorkflowScheduleHistory {
     pub next_after: Option<i64>,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct WorkflowSchedulePage {
+    pub items: Vec<WorkflowSchedule>,
+    pub next_after: Option<String>,
+}
+
 fn validated_publication(db: &Connection, workflow_id: &str, publication: i64) -> Result<Revision> {
     if !valid_id(workflow_id) || !(1..=MAX_JSON_REVISION).contains(&publication) {
         return Err(Error::Invalid(
@@ -554,6 +560,34 @@ impl SqliteStore {
         Ok(outcomes)
     }
 
+    pub fn workflow_schedules(
+        &self,
+        access: SkillAccess<'_>,
+        after: Option<&str>,
+        limit: u32,
+    ) -> Result<WorkflowSchedulePage> {
+        access.operator()?;
+        if let Some(cursor) = after {
+            validate_key(cursor)?;
+        }
+        let size = page_size(limit)?;
+        let mut items = self
+            .connection
+            .prepare(&format!(
+                "SELECT {FIELDS} {JOIN} WHERE s.schedule_key>?1 ORDER BY s.schedule_key LIMIT ?2"
+            ))?
+            .query_map(params![after.unwrap_or_default(), size], |row| {
+                read_schedule(row).map(|(_, schedule)| schedule)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut next_after = None;
+        if items.len() > limit as usize {
+            items.pop();
+            next_after = items.last().map(|item| item.key.clone());
+        }
+        Ok(WorkflowSchedulePage { items, next_after })
+    }
+
     pub fn workflow_schedule_history(
         &self,
         access: SkillAccess<'_>,
@@ -564,11 +598,7 @@ impl SqliteStore {
         access.operator()?;
         validate_key(key)?;
         let after = after.map(validate_ms).transpose()?.unwrap_or(-1);
-        if !(1..=MAX_BATCH).contains(&limit) {
-            return Err(Error::Invalid(
-                "invalid workflow schedule page limit".into(),
-            ));
-        }
+        let size = page_size(limit)?;
         let snapshot = self.connection.unchecked_transaction()?;
         let (id, schedule) = find(&snapshot, key)?;
         let mut decisions = snapshot.prepare(
@@ -577,7 +607,7 @@ impl SqliteStore {
                ON d.schedule=a.schedule AND d.through_ms=a.scheduled_ms
              WHERE d.schedule=?1 AND d.first_ms>?2 ORDER BY d.first_ms LIMIT ?3",
         )?
-        .query_map(params![id,after,i64::from(limit)+1], |row| {
+        .query_map(params![id,after,size], |row| {
             Ok(WorkflowScheduleDecision {
                 revision: row.get(0)?, first_ms: row.get(1)?, through_ms: row.get(2)?,
                 considered: row.get(3)?, skipped: row.get(4)?, outcome: WorkflowScheduleOutcome::read(row,5)?,
@@ -597,4 +627,13 @@ impl SqliteStore {
             next_after,
         })
     }
+}
+
+fn page_size(limit: u32) -> Result<i64> {
+    if !(1..=MAX_BATCH).contains(&limit) {
+        return Err(Error::Invalid(
+            "invalid workflow schedule page limit".into(),
+        ));
+    }
+    Ok(i64::from(limit) + 1)
 }
