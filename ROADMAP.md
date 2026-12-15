@@ -958,3 +958,13 @@ oversized output, rollback, migration, and pinned replay. The next
 increment adds editing and inspection in Studio.
 [Engine and evidence](docs/phase-1/workflow-join-engine.md) ·
 [Checkpoint](docs/rades/workflow-join-engine-state.json)
+
+## F1-WORKFLOW-JOIN-STUDIO
+
+Studio edits named join inputs, shows their upstream ports, and
+preserves the published order in execution and replay. Chromium
+acceptance covers desktop and smartphone keyboard navigation,
+incomplete connections, history, and compatibility. The next
+increment specifies bounded batch processing and durable cursors.
+[Studio and evidence](docs/phase-1/studio-workflow-join.md) ·
+[Checkpoint](docs/rades/studio-workflow-join-state.json)

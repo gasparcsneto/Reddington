@@ -50,6 +50,7 @@
           <button id="add-node" type="button">＋ Set node</button>
           <button id="add-condition" type="button">＋ Condition</button>
           <button id="add-wait-node" type="button">＋ Timed wait</button>
+          <button id="add-join-node" type="button">＋ Join branches</button>
           <button id="add-mcp-node" type="button" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -473,7 +474,7 @@
     <aside class="inspector" aria-label="Node inspector">
       <div id="node-controls">
       <h2 id="node-title">Inspector</h2>
-      <label for="previous">Previous node
+      <label id="previous-control" for="previous">Previous node
         <select id="previous"></select>
       </label>
       <label id="source-port-control" for="source-port" hidden><span id="source-port-label">Previous output</span>
@@ -505,6 +506,11 @@
       <label id="wait-control" for="wait-duration" hidden>Wait duration (milliseconds)
         <input id="wait-duration" type="number" min="1" max="86400000" step="1" inputmode="numeric" required>
       </label>
+      <section id="join-fields" aria-labelledby="join-heading" hidden>
+        <h3 id="join-heading">Join inputs</h3>
+        <div id="join-inputs"></div>
+        <button id="join-add-input" type="button">Add input</button>
+      </section>
       <div id="mcp-node-fields" hidden>
         <label for="mcp-node-text">Text to preview
           <textarea id="mcp-node-text" rows="4" maxlength="2048"></textarea>
