@@ -1,0 +1,25 @@
+{
+  "baseline": "112d5915afd2a0052fbe8a755ec511a1eae041af",
+  "schema_version": 14,
+  "rust_toolchain": "1.92.0",
+  "commands": {
+    "rust_tests": "cargo test --locked --offline --all-targets",
+    "rust_lint": "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python": "bwrap --unshare-net --die-with-parent --bind / / --dev-bind /dev /dev --proc /proc python3 -m unittest discover -s tests"
+  },
+  "cases_passed": [
+    "v13_migration_preserves_notes_and_keeps_profiles_opt_in",
+    "ranking_is_private_bounded_deterministic_and_metadata_only",
+    "edit_expiry_delete_and_prune_fence_in_flight_work",
+    "model_switch_rebuild_and_disable_invalidate_generations",
+    "independent_claims_deduplicate_and_recover_with_bounded_attempts",
+    "managed_backup_excludes_work_and_vectors_and_rebuilds_only_live_notes"
+  ],
+  "suite_counts": {
+    "rust_passed": 78,
+    "rust_ignored": 1,
+    "python_passed": 113
+  },
+  "weights_used": false,
+  "next_task": "F1-MEMORY-SEMANTIC-SEARCH-RUNTIME"
+}

@@ -99,7 +99,7 @@ fn v10_notes_gain_opaque_revisions_without_changing_private_reads() {
     ));
     assert_eq!(
         reddington::backup::verify(&file).unwrap().schema_version,
-        13
+        14
     );
 }
 
@@ -372,7 +372,7 @@ fn recovery_snapshot_revokes_grants_and_preserves_tombstones_and_notes() {
         reddington::backup::create(&path.0.join("ledger.sqlite"), &backup)
             .unwrap()
             .schema_version,
-        13
+        14
     );
     let mut restored = SqliteStore::open(backup).unwrap();
     assert_eq!(
@@ -481,6 +481,7 @@ fn v11_backup_also_invalidates_grants_before_the_audit_migration() {
         .unwrap();
     drop(store);
     let legacy = Connection::open(&file).unwrap();
+    super::remove_memory_embedding_schema(&legacy);
     legacy
         .execute_batch(
             "DROP TABLE shared_model_turns; DROP TABLE memory_share_audit; PRAGMA user_version=11;",
