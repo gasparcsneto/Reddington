@@ -86,6 +86,15 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node .port { position: absolute; top: 23px; margin: 0; width: 10px; height: 10px; border: 2px solid #fffdfa; border-radius: 50%; background: #815647; }
 .port-input { left: -7px; }
 .port-output { right: -5px; }
+.graph-node[data-kind="condition"] { padding-right: 44px; }
+.graph-node .port-true, .graph-node .port-false { right: -5px; }
+.graph-node .port-true { top: 14px; background: #426a54; }
+.graph-node .port-false { top: 38px; background: #815647; }
+.graph-node .branch-label { position: absolute; right: 8px; margin: 0; font-size: .68rem; line-height: 1; }
+.graph-node .branch-label-true { top: 13px; color: #365442; }
+.graph-node .branch-label-false { top: 37px; color: #684438; }
+#wires path[data-branch="true"] { stroke: #426a54; }
+#wires path[data-branch="false"] { stroke-dasharray: 5 3; }
 .port-types { margin: 6px 0 0; font-size: .75rem; color: var(--muted); }
 .agent-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge); }
 .agent-panel summary { cursor: pointer; font-size: .94rem; font-weight: 650; }

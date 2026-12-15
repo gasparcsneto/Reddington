@@ -29,6 +29,8 @@ const skillRevisionCatalog = { page: null, cursors: [null] }
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
+const branchEvents = new Set(['step.branch_selected', 'step.skipped'])
+const exactNumbers = typeof JSON.rawJSON === 'function' && JSON.parse('1.0', (_, value, context) => context?.source) === '1.0'
 const mcpStepEvents = new Set(['step.approval_required', 'step.mcp_approved', 'step.mcp_reserved', 'step.mcp_approval_expired'])
 const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
@@ -53,16 +55,29 @@ async function apiFetch(path, options = {}) {
   return response
 }
 
-async function request(path, data, method = 'POST', signal) {
+async function request(path, data, method = 'POST', signal, decode = JSON.parse) {
   const options = data === undefined && method === 'POST' ? {} : {
     method, headers: { 'Content-Type': 'application/json' },
     ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
   }
   const response = await apiFetch(path, { ...options, signal })
   const body = await response.text()
-  const payload = body ? JSON.parse(body) : null
+  const payload = body ? decode(body) : null
   if (!response.ok) throw new Error(payload?.message ?? `Request failed (${response.status})`, { cause: payload })
   return payload
+}
+
+function workflowJson(text) {
+  if (!exactNumbers) return JSON.parse(text)
+  return JSON.parse(text, (_, value, context) => {
+    if (typeof value !== 'number') return value
+    const source = context.source
+    return source === JSON.stringify(value) ? value : JSON.rawJSON(source)
+  })
+}
+
+function readWorkflowApi(path) {
+  return request(path, undefined, 'GET', undefined, workflowJson)
 }
 
 function action(operation) {
@@ -75,10 +90,10 @@ function action(operation) {
   }
 }
 
-function object(text, label) {
+function object(text, label, decode = JSON.parse) {
   let value
   try {
-    value = JSON.parse(text)
+    value = decode(text)
   } catch {
     throw new Error(`${label} must be valid JSON.`)
   }
@@ -110,11 +125,12 @@ function drawWires() {
     const a = point(source)
     const b = point(target)
     const x = a.x + 152
-    const y = a.y + 30
+    const y = a.y + (edge.from_port === 'true' ? 19 : edge.from_port === 'false' ? 43 : 30)
     const end = b.y + 30
     const bend = Math.max(40, Math.abs(b.x - x) * .45)
     const wire = document.createElementNS(svg, 'path')
     wire.setAttribute('d', `M${x},${y} C${x + bend},${y} ${b.x - bend},${end} ${b.x},${end}`)
+    if (edge.from_port) wire.dataset.branch = edge.from_port
     wires.append(wire)
   }
 }
@@ -133,6 +149,8 @@ function moveNode(element, node, x, y) {
 }
 
 function select(node) {
+  if (state.selected === node.id) return
+  storeInspector()
   state.selected = node.id
   for (const element of graph.children) {
     element.setAttribute('aria-pressed', String(element.dataset.node === node.id))
@@ -147,20 +165,30 @@ function draw() {
     element.type = 'button'
     element.className = 'graph-node'
     element.dataset.node = node.id
+    element.dataset.kind = node.kind
     element.setAttribute('aria-pressed', String(node.id === state.selected))
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition' }[node.kind]
     element.append(name, kind)
-    for (const port of node.kind === 'manual' ? ['output'] : ['input', 'output']) {
+    const ports = { manual: ['output'], condition: ['input', 'true', 'false'] }
+    for (const port of ports[node.kind] ?? ['input', 'output']) {
       const dot = document.createElement('span')
       dot.className = `port port-${port}`
       dot.setAttribute('aria-hidden', 'true')
       element.append(dot)
     }
+    if (node.kind === 'condition') {
+      for (const branch of ['true', 'false']) {
+        const label = document.createElement('span')
+        label.className = `branch-label branch-label-${branch}`
+        label.textContent = branch === 'true' ? 'True' : 'False'
+        element.append(label)
+      }
+    }
     place(element, node)
-    element.addEventListener('click', () => select(node))
+    element.addEventListener('click', action(() => select(node)))
     element.addEventListener('keydown', (event) => {
       const direction = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }
       if (!event.altKey || !direction[event.key]) return
@@ -169,7 +197,7 @@ function draw() {
       const current = point(node)
       moveNode(element, node, current.x + x, current.y + y)
     })
-    element.addEventListener('pointerdown', (start) => {
+    element.addEventListener('pointerdown', action((start) => {
       if (start.button !== 0) return
       const before = point(node)
       select(node)
@@ -180,7 +208,7 @@ function draw() {
         if (Math.abs(dx) + Math.abs(dy) > 4) moveNode(element, node, before.x + dx, before.y + dy)
       }
       element.onlostpointercapture = () => { element.onpointermove = null }
-    })
+    }))
     graph.append(element)
   }
   drawWires()
@@ -195,27 +223,36 @@ function renderInspector() {
   const selected = selectedNode()
   const editable = Boolean(selected && selected.kind !== 'manual')
   const mcp = selected?.mcp
+  const condition = selected?.predicate
   const isSet = selected?.kind === 'set'
   byId('node-title').textContent = selected?.id ?? 'Inspector'
   const fields = byId('fields')
   fields.value = isSet ? JSON.stringify(selected.fields, null, 2) : ''
   fields.disabled = !isSet
   byId('set-fields-control').hidden = !isSet
+  byId('condition-fields').hidden = !condition
+  byId('condition-path').value = condition ? JSON.stringify(condition.path) : ''
+  byId('condition-op').value = condition?.op ?? 'exists'
+  byId('condition-literal-control').hidden = !condition || condition.op === 'exists'
+  byId('condition-literal').value = condition && condition.op !== 'exists' ? JSON.stringify(condition.value) : ''
   byId('mcp-node-fields').hidden = !mcp
   byId('mcp-node-text').value = mcp?.arguments.text ?? ''
   byId('mcp-node-limit').value = mcp?.arguments.limit ?? ''
   byId('mcp-node-limit').max = workflowMcp.capability?.max_limit ?? ''
   byId('mcp-node-text').disabled = !workflowMcp.capability
   byId('mcp-node-limit').disabled = !workflowMcp.capability
-  byId('add-mcp-node').hidden = !workflowMcp.capability
+  byId('add-mcp-node').hidden = !workflowMcp.capability || state.doc.schema_version === 3
   byId('add-mcp-node').disabled = state.doc.nodes.some((node) => node.kind === 'mcp_pure')
+  byId('add-condition').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   previous.disabled = !editable
   previous.setAttribute('aria-describedby', 'port-types')
-  byId('port-types').textContent = editable ? 'Input and output · JSON object' : 'Output · JSON object'
+  byId('port-types').textContent = condition ? 'JSON object · True and False outputs' : editable ? 'Input and output · JSON object' : 'Output · JSON object'
+  const incoming = state.doc.edges.find((edge) => edge.to === selected?.id)
+  byId('source-port-control').hidden = !['true', 'false'].includes(incoming?.from_port)
+  byId('source-port').value = incoming?.from_port === 'false' ? 'false' : 'true'
   if (editable) {
-    const parent = state.doc.edges.find((edge) => edge.to === selected.id)?.from
     const descendants = new Set([selected.id])
     const pending = [selected.id]
     while (pending.length) {
@@ -229,7 +266,7 @@ function renderInspector() {
     for (const node of state.doc.nodes.filter((node) => !descendants.has(node.id))) {
       previous.add(new Option(node.id, node.id))
     }
-    previous.value = parent ?? ''
+    previous.value = incoming?.from ?? ''
   }
   byId('remove-node').disabled = !editable
 }
@@ -278,9 +315,9 @@ function newDocument() {
 }
 
 async function openWorkflow(id) {
-  const revision = await request(`/api/workflows/${id}`)
-  if (revision.workflow.schema_version === 3) {
-    message('Open this conditional workflow through the workflow API to preserve its numeric types.', true)
+  const revision = await readWorkflowApi(`/api/workflows/${id}`)
+  if (revision.workflow.schema_version === 3 && !exactNumbers) {
+    message('Use the workflow API for conditions in browsers without exact JSON number support.', true)
     return
   }
   useDocument(revision.workflow, revision.revision)
@@ -322,15 +359,57 @@ async function refreshHistory() {
 function storeFields() {
   const node = selectedNode()
   if (node?.kind !== 'set') return
-  const fields = object(byId('fields').value, 'Set fields')
+  const fields = object(byId('fields').value, 'Set fields', workflowJson)
   if (JSON.stringify(fields) !== JSON.stringify(node.fields)) {
     node.fields = fields
     markDirty()
   }
 }
 
-async function save() {
+function storePredicate() {
+  const node = selectedNode()
+  if (node?.kind !== 'condition') return
+  let path
+  try {
+    path = JSON.parse(byId('condition-path').value)
+  } catch {
+    throw new Error('Enter the field path as a JSON list of keys.')
+  }
+  const bytes = new TextEncoder()
+  if (!Array.isArray(path) || path.length < 1 || path.length > 16 ||
+      path.some(key => typeof key !== 'string' || bytes.encode(key).length > 64)) {
+    throw new Error('Enter 1–16 JSON string keys, each up to 64 UTF-8 bytes.')
+  }
+  const op = byId('condition-op').value
+  const predicate = { op, path }
+  if (op !== 'exists') {
+    const source = byId('condition-literal').value.trim()
+    let value
+    try {
+      value = JSON.parse(source)
+    } catch {
+      throw new Error('Enter a comparison value in JSON.')
+    }
+    const integer = /^-?(0|[1-9]\d*)$/.test(source) && Number.isSafeInteger(value) && !Object.is(value, -0)
+    const comparable = value === null || typeof value === 'boolean' || typeof value === 'string' && bytes.encode(value).length <= 256
+    if (!integer && (op !== 'eq' || !comparable)) {
+      throw new Error(op === 'eq' ? 'Equals accepts null, a boolean, text up to 256 UTF-8 bytes, or an exact integer.' : 'Enter an exact JSON integer for this comparison.')
+    }
+    predicate.value = value
+  }
+  if (JSON.stringify(predicate) !== JSON.stringify(node.predicate)) {
+    node.predicate = predicate
+    markDirty()
+  }
+}
+
+function storeInspector() {
   storeFields()
+  storePredicate()
+}
+
+async function save() {
+  storeInspector()
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
     const { text, limit } = node.mcp.arguments
@@ -359,8 +438,9 @@ function drawRun(run) {
   if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
-    steps: run.steps.map(({ node_id, state, attempt, output, failure }) => ({ node_id, state, attempt,
+    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by }) => ({ node_id, state, attempt,
       ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
+      ...(chosen_port ? { chosen_port } : {}), ...(skipped_by ? { skipped_by } : {}),
     })),
   }, null, 2)
   workflowMcp.run = run
@@ -371,14 +451,16 @@ function appendEvent(event) {
   const line = document.createElement('li')
   line.textContent = event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
   if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
+  if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : 'False'}`
+  if (event.decision) line.textContent += ` · Branch of ${event.decision}`
   byId('events').append(line)
 }
 
 async function updateRunEvent(id, source, event) {
   if (state.stream !== source) return
   appendEvent(event)
-  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind)) return
-  const current = await request(`/api/runs/${id}`)
+  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !branchEvents.has(event.kind)) return
+  const current = await readWorkflowApi(`/api/runs/${id}`)
   if (state.stream !== source) return
   drawRun(current)
   if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
@@ -428,7 +510,7 @@ async function watch(id) {
   resetWorkflowMcp()
   state.run = id
   byId('events').replaceChildren()
-  const run = await request(`/api/runs/${id}`)
+  const run = await readWorkflowApi(`/api/runs/${id}`)
   if (state.run !== id) return
   drawRun(run)
   if (terminal.has(run.state)) {
@@ -576,6 +658,14 @@ byId('replay-run').onclick = action(async () => {
 byId('new').onclick = () => newDocument()
 byId('workflow-name').oninput = markDirty
 byId('fields').onchange = action(() => storeFields())
+byId('condition-path').onchange = action(storePredicate)
+byId('condition-literal').onchange = action(storePredicate)
+byId('condition-op').onchange = action(() => {
+  const op = byId('condition-op').value
+  byId('condition-literal-control').hidden = op === 'exists'
+  byId('condition-literal').value = op === 'eq' ? 'true' : '0'
+  storePredicate()
+})
 for (const id of ['mcp-node-text', 'mcp-node-limit']) {
   byId(id).oninput = () => {
     const node = selectedNode()
@@ -584,18 +674,39 @@ for (const id of ['mcp-node-text', 'mcp-node-limit']) {
     markDirty()
   }
 }
+function edgeFrom(source, target, port) {
+  const edge = { from: source, to: target }
+  if (state.doc.schema_version === 3) {
+    const parent = state.doc.nodes.find(node => node.id === source)
+    edge.from_port = parent?.kind === 'condition' ? port ?? 'true' : 'main'
+  }
+  return edge
+}
+
 byId('previous').onchange = action(({ target }) => {
   const node = selectedNode()
   if (!node || node.kind === 'manual' || !target.value || !Array.from(target.options).some(({ value }) => value === target.value)) {
     throw new Error('Select an available JSON output.')
   }
-  state.doc.edges = state.doc.edges.filter((edge) => edge.to !== node.id)
-  state.doc.edges.push({ from: target.value, to: node.id })
+  storeInspector()
+  state.doc.edges = state.doc.edges.map(edge => edge.to === node.id ? edgeFrom(target.value, node.id) : edge)
+  drawWires()
+  markDirty()
+  renderInspector()
+})
+byId('source-port').onchange = action(({ target }) => {
+  const incoming = state.doc.edges.find(edge => edge.to === state.selected)
+  if (!incoming || !['true', 'false'].includes(incoming.from_port) || !['true', 'false'].includes(target.value)) return
+  incoming.from_port = target.value
   drawWires()
   markDirty()
 })
 function addNode(config) {
-  storeFields()
+  storeInspector()
+  if (config.kind === 'condition' && state.doc.schema_version === 1) {
+    state.doc.schema_version = 3
+    state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
+  }
   const parent = selectedNode() ?? state.doc.nodes[0]
   let count = state.doc.nodes.length
   while (state.doc.nodes.some((node) => node.id === `step-${count}`)) count++
@@ -603,27 +714,34 @@ function addNode(config) {
   const node = { id: `step-${count}`, ...config, position: { x: Math.min(previous.x + 210, 1100), y: previous.y + 70 } }
   state.doc.nodes.push(node)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 2
-  state.doc.edges.push({ from: parent.id, to: node.id })
+  state.doc.edges.push(edgeFrom(parent.id, node.id))
   state.selected = node.id
   markDirty()
   draw()
 }
 byId('add-node').onclick = action(() => addNode({ kind: 'set', fields: {} }))
+byId('add-condition').onclick = action(() => {
+  if (!exactNumbers) throw new Error('Use the workflow API for conditions in browsers without exact JSON number support.')
+  if (state.doc.schema_version === 2) return
+  addNode({ kind: 'condition', predicate: { op: 'exists', path: ['value'] } })
+  byId('condition-path').focus()
+})
 byId('add-mcp-node').onclick = action(() => {
-  if (!workflowMcp.capability || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
+  if (!workflowMcp.capability || state.doc.schema_version === 3 || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
   const { tool, protocol, schema_sha256, fixture_sha256 } = workflowMcp.capability
   addNode({ kind: 'mcp_pure', mcp: { tool, protocol, schema_sha256, fixture_sha256, arguments: { text: '', limit: 16 } } })
   byId('mcp-node-text').focus()
 })
 byId('remove-node').onclick = action(() => {
   const node = selectedNode()
-  const parent = state.doc.edges.find((edge) => edge.to === node.id)?.from
+  const incoming = state.doc.edges.find((edge) => edge.to === node.id)
+  if (!incoming) return
   state.doc.nodes = state.doc.nodes.filter((item) => item.id !== node.id)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 1
   state.doc.edges = state.doc.edges
     .filter((edge) => edge.to !== node.id)
-    .map((edge) => edge.from === node.id ? { ...edge, from: parent } : edge)
-  state.selected = parent
+    .map((edge) => edge.from === node.id ? edgeFrom(incoming.from, edge.to, incoming.from_port) : edge)
+  state.selected = incoming.from
   markDirty()
   draw()
 })
@@ -632,7 +750,7 @@ byId('run').onclick = action(async () => {
   const button = byId('run')
   button.disabled = true
   try {
-    const input = object(byId('input').value, 'Run input')
+    const input = object(byId('input').value, 'Run input', workflowJson)
     await save()
     const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input })
     await watch(queued.run_id)
@@ -2136,7 +2254,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    const editable = saved.find(entry => entry.schema_version !== 3)
+    const editable = saved.find(entry => entry.schema_version !== 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }

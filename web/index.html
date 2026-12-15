@@ -48,6 +48,7 @@
         </label>
         <div class="node-palette" role="group" aria-label="Add a node">
           <button id="add-node" type="button">＋ Set node</button>
+          <button id="add-condition" type="button">＋ Condition</button>
           <button id="add-mcp-node" type="button" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -470,10 +471,32 @@
       <label for="previous">Previous node
         <select id="previous"></select>
       </label>
+      <label id="source-port-control" for="source-port" hidden><span id="source-port-label">Previous output</span>
+        <select id="source-port" aria-labelledby="source-port-label">
+          <option value="true">True</option>
+          <option value="false">False</option>
+        </select>
+      </label>
       <p id="port-types" class="port-types"></p>
       <label id="set-fields-control" for="fields">Set fields
         <textarea id="fields" rows="7" spellcheck="false"></textarea>
       </label>
+      <div id="condition-fields" hidden>
+        <label for="condition-path">Field path (JSON list)
+          <input id="condition-path" spellcheck="false" autocomplete="off">
+        </label>
+        <label for="condition-op"><span id="condition-op-label">Comparison</span>
+          <select id="condition-op" aria-labelledby="condition-op-label">
+            <option value="exists">Exists</option>
+            <option value="eq">Equals</option>
+            <option value="gt">Greater than</option>
+            <option value="lt">Less than</option>
+          </select>
+        </label>
+        <label id="condition-literal-control" for="condition-literal" hidden>Compare with (JSON)
+          <input id="condition-literal" spellcheck="false" autocomplete="off">
+        </label>
+      </div>
       <div id="mcp-node-fields" hidden>
         <label for="mcp-node-text">Text to preview
           <textarea id="mcp-node-text" rows="4" maxlength="2048"></textarea>
