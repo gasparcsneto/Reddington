@@ -2,13 +2,15 @@
 
 **Estado** · Contrato e casos executáveis de referência C41 sobre
 `363ce5ec2aaaa9de329683aae50b8d77c72b4c99`. O lote C42 implementou a consulta
-Rust. A integração com a API está prevista para o próximo lote. O SQLite v10 separa as notas pela chave primária
-`(profile, key)`, limita cada perfil a 32 notas e cada nota a 4.096 bytes.
-[Implementação do store](profile-memory-text-search-store.md) · [Retenção na API](profile-memory-retention-api.md)
+Rust. O lote C43 disponibilizou a API autenticada. O SQLite v10 separa as
+notas pela chave primária `(profile, key)`, limita cada perfil a 32 notas
+e cada nota a 4.096 bytes.
+[Implementação do store](profile-memory-text-search-store.md) ·
+[API autenticada](profile-memory-text-search-api.md)
 
 ## Consulta e resposta
 
-`POST /api/memory-search/{profile}` propõe uma consulta somente de leitura
+`POST /api/memory-search/{profile}` executa uma consulta somente de leitura
 com `Content-Type: application/json`. A rota própria preserva os endereços
 de notas existentes, inclusive `/api/memory/alpha/search`. O termo segue
 no corpo para ficar fora de URLs. A rota aceita até 4 KiB de corpo e usa
@@ -80,9 +82,10 @@ vencimentos podem mudar a próxima página.
 A primeira implementação usa a chave primária existente e `instr` com
 parâmetros vinculados. A busca é limitada a um perfil e projeta somente
 os metadados. A capacidade atual mantém pequena a leitura do perfil e
-dispensa cópia persistente dos valores. O store implementará a consulta
-parametrizada com relógio injetável. Depois a API aplica limites de corpo,
-validação e identidade, e o Studio oferece descoberta e GET explícito.
+dispensa cópia persistente dos valores. O store usa parâmetros vinculados
+e relógio injetável. A API aplica limites de corpo, validação e identidade.
+O próximo incremento usa o endpoint no Studio para descobrir notas e
+abrir valores pelo GET explícito.
 Busca semântica e compartilhamento têm contratos futuros próprios.
 
 | Camada | Critério verificável |
@@ -98,9 +101,9 @@ Busca semântica e compartilhamento têm contratos futuros próprios.
 ## Evidência do lote
 
 No HTTP da base, uma nota chamada `search` completou gravação, leitura e
-exclusão, e a leitura por outro perfil recebeu `403`. A nova rota recebeu
-`404`, pois ainda é uma proposta. No SQLite 3.53.1 de referência, os seis
+exclusão, e a leitura por outro perfil recebeu `403`. Na base do C41 a
+rota proposta retornou `404`. No SQLite 3.53.1 de referência, os seis
 casos passaram. `EXPLAIN QUERY PLAN` selecionou o índice da chave primária
-pelos limites de perfil e chave. A medição de latência fica para a
-implementação da busca no store.
+pelos limites de perfil e chave. O relatório do store contém a medição
+de latência da consulta integrada.
 [Resultados e plano observado](evidence/profile-memory-text-search-contract.json)

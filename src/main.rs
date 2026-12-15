@@ -6,7 +6,7 @@ mod mcp_workflow;
 mod profile_inference;
 mod skills_api;
 
-use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -15,13 +15,14 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream};
 use reddington::agent::{
-    DeterministicProvider, MemoryNote, MemoryUpdate, ToolDescriptor, ToolRegistry, TurnRecord,
-    TurnRequest,
+    DeterministicProvider, MemoryNote, MemorySearchPage, MemoryUpdate, ToolDescriptor,
+    ToolRegistry, TurnRecord, TurnRequest,
 };
 use reddington::model::{self, Error, Publication, StartRun};
 use reddington::ports::{ExecutionEvents, ExecutionQueue, WorkflowStore};
 use reddington::sqlite::SqliteStore;
 use reddington::worker::{PureExecutor, tick};
+use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -424,7 +425,7 @@ async fn remember(
         db(store, move |s| {
             if let Some(retention) = update.retention {
                 let identity = identity.ok_or(Error::Forbidden)?;
-                identity.with_live_memory_write(&access, &profile, || {
+                identity.with_live_memory_access(&access, &profile, || {
                     s.remember_with_retention(&profile, &key, update.value, Some(retention), || {
                         access.active().then(now_ms).ok_or(Error::Forbidden)
                     })
@@ -442,6 +443,58 @@ async fn recall(
     Path((profile, key)): Path<(String, String)>,
 ) -> ApiResult<Json<MemoryNote>> {
     Ok(Json(db(store, move |s| s.recall(&profile, &key)).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemorySearchRequest {
+    query: String,
+    #[serde(default, deserialize_with = "provided_search_field")]
+    limit: Option<i64>,
+    #[serde(default, deserialize_with = "provided_search_field")]
+    after: Option<String>,
+}
+
+fn provided_search_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+async fn search_memory(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<identity::Access>,
+    Path(profile): Path<String>,
+    request: Request,
+) -> Result<Json<MemorySearchPage>, Response> {
+    let identity = identity.ok_or_else(|| ApiError(Error::Forbidden).into_response())?;
+    let Json(search) = Json::<MemorySearchRequest>::from_request(request, &())
+        .await
+        .map_err(|rejection| {
+            (
+                rejection.status(),
+                Json(json!({"error":"invalid_search_request","message":"Invalid memory search request"})),
+            ).into_response()
+        })?;
+    db(store, move |s| {
+        identity.with_live_memory_access(&access, &profile, || {
+            let limit = usize::try_from(search.limit.unwrap_or(10))
+                .map_err(|_| Error::Invalid("invalid memory search page size".into()))?;
+            s.search_memory(
+                &profile,
+                &search.query,
+                limit,
+                search.after.as_deref(),
+                || access.active().then(now_ms).ok_or(Error::Forbidden),
+            )
+        })
+    })
+    .await
+    .map(Json)
+    .map_err(IntoResponse::into_response)
 }
 
 async fn forget(
@@ -673,6 +726,10 @@ fn app(
         .route(
             "/api/memory/{profile}/{key}",
             get(recall).put(remember).delete(forget),
+        )
+        .route(
+            "/api/memory-search/{profile}",
+            post(search_memory).layer(DefaultBodyLimit::max(4 * 1024)),
         )
         .route("/api/runs/{id}/replay", post(replay))
         .route("/api/runs/{id}/cancel", post(cancel))

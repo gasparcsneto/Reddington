@@ -203,7 +203,7 @@ impl Identity {
         })
     }
 
-    pub fn with_live_memory_write<T>(
+    pub fn with_live_memory_access<T>(
         &self,
         access: &Access,
         profile: &str,
@@ -425,6 +425,7 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                     | "/api/agents/{profile}/{session}/model-turns"
                     | "/api/agents/{profile}/{session}/model-turns/{request_key}"
                     | "/api/memory/{profile}/{key}"
+                    | "/api/memory-search/{profile}"
                     | "/api/agents/{profile}/skills"
                     | "/api/agents/{profile}/skills/read",
                 ) => {
@@ -537,12 +538,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn memory_policy_requires_a_current_login_with_profile_scope() {
-        let identity = Identity {
+    #[tokio::test]
+    async fn memory_access_requires_a_current_login_with_profile_scope() {
+        let identity = Arc::new(Identity {
             accounts: HashMap::new(),
             sessions: Mutex::default(),
-        };
+        });
         let profile = Principal {
             id: "notes-user".into(),
             role: Role::Profile,
@@ -559,27 +560,40 @@ mod tests {
         let owner = Access(identity.session(token_digest(&operator_token).unwrap()));
 
         assert_eq!(
-            identity.with_live_memory_write(&notes, "notes", || {
+            identity.with_live_memory_access(&notes, "notes", || {
                 assert!(identity.sessions.try_lock().is_err());
                 Ok(())
             }),
             Ok(())
         );
         assert_eq!(
-            identity.with_live_memory_write(&notes, "neighbor", || panic!("cross-profile write")),
+            identity.with_live_memory_access(&notes, "neighbor", || panic!("cross-profile access")),
             Err::<(), _>(Error::Forbidden)
         );
         assert_eq!(
-            identity.with_live_memory_write(&owner, "neighbor", || Ok(())),
+            identity.with_live_memory_access(&owner, "neighbor", || Ok(())),
             Ok(())
         );
         assert_eq!(
-            identity.with_live_memory_write(&Access(None), "notes", || panic!("legacy write")),
+            identity.with_live_memory_access(&Access(None), "notes", || panic!("legacy access")),
             Err::<(), _>(Error::Forbidden)
         );
         identity.issue(&profile).unwrap();
         assert_eq!(
-            identity.with_live_memory_write(&notes, "notes", || panic!("stale write")),
+            identity.with_live_memory_access(&notes, "notes", || panic!("stale access")),
+            Err::<(), _>(Error::Forbidden)
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {operator_token}").parse().unwrap(),
+        );
+        assert_eq!(
+            logout(Extension(Some(identity.clone())), headers).await.0["signed_out"],
+            true
+        );
+        assert_eq!(
+            identity.with_live_memory_access(&owner, "notes", || panic!("access after logout")),
             Err::<(), _>(Error::Forbidden)
         );
     }
