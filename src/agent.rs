@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const MAX_TEXT: usize = 8_192;
+const MAX_UPPERCASE_BYTES: usize = 2_048;
+const MAX_SUM_ITEMS: usize = 128;
 pub const MAX_MEMORIES_PER_PROFILE: u32 = 32;
 pub const MAX_MEMORY_BYTES: usize = 4_096;
 
@@ -70,10 +72,15 @@ pub trait AgentProvider {
 
 pub struct DeterministicProvider;
 
+impl DeterministicProvider {
+    pub const ID: &str = "deterministic-local";
+    pub const MAX_INPUT_BYTES: usize = MAX_TEXT;
+}
+
 impl AgentProvider for DeterministicProvider {
     fn answer(&self, context: TurnContext) -> AgentReply {
         AgentReply {
-            provider: "deterministic-local".into(),
+            provider: Self::ID.into(),
             text: format!("Recorded locally: {}", context.input),
             recalled: context.recalled,
             tool_result: context.tool_result,
@@ -107,6 +114,27 @@ pub struct ToolDescriptor {
     pub id: &'static str,
     pub plugin: &'static str,
     pub description: &'static str,
+    pub manifest_version: u16,
+    pub effect: &'static str,
+    pub permission: &'static str,
+    pub input_schema: ToolSchema,
+    pub output_schema: ToolSchema,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum ToolSchema {
+    Scalar {
+        #[serde(rename = "type")]
+        kind: &'static str,
+    },
+    BoundedArray {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        #[serde(rename = "maxItems")]
+        max_items: usize,
+        items: &'static ToolSchema,
+    },
 }
 
 pub trait ToolPlugin: Sync {
@@ -123,11 +151,25 @@ impl ToolPlugin for CoreTools {
                 id: "text.uppercase",
                 plugin: "core",
                 description: "Uppercase a short string",
+                manifest_version: 1,
+                effect: "pure",
+                permission: "local:pure",
+                input_schema: ToolSchema::Scalar { kind: "string" },
+                output_schema: ToolSchema::Scalar { kind: "string" },
             },
             ToolDescriptor {
                 id: "math.sum",
                 plugin: "core",
                 description: "Sum up to 128 signed integers",
+                manifest_version: 1,
+                effect: "pure",
+                permission: "local:pure",
+                input_schema: ToolSchema::BoundedArray {
+                    kind: "array",
+                    max_items: MAX_SUM_ITEMS,
+                    items: &ToolSchema::Scalar { kind: "integer" },
+                },
+                output_schema: ToolSchema::Scalar { kind: "integer" },
             },
         ]
     }
@@ -138,7 +180,7 @@ impl ToolPlugin for CoreTools {
                 let input = call
                     .argument
                     .as_str()
-                    .filter(|text| text.len() <= 2_048)
+                    .filter(|text| text.len() <= MAX_UPPERCASE_BYTES)
                     .ok_or_else(|| {
                         Error::Invalid("uppercase requires a string of up to 2048 bytes".into())
                     })?;
@@ -148,7 +190,7 @@ impl ToolPlugin for CoreTools {
                 let values = call
                     .argument
                     .as_array()
-                    .filter(|values| values.len() <= 128)
+                    .filter(|values| values.len() <= MAX_SUM_ITEMS)
                     .ok_or_else(|| Error::Invalid("sum requires up to 128 integers".into()))?;
                 let mut output = 0_i64;
                 for value in values {

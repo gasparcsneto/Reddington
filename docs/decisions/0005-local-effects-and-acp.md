@@ -1,0 +1,50 @@
+# ADR 0005 · Local effects and ACP process isolation
+
+Status: accepted for the single-operator deployment in Phase 1.
+
+## Effect broker
+
+The API records a pending reservation for an existing agent turn and a successful
+workflow run. A local operator policy grants the tool to one or more exact
+`(profile, workflow, revision)` tuples. The operator grants compensation
+separately in the policy and approves each operation individually. Requests
+cannot introduce addresses, credentials, payload scripts or filesystem paths.
+
+SQLite commits the approval, queue state and corresponding audit event in one
+transaction. A single leased dispatch is allowed per database. The three-second
+lease exceeds the one-second socket deadline. The dispatcher uses a monotonic
+fence in SQLite and rejects expired ownership on settlement. An expired or
+failed delivery may have committed at the receiver. An operator can enable
+retries when the receiver atomically deduplicates the supplied key with its own
+effect. A permanently failed or ambiguous outcome goes to dead letter. The
+initial adapter uses one absolute Unix socket defined by the operator. Use a
+socket in a directory writable only by the operator or the trusted service.
+
+Local fencing protects SQLite state. A receiver can still accept a stale
+request, and arbitrary external effects have no exactly-once guarantee. A
+confirmed reservation can have one compensating release with its own key and
+approval. The broker does not perform compensation automatically. The status
+API exposes the operation and scope. Audit entries contain transition type,
+timestamp and a coarse local actor role. Per-person identity and integrity
+protection for audit records require a deployment authentication boundary.
+
+## ACP and providers
+
+The ACP supervisor runs as a local CLI. The web process exposes its bounded
+deterministic provider and pure tools. ACP runs through Bubblewrap with private
+namespaces, a fresh or explicitly supplied writable profile, explicit read-only
+runtime mounts and no connection to the host network. The peer receives a
+minimal environment, and tools requested through ACP client capabilities fail
+closed. CPU time, virtual address space, file size, file descriptors and wall
+clock have per-process or per-request bounds. Aggregate RAM, CPU and process
+limits require separate controls. Treat explicit operator mounts as readable
+by the peer. Provision a dedicated profile without credentials for offline
+validation.
+
+Configure model routes explicitly by profile. The external adapter streams
+bounded ACP events and forwards nonnegative token counters reported by the
+peer. It exposes an input byte limit. The actual context window remains
+unknown when the peer does not supply it. No automatic provider fallback is
+configured. A future local model can use a separately approved endpoint
+boundary with authentication and policy. Redis, PostgreSQL and JetStream
+remain optional infrastructure.

@@ -1,0 +1,93 @@
+{
+  "plan": "docs/rades/continuity-005-plan.json",
+  "plan_digest": "d6b761b1a104dc3f953b1aaf0cd6349717cc3833d295da984cefe49e9ff08149",
+  "predecessor": "docs/rades/phase-1-state.json",
+  "reference_pr": "https://github.com/gasparcsneto/Reddington/pull/1",
+  "reference_head": "9a31090541079d48cbd5365153dc4e6250273f8d",
+  "reference_ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49414995849",
+  "stack": {
+    "branch": "feat/continuity-005",
+    "base": "docs/phase-0-audit",
+    "draft": true
+  },
+  "tasks": [
+    {
+      "id": "C5-ACP",
+      "state": "done",
+      "attempts": 1,
+      "after": [
+        "C5-OPS"
+      ]
+    },
+    {
+      "id": "C5-MODELS",
+      "state": "done",
+      "attempts": 1,
+      "after": [
+        "C5-ACP"
+      ]
+    },
+    {
+      "id": "C5-OPS",
+      "state": "done",
+      "attempts": 1,
+      "after": [
+        "C5-PREFLIGHT"
+      ]
+    },
+    {
+      "id": "C5-PREFLIGHT",
+      "state": "done",
+      "attempts": 1,
+      "after": []
+    },
+    {
+      "id": "C5-STUDIO",
+      "state": "done",
+      "attempts": 1,
+      "after": [
+        "C5-MODELS"
+      ]
+    },
+    {
+      "id": "C5-VERIFY",
+      "state": "running",
+      "attempts": 1,
+      "after": [
+        "C5-STUDIO"
+      ]
+    }
+  ],
+  "evidence_refs": [
+    "PR #1 em rascunho; 9a31090541079d48cbd5365153dc4e6250273f8d; CI 49414995849 success; branch empilhada",
+    "tests/durable.rs and tests/effects_smoke.py passed in the local controlled fixture",
+    "tests/test_acp_005.py e evidência ACP: primeiro ensaio atingiu o prazo; com Bubblewrap, sessão aberta e retomada no Hermes fixado",
+    "tests/test_acp_005.py validates independent profile routing; /api/models advertises local availability",
+    "tests/browser_smoke.py: Chromium 1440×900 e 390×844, ciclo bloqueado, memória entre sessões e ferramenta pura"
+  ],
+  "candidate_validation": {
+    "rust_tests": 17,
+    "python_tests": 18,
+    "browser_smoke": "desktop and mobile passed",
+    "process_smoke": "20 durable runs, two workers and backup passed",
+    "effects_smoke": "lost reply, same key, explicit compensation and sanitized audit passed",
+    "acp": "docs/phase-1/evidence/continuity-005-acp.json",
+    "performance": "docs/phase-1/continuity-005.md#medição",
+    "ci": "Resolve the stacked PR head SHA and verify the successful pull_request job for that SHA."
+  },
+  "agent_pilot": "docs/rades/pilot-002.json",
+  "research_agents_activated": 0,
+  "measured_development_tokens": null,
+  "next_action": "F1-MODEL-OFFLINE",
+  "next_acceptance": "Prompt concluído por modelo local autorizado, stream e cancelamento verificados; ferramenta permitida e ferramenta bloqueada com auditoria.",
+  "next_after": [
+    "F1-IDENTITY",
+    "F1-TOOL-MCP",
+    "F1-STUDIO-APPROVAL"
+  ],
+  "blockers": [
+    "O ensaio ACP isolado não dispõe de um modelo local autorizado e de um transporte de inferência aprovado.",
+    "Identidade multiusuário e quotas agregadas ainda não existem.",
+    "Aprovação no editor aguarda contrato de autorização e representação de efeitos na IR."
+  ]
+}

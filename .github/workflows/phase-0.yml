@@ -28,3 +28,4 @@ jobs:
         run: |
           cargo build --locked
           python3 tests/process_smoke.py
+          python3 tests/effects_smoke.py

@@ -82,3 +82,12 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 
 .run-controls { display: flex; align-items: center; gap: 7px; justify-content: flex-end; flex-wrap: wrap; }
 .run-controls button { font-size: .76rem; padding: 5px 8px; }
+.graph-node .port { position: absolute; top: 23px; margin: 0; width: 10px; height: 10px; border: 2px solid #fffdfa; border-radius: 50%; background: #815647; }
+.port-input { left: -7px; }
+.port-output { right: -5px; }
+.port-types { margin: 6px 0 0; font-size: .75rem; color: var(--muted); }
+.agent-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge); }
+.agent-panel summary { cursor: pointer; font-size: .94rem; font-weight: 650; }
+.agent-panel button { margin-top: 8px; font-size: .8rem; }
+#agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+[hidden] { display: none !important; }

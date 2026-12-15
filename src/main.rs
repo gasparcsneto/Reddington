@@ -4,7 +4,7 @@ use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream};
 use reddington::agent::{
     DeterministicProvider, MemoryNote, MemoryUpdate, ToolDescriptor, ToolRegistry, TurnRecord,
@@ -38,6 +38,11 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code, message) = match self.0 {
             Error::Invalid(detail) => (StatusCode::BAD_REQUEST, "invalid_input", detail),
+            Error::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Operation is not allowed".into(),
+            ),
             Error::NotFound => (
                 StatusCode::NOT_FOUND,
                 "not_found",
@@ -370,7 +375,87 @@ async fn tools() -> Json<Vec<ToolDescriptor>> {
     Json(ToolRegistry::local().list())
 }
 
-fn app(store: Store) -> Router {
+async fn models() -> Json<serde_json::Value> {
+    Json(json!([{
+        "id": DeterministicProvider::ID,
+        "streaming": false,
+        "tool_calls": true,
+        "max_input_bytes": DeterministicProvider::MAX_INPUT_BYTES,
+        "context_tokens": null,
+        "usage": false
+    }]))
+}
+
+type EffectPolicy = Option<Arc<reddington::effects::Policy>>;
+
+async fn request_effect(
+    State(store): State<Store>,
+    Extension(policy): Extension<EffectPolicy>,
+    Json(request): Json<reddington::effects::EffectRequest>,
+) -> ApiResult<Json<reddington::effects::Effect>> {
+    let policy = policy.ok_or(Error::Forbidden)?;
+    Ok(Json(
+        db(store, move |s| s.request_effect(request, &policy, now_ms())).await?,
+    ))
+}
+
+async fn read_effect(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<reddington::effects::Effect>> {
+    Ok(Json(db(store, move |s| s.effect(id)).await?))
+}
+
+async fn effect_audit(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<reddington::effects::AuditEvent>>> {
+    Ok(Json(db(store, move |s| s.effect_audit(id)).await?))
+}
+
+async fn approve_effect(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+    Extension(policy): Extension<EffectPolicy>,
+) -> ApiResult<Json<reddington::effects::Effect>> {
+    let policy = policy.ok_or(Error::Forbidden)?;
+    Ok(Json(
+        db(store, move |s| s.decide_effect(id, true, &policy, now_ms())).await?,
+    ))
+}
+
+async fn cancel_effect(
+    State(store): State<Store>,
+    Path(id): Path<i64>,
+    Extension(policy): Extension<EffectPolicy>,
+) -> ApiResult<Json<reddington::effects::Effect>> {
+    let policy = policy.ok_or(Error::Forbidden)?;
+    Ok(Json(
+        db(store, move |s| {
+            s.decide_effect(id, false, &policy, now_ms())
+        })
+        .await?,
+    ))
+}
+
+async fn dispatch_effects(store: Store, policy: Arc<reddington::effects::Policy>) {
+    loop {
+        let binding = policy.clone();
+        if let Ok(Some(claim)) =
+            db(store.clone(), move |s| s.claim_effect(&binding, now_ms())).await
+        {
+            let confirmed = reddington::effects::send(&policy, &claim).await;
+            let binding = policy.clone();
+            let _ = db(store.clone(), move |s| {
+                s.settle_effect(&claim, confirmed, &binding, now_ms())
+            })
+            .await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn app(store: Store, effects: EffectPolicy) -> Router {
     Router::new()
         .route(
             "/",
@@ -409,7 +494,13 @@ fn app(store: Store) -> Router {
         .route("/api/workflows/{id}/runs", get(list_runs))
         .route("/api/runs", post(submit))
         .route("/api/status", get(stats))
+        .route("/api/effects", post(request_effect))
+        .route("/api/effects/{id}", get(read_effect))
+        .route("/api/effects/{id}/audit", get(effect_audit))
+        .route("/api/effects/{id}/approve", post(approve_effect))
+        .route("/api/effects/{id}/cancel", post(cancel_effect))
         .route("/api/tools", get(tools))
+        .route("/api/models", get(models))
         .route(
             "/api/agents/{profile}/{session}/turns",
             get(agent_history).post(agent_turn),
@@ -423,6 +514,7 @@ fn app(store: Store) -> Router {
         .route("/api/runs/{id}", get(get_run))
         .route("/api/runs/{id}/events", get(get_events))
         .route("/api/runs/{id}/stream", get(watch_events))
+        .layer(Extension(effects))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(local_guard))
         .with_state(store)
@@ -518,10 +610,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Reddington http://{}", listener.local_addr()?);
-    let server = axum::serve(listener, app(store)).with_graceful_shutdown(async {
+    let effects: EffectPolicy = if let Some(config) = std::env::var_os("REDDINGTON_EFFECTS_POLICY")
+    {
+        if !cfg!(unix) {
+            return Err("external effects require Unix sockets".into());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(config)?
+            .take(16_385)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > 16_384 {
+            return Err("effect policy exceeds 16 KiB".into());
+        }
+        let policy: reddington::effects::Policy = serde_json::from_slice(&bytes)?;
+        policy.validate()?;
+        Some(Arc::new(policy))
+    } else {
+        None
+    };
+    let dispatcher = effects
+        .clone()
+        .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
+    let server = axum::serve(listener, app(store, effects)).with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
     });
     let result = server.await;
+    if let Some(dispatcher) = dispatcher {
+        dispatcher.abort();
+    }
     if let Some(worker) = worker {
         worker.abort();
     }

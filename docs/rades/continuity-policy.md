@@ -14,3 +14,10 @@ Próxima sessão com acesso ao checkout e ferramentas pode retomar o arquivo pú
 O plano sucessor da Continuidade 004 usa `python3 -m rades.ledger --db .rades/continuity-004.sqlite status`. Em ambiente novo, inicialize esse banco com `docs/rades/continuity-004-plan.json` e reateste somente as entregas do checkpoint e do CI. Preserve o banco da Fase 0 e sua trilha histórica. [Plano sucessor](continuity-004-plan.json)
 
 O checkpoint de [Fase 1](phase-1-state.json) vincula a qualificação da Fase 0 ao próximo incremento operacional. O estado de CI do candidato de implementação deve ser conferido pelo SHA de HEAD do PR antes de reatestar as evidências de execução.
+
+A Continuidade 005 usa `python3 -m rades.ledger --db .rades/continuity-005.sqlite status`.
+Em outro ambiente, inicialize com `docs/rades/continuity-005-plan.json`.
+Confira a base, o HEAD do PR empilhado e as evidências do [checkpoint](continuity-005-state.json).
+Reateste os marcos usando os testes e artefatos registrados. Consulte a CI
+pelo SHA exato do checkout para confirmar o último marco. Prossiga usando
+a próxima ação do checkpoint quando concluir a validação.

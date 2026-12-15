@@ -1,0 +1,21 @@
+{
+  "build": "debug",
+  "runs": 30,
+  "nodes": 20,
+  "concurrent_clients": 4,
+  "server_bind_ready_ms": 18.63,
+  "latency_ms": {
+    "median": 124.08,
+    "p95": 219.86
+  },
+  "completed_runs_per_second": 27.29,
+  "server_cpu_seconds": 0.7,
+  "server_rss_kib": {
+    "before": 8468,
+    "after": 10180
+  },
+  "sqlite_wal_and_shm_growth_bytes": 4303888,
+  "graceful_restart_verify_and_stop_ms": 7.04,
+  "provider_token_usage": null,
+  "poll_interval_ms": 20
+}
