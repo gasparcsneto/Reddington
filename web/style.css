@@ -121,6 +121,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 #agent-model-receipt { margin-top: 14px; }
 #agent-model-receipt button { min-height: 38px; }
+#agent-shared-selection { border: 1px solid var(--edge); border-radius: 7px; margin-top: 12px; padding: 10px; }
+#agent-shared-selection-details { margin: 6px 0 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 #agent-model-turn-state { font-size: .8rem; color: var(--muted); }
 #agent-model-turn-state:empty { margin: 0; }
 [hidden] { display: none !important; }
