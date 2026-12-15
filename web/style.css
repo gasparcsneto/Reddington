@@ -332,11 +332,11 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #routine-delivery-review { background: var(--paper); }
 #routine-delivery-review-heading { font-size: .95rem; margin: 0; }
 
-:is(.workflow-schedules, .workflow-webhooks) { margin: 0 15px 15px; padding: 13px; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; min-width: 0; }
-:is(.workflow-schedules, .workflow-webhooks) summary { cursor: pointer; font-weight: 650; padding: 9px 0; }
-:is(.workflow-schedules, .workflow-webhooks) button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
-:is(.workflow-schedules, .workflow-webhooks) :is(h2, p), #schedule-decisions { overflow-wrap: anywhere; }
-:is(.workflow-schedules, .workflow-webhooks) p, #schedule-definition dt, #webhook-definition dt { color: var(--muted); font-size: .84rem; }
+:is(.workflow-schedules, .workflow-webhooks, .workflow-retention) { margin: 0 15px 15px; padding: 13px; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; min-width: 0; }
+:is(.workflow-schedules, .workflow-webhooks, .workflow-retention) summary { cursor: pointer; font-weight: 650; padding: 9px 0; }
+:is(.workflow-schedules, .workflow-webhooks, .workflow-retention) button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+:is(.workflow-schedules, .workflow-webhooks, .workflow-retention) :is(h2, p), #schedule-decisions { overflow-wrap: anywhere; }
+:is(.workflow-schedules, .workflow-webhooks, .workflow-retention) p, #schedule-definition dt, #webhook-definition dt { color: var(--muted); font-size: .84rem; }
 #schedule-status:empty, #schedule-list:empty, #webhook-status:empty, #webhook-list:empty { margin: 0; }
 .schedule-actions, #schedule-list, .webhook-actions, #webhook-list { display: flex; flex-wrap: wrap; gap: 8px; }
 #schedule-list, #webhook-list { padding: 0; list-style: none; }
@@ -364,3 +364,12 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #bundle-review { margin: 12px 0; padding: 12px; background: var(--paper); border: 1px solid var(--edge); border-radius: 7px; }
 #bundle-review dd { margin: 4px 0 10px; }
 #bundle-mappings { padding-inline-start: 18px; }
+
+.retention-fields, .retention-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.retention-fields label { flex: 1 1 130px; }
+.retention-fields :is(input, select) { min-width: 0; min-height: 44px; }
+.retention-actions { margin-top: 8px; }
+#retention-review { margin: 12px 0; padding: 12px; border: 1px solid var(--edge); border-radius: 7px; background: var(--paper); }
+#retention-review dd { margin: 4px 0 10px; overflow-wrap: anywhere; }
+#retention-candidates { padding-inline-start: 18px; font-size: .84rem; }
+#retention-status:empty { margin: 0; }

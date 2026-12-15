@@ -1098,3 +1098,13 @@ plans, policy changes and races with replay, effects and session
 revocation. The next increment exposes the review in Studio.
 [API and evidence](docs/phase-1/workflow-run-retention-api.md) ·
 [Checkpoint](docs/rades/workflow-run-retention-api-state.json)
+
+## F1-WORKFLOW-RUN-RETENTION-STUDIO
+
+Studio configures the saved workflow’s retention policy, previews
+bounded pages and requires explicit confirmation. The history
+marks compacted records and closes an expired result when the
+operator confirms its batch. Chromium checks desktop and mobile
+behavior. The next increment specifies pure workflow expressions.
+[Studio and evidence](docs/phase-1/studio-workflow-run-retention.md) ·
+[Checkpoint](docs/rades/workflow-run-retention-studio-state.json)

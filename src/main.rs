@@ -738,6 +738,15 @@ fn app(
             }),
         )
         .route(
+            "/workflow-run-retention.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-run-retention.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
