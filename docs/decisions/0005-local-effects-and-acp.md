@@ -48,3 +48,18 @@ unknown when the peer does not supply it. No automatic provider fallback is
 configured. A future local model can use a separately approved endpoint
 boundary with authentication and policy. Redis, PostgreSQL and JetStream
 remain optional infrastructure.
+
+### Local text-only experiment
+
+With the pinned Hermes and a 4,096-token llama.cpp model, the `custom`
+provider refused the turn at the Hermes minimum context check. The
+`lmstudio` adapter with explicit context produced a streamed text turn
+against the compatible loopback endpoint. The supervisor received
+`cancelled` when it requested cancellation after the first text chunk.
+The caller cannot use the cancelled response's counters for billing or
+budget reconciliation until the integration can attribute them to the
+current turn. The test uses a dedicated profile with no toolsets or MCP
+servers and keeps it inside the namespace. Any operational route must
+validate the pinned runtime and the endpoint's effective window, bound
+process and model-slot lifetime, and enforce the text-only policy.
+[Experiment](../phase-1/hermes-acp-local-text-probe.md)
