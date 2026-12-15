@@ -90,3 +90,11 @@ deployment scope. The read-only executor rejected activation. The
 separate laboratory transport routed real ACP text through Bubblewrap
 and the two Unix socket endpoints.
 [Reservation and transport evidence](../phase-1/hermes-acp-local-supervision-core.md)
+
+The opt-in operator command now composes the lifecycle controls,
+relay and broker. It verifies an operator-approved read-only
+inventory and defers consumption of input until both processes
+and the ACP session are ready. The final receipt follows cleanup.
+Aggregate qualification remains an activation milestone for use
+by authenticated product profiles.
+[Operator route and validation](../phase-1/hermes-acp-local-operator.md)

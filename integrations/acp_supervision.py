@@ -149,7 +149,7 @@ class Attempt:
         with (self.group / "cgroup.procs").open("wb", buffering=0) as control:
             descriptor = control.fileno()
             child = subprocess.Popen(
-                [sys.executable, str(Path(__file__).resolve()), "--join", str(descriptor),
+                [sys.executable, "-I", "-S", str(Path(__file__).resolve()), "--join", str(descriptor),
                  str(os.getpid()), *command],
                 pass_fds=(descriptor,), start_new_session=True, cwd=self.profile,
                 env={"PATH": "/usr/bin:/bin"}, bufsize=0, stdin=stdin, stdout=stdout,

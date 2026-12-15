@@ -309,14 +309,7 @@ class TextBroker:
             connection.finish()
 
 
-def read_policy(path):
-    if not stat.S_ISREG(path.lstat().st_mode):
-        raise Rejected("invalid_policy")
-    with path.open("rb") as file:
-        data = file.read(MAX_HEADER + 1)
-    if len(data) > MAX_HEADER:
-        raise Rejected("invalid_policy")
-    policy = parse_json(data)
+def validate_policy(policy):
     if (not isinstance(policy, dict)
             or policy.keys() != {"version", "model_alias", "build_info", "context_tokens", "template_sha256"}
             or type(policy["version"]) is not int or policy["version"] != 1
@@ -326,6 +319,16 @@ def read_policy(path):
             or not isinstance(policy["template_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", policy["template_sha256"])):
         raise Rejected("invalid_policy")
     return policy
+
+
+def read_policy(path):
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise Rejected("invalid_policy")
+    with path.open("rb") as file:
+        data = file.read(MAX_HEADER + 1)
+    if len(data) > MAX_HEADER:
+        raise Rejected("invalid_policy")
+    return validate_policy(parse_json(data))
 
 
 def private_socket_path(path):
