@@ -159,3 +159,14 @@ execution and sandbox denial have local HTTP evidence. The next lot
 adds the v2 review and dispatch flow in the Studio.
 [Runtime and acceptance evidence](docs/phase-1/mcp-workflow-dispatch.md) ·
 [Checkpoint](docs/rades/mcp-workflow-dispatch-state.json)
+
+## F1-STUDIO-MCP-WORKFLOW
+
+Studio operators can author the fixed MCP preview node, review the run's
+pinned inputs and separately approve and dispatch it. Chromium desktop
+and smartphone acceptance covers keyboard interaction, stale approval
+and replay. A real sandbox cancellation check observes the slow peer
+and verifies that its slot becomes available. The next lot specifies
+versioned local skills and profile access.
+[Studio and cancellation evidence](docs/phase-1/studio-mcp-workflow.md) ·
+[Checkpoint](docs/rades/studio-mcp-workflow-state.json)

@@ -35,3 +35,5 @@ jobs:
           python3 tests/mcp_catalog_smoke.py
           python3 tests/mcp_approval_smoke.py
           python3 tests/mcp_workflow_smoke.py
+      - name: Validate isolated workflow cancellation
+        run: python3 tests/mcp_workflow_cancel_smoke.py

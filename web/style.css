@@ -40,6 +40,7 @@ h1 { font-size: 1rem; }
 .workbench { min-width: 0; display: flex; flex-direction: column; }
 .workbench-header, .output-header { display: flex; gap: 9px; align-items: center; justify-content: space-between; padding: 12px 15px; }
 .workbench-header label { flex: 1; max-width: 360px; }
+.node-palette { display: flex; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
 label { display: block; min-width: 0; font-size: .8rem; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px; color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; background: #fffdfa; }
 label > input, label > textarea, label > select { margin-top: 4px; }
@@ -114,3 +115,16 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 }
 #mcp-preview-status { color: var(--muted); font-size: .8rem; }
 #mcp-preview-status:empty { margin: 0; }
+#workflow-mcp-panel {
+  margin: 0 15px 12px;
+  padding: 12px;
+  border: 1px solid #d7b4a6;
+  border-left: 4px solid var(--accent);
+  border-radius: 7px;
+  background: #fffdfa;
+  overflow-wrap: anywhere;
+}
+#workflow-mcp-panel p { margin: 8px 0; font-size: .8rem; }
+#workflow-mcp-panel button { min-height: 36px; font-size: .8rem; }
+#workflow-mcp-arguments { white-space: pre-wrap; max-height: 180px; overflow: auto; }
+#workflow-mcp-status:empty { margin: 0; }
