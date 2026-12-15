@@ -1,0 +1,51 @@
+{
+  "branch": "feat/f1-memory-sharing-store",
+  "predecessor": "docs/rades/profile-memory-sharing-contract-state.json",
+  "baseline": "1191f6df4da1dcd49f0790b5688e821211b10096",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-memory-sharing-store",
+  "plan_digest": "3ffbe36fe44854f4a1980f18e4241586238bf2bc97951487b2f7e228e2159c40",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md",
+    "F1-MCP-WORKFLOW-DISPATCH": "docs/phase-1/mcp-workflow-dispatch.md",
+    "F1-STUDIO-MCP-WORKFLOW": "docs/phase-1/studio-mcp-workflow.md",
+    "F1-SKILLS-CONTRACT": "docs/phase-1/skills-contract.md",
+    "F1-SKILLS-STORE": "docs/phase-1/skills-store.md",
+    "F1-SKILLS-API": "docs/phase-1/skills-api.md",
+    "F1-SKILLS-TURN-CONTEXT": "docs/phase-1/skills-turn-context.md",
+    "F1-STUDIO-SKILL-TURN": "docs/phase-1/studio-skill-turn.md",
+    "F1-STUDIO-SKILL-ADMIN": "docs/phase-1/studio-skill-admin.md",
+    "F1-SKILLS-ADMIN-CATALOG": "docs/phase-1/skills-admin-catalog.md",
+    "F1-PROFILE-INFERENCE-CONTRACT": "docs/phase-1/profile-inference-contract.md",
+    "F1-PROFILE-INFERENCE-STORE": "docs/phase-1/profile-inference-store.md",
+    "F1-PROFILE-INFERENCE-BRIDGE": "docs/phase-1/profile-inference-bridge.md",
+    "F1-STUDIO-PROFILE-INFERENCE": "docs/phase-1/studio-profile-inference.md",
+    "F1-LOCAL-MODEL-CONTEXT-PROBE": "docs/phase-1/local-model-context-probe.md",
+    "F1-LOCAL-MODEL-CONTEXT-GUARD": "docs/phase-1/local-model-context-guard.md",
+    "F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS": "docs/phase-1/profile-inference-context-attachments.md",
+    "F1-STUDIO-PROFILE-CONTEXT": "docs/phase-1/studio-profile-context.md",
+    "F1-ACP-LOCAL-TEXT-PROBE": "docs/phase-1/hermes-acp-local-text-probe.md",
+    "F1-ACP-LOCAL-BOUNDARY": "docs/phase-1/hermes-acp-local-boundary.md",
+    "F1-ACP-LOCAL-BROKER": "docs/phase-1/hermes-acp-local-broker.md",
+    "F1-ACP-LOCAL-SUPERVISOR-CORE": "docs/phase-1/hermes-acp-local-supervision-core.md",
+    "F1-ACP-LOCAL-OPERATOR": "docs/phase-1/hermes-acp-local-operator.md",
+    "F1-MEMORY-RETENTION-CONTRACT": "docs/phase-1/profile-memory-retention.md",
+    "F1-MEMORY-RETENTION-STORE": "docs/phase-1/profile-memory-retention-store.md",
+    "F1-MEMORY-RETENTION-API": "docs/phase-1/profile-memory-retention-api.md",
+    "F1-MEMORY-RETENTION-STUDIO": "docs/phase-1/studio-memory-retention.md",
+    "F1-MEMORY-TEXT-SEARCH-CONTRACT": "docs/phase-1/profile-memory-text-search.md",
+    "F1-MEMORY-TEXT-SEARCH-STORE": "docs/phase-1/profile-memory-text-search-store.md",
+    "F1-MEMORY-TEXT-SEARCH-API": "docs/phase-1/profile-memory-text-search-api.md",
+    "F1-MEMORY-TEXT-SEARCH-STUDIO": "docs/phase-1/studio-memory-text-search.md",
+    "F1-MEMORY-SHARING-CONTRACT": "docs/phase-1/profile-memory-sharing.md",
+    "F1-MEMORY-SHARING-STORE": "docs/phase-1/profile-memory-sharing-store.md"
+  },
+  "environment_blockers": {
+    "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION": {
+      "status": "cgroup_read_only",
+      "evidence": "docs/phase-1/evidence/hermes-acp-operator.json",
+      "recheck": "Validar o preflight no novo executor delegado antes de ativar o provedor para perfis."
+    }
+  }
+}

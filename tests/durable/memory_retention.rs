@@ -54,6 +54,7 @@ fn v9_migration_preserves_legacy_notes_and_receipt_shape() {
     drop(store);
 
     let v9 = Connection::open(&file).unwrap();
+    super::remove_memory_sharing_schema(&v9);
     v9.execute_batch(
         "DROP INDEX profile_memory_expiry; ALTER TABLE profile_memory DROP COLUMN expires_ms;
          PRAGMA user_version=9;",
@@ -91,7 +92,7 @@ fn v9_migration_preserves_legacy_notes_and_receipt_shape() {
     assert_eq!(serde_json::to_value(replay).unwrap(), original);
     assert_eq!(
         reddington::backup::verify(&file).unwrap().schema_version,
-        10
+        11
     );
 }
 

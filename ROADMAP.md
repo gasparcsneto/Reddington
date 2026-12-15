@@ -465,3 +465,13 @@ semantics. Next comes a SQLite store increment, followed by identity, API,
 Studio, and local turn admission.
 [Contract and evidence](docs/phase-1/profile-memory-sharing.md) ·
 [Checkpoint](docs/rades/profile-memory-sharing-contract-state.json)
+
+## F1-MEMORY-SHARING-STORE
+
+SQLite v11 persists opaque note revisions and scoped, expiring grants.
+Managed backup snapshots retain grant tombstones and omit active authority.
+Rust integration tests cover migration, visibility, concurrent retries,
+revocation, quotas, and recovery. The next increment connects grants to
+live HTTP identity and membership checks.
+[Store and evidence](docs/phase-1/profile-memory-sharing-store.md) ·
+[Checkpoint](docs/rades/profile-memory-sharing-store-state.json)

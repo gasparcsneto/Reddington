@@ -1,0 +1,18 @@
+{
+  "baseline": "1191f6df4da1dcd49f0790b5688e821211b10096",
+  "sqlite_schema": 11,
+  "synthetic_inputs": true,
+  "rust_command": "cargo test --locked --test durable memory_sharing",
+  "rust_integration_tests": [
+    "v10_notes_gain_opaque_revisions_without_changing_private_reads",
+    "shares_follow_both_current_affiliations_expiry_and_catalog_scope",
+    "concurrent_retries_deduplicate_and_revocation_orders_subsequent_reads",
+    "other_connection_never_observes_a_later_body_through_an_old_grant",
+    "capacity_applies_to_both_profiles_and_tombstone_reclamation_is_bounded",
+    "recovery_snapshot_revokes_grants_and_preserves_tombstones_and_notes"
+  ],
+  "read_scope": "Filiações de teste fornecidas ao store Rust",
+  "managed_recovery": "Cópia gerada pela operação de backup e aberta como SQLite real",
+  "loopback_regressions_passed": ["memory_retention_api_smoke.py", "memory_text_search_api_smoke.py"],
+  "production_interface": "Store e cópia de backup. APIs compartilhadas e integração da identidade aguardam os próximos lotes."
+}
