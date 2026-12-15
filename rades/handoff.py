@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/profile-goals-store-state.json")
-PLAN = Path("docs/rades/profile-goals-store-plan.json")
-LEDGER = Path(".rades/profile-goals-store.sqlite")
+CHECKPOINT = Path("docs/rades/profile-goals-api-state.json")
+PLAN = Path("docs/rades/profile-goals-api-plan.json")
+LEDGER = Path(".rades/profile-goals-api.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2
@@ -179,12 +179,16 @@ def remote_receipt(task):
 
 def marker_commit(head, pr, run, task, nonce):
     tree = query("api", f"repos/{REPOSITORY}/git/commits/{head}")["tree"]["sha"]
+    identity = {"name": "Reddington RADES", "email": "rades@reddington.invalid"}
     marker = query("api", "--method", "POST", f"repos/{REPOSITORY}/git/commits",
                    payload={"tree": tree, "parents": [head],
-                            "message": f"RADES reservation {task}\n\nPR #{pr} · CI {run} · {nonce}"})
+                            "message": f"RADES reservation {task}\n\nPR #{pr} · CI {run} · {nonce}",
+                            "author": identity, "committer": identity})
     if (not re.fullmatch(r"[0-9a-f]{40}", marker["sha"])
             or marker["sha"] == head or marker["tree"]["sha"] != tree
-            or [parent["sha"] for parent in marker["parents"]] != [head]):
+            or [parent["sha"] for parent in marker["parents"]] != [head]
+            or any(marker[role].get(field) != value
+                   for role in ("author", "committer") for field, value in identity.items())):
         raise ValueError("GitHub did not confirm the immutable reservation marker")
     return marker["sha"]
 

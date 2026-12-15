@@ -638,3 +638,12 @@ increment adds the authenticated HTTP API.
 [Store](docs/phase-1/profile-goals-store.md) ·
 [CI continuity](docs/rades/ci-continuity.md) ·
 [Checkpoint](docs/rades/profile-goals-store-state.json)
+
+## F1-PROFILE-GOALS-API
+
+Authenticated profile members can create, review and transition goals
+via HTTP. The test covers revision conflicts, session replacement,
+sanitized history and recovery after the HTTP process stops. The next
+increment adds the Studio controls and keyboard acceptance tests.
+[API and evidence](docs/phase-1/profile-goals-api.md) ·
+[Checkpoint](docs/rades/profile-goals-api-state.json)

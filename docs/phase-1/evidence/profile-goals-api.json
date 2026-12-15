@@ -1,0 +1,23 @@
+{
+  "baseline": "e3963ec496153513c19430bf2d9f4f90998c7b3c",
+  "baseline_ci": 49567439170,
+  "rust_passed": 95,
+  "rust_ignored": 2,
+  "http": {
+    "goals_api": "passed",
+    "checks": [
+      "auth_and_profile_scope",
+      "strict_envelopes",
+      "bounded_pages",
+      "revision_conflict",
+      "explicit_completion",
+      "sanitized_events",
+      "revocation",
+      "restart_recovery",
+      "activation_without_dispatch"
+    ]
+  },
+  "pre_commit_auth_expiry": "profile_goals::auth_expiry_at_commit_discards_state_and_event",
+  "local_network": "loopback in private network namespace",
+  "next_task": "F1-PROFILE-GOALS-STUDIO"
+}

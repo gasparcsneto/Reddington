@@ -31,3 +31,9 @@ sustentam páginas limitadas. O backup gerenciado preserva os
 registros do objetivo e a trilha. O adaptador HTTP vai fornecer
 ao store a autoridade derivada de um login vigente.
 [Store e testes](../phase-1/profile-goals-store.md)
+
+A Continuidade 063 liga o store à sessão viva no adaptador HTTP.
+A rota mantém o vínculo de autoridade durante a operação e o
+store verifica o prazo do login antes de confirmar a transação.
+Novas sessões no perfil recuperam o estado confirmado.
+[API autenticada](../phase-1/profile-goals-api.md)

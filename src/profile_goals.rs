@@ -260,9 +260,20 @@ impl SqliteStore {
         definition: GoalDefinition,
         now: i64,
     ) -> Result<ProfileGoal> {
+        self.create_goal_with_clock(scope, key, definition, || Ok(now))
+    }
+
+    pub fn create_goal_with_clock(
+        &mut self,
+        scope: GoalScope<'_>,
+        key: &str,
+        definition: GoalDefinition,
+        clock: impl Fn() -> Result<i64>,
+    ) -> Result<ProfileGoal> {
         key_is_valid(key)?;
         definition.validate()?;
         let tx = self.write()?;
+        let now = clock()?;
         let inserted = tx.execute(
             "INSERT INTO profile_goals(profile,goal_key,title,criteria,state,revision,created_ms,updated_ms)
              VALUES(?1,?2,?3,?4,'draft',1,?5,?5) ON CONFLICT(profile,goal_key) DO NOTHING",
@@ -273,6 +284,7 @@ impl SqliteStore {
         }
         let (id, goal) = find_goal(&tx, scope, key)?;
         record_event(&tx, id, &goal.summary, "create", scope)?;
+        clock()?;
         tx.commit()?;
         Ok(goal)
     }
@@ -285,11 +297,23 @@ impl SqliteStore {
         command: GoalCommand,
         now: i64,
     ) -> Result<ProfileGoal> {
+        self.change_goal_with_clock(scope, key, expected_revision, command, || Ok(now))
+    }
+
+    pub fn change_goal_with_clock(
+        &mut self,
+        scope: GoalScope<'_>,
+        key: &str,
+        expected_revision: i64,
+        command: GoalCommand,
+        clock: impl Fn() -> Result<i64>,
+    ) -> Result<ProfileGoal> {
         key_is_valid(key)?;
         if !(1..=MAX_REVISION).contains(&expected_revision) {
             return Err(Error::Invalid("invalid goal revision".into()));
         }
         let tx = self.write()?;
+        let now = clock()?;
         let (id, mut goal) = find_goal(&tx, scope, key)?;
         if goal.summary.revision != expected_revision {
             return Err(Error::Conflict("goal revision changed".into()));
@@ -318,6 +342,7 @@ impl SqliteStore {
             return Err(Error::Conflict("goal revision changed".into()));
         }
         record_event(&tx, id, meta, event, scope)?;
+        clock()?;
         tx.commit()?;
         Ok(goal)
     }

@@ -49,7 +49,9 @@ O ledger de tarefa registra uma intenção SQLite e persiste o
 SHA de seu marcador antes de criar a referência de claim no
 GitHub. O marcador contém a mesma árvore do SHA atestado e tem
 esse SHA como pai. O marcador identifica a reserva, sem alterar
-o código do candidato. Somente a criação da referência exclusiva
+o código do candidato. O RADES envia e verifica uma identidade
+técnica fixa para a autoria e o committer. A aprovação continua
+vinculada ao SHA do candidato. A criação da referência exclusiva
 concede a reserva. Um segundo executor compara seu próprio
 marcador e recebe conflito se a referência já estiver ocupada.
 
