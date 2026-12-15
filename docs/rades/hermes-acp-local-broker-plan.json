@@ -1,0 +1,233 @@
+{
+  "objective": "Validar o broker de texto e preparar a supervisão de cápsulas Hermes ACP.",
+  "tasks": [
+    {
+      "id": "F1-MCP-WORKFLOW-SPEC",
+      "title": "Especificar aprovação MCP vinculada a workflow versionado",
+      "acceptance": "Contrato registra identidade, revisão, argumentos e esquema e define limites de recuperação e testes de aceitação de um nó puro",
+      "role": "Architect",
+      "priority": 1,
+      "after": []
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-STORE",
+      "title": "Implementar aprovação de passo e reserva atômica em SQLite",
+      "acceptance": "Aprovação ligada à revisão e ao login, disputa entre conexões e fencing verificados em testes de store antes de ligar o subprocesso ao workflow",
+      "role": "Engineer",
+      "priority": 2,
+      "after": [
+        "F1-MCP-WORKFLOW-SPEC"
+      ]
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-DISPATCH",
+      "title": "Integrar o supervisor autenticado à fixture MCP fixada",
+      "acceptance": "Revogação, cancelamento, pacote imutável, limite de concorrência e indisponibilidade de sandbox validados com fixture local controlada",
+      "role": "Engineer",
+      "priority": 3,
+      "after": [
+        "F1-MCP-WORKFLOW-STORE"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-MCP-WORKFLOW",
+      "title": "Revisar e executar o nó MCP puro no Studio",
+      "acceptance": "Workflow v2 no editor com proposta fixada, aprovação e despacho explícitos, eventos e resultados observáveis, acessibilidade por teclado e validação em desktop e smartphone, recibo obsoleto e replay, cancelamento em isolamento real com medição, proteção contra commit tardio e liberação da vaga",
+      "role": "UX",
+      "priority": 4,
+      "after": [
+        "F1-MCP-WORKFLOW-DISPATCH"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-CONTRACT",
+      "title": "Especificar skills locais, versionadas e vinculadas a perfis",
+      "acceptance": "Contrato de artefato, publicação e revisão local com revisão imutável, proveniência e limites de confiança. Casos executáveis para acesso cruzado e tentativa de ampliar permissões através de conteúdo",
+      "role": "Architect",
+      "priority": 5,
+      "after": [
+        "F1-STUDIO-MCP-WORKFLOW"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-STORE",
+      "title": "Implementar registro e concessões locais de skills em SQLite",
+      "acceptance": "Migração e revisões imutáveis, publicação concorrente, revogação com geração, acesso por perfil e auditoria testados em conexões SQLite independentes, incluindo reabertura e fencing",
+      "role": "Engineer",
+      "priority": 6,
+      "after": [
+        "F1-SKILLS-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-API",
+      "title": "Expor o registro de skills pela API autenticada",
+      "acceptance": "Operador publica, concede e revoga por referência e geração; perfil lê somente a concessão ativa; logout, acesso cruzado e geração obsoleta recusados em testes HTTP locais; respostas de auditoria sanitizadas",
+      "role": "Engineer",
+      "priority": 7,
+      "after": [
+        "F1-SKILLS-STORE"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-TURN-CONTEXT",
+      "title": "Admitir uma skill selecionada ao contexto de um turno local",
+      "acceptance": "Referência e geração explícitas, validação da sessão e vínculo no momento do turno, anexo de confiança limitada no provedor determinístico, recibo com proveniência e ensaios de replay, revogação e política de ferramentas",
+      "role": "Engineer",
+      "priority": 8,
+      "after": [
+        "F1-SKILLS-API"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-SKILL-TURN",
+      "title": "Selecionar skills por perfil no turno do Studio",
+      "acceptance": "Catálogo concedido e visualização literal da revisão, seleção explícita, proveniência no resultado, recusa após revogação e ensaios de teclado em desktop e smartphone",
+      "role": "UX",
+      "priority": 9,
+      "after": [
+        "F1-SKILLS-TURN-CONTEXT"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-SKILL-ADMIN",
+      "title": "Revisar, publicar e conceder skills pelo Studio",
+      "acceptance": "Operador faz revisão literal com proveniência, publica revisão fixa e concede ou revoga acesso com geração explícita. Perfil separado confirma catálogo, revisão, turno e revogação. Verificar teclado, viewport de smartphone e concorrência de operadores.",
+      "role": "UX",
+      "priority": 10,
+      "after": [
+        "F1-STUDIO-SKILL-TURN"
+      ]
+    },
+    {
+      "id": "F1-SKILLS-ADMIN-CATALOG",
+      "title": "Descobrir revisões de skills no catálogo do operador",
+      "acceptance": "Operador reabre registros existentes pela interface após nova sessão. Catálogo paginado apresenta referência, proveniência e publicação sem Markdown; acesso fora do papel é recusado. A seleção abre a revisão exata e os conflitos de head continuam protegidos.",
+      "role": "Engineer",
+      "priority": 11,
+      "after": [
+        "F1-STUDIO-SKILL-ADMIN"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-CONTRACT",
+      "title": "Especificar inferência local com identidade de perfil e contexto autorizado",
+      "acceptance": "Mapear a ponte de inferência existente e o turno determinístico, definir contrato incremental com sessão viva, contexto de skill e memória com proveniência, cancelamento, limites e isolamento entre perfis. Registrar a estratégia de testes com fixture e modelo local real sem habilitar ferramentas externas.",
+      "role": "Architect",
+      "priority": 12,
+      "after": [
+        "F1-SKILLS-ADMIN-CATALOG"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-STORE",
+      "title": "Persistir admissão e estados de inferência local no SQLite",
+      "acceptance": "Migração preserva turnos anteriores. Admissão congela referências e memória no escopo do perfil. Testes em conexões independentes verificam unicidade, cancelamento, fencing, expiração e consulta de resultado privado. Nenhum processo de modelo é necessário para testar o store.",
+      "role": "Engineer",
+      "priority": 13,
+      "after": [
+        "F1-PROFILE-INFERENCE-CONTRACT"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-BRIDGE",
+      "title": "Conectar a inferência local à admissão autenticada",
+      "acceptance": "Rota autenticada com opt-in, streaming e consulta. Fixture local verifica isolamento, liveness, limites, cancelamento e recuperação sem execução de ferramentas. Habilitar anexos somente com evidência de limite de contexto efetivo.",
+      "role": "Engineer",
+      "priority": 14,
+      "after": [
+        "F1-PROFILE-INFERENCE-STORE"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-PROFILE-INFERENCE",
+      "title": "Validar streaming de modelo local por perfil no Studio",
+      "acceptance": "Perfil habilitado executa prompt com modelo GGUF fixado, acompanha stream, cancela e consulta admissão e resultado. Outra sessão de perfil é recusada. Registrar medidas do provedor quando disponíveis e testar desktop e smartphone.",
+      "role": "UX",
+      "priority": 15,
+      "after": [
+        "F1-PROFILE-INFERENCE-BRIDGE"
+      ]
+    },
+    {
+      "id": "F1-LOCAL-MODEL-CONTEXT-PROBE",
+      "title": "Verificar o limite efetivo de contexto da ponte local",
+      "acceptance": "Reusar os artefatos CPU fixados e testar mensagens sob, no e acima do limite com template de chat e reserva de saída. Diferenciar contagem medida, truncamento e recusa. Exercitar apenas texto sintético em loopback. Documentar as condições que permitem incluir memória e skill sem exceder o contexto e manter anexos indisponíveis onde a evidência não sustenta a admissão.",
+      "role": "Engineer",
+      "priority": 16,
+      "after": [
+        "F1-STUDIO-PROFILE-INFERENCE"
+      ]
+    },
+    {
+      "id": "F1-LOCAL-MODEL-CONTEXT-GUARD",
+      "title": "Validar o orçamento efetivo de contexto antes da geração local",
+      "acceptance": "Em configuração local explicitamente habilitada, medir a mensagem serializada com o template e o tokenizer do peer validado. Preservar o teto de bytes e a reserva de saída. Recusar antes da geração quando faltar margem, houver divergência de configuração ou a contagem não estiver disponível. Comparar casos de borda com a evidência b7966 e provar no teste que a recusa não aciona completions. Manter anexos indisponíveis até validar o caminho composto.",
+      "role": "Engineer",
+      "priority": 17,
+      "after": [
+        "F1-LOCAL-MODEL-CONTEXT-PROBE"
+      ]
+    },
+    {
+      "id": "F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS",
+      "title": "Admitir memória e skills de perfil na inferência local com orçamento verificado",
+      "acceptance": "Usar o instantâneo privado do SQLite e compor uma única mensagem com proveniência, limites e tratamento de texto reservado conforme o template. Validar escopo de perfil, geração revogada, ausência de ponte protegida, excesso de contexto e preservação do recibo. Demonstrar por fixture e peer real que os anexos são dados sem autoridade de ferramentas e só chegam à geração após a verificação.",
+      "role": "Engineer",
+      "priority": 18,
+      "after": [
+        "F1-LOCAL-MODEL-CONTEXT-GUARD"
+      ]
+    },
+    {
+      "id": "F1-STUDIO-PROFILE-CONTEXT",
+      "title": "Selecionar memória e skills autorizadas no Studio com modelo local",
+      "acceptance": "O Studio oferece anexos somente quando o perfil e a ponte anunciam suporte. O perfil escolhe chave de memória e confirma revisão literal com digest e geração. O recibo exibe proveniência no turno e na nova autenticação. Validar revogação, contexto excedido, teclado e viewport de smartphone em testes locais.",
+      "role": "UX",
+      "priority": 19,
+      "after": [
+        "F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-TEXT-PROBE",
+      "title": "Verificar um turno de texto do Hermes ACP com modelo local",
+      "acceptance": "Retomar a versão e SHA de Hermes fixados e o registro da Continuidade 005. Exercitar descoberta, sessão, streaming e cancelamento em sandbox com rota de modelo explícita somente em loopback, sem credenciais de serviço e sem autorização de ferramentas. Distinguir conclusão de prompt real, fixture e bloqueio de configuração, preservando hashes, evidências e próximo incremento.",
+      "role": "Engineer",
+      "priority": 20,
+      "after": [
+        "F1-STUDIO-PROFILE-CONTEXT"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-BOUNDARY",
+      "title": "Especificar a rota local Hermes ACP com autoridade apenas de texto",
+      "acceptance": "Definir manifesto fixado e preflight da janela real, escopo e isolamento do perfil, limites agregados, admissão sem ferramentas, encerramento com recuperação do slot e sem fallback externo. Registrar critérios para counters atribuíveis ao turno e testes negativos para permissões, limites e cancelamento.",
+      "role": "Architect",
+      "priority": 21,
+      "after": [
+        "F1-ACP-LOCAL-TEXT-PROBE"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-BROKER",
+      "title": "Implementar e testar o broker restrito de inferência local ACP",
+      "acceptance": "Validar protocolo do socket Unix, um POST por tentativa, autoridade de texto, template e janela efetiva antes da geração, limites de frames e tokens e atribuição de contadores sob fixtures locais. Cobrir negativas, inclusive backend indisponível, pedido com ferramentas e encerramento após preflight sem retry.",
+      "role": "Engineer",
+      "priority": 22,
+      "after": [
+        "F1-ACP-LOCAL-BOUNDARY"
+      ]
+    },
+    {
+      "id": "F1-ACP-LOCAL-SUPERVISOR",
+      "title": "Supervisionar cápsulas locais Hermes e modelo com isolamento e limites agregados",
+      "acceptance": "Integrar a rota local do operador ao broker. Demonstrar preflight bloqueante em executor sem cgroup delegado e validar em executor compatível saturação, cancelamento e liberação do slot após confirmar árvore vazia, conexões fechadas e perfil removido. Executar turno real com os artefatos fixados antes de integrar perfis.",
+      "role": "Engineer",
+      "priority": 23,
+      "after": [
+        "F1-ACP-LOCAL-BROKER"
+      ]
+    }
+  ]
+}

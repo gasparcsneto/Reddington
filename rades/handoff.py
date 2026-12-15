@@ -15,23 +15,26 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/hermes-acp-local-boundary-state.json")
-PLAN = Path("docs/rades/hermes-acp-local-boundary-plan.json")
-LEDGER = Path(".rades/hermes-acp-local-boundary.sqlite")
+CHECKPOINT = Path("docs/rades/hermes-acp-local-broker-state.json")
+PLAN = Path("docs/rades/hermes-acp-local-broker-plan.json")
+LEDGER = Path(".rades/hermes-acp-local-broker.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60
 
 
-def query(*arguments):
+def query(*arguments, lines=False):
     command = subprocess.run(["gh", *arguments], check=True, capture_output=True,
                              text=True, timeout=15)
+    if lines:
+        return [json.loads(line) for line in command.stdout.splitlines()]
     return json.loads(command.stdout)
 
 
 def github(pr):
-    prs = query("pr", "list", "-R", REPOSITORY, "--state", "open",
-                "--json", "number,isDraft,headRefOid,headRefName", "--limit", "30")
+    prs = query("api", "--paginate", f"repos/{REPOSITORY}/pulls?state=open&per_page=100",
+                "--jq", ".[] | {number, isDraft: .draft, headRefOid: .head.sha, headRefName: .head.ref}",
+                lines=True)
     entry = next((item for item in prs if item["number"] == pr), None)
     if entry is None or not entry["isDraft"]:
         raise ValueError("No open draft matches the checkpoint")
