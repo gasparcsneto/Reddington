@@ -1,0 +1,78 @@
+{
+  "baseline": "bd1bba50eb8be3df021df00675068681e779056e",
+  "chromium": "156.0.8078.79",
+  "synthetic_inputs": true,
+  "network": "loopback only",
+  "commands": {
+    "semantic": "python3 tests/studio_memory_semantic_smoke.py --real",
+    "unavailable": "python3 tests/studio_memory_semantic_smoke.py",
+    "literal": "python3 tests/studio_memory_search_smoke.py"
+  },
+  "reports": {
+    "real": {
+      "viewports": [
+        [
+          1440,
+          900
+        ],
+        [
+          390,
+          844
+        ]
+      ],
+      "real_local_model": true,
+      "checks": [
+        "literal_default",
+        "metadata_only",
+        "explicit_note_open",
+        "partial_index",
+        "stale_semantic_success",
+        "stale_literal_401",
+        "no_horizontal_overflow"
+      ]
+    },
+    "unavailable": {
+      "viewports": [
+        [
+          1440,
+          900
+        ],
+        [
+          390,
+          844
+        ]
+      ],
+      "real_local_model": false,
+      "checks": [
+        "operator_literal_only",
+        "semantic_unavailable",
+        "explicit_literal_recovery"
+      ]
+    },
+    "literal": {
+      "viewports": [
+        [
+          1440,
+          900
+        ],
+        [
+          390,
+          844
+        ]
+      ],
+      "result": "passed",
+      "delayed_real_responses": true,
+      "legacy": "passed"
+    }
+  },
+  "screenshots_sha256": {
+    "1440": "767baaea1a8a4394183d29f18c503b33e62ca596ba7bc83ee54a5a47e342ccc4",
+    "390": "9e7c8e787bdbdcf8e521344506fd073007711c401755a682e961c1e62b835e26"
+  },
+  "suite_counts": {
+    "rust_passed": 81,
+    "rust_ignored": 2,
+    "python_passed": 113
+  },
+  "next": "F1-AGENT-DELEGATION-CONTRACT"
+}

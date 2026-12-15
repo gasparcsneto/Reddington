@@ -29,10 +29,11 @@ function message(text, error = false) {
 }
 
 async function apiFetch(path, options = {}) {
+  const sentSession = session
   const headers = new Headers(options.headers)
-  if (session) headers.set('Authorization', `Bearer ${session.token}`)
+  if (sentSession) headers.set('Authorization', `Bearer ${sentSession.token}`)
   const response = await fetch(path, { ...options, headers })
-  if (session && response.status === 401 && path !== '/api/session') {
+  if (sentSession && session === sentSession && !options.signal?.aborted && response.status === 401 && path !== '/api/session') {
     location.reload()
     throw new Error('Local session ended.')
   }
@@ -646,6 +647,8 @@ function renderMemoryEditor() {
 
 function renderMemorySearch() {
   byId('memory-search').hidden = !session
+  byId('memory-search-mode-field').hidden = session?.principal.role !== 'profile'
+  byId('memory-search-mode').disabled = memoryEditor.busy
   const results = byId('memory-search-results')
   results.hidden = !results.childElementCount
   results.setAttribute('aria-busy', String(Boolean(memorySearch.pending)))
@@ -655,6 +658,16 @@ function renderMemorySearch() {
   byId('memory-search-more').hidden = memorySearch.next === null
   byId('memory-search-more').disabled = busy
   for (const button of results.querySelectorAll('button')) button.disabled = busy
+}
+
+function semanticMemorySearch() {
+  return session?.principal.role === 'profile' && byId('memory-search-mode').value === 'semantic'
+}
+
+function memorySearchStatus(count, semantic, indexState) {
+  if (!semantic) return count ? `Showing ${count} matching ${count === 1 ? 'note' : 'notes'}.` : 'No matching notes.'
+  const matches = count ? `Showing ${count} ${count === 1 ? 'note' : 'notes'} ranked by similarity.` : 'No indexed notes to show.'
+  return indexState === 'indexing' ? `${matches} The semantic index is incomplete. Some notes may be missing.` : matches
 }
 
 function clearMemorySearch() {
@@ -767,7 +780,8 @@ function memorySearchResult(note) {
 }
 
 async function searchMemory(more) {
-  if (!session || memoryEditor.busy || memorySearch.pending || (more && memorySearch.next === null)) return
+  const semantic = semanticMemorySearch()
+  if (!session || memoryEditor.busy || memorySearch.pending || (more && (semantic || memorySearch.next === null))) return
   const status = byId('memory-search-status')
   const queryField = byId('memory-search-query')
   const query = queryField.value
@@ -780,20 +794,24 @@ async function searchMemory(more) {
   try {
     const profile = scope('agent-profile')
     if (new TextEncoder().encode(query).length > 256) throw new Error('Use at most 256 UTF-8 bytes for the search.')
-    status.textContent = 'Searching memory…'
+    status.textContent = semantic ? 'Searching by similarity…' : 'Searching memory…'
     renderMemorySearch()
-    const page = await request(`/api/memory-search/${profile}`, {
+    const path = semantic ? '/api/memory-semantic-search' : '/api/memory-search'
+    const page = await request(`${path}/${profile}`, {
       query, ...(more ? { after: memorySearch.next } : {}),
     }, 'POST', controller.signal)
     if (memorySearch.pending !== controller) return
     const entries = page.items.map(memorySearchResult)
     results.append(...entries)
-    memorySearch.next = page.next_after
-    const count = results.childElementCount
-    status.textContent = count ? `Showing ${count} matching ${count === 1 ? 'note' : 'notes'}.` : 'No matching notes.'
-    nextFocus = entries[0]?.querySelector('button') ?? (more && page.next_after === null ? queryField : focus)
+    memorySearch.next = semantic ? null : page.next_after
+    status.textContent = memorySearchStatus(results.childElementCount, semantic, page.index_state)
+    nextFocus = entries[0]?.querySelector('button') ?? (more && memorySearch.next === null ? queryField : focus)
   } catch (error) {
-    if (memorySearch.pending === controller) status.textContent = error.message
+    if (memorySearch.pending === controller) {
+      status.textContent = semantic && error.cause?.error === 'semantic_unavailable'
+        ? 'Semantic search is unavailable for this profile. Choose Literal text to search memory.'
+        : error.message
+    }
   } finally {
     if (memorySearch.pending === controller) {
       memorySearch.pending = null
@@ -808,6 +826,7 @@ byId('memory-search').onsubmit = (event) => {
   searchMemory(false)
 }
 byId('memory-search-query').oninput = clearMemorySearch
+byId('memory-search-mode').onchange = clearMemorySearch
 byId('memory-search-more').onclick = () => searchMemory(true)
 
 byId('memory-save').onclick = memoryAction(async (path, key) => {
@@ -1893,6 +1912,7 @@ async function loadMcpPreview() {
 
 async function startWorkspace() {
   const profileOnly = session?.principal.role === 'profile'
+  byId('memory-search-mode').value = 'literal'
   byId('workspace').hidden = false
   byId('signin').hidden = true
   byId('sign-out').hidden = !session

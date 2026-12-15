@@ -111,6 +111,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #memory-share-value { background: var(--paper); border: 1px solid var(--edge); border-radius: 6px; padding: 8px; overflow: auto; max-height: 200px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #memory-scope { margin: 8px 0 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 #memory-search { padding-bottom: 12px; border-bottom: 1px solid var(--edge); }
+#memory-search button, #memory-search-mode { min-height: 44px; }
 #memory-search-status { margin: 8px 0 0; color: var(--muted); font-size: .8rem; }
 #memory-search-status:empty { margin: 0; }
 #memory-search-results { list-style: none; margin: 8px 0 0; padding: 0; }

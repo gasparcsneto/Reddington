@@ -566,3 +566,13 @@ through the bounded local supervisor. The next increment adds the
 explicit semantic search mode to Studio.
 [API and evidence](docs/phase-1/profile-memory-semantic-api.md) ·
 [Checkpoint](docs/rades/profile-memory-semantic-api-state.json)
+
+## F1-MEMORY-SEMANTIC-SEARCH-STUDIO
+
+Profile owners can choose semantic similarity in Studio. Literal text
+remains the default and preserves pagination. Results load note values
+only after selection, indicate partial coverage, and discard obsolete
+responses when the search mode changes. The next increment specifies
+supervised delegation within a profile.
+[Studio and evidence](docs/phase-1/studio-memory-semantic-search.md) ·
+[Checkpoint](docs/rades/studio-memory-semantic-search-state.json)
