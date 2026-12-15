@@ -74,7 +74,7 @@ impl<'a> SkillAccess<'a> {
         }
     }
 
-    fn require_profile(self, profile: &str) -> Result<()> {
+    pub(crate) fn require_profile(self, profile: &str) -> Result<()> {
         match self {
             Self::Profile(scoped) if scoped == profile && valid_id(scoped) => Ok(()),
             _ => Err(Error::Forbidden),
@@ -154,6 +154,53 @@ pub struct SkillReference {
     pub package_sha256: String,
 }
 
+impl SkillReference {
+    pub fn validate(&self) -> Result<()> {
+        let digest = &self.package_sha256;
+        if !valid_id(&self.skill_id)
+            || self.revision < 1
+            || digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(Error::Invalid("invalid skill revision or digest".into()));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillSelection {
+    pub reference: SkillReference,
+    pub generation: i64,
+}
+
+impl SkillSelection {
+    pub fn validate(&self) -> Result<()> {
+        self.reference.validate()?;
+        if self.generation < 1 {
+            return Err(Error::Invalid("generation must be positive".into()));
+        }
+        Ok(())
+    }
+
+    /// Resolve a selection against the snapshot used for the surrounding operation.
+    pub(crate) fn admit(
+        &self,
+        db: &Connection,
+        access: SkillAccess<'_>,
+        profile: &str,
+    ) -> Result<SkillAdmission> {
+        let admission = resolve_skill_on(db, access, profile, &self.reference)?;
+        if admission.generation != self.generation {
+            return Err(Error::Forbidden);
+        }
+        Ok(admission)
+    }
+}
+
 fn read_reference(row: &Row<'_>, start: usize) -> rusqlite::Result<SkillReference> {
     Ok(SkillReference {
         skill_id: row.get(start)?,
@@ -205,6 +252,29 @@ pub struct SkillAdmission {
 impl SkillAdmission {
     pub fn generation(&self) -> i64 {
         self.generation
+    }
+
+    pub(crate) fn attach(
+        &self,
+        db: &Connection,
+        access: SkillAccess<'_>,
+    ) -> Result<SkillAttachment> {
+        access.require_profile(&self.profile)?;
+        let r = &self.reference;
+        let markdown = db.query_row(
+            "SELECT revision.markdown FROM skill_grants AS grant JOIN skill_revisions AS revision
+                  USING (skill_id,revision,package_sha256)
+             WHERE grant.profile=?1 AND grant.skill_id=?2 AND grant.revision=?3
+             AND grant.package_sha256=?4 AND grant.generation=?5",
+            params![self.profile, r.skill_id, r.revision, r.package_sha256, self.generation],
+            |row| row.get(0),
+        ).optional()?.ok_or(Error::Forbidden)?;
+        Ok(SkillAttachment {
+            profile: self.profile.clone(),
+            reference: r.clone(),
+            markdown,
+            trust: "untrusted_skill_text",
+        })
     }
 }
 
@@ -280,6 +350,24 @@ fn grant_row(db: &Connection, profile: &str, skill_id: &str) -> Result<SkillGran
     Ok(SkillGrant {
         generation,
         reference,
+    })
+}
+
+fn resolve_skill_on(
+    db: &Connection,
+    access: SkillAccess<'_>,
+    profile: &str,
+    reference: &SkillReference,
+) -> Result<SkillAdmission> {
+    access.require_profile(profile)?;
+    let grant = grant_row(db, profile, &reference.skill_id)?;
+    if grant.reference.as_ref() != Some(reference) {
+        return Err(Error::Forbidden);
+    }
+    Ok(SkillAdmission {
+        profile: profile.into(),
+        reference: reference.clone(),
+        generation: grant.generation,
     })
 }
 
@@ -480,16 +568,7 @@ impl SqliteStore {
         profile: &str,
         reference: &SkillReference,
     ) -> Result<SkillAdmission> {
-        access.require_profile(profile)?;
-        let grant = grant_row(&self.connection, profile, &reference.skill_id)?;
-        if grant.reference.as_ref() != Some(reference) {
-            return Err(Error::Forbidden);
-        }
-        Ok(SkillAdmission {
-            profile: profile.into(),
-            reference: reference.clone(),
-            generation: grant.generation,
-        })
+        resolve_skill_on(&self.connection, access, profile, reference)
     }
 
     pub fn attach_skill(
@@ -497,22 +576,18 @@ impl SqliteStore {
         access: SkillAccess<'_>,
         admission: &SkillAdmission,
     ) -> Result<SkillAttachment> {
-        access.require_profile(&admission.profile)?;
-        let r = &admission.reference;
-        let markdown = self.connection.query_row(
-            "SELECT revision.markdown FROM skill_grants AS grant JOIN skill_revisions AS revision
-                  USING (skill_id,revision,package_sha256)
-             WHERE grant.profile=?1 AND grant.skill_id=?2 AND grant.revision=?3
-             AND grant.package_sha256=?4 AND grant.generation=?5",
-            params![admission.profile, r.skill_id, r.revision, r.package_sha256, admission.generation],
-            |row| row.get(0),
-        ).optional()?.ok_or(Error::Forbidden)?;
-        Ok(SkillAttachment {
-            profile: admission.profile.clone(),
-            reference: r.clone(),
-            markdown,
-            trust: "untrusted_skill_text",
-        })
+        admission.attach(&self.connection, access)
+    }
+
+    pub fn read_skill_selection(
+        &self,
+        access: SkillAccess<'_>,
+        profile: &str,
+        selection: &SkillSelection,
+    ) -> Result<SkillAttachment> {
+        selection
+            .admit(&self.connection, access, profile)?
+            .attach(&self.connection, access)
     }
 
     pub fn skill_events(

@@ -282,6 +282,7 @@ fn agent_turn_and_memory_are_persistent_and_scoped_by_profile() {
             id: "math.sum".into(),
             argument: json!([4, 6]),
         }),
+        skill: None,
     };
     let first = db
         .agent_turn(
@@ -416,6 +417,7 @@ fn external_effects_require_approval_and_fence_expired_dispatches() {
                 input: "sample".into(),
                 recall_key: None,
                 tool: None,
+                skill: None,
             },
             &DeterministicProvider,
             4,

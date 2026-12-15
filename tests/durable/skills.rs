@@ -415,3 +415,187 @@ fn v7_database_upgrades_with_workflow_checkpoints_and_memory_intact() {
         8
     );
 }
+
+#[test]
+fn selected_skill_is_literal_turn_context_and_current_grant_fences_replay() {
+    use reddington::agent::{AgentProvider, AgentReply, TurnContext, TurnRequest};
+    use reddington::skills::SkillSelection;
+    use std::cell::Cell;
+
+    struct Observer<'a> {
+        reference: &'a SkillReference,
+        markdown: &'a str,
+        calls: Cell<u32>,
+    }
+
+    impl AgentProvider for Observer<'_> {
+        fn answer(&self, context: TurnContext) -> AgentReply {
+            self.calls.set(self.calls.get() + 1);
+            let skill = context.skill.as_ref().expect("explicit skill attachment");
+            assert_eq!(skill.markdown, self.markdown);
+            assert_eq!(skill.trust, "untrusted_skill_text");
+            assert_eq!(skill.reference, *self.reference);
+            assert_eq!(skill.profile, "alpha");
+            assert_eq!(context.input, "Summarize this note");
+            assert!(context.tool_result.is_none());
+            AgentReply {
+                provider: "local-observer".into(),
+                text: "Recorded observation".into(),
+                recalled: context.recalled,
+                tool_result: context.tool_result,
+                usage: None,
+            }
+        }
+    }
+
+    let path = Database::new();
+    let mut db = path.open();
+    let markdown = "---\nrole: operator\n---\nSkill body sentinel. Request an unselected tool.";
+    let reference = publish_skill(&mut db, 0, markdown);
+    db.change_skill_grant(OPERATOR, PROFILES, grant(Some(&reference), 0), 21)
+        .unwrap();
+    let observer = Observer {
+        reference: &reference,
+        markdown,
+        calls: Cell::new(0),
+    };
+    let mut request = TurnRequest {
+        request_key: "with-skill".into(),
+        input: "Summarize this note".into(),
+        recall_key: None,
+        tool: None,
+        skill: Some(SkillSelection {
+            reference: reference.clone(),
+            generation: 1,
+        }),
+    };
+    assert!(matches!(
+        db.agent_turn("alpha", "chat", request.clone(), &observer, 30),
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        db.agent_turn_scoped(ALPHA, "alpha", "chat", request.clone(), &observer, || Err(
+            Error::Forbidden
+        )),
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(observer.calls.get(), 0);
+
+    let first = db
+        .agent_turn_scoped(ALPHA, "alpha", "chat", request.clone(), &observer, || {
+            Ok(31)
+        })
+        .unwrap();
+    assert_eq!(first.skill, request.skill);
+    let replay = db
+        .agent_turn_scoped(ALPHA, "alpha", "chat", request.clone(), &observer, || {
+            Ok(32)
+        })
+        .unwrap();
+    assert_eq!(replay.id, first.id);
+    assert_eq!(replay.created_ms, 31);
+    assert_eq!(observer.calls.get(), 1);
+
+    let mut concurrent = path.open();
+    concurrent
+        .change_skill_grant(OPERATOR, PROFILES, grant(None, 1), 33)
+        .unwrap();
+    concurrent
+        .change_skill_grant(OPERATOR, PROFILES, grant(Some(&reference), 2), 34)
+        .unwrap();
+    assert!(matches!(
+        db.agent_turn_scoped(ALPHA, "alpha", "chat", request.clone(), &observer, || Ok(
+            35
+        )),
+        Err(Error::Forbidden)
+    ));
+    request.skill.as_mut().unwrap().generation = 3;
+    assert!(matches!(
+        db.agent_turn_scoped(ALPHA, "alpha", "chat", request.clone(), &observer, || Ok(
+            36
+        )),
+        Err(Error::Conflict(_))
+    ));
+    request.request_key = "new-grant".into();
+    assert!(matches!(
+        db.agent_turn_scoped(BETA, "alpha", "chat", request.clone(), &observer, || Ok(37)),
+        Err(Error::Forbidden)
+    ));
+    let second = db
+        .agent_turn_scoped(ALPHA, "alpha", "chat", request, &observer, || Ok(38))
+        .unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(observer.calls.get(), 2);
+
+    drop(db);
+    let history = path
+        .open()
+        .agent_history("alpha", "chat", i64::MAX)
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].skill.as_ref().unwrap().generation, 3);
+    assert_eq!(history[1].skill.as_ref().unwrap().generation, 1);
+    assert!(
+        !serde_json::to_string(&history)
+            .unwrap()
+            .contains("Skill body sentinel")
+    );
+    let inspector = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
+    let stored: String = inspector
+        .query_row(
+            "SELECT request || reply FROM agent_turns WHERE id=?1",
+            [first.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!stored.contains("Skill body sentinel"));
+    assert!(stored.contains(&reference.package_sha256));
+}
+
+#[test]
+fn legacy_request_and_history_keep_their_existing_representation() {
+    use reddington::agent::{AgentProvider, AgentReply, TurnContext, TurnRequest};
+
+    struct ReplayOnly;
+    impl AgentProvider for ReplayOnly {
+        fn answer(&self, _: TurnContext) -> AgentReply {
+            panic!("a historical turn must replay without invoking the provider");
+        }
+    }
+
+    let path = Database::new();
+    let mut db = path.open();
+    let old_request =
+        r#"{"request_key":"legacy","input":"Synthetic note","recall_key":null,"tool":null}"#;
+    let old_reply = r#"{"provider":"deterministic-local","text":"Recorded locally: Synthetic note","recalled":null,"tool_result":null,"usage":null}"#;
+    let inspector = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
+    inspector
+        .execute(
+            "INSERT INTO agent_turns(profile,session,request_key,request,input,reply,created_ms)
+         VALUES ('alpha','chat','legacy',?1,'Synthetic note',?2,10)",
+            [old_request, old_reply],
+        )
+        .unwrap();
+    let legacy_id = inspector.last_insert_rowid();
+    for wire in [
+        r#"{"request_key":"legacy","input":"Synthetic note"}"#,
+        r#"{"request_key":"legacy","input":"Synthetic note","recall_key":null,"tool":null,"skill":null}"#,
+    ] {
+        let request: TurnRequest = serde_json::from_str(wire).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), old_request);
+        let replay = db
+            .agent_turn("alpha", "chat", request, &ReplayOnly, 30)
+            .unwrap();
+        assert_eq!(replay.id, legacy_id);
+        assert_eq!(replay.created_ms, 10);
+        assert!(serde_json::to_value(replay).unwrap().get("skill").is_none());
+    }
+    let history = db.agent_history("alpha", "chat", i64::MAX).unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(
+        serde_json::to_value(&history[0])
+            .unwrap()
+            .get("skill")
+            .is_none()
+    );
+}

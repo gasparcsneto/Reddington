@@ -1,4 +1,5 @@
 use crate::model::{Error, Result, valid_id};
+use crate::skills::{SkillAttachment, SkillSelection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -15,6 +16,8 @@ pub struct TurnRequest {
     pub input: String,
     pub recall_key: Option<String>,
     pub tool: Option<ToolCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<SkillSelection>,
 }
 
 impl TurnRequest {
@@ -30,6 +33,9 @@ impl TurnRequest {
         if self.recall_key.as_deref().is_some_and(|id| !valid_id(id)) {
             return Err(Error::Invalid("invalid memory key".into()));
         }
+        if let Some(selection) = &self.skill {
+            selection.validate()?;
+        }
         Ok(())
     }
 }
@@ -42,6 +48,8 @@ pub struct TurnRecord {
     pub input: String,
     pub reply: AgentReply,
     pub created_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<SkillSelection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +71,7 @@ pub struct TurnContext {
     pub input: String,
     pub recalled: Option<MemoryNote>,
     pub tool_result: Option<Value>,
+    pub skill: Option<SkillAttachment>,
 }
 
 pub trait AgentProvider {
