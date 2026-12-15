@@ -988,3 +988,13 @@ attempt budgets, rollback, and compatibility with the prior IR.
 The next increment edits and inspects batch progress in Studio.
 [Engine and evidence](docs/phase-1/workflow-batch-engine.md) ·
 [Checkpoint](docs/rades/workflow-batch-engine-state.json)
+
+## F1-WORKFLOW-BATCH-STUDIO
+
+Studio edits the item path and batch size, displays the committed
+cursor and intervals, and preserves the original revision on replay.
+Chromium acceptance covers desktop and smartphone keyboard use,
+validation, progress, cancellation, and previous workflow revisions.
+The next increment specifies pinned pure subworkflow invocation.
+[Studio and evidence](docs/phase-1/studio-workflow-batch.md) ·
+[Checkpoint](docs/rades/studio-workflow-batch-state.json)

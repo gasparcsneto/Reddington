@@ -51,6 +51,7 @@
           <button id="add-condition" type="button">＋ Condition</button>
           <button id="add-wait-node" type="button">＋ Timed wait</button>
           <button id="add-join-node" type="button">＋ Join branches</button>
+          <button id="add-batch-node" type="button">＋ Batch items</button>
           <button id="add-mcp-node" type="button" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -71,6 +72,10 @@
       <section id="run-waits" aria-labelledby="run-waits-title" role="status" hidden>
         <h3 id="run-waits-title">Sleeping steps</h3>
         <ul id="run-wait-deadlines"></ul>
+      </section>
+      <section id="run-batches" aria-labelledby="run-batches-title" role="status" hidden>
+        <h3 id="run-batches-title">Batch progress</h3>
+        <ul id="run-batch-progress"></ul>
       </section>
       <section id="workflow-mcp-panel" aria-labelledby="workflow-mcp-title" hidden>
         <h2 id="workflow-mcp-title">MCP step approval</h2>
@@ -506,6 +511,14 @@
       <label id="wait-control" for="wait-duration" hidden>Wait duration (milliseconds)
         <input id="wait-duration" type="number" min="1" max="86400000" step="1" inputmode="numeric" required>
       </label>
+      <section id="batch-fields" hidden>
+        <label for="batch-path">Items path (JSON list)
+          <input id="batch-path" spellcheck="false" autocomplete="off">
+        </label>
+        <label for="batch-size">Items per batch
+          <input id="batch-size" type="number" min="1" max="64" step="1" inputmode="numeric" required>
+        </label>
+      </section>
       <section id="join-fields" aria-labelledby="join-heading" hidden>
         <h3 id="join-heading">Join inputs</h3>
         <div id="join-inputs"></div>
