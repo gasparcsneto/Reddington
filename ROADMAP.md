@@ -102,3 +102,12 @@ and the server keeps the reviewed snapshot in memory. The next task validates
 an explicitly selected pure call in a controlled local fixture.
 [Catalog contract and reproduction](docs/phase-1/mcp-catalog.md) ·
 [Checkpoint](docs/rades/mcp-catalog-state.json)
+
+## F1-MCP-PURE-CALL
+
+The local CLI invokes a single bundled MCP fixture after explicit operator
+selection. Discovery and invocation share one deadline, and the client
+checks the pinned input and output schemas. The next lot binds operator
+approval to the tool schema and arguments with a limited-use receipt.
+[Call contract and evidence](docs/phase-1/mcp-pure-call.md) ·
+[Checkpoint](docs/rades/mcp-pure-state.json)

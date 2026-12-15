@@ -86,10 +86,11 @@ class CatalogClient(StdioPeer):
         if type(identifier) in (int, str):
             error = {"code": -32601, "message": "Capability disabled"}
             self.send({"jsonrpc": "2.0", "id": identifier, "error": error}, deadline)
-        raise ProtocolError("MCP peer requested a capability outside discovery")
+        raise ProtocolError("MCP peer requested a capability outside the client policy")
 
-    def discover(self, allowed):
-        deadline = time.monotonic() + self.timeout
+    def discover(self, allowed, *, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + self.timeout
         initialized = self.call("initialize", {
             "protocolVersion": PROTOCOL,
             "capabilities": {},
