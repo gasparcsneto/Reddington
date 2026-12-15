@@ -52,6 +52,7 @@
           <button id="add-wait-node" type="button">＋ Timed wait</button>
           <button id="add-join-node" type="button">＋ Join branches</button>
           <button id="add-batch-node" type="button">＋ Batch items</button>
+          <button id="add-call-node" type="button">＋ Subworkflow</button>
           <button id="add-mcp-node" type="button" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -76,6 +77,10 @@
       <section id="run-batches" aria-labelledby="run-batches-title" role="status" hidden>
         <h3 id="run-batches-title">Batch progress</h3>
         <ul id="run-batch-progress"></ul>
+      </section>
+      <section id="run-relations" aria-labelledby="run-relations-title" hidden>
+        <h3 id="run-relations-title" tabindex="-1">Related runs</h3>
+        <ul id="related-runs"></ul>
       </section>
       <section id="workflow-mcp-panel" aria-labelledby="workflow-mcp-title" hidden>
         <h2 id="workflow-mcp-title">MCP step approval</h2>
@@ -518,6 +523,17 @@
         <label for="batch-size">Items per batch
           <input id="batch-size" type="number" min="1" max="64" step="1" inputmode="numeric" required>
         </label>
+      </section>
+      <section id="call-fields" aria-labelledby="call-heading" hidden>
+        <h3 id="call-heading">Pinned subworkflow</h3>
+        <label for="call-target">Target workflow
+          <select id="call-target"></select>
+        </label>
+        <label for="call-revision">Target revision
+          <input id="call-revision" type="number" min="1" max="9007199254740991" step="1" inputmode="numeric" required>
+        </label>
+        <button id="call-review" type="button">Review target revision</button>
+        <p id="call-review-result" role="status"></p>
       </section>
       <section id="join-fields" aria-labelledby="join-heading" hidden>
         <h3 id="join-heading">Join inputs</h3>

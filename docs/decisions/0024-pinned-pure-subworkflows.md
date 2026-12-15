@@ -28,3 +28,9 @@ fixas e reaproveita a mesma contagem de capacidade nas admissões
 manual, por agenda e por webhook. O teste HTTP preservou a filha
 quando o servidor reiniciou antes de confirmar a saída do pai.
 [Motor e evidência](../phase-1/subworkflow-engine.md)
+
+A Continuidade 102 expõe a configuração da revisão filha no Studio
+e a navegação entre os runs relacionados. Os testes de Chromium
+qualificam teclado, publicação, replay e cancelamento no desktop
+e no smartphone.
+[Studio e aceitação](../phase-1/studio-subworkflow.md)
