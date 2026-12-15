@@ -3,6 +3,7 @@ mod inference;
 mod mcp_catalog;
 mod mcp_preview;
 mod mcp_workflow;
+mod memory_sharing_api;
 mod profile_inference;
 mod skills_api;
 
@@ -683,6 +684,7 @@ fn app(
     let protected = Router::new()
         .merge(skills_api::routes())
         .merge(profile_inference::routes())
+        .merge(memory_sharing_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -781,6 +783,15 @@ async fn collect_memory(store: Store, period: Duration) {
             Ok(0) => {}
             Ok(removed) => eprintln!("memory retention removed {removed} expired notes"),
             Err(_) => eprintln!("memory retention collection failed"),
+        }
+        match db(store.clone(), |s| {
+            s.prune_expired_memory_shares(|| Ok(now_ms()))
+        })
+        .await
+        {
+            Ok(0) => {}
+            Ok(removed) => eprintln!("memory sharing removed {removed} expired grants"),
+            Err(_) => eprintln!("memory sharing collection failed"),
         }
     }
 }

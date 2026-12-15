@@ -195,8 +195,11 @@ impl SqliteStore {
         if version < 10 {
             tx.execute_batch(MEMORY_RETENTION_SCHEMA)?;
         }
-        if version < crate::memory_sharing::SCHEMA_VERSION {
+        if version < crate::memory_sharing::SHARE_SCHEMA_VERSION {
             tx.execute_batch(crate::memory_sharing::SCHEMA)?;
+        }
+        if version < crate::memory_sharing::SCHEMA_VERSION {
+            tx.execute_batch(crate::memory_sharing::AUDIT_SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })

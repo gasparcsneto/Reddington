@@ -34,6 +34,7 @@ jobs:
           python3 tests/identity_smoke.py
           python3 tests/memory_retention_api_smoke.py
           python3 tests/memory_text_search_api_smoke.py
+          python3 tests/memory_sharing_api_smoke.py
           python3 tests/profile_inference_smoke.py
           python3 tests/local_model_context_guard_smoke.py
           python3 tests/profile_context_attachments_smoke.py
