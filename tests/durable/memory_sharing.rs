@@ -99,7 +99,7 @@ fn v10_notes_gain_opaque_revisions_without_changing_private_reads() {
     ));
     assert_eq!(
         reddington::backup::verify(&file).unwrap().schema_version,
-        16
+        super::CURRENT_SCHEMA_VERSION
     );
 }
 
@@ -372,7 +372,7 @@ fn recovery_snapshot_revokes_grants_and_preserves_tombstones_and_notes() {
         reddington::backup::create(&path.0.join("ledger.sqlite"), &backup)
             .unwrap()
             .schema_version,
-        16
+        super::CURRENT_SCHEMA_VERSION
     );
     let mut restored = SqliteStore::open(backup).unwrap();
     assert_eq!(

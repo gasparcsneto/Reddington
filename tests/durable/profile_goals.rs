@@ -56,7 +56,7 @@ fn v15_migration_keeps_existing_profile_notes_and_allows_goal_creation() {
     let version: i64 = current
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, super::CURRENT_SCHEMA_VERSION);
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn event_failure_rolls_back_state_and_managed_backup_preserves_committed_history
         reddington::backup::create(&original, &backup)
             .unwrap()
             .schema_version,
-        16
+        super::CURRENT_SCHEMA_VERSION
     );
     let restored = SqliteStore::open(backup).unwrap();
     assert_eq!(

@@ -1,0 +1,27 @@
+{
+  "baseline": "ae0bfc94a10f261aed51221c48f72528f0945972",
+  "baseline_ci": 49574502670,
+  "schema": 17,
+  "test_commands": [
+    "cargo fmt --all",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings"
+  ],
+  "rust_passed": 102,
+  "rust_ignored": 2,
+  "kanban_test_cases": 7,
+  "checks": [
+    "migration_preserves_goals",
+    "profile_board_scope",
+    "composite_foreign_key",
+    "pagination",
+    "prerequisite_readiness",
+    "cycle_under_concurrency",
+    "manual_terminal_transition",
+    "audit_rollback",
+    "authority_expiry_rollback",
+    "backup_restore",
+    "capacity_and_input_validation"
+  ],
+  "next_task": "F1-PROFILE-KANBAN-API"
+}

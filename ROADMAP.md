@@ -666,3 +666,12 @@ cycles, prerequisites, competing writers and rollback when an audit
 event fails. The next increment implements the Rust store.
 [Contract and evidence](docs/phase-1/profile-kanban-contract.md) ·
 [Checkpoint](docs/rades/profile-kanban-contract-state.json)
+
+## F1-PROFILE-KANBAN-STORE
+
+SQLite v17 stores boards, cards, dependency edges and revisioned events.
+Tests cover migration from v16, cycle prevention under concurrent
+writes, bounded snapshots, rollback and managed backup recovery.
+The next increment adds the authenticated HTTP surface.
+[Store and evidence](docs/phase-1/profile-kanban-store.md) ·
+[Checkpoint](docs/rades/profile-kanban-store-state.json)
