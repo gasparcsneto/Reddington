@@ -909,3 +909,12 @@ covers desktop, smartphone and replay of a distinct pinned revision.
 The next increment specifies durable timed waits for pure workflows.
 [Studio and evidence](docs/phase-1/studio-workflow-conditions.md) ·
 [Checkpoint](docs/rades/studio-workflow-conditions-state.json)
+
+## F1-WORKFLOW-WAIT-CONTRACT
+
+The proposed IR v4 adds a bounded timed wait to pure workflows. The
+SQLite reference persists the UTC deadline, releases the lease, and
+checks bounded wakeup, cancel races, replay, and legacy checkpoints.
+The next increment integrates the timed step with the Rust queue.
+[Contract and evidence](docs/phase-1/workflow-wait-contract.md) ·
+[Checkpoint](docs/rades/workflow-wait-contract-state.json)
