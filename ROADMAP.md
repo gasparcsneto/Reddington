@@ -386,3 +386,14 @@ HTTP probe confirmed the existing delete and history behavior.
 The next increment implements and verifies the SQLite migration.
 [Contract and tests](docs/phase-1/profile-memory-retention.md) ·
 [Checkpoint](docs/rades/profile-memory-retention-contract-state.json)
+
+## F1-MEMORY-RETENTION-STORE
+
+SQLite v10 applies note expiration to direct access and new turn
+admissions. Bounded collection, renewal races and legacy migration
+are covered by store tests. Timed deterministic receipts contain
+provenance while earlier receipts retain their original shape. The
+next lot exposes the policy through the authenticated memory API
+and schedules collection.
+[Store and evidence](docs/phase-1/profile-memory-retention-store.md) ·
+[Checkpoint](docs/rades/profile-memory-retention-store-state.json)

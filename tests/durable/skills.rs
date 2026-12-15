@@ -333,7 +333,7 @@ fn failed_audit_rolls_back_revocation_and_restored_tombstone_fences_old_admissio
         reddington::backup::create(&source, &backup)
             .unwrap()
             .schema_version,
-        9
+        10
     );
     let mut restored = SqliteStore::open(backup).unwrap();
     assert_eq!(
@@ -384,8 +384,9 @@ fn v7_database_upgrades_with_workflow_checkpoints_and_memory_intact() {
     let previous = rusqlite::Connection::open(&source).unwrap();
     previous
         .execute_batch(
-            "DROP TABLE model_turns; DROP TABLE skill_events; DROP TABLE skill_grants; DROP TABLE skill_publications;
-         DROP TABLE skill_revisions; PRAGMA user_version=7;",
+            "DROP INDEX profile_memory_expiry; ALTER TABLE profile_memory DROP COLUMN expires_ms;
+             DROP TABLE model_turns; DROP TABLE skill_events; DROP TABLE skill_grants;
+             DROP TABLE skill_publications; DROP TABLE skill_revisions; PRAGMA user_version=7;",
         )
         .unwrap();
     drop(previous);
@@ -412,7 +413,7 @@ fn v7_database_upgrades_with_workflow_checkpoints_and_memory_intact() {
         .unwrap();
     assert_eq!(
         reddington::backup::verify(&source).unwrap().schema_version,
-        9
+        10
     );
 }
 
@@ -442,6 +443,7 @@ fn selected_skill_is_literal_turn_context_and_current_grant_fences_replay() {
                 provider: "local-observer".into(),
                 text: "Recorded observation".into(),
                 recalled: context.recalled,
+                recalled_source: None,
                 tool_result: context.tool_result,
                 usage: None,
             }

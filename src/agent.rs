@@ -57,6 +57,8 @@ pub struct AgentReply {
     pub provider: String,
     pub text: String,
     pub recalled: Option<MemoryNote>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recalled_source: Option<RecalledMemory>,
     pub tool_result: Option<Value>,
     pub usage: Option<ProviderUsage>,
 }
@@ -92,6 +94,7 @@ impl AgentProvider for DeterministicProvider {
             provider: Self::ID.into(),
             text: format!("Recorded locally: {}", context.input),
             recalled: context.recalled,
+            recalled_source: None,
             tool_result: context.tool_result,
             usage: None,
         }
@@ -103,6 +106,32 @@ pub struct MemoryNote {
     pub key: String,
     pub value: String,
     pub updated_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecalledMemory {
+    pub key: String,
+    pub updated_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<i64>,
+}
+
+impl From<&MemoryNote> for RecalledMemory {
+    fn from(note: &MemoryNote) -> Self {
+        Self {
+            key: note.key.clone(),
+            updated_ms: note.updated_ms,
+            expires_ms: note.expires_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryRetention {
+    Until { expires_ms: i64 },
+    UntilDeleted,
 }
 
 #[derive(Debug, Clone, Deserialize)]

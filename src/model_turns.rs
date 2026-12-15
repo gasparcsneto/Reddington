@@ -1,5 +1,6 @@
 //! Durable admission and completion for profile-scoped local model turns.
 use crate::agent::MemoryNote;
+pub use crate::agent::RecalledMemory;
 use crate::model::{Error, Result, valid_id};
 use crate::skills::{SkillAccess, SkillAttachment, SkillSelection};
 use crate::sqlite::{SqliteStore, check_scope, decode, encode, memory_note};
@@ -91,12 +92,6 @@ pub struct ModelTurnPolicy<'a> {
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct RecalledMemory {
-    pub key: String,
-    pub updated_ms: i64,
-}
-
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ModelTurnContext {
     pub skill: Option<SkillSelection>,
     pub memory: Option<RecalledMemory>,
@@ -143,7 +138,7 @@ pub struct ModelTurn {
 pub struct ModelTurnDispatch {
     pub receipt: ModelTurn,
     pub input: String,
-    pub memory: Option<MemoryNote>,
+    pub memory: Option<Box<MemoryNote>>,
     pub skill: Option<SkillAttachment>,
 }
 
@@ -294,14 +289,11 @@ impl SqliteStore {
         let memory = request
             .recall_key
             .as_deref()
-            .map(|key| memory_note(&tx, profile, key)?.ok_or(Error::NotFound))
+            .map(|key| memory_note(&tx, profile, key, now)?.ok_or(Error::NotFound))
             .transpose()?;
         let context = ModelTurnContext {
             skill: request.skill,
-            memory: memory.as_ref().map(|note| RecalledMemory {
-                key: note.key.clone(),
-                updated_ms: note.updated_ms,
-            }),
+            memory: memory.as_ref().map(RecalledMemory::from),
         };
         tx.execute(
             "INSERT INTO model_turns(profile,session,request_key,request_digest,login_digest,
@@ -339,7 +331,7 @@ impl SqliteStore {
                 reason: None,
             },
             input: request.input,
-            memory,
+            memory: memory.map(Box::new),
             skill,
         }))
     }
