@@ -1,19 +1,15 @@
 //! Local supervision of profile occurrences and same-profile inbox delivery.
 use crate::identity::Identity;
+use crate::supervision_cadence::Cadence;
 use crate::{Store, db, now_ms};
 use reddington::model::Result as StoreResult;
 use reddington::sqlite::SqliteStore;
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 const OPT_IN: &str = "REDDINGTON_ROUTINE_PROFILES";
 const MAX_PROFILES: usize = 16;
 const BATCH: u32 = 32;
-const IDLE: Duration = Duration::from_secs(1);
-const DRAIN: Duration = Duration::from_millis(25);
-const MAX_RETRY_EXPONENT: u32 = 5;
-
 pub fn load(identity: Option<&Identity>) -> Result<Option<Arc<BTreeSet<String>>>, &'static str> {
     let Some(raw) = std::env::var_os(OPT_IN) else {
         return Ok(None);
@@ -91,23 +87,6 @@ fn process_profile(
     }
 }
 
-#[derive(Default)]
-struct Cadence {
-    consecutive_failures: u32,
-}
-
-impl Cadence {
-    fn delay(&mut self, failed: bool, full_batch: bool) -> Duration {
-        if failed {
-            let exponent = self.consecutive_failures.min(MAX_RETRY_EXPONENT);
-            self.consecutive_failures = (exponent + 1).min(MAX_RETRY_EXPONENT);
-            return Duration::from_millis(250 << exponent);
-        }
-        self.consecutive_failures = 0;
-        if full_batch { DRAIN } else { IDLE }
-    }
-}
-
 pub async fn run(store: Store, profiles: Arc<BTreeSet<String>>) {
     let mut cadence = Cadence::default();
     loop {
@@ -138,6 +117,7 @@ pub async fn run(store: Store, profiles: Arc<BTreeSet<String>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::supervision_cadence::{DRAIN, IDLE};
     use reddington::model::Error;
     use reddington::profile_routine_delivery::RoutineDeliveryPolicy;
     use reddington::profile_routines::{
@@ -148,6 +128,7 @@ mod tests {
     use reddington::skills::SkillAccess;
     use rusqlite::Connection;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct Database(PathBuf);

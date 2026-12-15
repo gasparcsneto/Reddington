@@ -32,3 +32,12 @@ A admissão compartilha validação de publicação, capacidade
 e gravação da fila com os caminhos existentes. A cópia
 de backup conserva as execuções e pausa as agendas.
 [Store Rust e migração](../phase-1/workflow-schedule-store.md)
+
+A Continuidade 081 integra a agenda ao servidor HTTP como
+opção explícita com identidade de operador. A cadência usa
+leitura antes de adquirir a escrita, limita lotes e desacelera
+na fila cheia. A validação em loopback exercita a transação,
+a reinicialização e um worker independente consumindo a
+revisão fixada. O contrato de administração HTTP permanece
+no próximo incremento.
+[Runtime e aceitação](../phase-1/workflow-schedule-runtime.md)
