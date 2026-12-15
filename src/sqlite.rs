@@ -8,6 +8,7 @@ use crate::model::{
     valid_id, validate_payload,
 };
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
+use crate::workflow_mcp;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -108,7 +109,7 @@ fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
     serde_json::from_str(value).map_err(|error| Error::Storage(error.to_string()))
 }
 
-fn event(
+pub(crate) fn event(
     connection: &Connection,
     run: i64,
     node: Option<&str>,
@@ -122,7 +123,7 @@ fn event(
     Ok(())
 }
 
-fn revision(connection: &Connection, id: &str, number: Option<i64>) -> Result<Revision> {
+pub(crate) fn revision(connection: &Connection, id: &str, number: Option<i64>) -> Result<Revision> {
     let row = connection
         .query_row(
             "SELECT revision, document FROM revisions
@@ -147,7 +148,7 @@ impl SqliteStore {
         )?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !(0..=6).contains(&version) {
+        if !(0..=7).contains(&version) {
             return Err(Error::Storage("unsupported database schema version".into()));
         }
         if version == 0 {
@@ -167,6 +168,9 @@ impl SqliteStore {
         if version < 6 {
             tx.execute_batch(crate::mcp_approval::SCHEMA)?;
         }
+        if version < 7 {
+            tx.execute_batch(workflow_mcp::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -178,10 +182,22 @@ impl SqliteStore {
     }
 }
 
-impl WorkflowStore for SqliteStore {
-    fn publish(&mut self, publication: Publication) -> Result<Revision> {
+impl SqliteStore {
+    pub fn has_mcp_revisions(&self) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM revisions WHERE ir_version=2)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn publish_mcp(&mut self, publication: Publication, fixture: &str) -> Result<Revision> {
+        publication.workflow.validate_with_fixture(Some(fixture))?;
+        self.persist_revision(publication)
+    }
+
+    fn persist_revision(&mut self, publication: Publication) -> Result<Revision> {
         let workflow = publication.workflow;
-        workflow.validate()?;
         let document = encode(&workflow)?;
         let tx = self.write()?;
         let current: Option<i64> = tx
@@ -201,11 +217,18 @@ impl WorkflowStore for SqliteStore {
             params![workflow.id, workflow.name, revision],
         )?;
         tx.execute(
-            "INSERT INTO revisions(workflow_id,revision,document) VALUES(?1,?2,?3)",
-            params![workflow.id, revision, document],
+            "INSERT INTO revisions(workflow_id,revision,document,ir_version) VALUES(?1,?2,?3,?4)",
+            params![workflow.id, revision, document, workflow.schema_version],
         )?;
         tx.commit()?;
         Ok(Revision { revision, workflow })
+    }
+}
+
+impl WorkflowStore for SqliteStore {
+    fn publish(&mut self, publication: Publication) -> Result<Revision> {
+        publication.workflow.validate()?;
+        self.persist_revision(publication)
     }
 
     fn revision(&self, id: &str, number: Option<i64>) -> Result<Revision> {
@@ -250,7 +273,7 @@ fn run_row(connection: &Connection, id: i64) -> Result<RunRow> {
         .ok_or(Error::NotFound)
 }
 
-fn terminal_failure(
+pub(crate) fn terminal_failure(
     tx: &Transaction<'_>,
     run: i64,
     node: &str,
@@ -264,7 +287,7 @@ fn terminal_failure(
     )?;
     tx.execute(
         "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-         WHERE run_id=?1 AND state IN ('waiting','ready','leased')",
+         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased')",
         [run],
     )?;
     tx.execute(
@@ -276,10 +299,13 @@ fn terminal_failure(
 }
 
 fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    workflow_mcp::sweep(tx, now)?;
     let expired = {
         let mut statement = tx.prepare(
             "SELECT run_id,node_id,attempt FROM steps
              WHERE state='leased' AND deadline_ms<=?1
+             AND NOT EXISTS(SELECT 1 FROM workflow_mcp_steps AS gate
+                            WHERE gate.run_id=steps.run_id AND gate.node_id=steps.node_id)
              ORDER BY run_id,node_id",
         )?;
         let rows = statement.query_map([now], |r| {
@@ -311,7 +337,9 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
 fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM steps
-         WHERE run_id=?1 AND node_id=?2 AND epoch=?3 AND worker=?4 AND state='leased' AND deadline_ms>?5)",
+         WHERE run_id=?1 AND node_id=?2 AND epoch=?3 AND worker=?4 AND state='leased' AND deadline_ms>?5
+         AND NOT EXISTS(SELECT 1 FROM workflow_mcp_steps AS gate
+                        WHERE gate.run_id=steps.run_id AND gate.node_id=steps.node_id))",
         params![claim.run_id,claim.node.id,claim.epoch,claim.worker,now],
         |r| r.get(0),
     )?;
@@ -327,6 +355,7 @@ impl SqliteStore {
         request: StartRun,
         now: i64,
         replay_of: Option<i64>,
+        fixture: Option<&str>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
         if request
@@ -352,6 +381,8 @@ impl SqliteStore {
                         "idempotency key already has another input or revision".into(),
                     ));
                 }
+                let pinned = self::revision(&tx, &request.workflow_id, Some(revision))?;
+                check_admission(&pinned, fixture)?;
                 tx.commit()?;
                 return Ok(Admission {
                     run_id,
@@ -362,6 +393,7 @@ impl SqliteStore {
         }
 
         let selected = revision(&tx, &request.workflow_id, request.revision)?;
+        check_admission(&selected, fixture)?;
         let open: u32 = tx.query_row(
             "SELECT COUNT(*) FROM runs WHERE state IN ('queued','running')",
             [],
@@ -417,14 +449,16 @@ impl SqliteStore {
             reused: false,
         })
     }
-}
 
-impl ExecutionQueue for SqliteStore {
-    fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission> {
-        self.submit_run(request, now, None)
+    pub fn submit_mcp(&mut self, request: StartRun, fixture: &str, now: i64) -> Result<Admission> {
+        self.submit_run(request, now, None, Some(fixture))
     }
 
-    fn replay(&mut self, id: i64, now: i64) -> Result<Admission> {
+    pub fn replay_mcp(&mut self, id: i64, fixture: &str, now: i64) -> Result<Admission> {
+        self.replay_run(id, now, Some(fixture))
+    }
+
+    fn replay_run(&mut self, id: i64, now: i64, fixture: Option<&str>) -> Result<Admission> {
         let (workflow_id, revision, state, _, _, input, _) = run_row(&self.connection, id)?;
         if matches!(state.as_str(), "queued" | "running") {
             return Err(Error::Conflict(
@@ -440,7 +474,26 @@ impl ExecutionQueue for SqliteStore {
             },
             now,
             Some(id),
+            fixture,
         )
+    }
+}
+
+fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
+    match (selected.workflow.schema_version, fixture) {
+        (1, None) => Ok(()),
+        (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
+        _ => Err(Error::Forbidden),
+    }
+}
+
+impl ExecutionQueue for SqliteStore {
+    fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission> {
+        self.submit_run(request, now, None, None)
+    }
+
+    fn replay(&mut self, id: i64, now: i64) -> Result<Admission> {
+        self.replay_run(id, now, None)
     }
 
     fn cancel(&mut self, id: i64, now: i64) -> Result<RunView> {
@@ -461,7 +514,7 @@ impl ExecutionQueue for SqliteStore {
         )?;
         tx.execute(
             "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-             WHERE run_id=?1 AND state IN ('waiting','ready','leased')",
+             WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased')",
             [id],
         )?;
         event(&tx, id, None, "run.cancelled", now)?;
@@ -559,6 +612,8 @@ impl ExecutionQueue for SqliteStore {
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
              FROM steps AS step JOIN runs AS run ON run.id=step.run_id
              WHERE step.state='ready' AND step.ready_ms<=?1 AND run.state IN ('queued','running')
+             AND NOT EXISTS(SELECT 1 FROM workflow_mcp_steps AS gate
+                            WHERE gate.run_id=step.run_id AND gate.node_id=step.node_id)
              ORDER BY step.ready_ms,step.run_id,step.node_id LIMIT 1",
                 [now],
                 |r| {
@@ -636,30 +691,7 @@ impl ExecutionQueue for SqliteStore {
         validate_payload(output)?;
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
-        tx.execute(
-            "UPDATE steps SET state='succeeded',output=?3,worker=NULL,deadline_ms=NULL,failure=NULL
-             WHERE run_id=?1 AND node_id=?2",
-            params![claim.run_id, claim.node.id, encode(output)?],
-        )?;
-        tx.execute(
-            "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND parent_id=?2 AND state='waiting'",
-            params![claim.run_id,claim.node.id,now],
-        )?;
-        event(
-            &tx,
-            claim.run_id,
-            Some(&claim.node.id),
-            "step.succeeded",
-            now,
-        )?;
-        let complete = tx.execute(
-            "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
-             AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state!='succeeded')",
-            params![claim.run_id, now],
-        )?;
-        if complete != 0 {
-            event(&tx, claim.run_id, None, "run.succeeded", now)?;
-        }
+        finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
         tx.commit()?;
         Ok(())
     }
@@ -689,11 +721,40 @@ impl ExecutionQueue for SqliteStore {
     }
 }
 
+pub(crate) fn finish_step(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    output: &Payload,
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE steps SET state='succeeded',output=?3,worker=NULL,deadline_ms=NULL,failure=NULL
+         WHERE run_id=?1 AND node_id=?2",
+        params![run, node, encode(output)?],
+    )?;
+    event(tx, run, Some(node), "step.succeeded", now)?;
+    workflow_mcp::open_child_gate(tx, run, node, now)?;
+    tx.execute(
+        "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND parent_id=?2 AND state='waiting'",
+        params![run,node,now],
+    )?;
+    let complete = tx.execute(
+        "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
+         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state!='succeeded')",
+        params![run, now],
+    )?;
+    if complete != 0 {
+        event(tx, run, None, "run.succeeded", now)?;
+    }
+    Ok(())
+}
+
 impl ExecutionEvents for SqliteStore {
     fn events(&self, run_id: i64, after: i64, limit: u32) -> Result<Vec<Event>> {
         run_row(&self.connection, run_id)?;
         let mut statement = self.connection.prepare(
-            "SELECT sequence,run_id,node_id,kind,time_ms,worker FROM events
+            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator FROM events
              WHERE run_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
         )?;
         let rows = statement.query_map(params![run_id, after, limit.clamp(1, 200)], |r| {
@@ -704,6 +765,8 @@ impl ExecutionEvents for SqliteStore {
                 kind: r.get(3)?,
                 time_ms: r.get(4)?,
                 worker: r.get(5)?,
+                approval_generation: r.get(6)?,
+                operator: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

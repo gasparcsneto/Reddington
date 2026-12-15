@@ -140,3 +140,13 @@ rules. The next lot implements and tests the SQLite store contract before
 wiring a workflow node to a peer.
 [Contract and cases](docs/phase-1/mcp-workflow-spec.md) ·
 [Checkpoint](docs/rades/mcp-workflow-spec-state.json)
+
+## F1-MCP-WORKFLOW-STORE
+
+The SQLite v7 store pins approval to the run revision and operator login,
+then consumes the receipt and reserves the specialized step in one commit.
+Concurrent connections, deadline recovery, output fencing and replay are
+covered by store acceptance tests. The next lot connects the pinned local
+fixture to an authenticated supervisor with revocation and cancellation.
+[Store and acceptance evidence](docs/phase-1/mcp-workflow-store.md) ·
+[Checkpoint](docs/rades/mcp-workflow-store-state.json)

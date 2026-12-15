@@ -5,9 +5,13 @@ pub struct PureExecutor;
 
 impl NodeExecutor for PureExecutor {
     fn execute(&self, node: &Node, mut input: Payload) -> std::result::Result<Payload, Failure> {
-        if node.kind == NodeKind::Set {
-            let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
-            input.extend(fields.clone());
+        match node.kind {
+            NodeKind::Manual => {}
+            NodeKind::Set => {
+                let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
+                input.extend(fields.clone());
+            }
+            NodeKind::McpPure => return Err(Failure::InvalidOutput),
         }
         validate_payload(&input).map_err(|_| Failure::InvalidOutput)?;
         Ok(input)

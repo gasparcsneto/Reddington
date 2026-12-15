@@ -680,6 +680,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let model = inference::LocalModel::load()?;
     let identity = identity::Identity::load()?;
+    if identity.is_none()
+        && store
+            .lock()
+            .map_err(|_| "store lock failed")?
+            .has_mcp_revisions()?
+    {
+        return Err("workflow v2 storage requires operator authentication".into());
+    }
     let mcp = mcp_catalog::PinnedCatalog::load(identity.is_some())?;
     let preview = mcp_preview::Preview::load(identity.is_some())?;
     let worker = match std::env::var("REDDINGTON_WORKER").as_deref() {

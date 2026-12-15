@@ -7,3 +7,4 @@ pub mod model;
 pub mod ports;
 pub mod sqlite;
 pub mod worker;
+pub mod workflow_mcp;

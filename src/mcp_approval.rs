@@ -37,7 +37,7 @@ pub struct Scope {
     pub login_scope: [u8; 32],
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Arguments {
     text: String,
@@ -45,7 +45,7 @@ pub struct Arguments {
 }
 
 impl Arguments {
-    fn digest(&self) -> Result<String> {
+    pub(crate) fn digest(&self) -> Result<String> {
         if self.text.is_empty()
             || self.text.chars().count() > MAX_TEXT_CHARS
             || !(1..=MAX_LIMIT).contains(&self.limit)
