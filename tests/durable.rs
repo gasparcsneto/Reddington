@@ -32,7 +32,17 @@ impl Drop for Database {
     }
 }
 
+fn remove_memory_embedding_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TRIGGER invalidate_memory_embedding; DROP TABLE memory_embedding_jobs;
+             DROP TABLE memory_embedding_models;",
+        )
+        .unwrap();
+}
+
 fn remove_memory_sharing_schema(connection: &rusqlite::Connection) {
+    remove_memory_embedding_schema(connection);
     connection
         .execute_batch(
             "DROP TRIGGER memory_note_revision_insert; DROP TRIGGER memory_note_revision_update;
@@ -397,7 +407,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        13
+        14
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -603,6 +613,9 @@ mod memory_retention;
 
 #[path = "durable/memory_search.rs"]
 mod memory_search;
+
+#[path = "durable/memory_embeddings.rs"]
+mod memory_embeddings;
 
 #[path = "durable/memory_sharing.rs"]
 mod memory_sharing;

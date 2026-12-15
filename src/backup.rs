@@ -84,8 +84,26 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
         let snapshot = Connection::open_with_flags(&temporary, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let version: i64 = snapshot.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version >= crate::memory_sharing::SHARE_SCHEMA_VERSION {
-            snapshot.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;")?;
+            snapshot.execute_batch(
+                "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+            )?;
             snapshot.execute("UPDATE memory_shares SET revoked=1 WHERE revoked=0", [])?;
+        }
+        if version >= crate::memory_embeddings::SCHEMA_VERSION {
+            snapshot.execute_batch("PRAGMA secure_delete=ON;")?;
+            // The first VACUUM excludes free pages. Compact again if this snapshot stored models.
+            if snapshot.execute("DELETE FROM memory_embedding_models", [])? > 0 {
+                snapshot.execute_batch("VACUUM;")?;
+            }
+            let derived: bool = snapshot.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_embedding_models)
+                     OR EXISTS(SELECT 1 FROM memory_embedding_jobs)",
+                [],
+                |row| row.get(0),
+            )?;
+            if derived {
+                return Err(Error::Storage("backup contains derived memory data".into()));
+            }
         }
         drop(snapshot);
         let report = verify(&temporary)?;

@@ -537,3 +537,12 @@ The next increment implements the derived SQLite index. A separate
 supervisor integration precedes API exposure to profiles.
 [Probe and evidence](docs/phase-1/profile-memory-embedding-probe.md) ·
 [Checkpoint](docs/rades/profile-memory-embedding-probe-state.json)
+
+## F1-MEMORY-SEMANTIC-SEARCH-STORE
+
+SQLite v14 reserves indexing work per private note revision and model
+generation. The store fences stale leases, retries bounded failures, ranks
+live vectors, and excludes derived data from managed backups. The next
+increment supervises the local embedding process before API exposure.
+[SQLite and evidence](docs/phase-1/profile-memory-semantic-store.md) ·
+[Checkpoint](docs/rades/profile-memory-semantic-store-state.json)

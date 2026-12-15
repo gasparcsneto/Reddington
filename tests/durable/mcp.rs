@@ -377,7 +377,7 @@ fn restored_receipt_requires_new_authority_and_replay_requires_new_approval() {
         reddington::backup::create(&path.0.join("ledger.sqlite"), &backup)
             .unwrap()
             .schema_version,
-        13
+        14
     );
     let mut restored = SqliteStore::open(backup).unwrap();
     let issuer = [12; 32];

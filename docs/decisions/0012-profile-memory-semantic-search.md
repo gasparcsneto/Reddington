@@ -28,3 +28,10 @@ como referência experimental. A integração do supervisor, a admissão
 por tokens e as medições em corpus representativo permanecem separadas
 da construção do índice SQLite.
 [Qualificação e evidência](../phase-1/profile-memory-embedding-probe.md)
+
+O schema v14 usa uma linha de trabalho por nota, que guarda o vetor após
+publicação. A revisão rotaciona em cada edição e elimina essa linha.
+A geração separa ativações do mesmo modelo. Cópias gerenciadas descartam
+a configuração junto com as linhas derivadas para exigir nova habilitação
+no executor restaurado.
+[Implementação no SQLite](../phase-1/profile-memory-semantic-store.md)

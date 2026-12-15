@@ -3,6 +3,7 @@ pub mod backup;
 pub mod effects;
 pub mod hermes;
 pub mod mcp_approval;
+pub mod memory_embeddings;
 pub mod memory_sharing;
 pub mod model;
 pub mod model_turns;
