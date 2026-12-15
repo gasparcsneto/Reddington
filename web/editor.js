@@ -30,6 +30,8 @@ const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0,
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
 const branchEvents = new Set(['step.branch_selected', 'step.skipped'])
+const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed'])
+const maxWaitMs = 86_400_000
 const exactNumbers = typeof JSON.rawJSON === 'function' && JSON.parse('1.0', (_, value, context) => context?.source) === '1.0'
 const mcpStepEvents = new Set(['step.approval_required', 'step.mcp_approved', 'step.mcp_reserved', 'step.mcp_approval_expired'])
 const svg = 'http://www.w3.org/2000/svg'
@@ -170,7 +172,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait' }[node.kind]
     element.append(name, kind)
     const ports = { manual: ['output'], condition: ['input', 'true', 'false'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
@@ -235,15 +237,18 @@ function renderInspector() {
   byId('condition-op').value = condition?.op ?? 'exists'
   byId('condition-literal-control').hidden = !condition || condition.op === 'exists'
   byId('condition-literal').value = condition && condition.op !== 'exists' ? JSON.stringify(condition.value) : ''
+  byId('wait-control').hidden = selected?.kind !== 'wait'
+  byId('wait-duration').value = selected?.wait_ms ?? ''
   byId('mcp-node-fields').hidden = !mcp
   byId('mcp-node-text').value = mcp?.arguments.text ?? ''
   byId('mcp-node-limit').value = mcp?.arguments.limit ?? ''
   byId('mcp-node-limit').max = workflowMcp.capability?.max_limit ?? ''
   byId('mcp-node-text').disabled = !workflowMcp.capability
   byId('mcp-node-limit').disabled = !workflowMcp.capability
-  byId('add-mcp-node').hidden = !workflowMcp.capability || state.doc.schema_version === 3
+  byId('add-mcp-node').hidden = !workflowMcp.capability || state.doc.schema_version >= 3
   byId('add-mcp-node').disabled = state.doc.nodes.some((node) => node.kind === 'mcp_pure')
   byId('add-condition').hidden = state.doc.schema_version === 2
+  byId('add-wait-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   previous.disabled = !editable
@@ -287,6 +292,7 @@ function resetRun() {
   byId('replay-run').hidden = true
   byId('result').textContent = 'Select a run or execute the workflow.'
   byId('events').replaceChildren()
+  renderWaits([])
 }
 
 function useDocument(doc, revision) {
@@ -316,12 +322,9 @@ function newDocument() {
 
 async function openWorkflow(id) {
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
-  if (revision.workflow.schema_version === 4) {
-    message('Use the workflow API to edit timed workflows.', true)
-    return
-  }
-  if (revision.workflow.schema_version === 3 && !exactNumbers) {
-    message('Use the workflow API for conditions in browsers without exact JSON number support.', true)
+  if (revision.workflow.schema_version >= 3 && !exactNumbers) {
+    const feature = revision.workflow.schema_version === 4 ? 'timed workflows' : 'conditions'
+    message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
     return
   }
   useDocument(revision.workflow, revision.revision)
@@ -410,6 +413,21 @@ function storePredicate() {
 function storeInspector() {
   storeFields()
   storePredicate()
+  storeWait()
+}
+
+function storeWait() {
+  const node = selectedNode()
+  if (node?.kind !== 'wait') return
+  const raw = byId('wait-duration').value
+  const duration = Number(raw)
+  if (!/^\d+$/.test(raw) || duration < 1 || duration > maxWaitMs) {
+    throw new Error('Enter a whole wait duration from 1 to 86,400,000 milliseconds.')
+  }
+  if (node.wait_ms !== duration) {
+    node.wait_ms = duration
+    markDirty()
+  }
 }
 
 async function save() {
@@ -442,13 +460,30 @@ function drawRun(run) {
   if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
-    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by }) => ({ node_id, state, attempt,
+    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state }) => ({ node_id, state, attempt,
       ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
       ...(chosen_port ? { chosen_port } : {}), ...(skipped_by ? { skipped_by } : {}),
+      ...(wake_ms !== undefined ? { wake_ms, timer_state } : {}),
     })),
   }, null, 2)
+  renderWaits(run.steps)
   workflowMcp.run = run
   renderWorkflowMcp()
+}
+
+function renderWaits(steps) {
+  const panel = byId('run-waits')
+  const list = byId('run-wait-deadlines')
+  const waits = steps.filter(step => step.state === 'sleeping')
+  list.replaceChildren()
+  panel.hidden = waits.length === 0
+  for (const step of waits) {
+    const item = document.createElement('li')
+    const time = document.createElement('time')
+    displayUtcTime(time, step.wake_ms, true)
+    item.append(`${step.node_id} · Eligible at `, time)
+    list.append(item)
+  }
 }
 
 function appendEvent(event) {
@@ -457,13 +492,17 @@ function appendEvent(event) {
   if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
   if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : 'False'}`
   if (event.decision) line.textContent += ` · Branch of ${event.decision}`
+  if (waitEvents.has(event.kind)) {
+    const time = document.createElement('time')
+    if (displayUtcTime(time, event.wake_ms, true)) line.append(' · Deadline ', time)
+  }
   byId('events').append(line)
 }
 
 async function updateRunEvent(id, source, event) {
   if (state.stream !== source) return
   appendEvent(event)
-  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !branchEvents.has(event.kind)) return
+  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !branchEvents.has(event.kind) && !waitEvents.has(event.kind)) return
   const current = await readWorkflowApi(`/api/runs/${id}`)
   if (state.stream !== source) return
   drawRun(current)
@@ -664,6 +703,7 @@ byId('workflow-name').oninput = markDirty
 byId('fields').onchange = action(() => storeFields())
 byId('condition-path').onchange = action(storePredicate)
 byId('condition-literal').onchange = action(storePredicate)
+byId('wait-duration').onchange = action(storeWait)
 byId('condition-op').onchange = action(() => {
   const op = byId('condition-op').value
   byId('condition-literal-control').hidden = op === 'exists'
@@ -680,7 +720,7 @@ for (const id of ['mcp-node-text', 'mcp-node-limit']) {
 }
 function edgeFrom(source, target, port) {
   const edge = { from: source, to: target }
-  if (state.doc.schema_version === 3) {
+  if (state.doc.schema_version >= 3) {
     const parent = state.doc.nodes.find(node => node.id === source)
     edge.from_port = parent?.kind === 'condition' ? port ?? 'true' : 'main'
   }
@@ -707,8 +747,10 @@ byId('source-port').onchange = action(({ target }) => {
 })
 function addNode(config) {
   storeInspector()
-  if (config.kind === 'condition' && state.doc.schema_version === 1) {
-    state.doc.schema_version = 3
+  const previousVersion = state.doc.schema_version
+  if (config.kind === 'wait') state.doc.schema_version = 4
+  if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
+  if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
   }
   const parent = selectedNode() ?? state.doc.nodes[0]
@@ -730,8 +772,14 @@ byId('add-condition').onclick = action(() => {
   addNode({ kind: 'condition', predicate: { op: 'exists', path: ['value'] } })
   byId('condition-path').focus()
 })
+byId('add-wait-node').onclick = action(() => {
+  if (!exactNumbers) throw new Error('Use the workflow API for timed workflows in browsers without exact JSON number support.')
+  if (state.doc.schema_version === 2) return
+  addNode({ kind: 'wait', wait_ms: 1000 })
+  byId('wait-duration').focus()
+})
 byId('add-mcp-node').onclick = action(() => {
-  if (!workflowMcp.capability || state.doc.schema_version === 3 || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
+  if (!workflowMcp.capability || state.doc.schema_version >= 3 || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
   const { tool, protocol, schema_sha256, fixture_sha256 } = workflowMcp.capability
   addNode({ kind: 'mcp_pure', mcp: { tool, protocol, schema_sha256, fixture_sha256, arguments: { text: '', limit: 16 } } })
   byId('mcp-node-text').focus()
@@ -818,11 +866,12 @@ function clearMemorySearch() {
   renderMemorySearch()
 }
 
-function displayMemoryExpiry(time, expires) {
-  const date = new Date(expires)
-  if (Number.isSafeInteger(expires) && Number.isFinite(date.getTime())) {
+function displayUtcTime(time, milliseconds, precise = false) {
+  const date = new Date(milliseconds)
+  if (Number.isSafeInteger(milliseconds) && Number.isFinite(date.getTime())) {
     time.dateTime = date.toISOString()
-    time.textContent = `${date.toLocaleString(undefined, { timeZone: 'UTC' })} UTC`
+    time.textContent = precise ? time.dateTime.replace('T', ' ').replace('Z', ' UTC')
+      : `${date.toLocaleString(undefined, { timeZone: 'UTC' })} UTC`
     return true
   }
   time.removeAttribute('datetime')
@@ -832,7 +881,7 @@ function displayMemoryExpiry(time, expires) {
 
 function showMemoryNote(note) {
   const time = byId('memory-stored-expiry')
-  const timed = displayMemoryExpiry(time, note?.expires_ms)
+  const timed = displayUtcTime(time, note?.expires_ms)
   byId('memory-value').value = note?.value ?? ''
   byId('memory-stored-policy').hidden = !note
   time.hidden = !timed
@@ -908,7 +957,7 @@ function memorySearchResult(note) {
   dates.className = 'memory-search-dates'
   for (const [label, millis] of [['Updated ', note.updated_ms], ['Expires ', note.expires_ms]]) {
     const time = document.createElement('time')
-    if (displayMemoryExpiry(time, millis)) {
+    if (displayUtcTime(time, millis)) {
       const line = document.createElement('span')
       line.append(label, time)
       dates.append(line)
@@ -2258,7 +2307,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    const editable = saved.find(entry => entry.schema_version !== 4 && (entry.schema_version !== 3 || exactNumbers))
+    const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }
