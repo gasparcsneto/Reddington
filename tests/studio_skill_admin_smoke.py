@@ -12,6 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from identity_smoke import auth_file, call
 from server_harness import launch, test_binary
+from skills_api_smoke import DRAFTS
 from studio_mcp_workflow_smoke import sign_in
 
 SKILL_ID = "field-notes"
@@ -67,6 +68,49 @@ def read_current_grant(panel, *, generation, revision, digest="—"):
     expect(panel.locator("#skill-admin-generation")).to_have_text(str(generation))
     expect(panel.locator("#skill-admin-current-revision")).to_have_text(revision)
     expect(panel.locator("#skill-admin-current-digest")).to_have_text(digest)
+
+
+def reopen_from_catalog(page, base, tokens, operator, reference):
+    for number in range(10):
+        package = {
+            "manifest": {"schema_version": 1, "id": f"draft-{number}", "title": f"Draft {number}"},
+            "markdown": "This text should only load on review.",
+        }
+        call(base, DRAFTS + "0", method="POST", payload=package, token=operator, status=201)
+
+    inspected = []
+    page.on("request", lambda request: inspected.append(request.url)
+            if "/api/skills/revisions/" in request.url else None)
+    page.get_by_role("button", name="Sign out").press("Enter")
+    expect(page.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
+    admin, _ = open_admin(page, base, tokens, "operator")
+    catalog = admin.locator("#skill-admin-catalog")
+    catalog.get_by_text("Saved revisions", exact=True).press("Enter")
+    listing = catalog.get_by_role("list", name="Saved skill revisions")
+    expect(listing.get_by_role("listitem")).to_have_count(10)
+    expect(listing.get_by_role("listitem").first).to_contain_text("Submitted by operator · Draft")
+    expect(catalog.get_by_role("button", name="Previous page")).to_be_disabled()
+    assert not inspected
+
+    catalog.get_by_role("button", name="Next page").press("Enter")
+    expect(listing).to_be_focused()
+    expect(listing.get_by_role("listitem")).to_have_count(1)
+    expect(listing.get_by_role("listitem").first).to_contain_text("Published by operator")
+    expect(catalog.get_by_role("button", name="Next page")).to_be_disabled()
+    assert not inspected
+    page.keyboard.press("Tab")
+    entry = listing.get_by_role("button", name="Field notes · field-notes · r1")
+    expect(entry).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(admin.get_by_label("Reviewed Markdown")).to_be_focused()
+    assert admin.get_by_label("Reviewed Markdown").text_content() == MARKDOWN
+    expect(admin.locator("#skill-admin-digest")).to_have_text(reference["package_sha256"])
+    assert inspected == [
+        f'{base}/api/skills/revisions/{SKILL_ID}/1?package_sha256={reference["package_sha256"]}',
+    ]
+    catalog.get_by_role("button", name="Previous page").press("Enter")
+    expect(listing).to_be_focused()
+    expect(listing.get_by_role("listitem")).to_have_count(10)
 
 
 def exercise(browser, base, tokens, width, height):
@@ -156,6 +200,7 @@ def exercise(browser, base, tokens, width, height):
         ("skill.drafted", "operator"), ("skill.published", "operator"),
         ("skill.granted", "operator"), ("skill.revoked", "reviewer"),
     ]
+    reopen_from_catalog(page, base, tokens, token, reference)
     assert not failures and not probe
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
     for client in (page, peer, profile):
@@ -175,7 +220,7 @@ def main():
             with launch(test_binary(), root / f"studio-{width}.sqlite") as base:
                 exercise(browser, base, tokens, width, height)
         browser.close()
-    print("Studio skill administration smoke passed — two operators, keyboard, publication, stale grant and revocation.")
+    print("Studio skill administration smoke passed — keyboard, publication, grant fencing, revocation and paginated reopening.")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ let agentSending = false
 const agentSkill = { catalog: [], review: null, selection: null, busy: false, stale: false }
 const chooseSkillAgain = '?'
 const skillAdmin = { review: null, grant: null, busy: false }
+const skillRevisionCatalog = { page: null, cursors: [null] }
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
@@ -784,7 +785,7 @@ function renderSkillAdmin() {
   const { review, grant, busy } = skillAdmin
   const reference = review?.reference
   const published = Boolean(review?.published_by)
-  for (const form of ['draft', 'inspect', 'grant']) {
+  for (const form of ['catalog', 'draft', 'inspect', 'grant']) {
     byId(`skill-admin-${form}-fields`).disabled = busy
   }
   byId('skill-admin-review').hidden = !review
@@ -847,6 +848,63 @@ async function inspectAdminSkill(reference) {
   return review.published_by ? 'Published revision loaded.' : 'Review the saved draft before publishing.'
 }
 
+function renderSkillRevisionCatalog() {
+  const { page, cursors } = skillRevisionCatalog
+  const list = byId('skill-admin-catalog-list')
+  list.replaceChildren()
+  for (const entry of page?.entries ?? []) {
+    const { reference } = entry
+    const item = document.createElement('li')
+    const open = document.createElement('button')
+    open.type = 'button'
+    open.textContent = `${entry.title} · ${reference.skill_id} · r${reference.revision}`
+    open.onclick = () => openAdminSkill(reference)
+    const provenance = document.createElement('span')
+    provenance.textContent = entry.published_by
+      ? `Submitted by ${entry.submitted_by} · Published by ${entry.published_by}`
+      : `Submitted by ${entry.submitted_by} · Draft`
+    item.append(open, provenance)
+    list.append(item)
+  }
+  byId('skill-admin-catalog-prev').disabled = cursors.length === 1
+  byId('skill-admin-catalog-next').disabled = !page?.next_after
+  byId('skill-admin-catalog-status').textContent = page?.entries.length
+    ? `Page ${cursors.length} · ${page.entries.length} revisions`
+    : page ? 'No revisions on this page.' : 'Refresh the catalog to view saved revisions.'
+}
+
+function loadSkillRevisionCatalog(cursors, focus = true) {
+  return skillAdminAction(async () => {
+    const after = cursors.at(-1)
+    const query = after ? `?after=${encodeURIComponent(after)}` : ''
+    const page = await request(`/api/skills/revisions${query}`)
+    skillRevisionCatalog.page = page
+    skillRevisionCatalog.cursors = cursors
+    renderSkillRevisionCatalog()
+    return ''
+  }, focus ? 'skill-admin-catalog-list' : null)
+}
+
+byId('skill-admin-catalog').ontoggle = () => {
+  if (byId('skill-admin-catalog').open && !skillRevisionCatalog.page) {
+    return loadSkillRevisionCatalog([null], false)
+  }
+}
+byId('skill-admin-catalog-refresh').onclick = () => loadSkillRevisionCatalog([null])
+byId('skill-admin-catalog-prev').onclick = () => loadSkillRevisionCatalog(skillRevisionCatalog.cursors.slice(0, -1))
+byId('skill-admin-catalog-next').onclick = () =>
+  loadSkillRevisionCatalog([...skillRevisionCatalog.cursors, skillRevisionCatalog.page.next_after])
+
+function openAdminSkill(reference) {
+  return skillAdminAction(async () => {
+    skillAdmin.review = null
+    skillAdmin.grant = null
+    renderSkillAdmin()
+    rememberSkillReference(reference)
+    return inspectAdminSkill(reference)
+  }, 'skill-admin-markdown')
+}
+
 byId('skill-admin-draft').onsubmit = (event) => {
   event.preventDefault()
   return skillAdminAction(async () => {
@@ -859,6 +917,9 @@ byId('skill-admin-draft').onsubmit = (event) => {
       manifest: { schema_version: 1, id, title: byId('skill-admin-title').value.trim() },
       markdown: byId('skill-admin-text').value,
     })
+    skillRevisionCatalog.page = null
+    skillRevisionCatalog.cursors = [null]
+    renderSkillRevisionCatalog()
     rememberSkillReference(reference)
     byId('skill-admin-reopen').open = true
     return inspectAdminSkill(reference)
@@ -889,6 +950,11 @@ byId('skill-admin-publish').onclick = () => skillAdminAction(async () => {
   const published = await request('/api/skills/publications', reference)
   if (!sameSkillReference(published, reference)) throw new Error('Publication could not be verified.')
   skillAdmin.review = { ...review, published_by: session.principal.id }
+  const listed = skillRevisionCatalog.page?.entries.find((entry) => sameSkillReference(entry.reference, reference))
+  if (listed) {
+    listed.published_by = session.principal.id
+    renderSkillRevisionCatalog()
+  }
   return 'Revision published. Choose a profile to manage access.'
 }, 'skill-admin-profile', 'Publication changed. Verify the current revision before publishing.')
 

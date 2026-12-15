@@ -81,3 +81,12 @@ antes de publicar. A troca de concessão exige carregar o estado
 corrente do perfil. Após conflito de geração, o Studio descarta a vista
 para que uma nova operação use um estado consultado explicitamente.
 [Administração e evidências](../phase-1/studio-skill-admin.md)
+
+## Descoberta administrativa
+
+O catálogo lista revisões em páginas limitadas, com metadados e
+proveniência, sob a mesma barreira de sessão das demais rotas do
+operador. O cursor usa identificador e revisão. A inspeção exige a
+referência com digest e é a única leitura de catálogo que carrega
+o texto. O perfil mantém sua vista de concessões.
+[Catálogo e evidências](../phase-1/skills-admin-catalog.md)

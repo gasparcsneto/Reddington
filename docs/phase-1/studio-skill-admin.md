@@ -8,9 +8,9 @@ valida o pacote e devolve a referência imutável com SHA-256.
 
 O Studio abre a revisão salva, exibe o texto literal e mostra quem
 a submeteu e, se publicada, quem a publicou. Publicar é uma ação
-explícita sobre a referência revisada. Um operador também pode abrir uma
-revisão existente por identificador, número e digest. A descoberta
-administrativa de referências existentes fica para o próximo lote.
+explícita sobre a referência revisada. O operador pode reabrir uma
+revisão pelo catálogo ou informar seu identificador, número e digest.
+[Catálogo](skills-admin-catalog.md)
 
 Ao administrar acesso, o operador escolhe um perfil por ID e consulta
 a concessão atual antes de alterá-la. O Studio exibe a geração e a
