@@ -1,0 +1,25 @@
+# ADR 0006 · Aprovação MCP na execução versionada
+
+**Estado.** Contrato aceito para orientar o próximo lote. A capacidade ainda
+aguarda implementação e testes de integração.
+
+O primeiro nó MCP de workflow usa uma fixture pura local, argumentos
+literais e um documento v2. O armazenamento fixa a revisão na admissão do
+run. O supervisor exige aprovação do operador para a execução e o nó
+específicos, incluindo o protocolo, o esquema, os argumentos e o pacote da
+fixture. Uma aprovação da API avulsa pertence ao seu próprio fluxo.
+
+A reserva do despacho consome a aprovação e grava lease e evento na mesma
+transação SQLite. O processo começa depois do commit. O custo dessa
+escolha é a possibilidade de consumir a aprovação sem ter iniciado o
+peer, caso o supervisor caia entre o commit e o spawn. Em qualquer
+interrupção após a reserva sem resultado durável, o nó fica terminal
+com resultado incerto. O operador pode criar outro run na revisão
+original e aprová-lo. O armazenamento protege uma reserva por nó do
+run. O efeito ou a confirmação externa permanecem garantias distintas.
+
+O supervisor autenticado do login emissor pode reservar o despacho. A
+fila comum continua executando os tipos v1. O snapshot de resultado e a
+liberação dos filhos continuam atômicos. O contrato preserva layout,
+seleção e interpretação do documento v1. [Contrato e critérios](../phase-1/mcp-workflow-spec.md) ·
+[ADR do runtime](0004-runtime-contracts.md)

@@ -567,3 +567,12 @@ fn preview_receipt_can_be_consumed_once_across_connections() {
         );
     });
 }
+
+#[test]
+fn proposed_mcp_workflow_document_is_not_enabled_by_the_v1_runtime() {
+    let proposal = serde_json::from_str(include_str!("fixtures/workflow-mcp-v2.json"))
+        .expect("the proposed v2 document is valid JSON");
+    let accepted = serde_json::from_value::<Workflow>(proposal)
+        .is_ok_and(|document| document.validate().is_ok());
+    assert!(!accepted);
+}

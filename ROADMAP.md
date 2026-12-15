@@ -129,3 +129,14 @@ expiration, result and receipt status. The next lot specifies MCP approval
 bound to a versioned workflow and a controlled pure node.
 [Studio review and checks](docs/phase-1/studio-mcp-pure.md) ·
 [Checkpoint](docs/rades/studio-mcp-pure-state.json)
+
+## F1-MCP-WORKFLOW-SPEC
+
+The v2 contract binds review to a workflow revision, run, node, fixture
+bundle, schema and literal arguments. Consumption and the execution lease
+share one transaction. A crash after reservation leaves a terminal unknown
+outcome without automatic re-dispatch. The reference model exercises these
+rules. The next lot implements and tests the SQLite store contract before
+wiring a workflow node to a peer.
+[Contract and cases](docs/phase-1/mcp-workflow-spec.md) ·
+[Checkpoint](docs/rades/mcp-workflow-spec-state.json)
