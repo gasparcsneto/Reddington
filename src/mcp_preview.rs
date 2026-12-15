@@ -10,7 +10,7 @@ use reddington::mcp_approval::{
 };
 use reddington::model::Error;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path as FilePath, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use tokio::process::Command;
 use tokio::sync::Semaphore;
 
 const MAX_OUTPUT: u64 = 8_192;
-const PREVIEW_DEADLINE: Duration = Duration::from_secs(7);
+pub(crate) const PREVIEW_DEADLINE: Duration = Duration::from_secs(7);
 const RUN_PREVIEW: &str = "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('integrations.mcp_pure', run_name='__main__')";
 
 pub type Config = Option<Arc<Preview>>;
@@ -59,15 +59,15 @@ struct Output {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct PreviewText {
-    preview: String,
-    truncated: bool,
+pub(crate) struct PreviewText {
+    pub preview: String,
+    pub truncated: bool,
 }
 
-async fn run(preview: &Preview, arguments: &Arguments) -> Option<Output> {
+pub(crate) async fn run(root: &FilePath, arguments: &Arguments) -> Option<PreviewText> {
     let mut child = Command::new("/usr/bin/python3")
         .args(["-I", "-B", "-c", RUN_PREVIEW])
-        .arg(&preview.root)
+        .arg(root)
         .args(["--tool", TOOL, "--arguments", "-"])
         .env_clear()
         .stdin(Stdio::piped())
@@ -99,7 +99,7 @@ async fn run(preview: &Preview, arguments: &Arguments) -> Option<Output> {
     {
         return None;
     }
-    Some(output)
+    Some(output.result)
 }
 
 pub async fn approve(
@@ -181,7 +181,7 @@ pub async fn invoke(
             Ok((scope, id, arguments))
         })
         .await?;
-        let outcome = tokio::time::timeout(PREVIEW_DEADLINE, run(&preview, &arguments)).await;
+        let outcome = tokio::time::timeout(PREVIEW_DEADLINE, run(&preview.root, &arguments)).await;
         let success = matches!(outcome, Ok(Some(_)));
         let receipt = db(store, move |store| {
             store.finish_preview(&scope, &id, success)
@@ -190,7 +190,7 @@ pub async fn invoke(
         let (status, body) = match outcome {
             Ok(Some(output)) => (
                 StatusCode::OK,
-                serde_json::json!({"receipt":receipt,"result":output.result}),
+                serde_json::json!({"receipt":receipt,"result":output}),
             ),
             Ok(None) => (
                 StatusCode::BAD_GATEWAY,

@@ -33,3 +33,13 @@ migração, as disputas entre conexões e a recuperação são reproduzíveis
 a partir do relatório do lote. A barreira de login vivo e a verificação
 dos bytes do pacote pertencem ao supervisor emissor.
 [Implementação e evidências](../phase-1/mcp-workflow-store.md)
+
+## Integração do supervisor
+
+A capacidade de workflow usa opt-in local e um teste de namespaces na
+inicialização. O pacote da fixture acompanha o binário e é copiado para
+execução privada com hash verificado. A ação explícita de despacho é
+separada da aprovação. O supervisor limita uma chamada em andamento,
+compartilha a barreira de revogação com a identidade local e verifica a
+lease antes de iniciar e durante a execução.
+[Integração e evidências](../phase-1/mcp-workflow-dispatch.md)

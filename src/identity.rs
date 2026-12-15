@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use reddington::mcp_approval::Scope;
-use reddington::model::valid_id;
+use reddington::model::{Error, Result as StoreResult, valid_id};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -131,6 +131,23 @@ fn token_digest(token: &str) -> Option<DigestBytes> {
 }
 
 impl Identity {
+    pub fn with_live_operator<T>(
+        &self,
+        access: &Access,
+        operation: impl FnOnce(&Scope) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        let sessions = self.sessions.lock().map_err(|_| Error::Forbidden)?;
+        let session = access.operator_session().ok_or(Error::Forbidden)?;
+        if !sessions
+            .values()
+            .any(|active| Arc::ptr_eq(&active.revoked, &session.revoked))
+        {
+            return Err(Error::Forbidden);
+        }
+        let scope = access.approval_scope().ok_or(Error::Forbidden)?;
+        operation(&scope)
+    }
+
     pub fn load() -> Result<Config, Box<dyn std::error::Error>> {
         let Some(path) = std::env::var_os("REDDINGTON_AUTH_FILE") else {
             return Ok(None);
@@ -345,4 +362,50 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
         request.extensions_mut().insert(Access(None));
     }
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn captured_access_cannot_cross_a_login_replacement_or_logout() {
+        let identity = Arc::new(Identity {
+            accounts: HashMap::new(),
+            sessions: Mutex::default(),
+        });
+        let principal = Principal {
+            id: "owner".into(),
+            role: Role::Operator,
+            profile: None,
+        };
+        let first = identity.issue(&principal).unwrap();
+        let first_access = Access(identity.session(token_digest(&first).unwrap()));
+        assert_eq!(
+            identity
+                .with_live_operator(&first_access, |scope| {
+                    assert!(identity.sessions.try_lock().is_err());
+                    Ok(scope.operator.clone())
+                })
+                .unwrap(),
+            "owner"
+        );
+        let second = identity.issue(&principal).unwrap();
+        assert_eq!(
+            identity.with_live_operator(&first_access, |_| Ok(())),
+            Err(Error::Forbidden)
+        );
+        let second_access = Access(identity.session(token_digest(&second).unwrap()));
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {second}").parse().unwrap(),
+        );
+        let response = logout(Extension(Some(identity.clone())), headers).await;
+        assert_eq!(response.0["signed_out"], true);
+        assert_eq!(
+            identity.with_live_operator(&second_access, |_| Ok(())),
+            Err(Error::Forbidden)
+        );
+    }
 }

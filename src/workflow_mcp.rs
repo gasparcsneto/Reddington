@@ -335,12 +335,13 @@ impl SqliteStore {
         generation: i64,
         authority: &Authority<'_>,
         worker: &str,
-        now: i64,
+        clock: impl FnOnce() -> Result<i64>,
     ) -> Result<McpLease> {
         if !valid_id(worker) {
             return Err(Error::Invalid("invalid worker id".into()));
         }
         let tx = self.write()?;
+        let now = clock()?;
         let gate = open_gate(&tx, run, node, now)?;
         if gate.state != "approved" || gate.proposal.generation != generation {
             return Err(Error::Conflict("MCP approval is inactive".into()));
@@ -398,7 +399,7 @@ impl SqliteStore {
         lease: &McpLease,
         preview: &str,
         truncated: bool,
-        now: i64,
+        clock: impl FnOnce() -> i64,
     ) -> Result<()> {
         if !lease.arguments.matches(preview, truncated) {
             return Err(Error::Invalid(
@@ -410,23 +411,29 @@ impl SqliteStore {
             ("truncated".into(), truncated.into()),
         ]);
         let tx = self.write()?;
+        let now = clock();
         check_lease(&tx, lease, now)?;
         finish_step(&tx, lease.run_id, &lease.node_id, &output, now)?;
         tx.commit()?;
         Ok(())
     }
 
+    pub fn check_workflow_mcp_lease(&self, lease: &McpLease, now: i64) -> Result<()> {
+        check_lease(&self.connection, lease, now)
+    }
+
     pub fn fail_workflow_mcp(
         &mut self,
         lease: &McpLease,
         failure: McpFailure,
-        now: i64,
+        clock: impl FnOnce() -> i64,
     ) -> Result<()> {
         let code = match failure {
             McpFailure::Timeout => "mcp_timeout",
             McpFailure::Failed => "mcp_failed",
         };
         let tx = self.write()?;
+        let now = clock();
         check_lease(&tx, lease, now)?;
         terminal_failure(&tx, lease.run_id, &lease.node_id, code, now)?;
         tx.commit()?;
@@ -434,7 +441,7 @@ impl SqliteStore {
     }
 }
 
-fn check_lease(tx: &Transaction<'_>, lease: &McpLease, now: i64) -> Result<()> {
+fn check_lease(tx: &Connection, lease: &McpLease, now: i64) -> Result<()> {
     let active: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM steps AS step JOIN workflow_mcp_steps AS gate USING(run_id,node_id)
          JOIN workflow_mcp_approvals AS receipt USING(run_id,node_id,generation)

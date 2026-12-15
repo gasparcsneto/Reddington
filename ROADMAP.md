@@ -150,3 +150,12 @@ covered by store acceptance tests. The next lot connects the pinned local
 fixture to an authenticated supervisor with revocation and cancellation.
 [Store and acceptance evidence](docs/phase-1/mcp-workflow-store.md) ·
 [Checkpoint](docs/rades/mcp-workflow-store-state.json)
+
+## F1-MCP-WORKFLOW-DISPATCH
+
+An authenticated local supervisor can dispatch the packaged pure MCP
+workflow fixture with a live operator receipt. Successful Bubblewrap
+execution and sandbox denial have local HTTP evidence. The next lot
+adds the v2 review and dispatch flow in the Studio.
+[Runtime and acceptance evidence](docs/phase-1/mcp-workflow-dispatch.md) ·
+[Checkpoint](docs/rades/mcp-workflow-dispatch-state.json)

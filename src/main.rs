@@ -2,6 +2,7 @@ mod identity;
 mod inference;
 mod mcp_catalog;
 mod mcp_preview;
+mod mcp_workflow;
 
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -157,12 +158,24 @@ async fn list_workflows(
 
 async fn publish(
     State(store): State<Store>,
+    Extension(supervisor): Extension<mcp_workflow::Config>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<identity::Access>,
     Json(doc): Json<Publication>,
 ) -> ApiResult<(StatusCode, Json<model::Revision>)> {
-    Ok((
-        StatusCode::CREATED,
-        Json(db(store, move |s| s.publish(doc)).await?),
-    ))
+    let revision = if doc.workflow.schema_version == 2 {
+        mcp_workflow::authorized(
+            store,
+            supervisor,
+            identity,
+            access,
+            move |s, authority, _| s.publish_mcp(doc, authority.fixture),
+        )
+        .await?
+    } else {
+        db(store, move |s| s.publish(doc)).await?
+    };
+    Ok((StatusCode::CREATED, Json(revision)))
 }
 
 fn query_integer(query: Option<String>, expected: &str) -> ApiResult<Option<i64>> {
@@ -197,9 +210,23 @@ async fn list_runs(
 
 async fn submit(
     State(store): State<Store>,
+    Extension(supervisor): Extension<mcp_workflow::Config>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<identity::Access>,
     Json(request): Json<StartRun>,
 ) -> ApiResult<(StatusCode, Json<model::Admission>)> {
-    let response = db(store, move |s| s.submit(request, now_ms())).await?;
+    let response = if supervisor.is_some() {
+        mcp_workflow::authorized(
+            store,
+            supervisor,
+            identity,
+            access,
+            move |s, authority, _| s.submit_mcp(request, authority.fixture, now_ms()),
+        )
+        .await?
+    } else {
+        db(store, move |s| s.submit(request, now_ms())).await?
+    };
     let status = if response.reused {
         StatusCode::OK
     } else {
@@ -211,11 +238,23 @@ async fn submit(
 async fn replay(
     State(store): State<Store>,
     Path(id): Path<i64>,
+    Extension(supervisor): Extension<mcp_workflow::Config>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<identity::Access>,
 ) -> ApiResult<(StatusCode, Json<model::Admission>)> {
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(db(store, move |s| s.replay(id, now_ms())).await?),
-    ))
+    let response = if supervisor.is_some() {
+        mcp_workflow::authorized(
+            store,
+            supervisor,
+            identity,
+            access,
+            move |s, authority, _| s.replay_mcp(id, authority.fixture, now_ms()),
+        )
+        .await?
+    } else {
+        db(store, move |s| s.replay(id, now_ms())).await?
+    };
+    Ok((StatusCode::ACCEPTED, Json(response)))
 }
 
 async fn cancel(
@@ -498,6 +537,7 @@ fn app(
     identity: identity::Config,
     mcp: mcp_catalog::Config,
     preview: mcp_preview::Config,
+    workflow_preview: mcp_workflow::Config,
 ) -> Router {
     let public = Router::new()
         .route(
@@ -556,6 +596,15 @@ fn app(
         .route("/api/tools", get(tools))
         .route("/api/mcp/catalog", get(mcp_catalog::read))
         .route("/api/mcp/pure", get(mcp_preview::describe))
+        .route("/api/mcp/workflow", get(mcp_workflow::capability))
+        .route(
+            "/api/runs/{id}/steps/{node}/mcp-approval",
+            get(mcp_workflow::proposal).post(mcp_workflow::approve),
+        )
+        .route(
+            "/api/runs/{id}/steps/{node}/mcp-dispatch",
+            post(mcp_workflow::dispatch),
+        )
         .route("/api/mcp/pure/approvals", post(mcp_preview::approve))
         .route(
             "/api/mcp/pure/approvals/{id}",
@@ -592,6 +641,7 @@ fn app(
         .layer(Extension(model))
         .layer(Extension(mcp))
         .layer(Extension(preview))
+        .layer(Extension(workflow_preview))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(local_guard))
         .with_state(store)
@@ -690,6 +740,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mcp = mcp_catalog::PinnedCatalog::load(identity.is_some())?;
     let preview = mcp_preview::Preview::load(identity.is_some())?;
+    let workflow_preview = mcp_workflow::Supervisor::load(identity.is_some()).await?;
     let worker = match std::env::var("REDDINGTON_WORKER").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("local") => {
             Some(tokio::spawn(work(store.clone(), worker_id)))
@@ -720,10 +771,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatcher = effects
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
-    let server = axum::serve(listener, app(store, effects, model, identity, mcp, preview))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        });
+    let server = axum::serve(
+        listener,
+        app(
+            store,
+            effects,
+            model,
+            identity,
+            mcp,
+            preview,
+            workflow_preview,
+        ),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    });
     let result = server.await;
     if let Some(dispatcher) = dispatcher {
         dispatcher.abort();
