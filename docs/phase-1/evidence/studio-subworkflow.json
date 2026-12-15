@@ -1,0 +1,41 @@
+{
+  "baseline": "76cba7e09f3574fa0773776bee48e5abebbfb8a7",
+  "baseline_ci": 49662640081,
+  "workflow_ir": 7,
+  "matrix_id": "N8-011",
+  "python_passed": 258,
+  "rust_passed": 180,
+  "rust_ignored": 2,
+  "chromium": "156.0.8078.79",
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "local_browser_tests": [
+    "studio_subworkflow_smoke.py",
+    "studio_workflow_batch_smoke.py",
+    "studio_workflow_join_smoke.py",
+    "studio_workflow_wait_smoke.py"
+  ],
+  "checks": [
+    "keyboard_configuration",
+    "fixed_target_revision_review",
+    "missing_revision",
+    "preserved_v6_publication",
+    "v7_composes_with_batch",
+    "parent_child_navigation",
+    "managed_child_controls",
+    "pinned_replay",
+    "cancelled_tree",
+    "exact_number_guard",
+    "mobile_layout"
+  ],
+  "scope": "Local Chromium acceptance for pinned pure subworkflows. Regular CI validates JavaScript syntax and exercises the Rust motor over HTTP.",
+  "next_task": "F1-WORKFLOW-PORTABILITY-CONTRACT"
+}

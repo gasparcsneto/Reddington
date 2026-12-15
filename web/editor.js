@@ -8,7 +8,7 @@ const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
-const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
+const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [] }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 let inference
@@ -29,7 +29,8 @@ const skillRevisionCatalog = { page: null, cursors: [null] }
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
-const graphEvents = new Set(['step.branch_selected', 'step.skipped', 'step.join_ready', 'step.batch_checkpoint'])
+const graphEvents = new Set(['step.branch_selected', 'step.skipped', 'step.join_ready', 'step.batch_checkpoint',
+  'step.child_admitted', 'step.child_resumed', 'step.child_failed'])
 const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed'])
 const maxWaitMs = 86_400_000
 const maxBatchSize = 64
@@ -191,7 +192,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', call: 'Subworkflow' }[node.kind]
     element.append(name, kind)
     const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
@@ -277,6 +278,7 @@ function renderInspector() {
   byId('batch-fields').hidden = selected?.kind !== 'batch'
   byId('batch-path').value = selected?.item_path ? JSON.stringify(selected.item_path) : ''
   byId('batch-size').value = selected?.batch_size ?? ''
+  renderCall(selected?.kind === 'call' ? selected : null)
   byId('mcp-node-fields').hidden = !mcp
   byId('mcp-node-text').value = mcp?.arguments.text ?? ''
   byId('mcp-node-limit').value = mcp?.arguments.limit ?? ''
@@ -289,6 +291,7 @@ function renderInspector() {
   byId('add-wait-node').hidden = state.doc.schema_version === 2
   byId('add-join-node').hidden = state.doc.schema_version === 2
   byId('add-batch-node').hidden = state.doc.schema_version === 2
+  byId('add-call-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -308,6 +311,19 @@ function renderInspector() {
   }
   renderJoin(isJoin ? selected : null)
   byId('remove-node').disabled = !editable
+}
+
+function renderCall(node) {
+  byId('call-fields').hidden = !node
+  if (!node) return
+  const target = byId('call-target')
+  target.replaceChildren(new Option('Choose a workflow', ''))
+  for (const entry of state.catalog.filter(entry => entry.id !== state.doc.id)) {
+    target.add(new Option(`${entry.name} · ${entry.id}`, entry.id))
+  }
+  target.value = node.workflow_id ?? ''
+  byId('call-revision').value = node.revision ?? ''
+  byId('call-review-result').textContent = ''
 }
 
 function joinButton(label, operation, disabled = false) {
@@ -406,6 +422,7 @@ function resetRun() {
   byId('events').replaceChildren()
   renderWaits([])
   renderBatches([])
+  renderRunRelations({ steps: [] })
 }
 
 function useDocument(doc, revision) {
@@ -435,12 +452,8 @@ function newDocument() {
 
 async function openWorkflow(id) {
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
-  if (revision.workflow.schema_version === 7) {
-    message('Use the workflow API to edit workflows with subworkflow calls.', true)
-    return
-  }
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
-    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches' }[revision.workflow.schema_version]
+    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'subworkflow calls' }[revision.workflow.schema_version]
     message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
     return
   }
@@ -452,6 +465,8 @@ async function openWorkflow(id) {
 
 async function listWorkflows() {
   const entries = await request('/api/workflows')
+  state.catalog = entries
+  if (state.doc && selectedNode()?.kind === 'call') renderCall(selectedNode())
   const nav = byId('workflows')
   nav.replaceChildren()
   for (const entry of entries) {
@@ -539,6 +554,24 @@ function storeInspector() {
   storeWait()
   storeJoinNames()
   storeBatch()
+  storeCall()
+}
+
+function storeCall() {
+  const node = selectedNode()
+  if (node?.kind !== 'call') return
+  const workflow = byId('call-target').value
+  const raw = byId('call-revision').value
+  const revision = Number(raw)
+  if (!workflow || !/^\d+$/.test(raw) || !Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error('Choose a target workflow and enter a whole positive revision.')
+  }
+  if (node.workflow_id !== workflow || node.revision !== revision) {
+    node.workflow_id = workflow
+    node.revision = revision
+    byId('call-review-result').textContent = ''
+    markDirty()
+  }
 }
 
 function storeBatch() {
@@ -623,23 +656,53 @@ async function save() {
 function drawRun(run) {
   const pill = byId('run-state')
   pill.dataset.state = run.state
-  byId('cancel-run').hidden = terminal.has(run.state)
-  byId('replay-run').hidden = !terminal.has(run.state)
+  byId('cancel-run').hidden = Boolean(run.parent_run) || terminal.has(run.state)
+  byId('replay-run').hidden = Boolean(run.parent_run) || !terminal.has(run.state)
   pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
   if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
-    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state, batch }) => ({ node_id, state, attempt,
+    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state, batch, child_run }) => ({ node_id, state, attempt,
       ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
       ...(chosen_port ? { chosen_port } : {}), ...(skipped_by ? { skipped_by } : {}),
       ...(wake_ms !== undefined ? { wake_ms, timer_state } : {}),
       ...(batch ? { batch } : {}),
+      ...(child_run ? { child_run } : {}),
     })),
   }, null, 2)
   renderWaits(run.steps)
   renderBatches(run.steps)
+  renderRunRelations(run)
   workflowMcp.run = run
   renderWorkflowMcp()
+}
+
+function renderRunRelations(run) {
+  const panel = byId('run-relations')
+  const list = byId('related-runs')
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.relatedRun : null
+  const children = run.steps.filter(step => step.child_run)
+  panel.hidden = !run.parent_run && children.length === 0
+  list.replaceChildren()
+  const link = (id, label, description) => {
+    const item = document.createElement('li')
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.relatedRun = String(id)
+    button.textContent = `Open ${label} run #${id}`
+    button.onclick = action(async () => {
+      await watch(id)
+      if (state.run === id) byId('run-relations-title').focus()
+    })
+    if (description) item.append(description, ' ')
+    item.append(button)
+    list.append(item)
+    if (button.dataset.relatedRun === focused) button.focus({ preventScroll: true })
+  }
+  if (run.parent_run) link(run.parent_run, 'parent')
+  for (const step of children) {
+    link(step.child_run, 'child', `${step.node_id} · ${step.state.replaceAll('_', ' ')}`)
+  }
 }
 
 function renderWaits(steps) {
@@ -685,6 +748,7 @@ function appendEvent(event) {
   if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
   if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : 'False'}`
   if (event.decision) line.textContent += ` · Branch of ${event.decision}`
+  if (event.related_run) line.textContent += ` · Child run #${event.related_run}`
   if (event.kind === 'step.batch_checkpoint') {
     const first = event.batch_first + 1
     const last = event.batch_next
@@ -904,6 +968,28 @@ byId('condition-literal').onchange = action(storePredicate)
 byId('wait-duration').onchange = action(storeWait)
 byId('batch-path').onchange = action(storeBatch)
 byId('batch-size').onchange = action(storeBatch)
+byId('call-target').onchange = action(({ target }) => {
+  const selected = state.catalog.find(entry => entry.id === target.value)
+  byId('call-revision').value = selected?.revision ?? ''
+  byId('call-review-result').textContent = ''
+  storeCall()
+})
+byId('call-revision').onchange = action(() => {
+  byId('call-review-result').textContent = ''
+  storeCall()
+})
+byId('call-review').onclick = action(async () => {
+  storeCall()
+  const node = selectedNode()
+  if (node?.kind !== 'call') return
+  const { workflow_id: workflow, revision } = node
+  const compared = await readWorkflowApi(`/api/workflows/${workflow}?revision=${revision}`)
+  if (selectedNode() !== node || byId('call-target').value !== workflow || Number(byId('call-revision').value) !== revision) return
+  if (compared.workflow.schema_version < 5 || compared.workflow.schema_version > 7) {
+    throw new Error('Select a pure target publication in IR v5, v6 or v7.')
+  }
+  byId('call-review-result').textContent = `${compared.workflow.name} · ${workflow} · Revision ${revision} · IR v${compared.workflow.schema_version}`
+})
 byId('condition-op').onchange = action(() => {
   const op = byId('condition-op').value
   byId('condition-literal-control').hidden = op === 'exists'
@@ -962,7 +1048,8 @@ function addNode(config) {
   const previousVersion = state.doc.schema_version
   if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
   if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
-  if (config.kind === 'batch') state.doc.schema_version = 6
+  if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
+  if (config.kind === 'call') state.doc.schema_version = 7
   if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
   if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
@@ -1006,6 +1093,15 @@ byId('add-batch-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   addNode({ kind: 'batch', item_path: ['items'], batch_size: 5 })
   byId('batch-path').focus()
+})
+byId('add-call-node').onclick = action(() => {
+  if (!exactNumbers) throw new Error('Use the workflow API for subworkflow calls in browsers without exact JSON number support.')
+  if (state.doc.schema_version === 2) return
+  const targets = state.catalog.filter(entry => entry.id !== state.doc.id)
+  const target = targets.find(entry => entry.schema_version >= 5) ?? targets[0]
+  if (!target) throw new Error('Publish a target workflow before adding a subworkflow call.')
+  addNode({ kind: 'call', workflow_id: target.id, revision: target.revision })
+  byId('call-target').focus()
 })
 byId('join-add-input').onclick = action(() => {
   storeJoinNames()
@@ -2546,7 +2642,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    const editable = saved.find(entry => entry.schema_version < 7 && (entry.schema_version < 3 || exactNumbers))
+    const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }
