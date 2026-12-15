@@ -1,0 +1,322 @@
+//! Opt-in, loopback-only HTTP surface for local workflow webhooks.
+use crate::profile_resource_api::{HttpResult, Operator, body, clock};
+use crate::{ApiError, Store, db, now_ms};
+use axum::body::Body;
+use axum::extract::{
+    ConnectInfo, DefaultBodyLimit, Path, Request, State, rejection::PathRejection,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use futures_util::StreamExt;
+use reddington::model::{Error, valid_id};
+use reddington::workflow_webhook::{
+    MAX_BODY_BYTES, WebhookCredential, WorkflowWebhook, WorkflowWebhookCommand,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::ffi::OsStr;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+
+const MAX_IN_FLIGHT: usize = 8;
+const BODY_TIMEOUT: Duration = Duration::from_secs(5);
+const CONFIG: &str = "REDDINGTON_WORKFLOW_WEBHOOKS";
+const INVALID_MANAGEMENT: &str = "Invalid webhook management request";
+
+pub fn load(authenticated: bool) -> Result<bool, &'static str> {
+    let value = std::env::var_os(CONFIG);
+    enabled(value.as_deref(), authenticated)
+}
+
+fn enabled(value: Option<&OsStr>, authenticated: bool) -> Result<bool, &'static str> {
+    match value {
+        None => Ok(false),
+        Some(value) if value == "off" => Ok(false),
+        Some(value) if value == "local" && authenticated => Ok(true),
+        Some(value) if value == "local" => Err("workflow webhooks require operator authentication"),
+        _ => Err("REDDINGTON_WORKFLOW_WEBHOOKS must be off or local"),
+    }
+}
+
+pub fn management_routes(enabled: bool) -> Router<Store> {
+    if !enabled {
+        return Router::new();
+    }
+    Router::new()
+        .route(
+            "/api/workflow-webhooks",
+            post(create).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route("/api/workflow-webhooks/{endpoint}", get(read))
+        .route(
+            "/api/workflow-webhooks/{endpoint}/commands",
+            post(change).layer(DefaultBodyLimit::max(4096)),
+        )
+}
+
+pub fn delivery_routes(enabled: bool) -> Router<Store> {
+    if !enabled {
+        return Router::new();
+    }
+    Router::new()
+        .route("/api/webhooks/local/v1/{endpoint}", post(deliver))
+        .layer(Extension(Arc::new(Semaphore::new(MAX_IN_FLIGHT))))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Draft {
+    endpoint: String,
+    workflow_id: String,
+    publication: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Command {
+    Enable,
+    Rotate,
+    Revoke,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Update {
+    expected_generation: i64,
+    command: Command,
+}
+
+#[derive(Serialize)]
+struct Management {
+    webhook: WorkflowWebhook,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential: Option<Box<str>>,
+}
+
+async fn create(
+    operator: Operator,
+    State(store): State<Store>,
+    request: Request,
+) -> HttpResult<(StatusCode, Json<Management>)> {
+    let draft: Draft = body(request, INVALID_MANAGEMENT).await?;
+    operator
+        .run(store, move |store, scope, access| {
+            let credential = WebhookCredential::issue()?;
+            let webhook = store.create_workflow_webhook(
+                scope,
+                &draft.endpoint,
+                &draft.workflow_id,
+                draft.publication,
+                &credential,
+                || clock(access),
+            )?;
+            Ok(Management {
+                webhook,
+                credential: Some(credential.into_token()),
+            })
+        })
+        .await
+        .map(|created| (StatusCode::CREATED, Json(created)))
+}
+
+async fn read(
+    operator: Operator,
+    State(store): State<Store>,
+    Path(endpoint): Path<String>,
+) -> HttpResult<Json<Management>> {
+    operator
+        .run(store, move |store, scope, _| {
+            let webhook = store.workflow_webhook(scope, &endpoint)?;
+            Ok(Management {
+                webhook,
+                credential: None,
+            })
+        })
+        .await
+        .map(Json)
+}
+
+async fn change(
+    operator: Operator,
+    State(store): State<Store>,
+    Path(endpoint): Path<String>,
+    request: Request,
+) -> HttpResult<Json<Management>> {
+    let update: Update = body(request, INVALID_MANAGEMENT).await?;
+    operator
+        .run(store, move |store, scope, access| {
+            let mut apply = |command| {
+                store.change_workflow_webhook(
+                    scope,
+                    &endpoint,
+                    update.expected_generation,
+                    command,
+                    || clock(access),
+                )
+            };
+            let (webhook, credential) = match update.command {
+                Command::Enable => (apply(WorkflowWebhookCommand::Enable)?, None),
+                Command::Revoke => (apply(WorkflowWebhookCommand::Revoke)?, None),
+                Command::Rotate => {
+                    let issued = WebhookCredential::issue()?;
+                    let webhook = apply(WorkflowWebhookCommand::Rotate(&issued))?;
+                    (webhook, Some(issued.into_token()))
+                }
+            };
+            Ok(Management {
+                webhook,
+                credential,
+            })
+        })
+        .await
+        .map(Json)
+}
+
+struct Rejected(StatusCode, &'static str);
+
+impl IntoResponse for Rejected {
+    fn into_response(self) -> Response {
+        (
+            self.0,
+            [(header::CONNECTION, HeaderValue::from_static("close"))],
+            Json(json!({"error":self.1})),
+        )
+            .into_response()
+    }
+}
+
+const INVALID: Rejected = Rejected(StatusCode::BAD_REQUEST, "invalid_webhook_request");
+const UNAUTHENTICATED: Rejected = Rejected(StatusCode::UNAUTHORIZED, "webhook_unauthenticated");
+const UNAVAILABLE: Rejected = Rejected(StatusCode::NOT_FOUND, "webhook_unavailable");
+const TOO_LARGE: Rejected = Rejected(StatusCode::PAYLOAD_TOO_LARGE, "webhook_body_limit");
+const STORAGE: Rejected = Rejected(
+    StatusCode::INTERNAL_SERVER_ERROR,
+    "webhook_storage_unavailable",
+);
+
+fn field<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+    rejection: Rejected,
+) -> Result<Option<&'a str>, Rejected> {
+    let values = headers.get_all(name);
+    let mut entries = values.iter();
+    match (entries.next(), entries.next()) {
+        (Some(value), None) => value.to_str().map(Some).map_err(|_| rejection),
+        (None, _) => Ok(None),
+        _ => Err(rejection),
+    }
+}
+
+fn request_metadata(headers: &HeaderMap) -> Result<(&str, WebhookCredential), Rejected> {
+    field(headers, "host", INVALID)?.ok_or(INVALID)?;
+    field(headers, "origin", INVALID)?;
+    if [
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+    ]
+    .iter()
+    .any(|name| headers.contains_key(*name))
+    {
+        return Err(INVALID);
+    }
+    let media = field(headers, "content-type", INVALID)?;
+    if !media.is_some_and(|media| media.eq_ignore_ascii_case("application/json"))
+        || headers.contains_key(header::CONTENT_ENCODING)
+    {
+        return Err(Rejected(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "webhook_media_type",
+        ));
+    }
+    if let Some(length) = field(headers, "content-length", INVALID)? {
+        let length: u64 = length.parse().map_err(|_| INVALID)?;
+        if length > MAX_BODY_BYTES as u64 {
+            return Err(TOO_LARGE);
+        }
+    }
+    let header = field(headers, "authorization", UNAUTHENTICATED)?.ok_or(UNAUTHENTICATED)?;
+    let (scheme, token) = header.split_once(' ').ok_or(UNAUTHENTICATED)?;
+    if !scheme.eq_ignore_ascii_case("Bearer") {
+        return Err(UNAUTHENTICATED);
+    }
+    let credential = WebhookCredential::parse(token).map_err(|_| UNAUTHENTICATED)?;
+    let key = field(headers, "idempotency-key", INVALID)?
+        .filter(|key| valid_id(key) && !key.contains(token))
+        .ok_or(INVALID)?;
+    Ok((key, credential))
+}
+
+async fn read_event(body: Body) -> Result<Vec<u8>, Rejected> {
+    let mut stream = body.into_data_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| INVALID)?;
+        if chunk.len() > MAX_BODY_BYTES - bytes.len() {
+            return Err(TOO_LARGE);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn deliver(
+    State(store): State<Store>,
+    Extension(slots): Extension<Arc<Semaphore>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Result<Response, Rejected> {
+    if !request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|peer| peer.0.ip().is_loopback())
+    {
+        return Err(UNAVAILABLE);
+    }
+    let Path(endpoint) = path.map_err(|_| INVALID)?;
+    if request.uri().query().is_some() || !valid_id(&endpoint) {
+        return Err(INVALID);
+    }
+    let (key, credential) = request_metadata(request.headers())?;
+    let key = key.to_owned();
+    let permit = slots
+        .try_acquire_owned()
+        .map_err(|_| Rejected(StatusCode::TOO_MANY_REQUESTS, "webhook_capacity"))?;
+    let (authorization, permit) = db(store.clone(), move |store| {
+        let authorization = store.authorize_workflow_webhook(true, &endpoint, credential)?;
+        Ok((authorization, permit))
+    })
+    .await
+    .map_err(|ApiError(error)| match error {
+        Error::Forbidden => UNAUTHENTICATED,
+        _ => STORAGE,
+    })?;
+    let bytes = tokio::time::timeout(BODY_TIMEOUT, read_event(request.into_body()))
+        .await
+        .map_err(|_| Rejected(StatusCode::REQUEST_TIMEOUT, "webhook_body_timeout"))??;
+    let receipt = db(store, move |store| {
+        let _permit = permit;
+        store.admit_workflow_webhook(true, &authorization, &key, &bytes, || Ok(now_ms()))
+    })
+    .await
+    .map_err(|ApiError(error)| match error {
+        Error::Forbidden => UNAUTHENTICATED,
+        Error::Conflict(_) => Rejected(StatusCode::CONFLICT, "webhook_idempotency_conflict"),
+        Error::Capacity => Rejected(StatusCode::TOO_MANY_REQUESTS, "workflow_capacity"),
+        Error::Invalid(reason) if reason == "payload exceeds 64 KiB" => TOO_LARGE,
+        Error::Invalid(_) => Rejected(StatusCode::BAD_REQUEST, "invalid_webhook_event"),
+        _ => STORAGE,
+    })?;
+    let status = if receipt.reused {
+        StatusCode::OK
+    } else {
+        StatusCode::ACCEPTED
+    };
+    Ok((status, Json(receipt)).into_response())
+}

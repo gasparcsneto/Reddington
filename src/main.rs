@@ -17,6 +17,7 @@ mod skills_api;
 mod supervision_cadence;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
+mod workflow_webhook_http;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -644,14 +645,14 @@ async fn dispatch_effects(store: Store, policy: Arc<reddington::effects::Policy>
 }
 
 fn app(
-    store: Store,
     effects: EffectPolicy,
     model: inference::ModelConfig,
     identity: identity::Config,
     mcp: mcp_catalog::Config,
     preview: mcp_preview::Config,
     workflow_preview: mcp_workflow::Config,
-) -> Router {
+    webhooks: bool,
+) -> Router<Store> {
     let public = Router::new()
         .route(
             "/",
@@ -728,7 +729,9 @@ fn app(
                 .delete(identity::logout),
         );
 
+    let public = public.merge(workflow_webhook_http::delivery_routes(webhooks));
     let protected = Router::new()
+        .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
         .merge(workflow_schedule_api::routes())
         .merge(profile_inference::routes())
@@ -807,7 +810,6 @@ fn app(
         .layer(Extension(workflow_preview))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(local_guard))
-        .with_state(store)
 }
 
 async fn work(store: Store, id: String) {
@@ -917,6 +919,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let identity = identity::Identity::load()?;
     let routine_profiles = profile_routines_supervisor::load(identity.as_deref())?;
     let workflow_scheduling = workflow_schedule_supervisor::load(identity.is_some())?;
+    let webhooks = workflow_webhook_http::load(identity.is_some())?;
     let model = inference::LocalModel::load(identity.as_deref())?;
     if model.is_some() {
         let now = now_ms();
@@ -991,16 +994,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = axum::serve(
         listener,
         app(
-            store,
             effects,
             model,
             identity,
             mcp,
             preview,
             workflow_preview,
+            webhooks,
         )
         .layer(Extension(embeddings))
-        .layer(Extension(delegations)),
+        .layer(Extension(delegations))
+        .with_state(store)
+        .into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;

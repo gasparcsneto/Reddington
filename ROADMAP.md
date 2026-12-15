@@ -860,3 +860,13 @@ retains receipts and removes credential verifiers from the copy. The next
 increment connects the store to an explicitly enabled loopback HTTP listener.
 [Store and evidence](docs/phase-1/workflow-webhook-store.md) ·
 [Checkpoint](docs/rades/workflow-webhook-store-state.json)
+
+## F1-WORKFLOW-WEBHOOK-HTTP
+
+An opt-in loopback endpoint accepts JSON events for a pinned pure workflow.
+Operator-only provisioning issues rotatable credentials and the receipt
+survives server restart. Loopback acceptance covers body limits, real
+read timeout, admission backpressure and revocation in flight. The next
+increment adds authenticated webhook management to Studio.
+[HTTP and evidence](docs/phase-1/workflow-webhook-http.md) ·
+[Checkpoint](docs/rades/workflow-webhook-http-state.json)
