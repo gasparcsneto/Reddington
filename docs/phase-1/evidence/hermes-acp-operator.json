@@ -1,0 +1,26 @@
+{
+  "baseline": "762e7153a7a1f96f9c18fa80293282841788a4b8",
+  "production_preflight": {
+    "exit_code": 1,
+    "prompt_input_left_open": true,
+    "type": "error",
+    "code": "cgroup_read_only"
+  },
+  "real_local_turn_fixture": {
+    "scope": "actual operator turn composition using a test process launcher",
+    "sealed_bundle_preflight_exercised": false,
+    "delegated_cgroup_enforced": false,
+    "hermes_sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+    "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+    "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+    "text_chunks": 7,
+    "reason": "end_turn",
+    "broker_usage": {
+      "prompt_tokens": 552,
+      "completion_tokens": 8,
+      "total_tokens": 560
+    },
+    "broker_socket_removed": true
+  },
+  "operator_contract_test_count": 8
+}

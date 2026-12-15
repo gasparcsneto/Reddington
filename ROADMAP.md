@@ -364,3 +364,14 @@ qualification of aggregate limits. The next lot composes the operator
 route before qualification on a compatible host.
 [Supervisor core](docs/phase-1/hermes-acp-local-supervision-core.md) ·
 [Checkpoint](docs/rades/hermes-acp-local-supervision-core-state.json)
+
+## F1-ACP-LOCAL-OPERATOR
+
+The opt-in CLI attaches the sealed inventory, isolated model and
+Hermes capsules, and broker to the same reservation. The operator
+composition completed a real text turn in a local fixture. The
+production entrypoint refused the read-only cgroup executor.
+Dedicated host qualification remains pending. The next independently
+executable lot specifies profile memory retention.
+[Operator route](docs/phase-1/hermes-acp-local-operator.md) ·
+[Checkpoint](docs/rades/hermes-acp-local-operator-state.json)
