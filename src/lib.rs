@@ -25,6 +25,7 @@ pub mod workflow_conditions;
 mod workflow_join;
 pub mod workflow_mcp;
 pub mod workflow_portability;
+pub mod workflow_run_retention;
 pub mod workflow_schedule;
 mod workflow_wait;
 pub mod workflow_webhook;

@@ -24,6 +24,7 @@ pub(crate) fn valid_text(text: &str, limit: usize, multiline: bool) -> bool {
 pub enum Error {
     Invalid(String),
     NotFound,
+    Gone,
     Forbidden,
     Conflict(String),
     Capacity,
@@ -39,6 +40,7 @@ impl fmt::Display for Error {
             }
             Self::Forbidden => formatter.write_str("operation is not allowed"),
             Self::NotFound => formatter.write_str("resource not found"),
+            Self::Gone => formatter.write_str("run details have expired"),
             Self::Capacity => formatter.write_str("local execution queue is full"),
             Self::StaleLease => formatter.write_str("worker lease is no longer valid"),
         }
@@ -431,6 +433,8 @@ pub struct RunSummary {
     pub revision: i64,
     pub state: String,
     pub created_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

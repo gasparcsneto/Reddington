@@ -1,0 +1,27 @@
+{
+  "baseline": "6d99335718c66cf62533d29e5cc45b9c41522d51",
+  "baseline_ci": 49671354999,
+  "sqlite_schema": 28,
+  "matrix_id": "N8-022",
+  "rust_passed": 194,
+  "rust_ignored": 2,
+  "new_rust_cases": 8,
+  "checks": [
+    "v27_migration_and_disabled_policy",
+    "operator_scope_and_policy_revision",
+    "cutoff_and_pagination_over_protected_runs",
+    "batch_checkpoint_and_payload_removal",
+    "preserve_identity_event_high_water_pinned_revision_and_backup",
+    "receipt_rollback_reopen_and_duplicate_confirmation",
+    "transactional_exclusion_of_replay_and_new_effects",
+    "preserve_the_parent_and_child_of_a_managed_subworkflow",
+    "local_process_effects_subworkflow_and_bundle_regressions"
+  ],
+  "scope": "Temporary SQLite stores with Rust worker and controlled local HTTP test processes. The policy management API is pending. No operator retention action was executed on project data.",
+  "rades_observation": {
+    "pr": 103,
+    "ci": 49671354999,
+    "outcome": "The first handoff persisted CI success, then the paginated full pull-list API request timed out at 15 seconds. The next exact-head handoff succeeded and reserved the store once."
+  },
+  "next_task": "F1-RADES-GITHUB-ATTESTATION"
+}

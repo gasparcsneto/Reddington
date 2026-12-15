@@ -72,6 +72,11 @@ impl IntoResponse for ApiError {
                 "not_found",
                 "Resource not found".into(),
             ),
+            Error::Gone => (
+                StatusCode::GONE,
+                "run_details_expired",
+                "Run details have expired".into(),
+            ),
             Error::Conflict(detail) => (StatusCode::CONFLICT, "conflict", detail),
             Error::Capacity => (
                 StatusCode::TOO_MANY_REQUESTS,

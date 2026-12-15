@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 27;
+const CURRENT_SCHEMA_VERSION: i64 = 28;
 
 struct Database(PathBuf);
 
@@ -34,7 +34,19 @@ impl Drop for Database {
     }
 }
 
+fn remove_workflow_retention_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TABLE workflow_run_retention_receipts; DROP TABLE workflow_run_retention;
+         DROP INDEX retention_candidates; DROP INDEX retention_replay_refs;
+         DROP INDEX retention_event_refs; DROP INDEX retention_webhook_audit_refs;
+         ALTER TABLE runs DROP COLUMN expired_ms;",
+        )
+        .unwrap();
+}
+
 fn remove_workflow_portability_schema(connection: &rusqlite::Connection) {
+    remove_workflow_retention_schema(connection);
     connection
         .execute_batch("DROP TABLE workflow_import_receipts")
         .unwrap();
@@ -771,3 +783,5 @@ mod workflow_batch;
 mod workflow_call;
 #[path = "durable/workflow_portability.rs"]
 mod workflow_portability;
+#[path = "durable/workflow_run_retention.rs"]
+mod workflow_run_retention;
