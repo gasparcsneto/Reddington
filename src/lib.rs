@@ -12,6 +12,7 @@ pub mod model_turns;
 pub mod ports;
 pub mod profile_goals;
 pub mod profile_kanban;
+pub mod profile_routines;
 pub mod profile_scope;
 pub mod shared_model_turns;
 pub mod skills;

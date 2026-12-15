@@ -29,3 +29,10 @@ serviços. A futura entrega terá uma política de autorização,
 deduplicação e limites independente da formação da agenda.
 [Contrato e aceitação](../phase-1/profile-routines-contract.md) ·
 [Contratos de execução](0004-runtime-contracts.md)
+
+A Continuidade 070 aplica a decisão no SQLite v18. A migração
+conserva os quadros existentes. O histórico usa cursores
+independentes por revisão ou horário. O recibo e a decisão
+referenciam a revisão gravada. O backup gerenciado conserva o
+próximo horário e as ocorrências já gravadas dentro do snapshot.
+[Store Rust e testes](../phase-1/profile-routines-store.md)

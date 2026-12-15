@@ -1,0 +1,27 @@
+{
+  "baseline": "c3bbf2d5442d1111bbaf5e12324a45c874e7eefc",
+  "baseline_ci": 49583269785,
+  "schema": 18,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --test durable profile_routines",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings"
+  ],
+  "routine_test_cases": 8,
+  "rust_passed": 110,
+  "rust_ignored": 2,
+  "checks": [
+    "migration_from_v17_preserves_kanban",
+    "member_and_planner_scope",
+    "revision_pause_and_clock_regression",
+    "compact_missed_window_and_inclusive_boundaries",
+    "clock_range_one_shot_and_batch_bound",
+    "concurrent_planners_and_restart",
+    "atomic_audit_and_revoked_authority_rollback",
+    "managed_backup_restores_cursor_and_history",
+    "bounded_history_and_sanitized_projections"
+  ],
+  "scope": "Rust persistence and explicit planning only. The authenticated HTTP API and background supervisor are separate increments.",
+  "next_task": "F1-PROFILE-ROUTINES-API"
+}
