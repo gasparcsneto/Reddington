@@ -49,3 +49,9 @@ ociosa usa o índice de vencimento sem iniciar escrita. A passagem
 limita o lote por perfil e espera de forma progressiva após falhas.
 O cursor SQLite governa a retomada após reinício.
 [Supervisor e recuperação](../phase-1/profile-routines-supervisor.md)
+
+A Continuidade 073 apresenta agenda UTC no Studio. O membro
+seleciona a política de perdas, usa comandos revisionados e
+consulta três históricos com paginação independente. A
+formação da agenda continua separada da entrega.
+[Studio de rotinas](../phase-1/studio-profile-routines.md)

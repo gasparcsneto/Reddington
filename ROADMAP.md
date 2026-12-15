@@ -734,3 +734,14 @@ covers opt-in, profile scope and restart without duplicate receipts.
 The next increment adds routine configuration and history to Studio.
 [Supervisor and evidence](docs/phase-1/profile-routines-supervisor.md) ·
 [Checkpoint](docs/rades/profile-routines-supervisor-state.json)
+
+## F1-PROFILE-ROUTINES-STUDIO
+
+Studio exposes UTC schedules, missed-time policies, revision-aware
+controls and independently paged configuration, decision and occurrence
+history. Chromium acceptance exercises keyboard focus and profile
+isolation in desktop and smartphone viewports. The next increment
+specifies authorization and durable identity for conditional local
+delivery in an independent model.
+[Studio and evidence](docs/phase-1/studio-profile-routines.md) ·
+[Checkpoint](docs/rades/studio-profile-routines-state.json)
