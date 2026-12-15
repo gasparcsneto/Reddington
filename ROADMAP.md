@@ -375,3 +375,14 @@ Dedicated host qualification remains pending. The next independently
 executable lot specifies profile memory retention.
 [Operator route](docs/phase-1/hermes-acp-local-operator.md) ·
 [Checkpoint](docs/rades/hermes-acp-local-operator-state.json)
+
+## F1-MEMORY-RETENTION-CONTRACT
+
+The profile-memory contract adds an optional absolute deadline, a
+single visibility rule for direct reads and new turn admissions,
+and bounded collection. It preserves historical receipts and avoids
+copying new time-limited notes into deterministic receipts. A local
+HTTP probe confirmed the existing delete and history behavior.
+The next increment implements and verifies the SQLite migration.
+[Contract and tests](docs/phase-1/profile-memory-retention.md) ·
+[Checkpoint](docs/rades/profile-memory-retention-contract-state.json)

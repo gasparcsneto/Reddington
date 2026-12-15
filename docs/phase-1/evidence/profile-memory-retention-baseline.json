@@ -1,0 +1,19 @@
+{
+  "baseline": "d2bdf71ccc4e06595e1e654824f57488b7898e58",
+  "schema_version": 9,
+  "memory_columns": [
+    "profile",
+    "key",
+    "value",
+    "updated_ms"
+  ],
+  "synthetic_inputs": true,
+  "authenticated_cross_profile_delete_status": 403,
+  "owner_delete_status": 204,
+  "live_recall_after_delete_and_restart_status": 404,
+  "prior_deterministic_receipt_kept_note_value_after_restart": true,
+  "same_request_key_returned_prior_receipt": true,
+  "new_deterministic_turn_recalled_deleted_note": false,
+  "live_memory_rows_after_restart": 0,
+  "deterministic_turn_rows_after_restart": 2
+}
