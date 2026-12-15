@@ -10,14 +10,14 @@ use crate::model::{
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
-use crate::workflow_mcp;
+use crate::{workflow_mcp, workflow_wait};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = workflow_conditions::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = workflow_wait::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -232,6 +232,9 @@ impl SqliteStore {
         if version < workflow_conditions::SCHEMA_VERSION {
             tx.execute_batch(workflow_conditions::SCHEMA)?;
         }
+        if version < workflow_wait::SCHEMA_VERSION {
+            tx.execute_batch(workflow_wait::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -350,9 +353,10 @@ pub(crate) fn terminal_failure(
     )?;
     tx.execute(
         "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased')",
+         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping')",
         [run],
     )?;
+    workflow_wait::cancel_pending(tx, run)?;
     tx.execute(
         "UPDATE runs SET state='dead_letter',finished_ms=?2 WHERE id=?1",
         params![run, now],
@@ -558,7 +562,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3, _) => Ok(()),
+        (1 | 3 | 4, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -591,9 +595,10 @@ impl ExecutionQueue for SqliteStore {
         )?;
         tx.execute(
             "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-             WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased')",
+             WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping')",
             [id],
         )?;
+        workflow_wait::cancel_pending(&tx, id)?;
         event(&tx, id, None, "run.cancelled", now)?;
         tx.commit()?;
         self.run(id)
@@ -619,7 +624,9 @@ impl ExecutionQueue for SqliteStore {
         let mut output = std::collections::BTreeMap::new();
         {
             let mut statement = tx.prepare(
-                "SELECT node_id,state,attempt,output,failure,chosen_port,skipped_by FROM steps WHERE run_id=?1 ORDER BY node_id",
+                "SELECT s.node_id,s.state,s.attempt,s.output,s.failure,s.chosen_port,s.skipped_by,
+                        t.wake_ms,t.state FROM steps s LEFT JOIN workflow_wait_timers t
+                     ON t.run_id=s.run_id AND t.node_id=s.node_id WHERE s.run_id=?1 ORDER BY s.node_id",
             )?;
             let rows = statement.query_map([id], |r| {
                 Ok((
@@ -630,10 +637,22 @@ impl ExecutionQueue for SqliteStore {
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
                 ))
             })?;
             for row in rows {
-                let (node_id, state, attempt, data, failure, chosen, skipped_by) = row?;
+                let (
+                    node_id,
+                    state,
+                    attempt,
+                    data,
+                    failure,
+                    chosen,
+                    skipped_by,
+                    wake_ms,
+                    timer_state,
+                ) = row?;
                 let chosen_port = Port::from_checkpoint(chosen)?;
                 let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
                 if !workflow.edges.iter().any(|edge| {
@@ -650,6 +669,8 @@ impl ExecutionQueue for SqliteStore {
                     failure,
                     chosen_port,
                     skipped_by,
+                    wake_ms,
+                    timer_state,
                 });
             }
         }
@@ -690,6 +711,7 @@ impl ExecutionQueue for SqliteStore {
         }
         let tx = self.write()?;
         reclaim(&tx, now)?;
+        workflow_wait::resume_due(&tx, now)?;
         let row = tx
             .query_row(
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
@@ -771,10 +793,22 @@ impl ExecutionQueue for SqliteStore {
     }
 
     fn finish(&mut self, claim: &Claim, output: &Payload, now: i64) -> Result<()> {
+        self.finish_with_clock(claim, output, &|| now)
+    }
+
+    fn finish_with_clock(
+        &mut self,
+        claim: &Claim,
+        output: &Payload,
+        clock: &dyn Fn() -> i64,
+    ) -> Result<()> {
         validate_payload(output)?;
         let tx = self.write()?;
+        let now = clock();
         valid_lease(&tx, claim, now)?;
-        finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
+        if !workflow_wait::arm_if_wait(&tx, claim, now)? {
+            finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -843,7 +877,7 @@ impl ExecutionEvents for SqliteStore {
     fn events(&self, run_id: i64, after: i64, limit: u32) -> Result<Vec<Event>> {
         run_row(&self.connection, run_id)?;
         let mut statement = self.connection.prepare(
-            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision FROM events
+            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision,wake_ms FROM events
              WHERE run_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
         )?;
         let rows = statement.query(params![run_id, after, limit.clamp(1, 200)])?;
@@ -861,6 +895,7 @@ impl ExecutionEvents for SqliteStore {
                 operator: r.get(7)?,
                 branch: Port::from_checkpoint(r.get(8)?)?,
                 decision: r.get(9)?,
+                wake_ms: r.get(10)?,
             });
         }
         Ok(events)

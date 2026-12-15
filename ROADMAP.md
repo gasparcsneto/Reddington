@@ -918,3 +918,13 @@ checks bounded wakeup, cancel races, replay, and legacy checkpoints.
 The next increment integrates the timed step with the Rust queue.
 [Contract and evidence](docs/phase-1/workflow-wait-contract.md) ·
 [Checkpoint](docs/rades/workflow-wait-contract-state.json)
+
+## F1-WORKFLOW-WAIT-ENGINE
+
+The Rust runtime publishes and manually runs IR v4. SQLite v23 persists
+a wait deadline, releases its worker lease, and resumes due steps in
+bounded batches. Acceptance covers rollback, cancellation, replay,
+concurrent workers, branch decisions, and a worker restart over HTTP.
+The next increment edits and inspects timed waits in Studio.
+[Engine and evidence](docs/phase-1/workflow-wait-engine.md) ·
+[Checkpoint](docs/rades/workflow-wait-engine-state.json)

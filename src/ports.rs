@@ -19,6 +19,14 @@ pub trait ExecutionQueue {
     fn claim(&mut self, worker: &str, now: i64) -> Result<Option<Claim>>;
     fn heartbeat(&mut self, claim: &Claim, now: i64) -> Result<i64>;
     fn finish(&mut self, claim: &Claim, output: &Payload, now: i64) -> Result<()>;
+    fn finish_with_clock(
+        &mut self,
+        claim: &Claim,
+        output: &Payload,
+        clock: &dyn Fn() -> i64,
+    ) -> Result<()> {
+        self.finish(claim, output, clock())
+    }
     fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()>;
 }
 

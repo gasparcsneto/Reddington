@@ -22,4 +22,5 @@ pub mod worker;
 pub mod workflow_conditions;
 pub mod workflow_mcp;
 pub mod workflow_schedule;
+mod workflow_wait;
 pub mod workflow_webhook;

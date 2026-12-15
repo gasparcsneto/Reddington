@@ -1,0 +1,22 @@
+{
+  "baseline": "6c2ac769bfa2632294c7f3c3f7d56a821543cf05",
+  "baseline_ci": 49635072205,
+  "workflow_ir": 4,
+  "sqlite_schema": 23,
+  "matrix_id": "N8-019",
+  "contract": "docs/phase-1/workflow-wait-contract.md",
+  "rust_wait_tests": 7,
+  "process_tests": [
+    "workflow_wait_smoke.py",
+    "workflow_conditions_smoke.py",
+    "process_smoke.py"
+  ],
+  "process_observation": {
+    "profile": "debug",
+    "duration_ms": 1500,
+    "restart_to_http_observation_ms": 46,
+    "samples": 1
+  },
+  "scope": "Manual relative waits in Rust, SQLite and localhost HTTP. Studio editing and other wait modes remain outside this increment. The upstream evidence is unchanged.",
+  "next_task": "F1-WORKFLOW-WAIT-STUDIO"
+}

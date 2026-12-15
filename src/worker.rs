@@ -6,7 +6,7 @@ pub struct PureExecutor;
 impl NodeExecutor for PureExecutor {
     fn execute(&self, node: &Node, mut input: Payload) -> std::result::Result<Payload, Failure> {
         match node.kind {
-            NodeKind::Manual | NodeKind::Condition => {}
+            NodeKind::Manual | NodeKind::Condition | NodeKind::Wait => {}
             NodeKind::Set => {
                 let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
                 input.extend(fields.clone());
@@ -28,7 +28,7 @@ pub fn tick(
         return Ok(false);
     };
     match executor.execute(&claim.node, claim.input.clone()) {
-        Ok(output) => queue.finish(&claim, &output, clock())?,
+        Ok(output) => queue.finish_with_clock(&claim, &output, &clock)?,
         Err(failure) => queue.fail(&claim, failure, clock())?,
     }
     Ok(true)
