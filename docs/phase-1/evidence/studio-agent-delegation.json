@@ -64,5 +64,34 @@
   "rades": {
     "environment_blocker": "cgroup_read_only",
     "verified_by": "test_environment_blocker_defers_the_task_and_its_dependents"
+  },
+  "shared_turn_browser_regression": {
+    "studio_shared_turn": "passed",
+    "engine": "fixture",
+    "cases": [
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "usage": {
+          "prompt_tokens": 500,
+          "completion_tokens": 1
+        }
+      },
+      {
+        "viewport": [
+          390,
+          844
+        ],
+        "usage": {
+          "prompt_tokens": 500,
+          "completion_tokens": 1
+        }
+      }
+    ],
+    "revoked_selection": "refused",
+    "cancelled_after_first_text": true,
+    "historical_receipt_without_text": true
   }
 }

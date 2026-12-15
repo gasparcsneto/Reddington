@@ -109,7 +109,7 @@ def run(page, base, tokens, width, screenshots):
     expect(result).to_be_hidden()
     expect(page.locator("#delegation-events")).to_be_empty()
 
-    panel.get_by_label("Pure tool").select_option("text.uppercase")
+    panel.get_by_label("Tool to delegate").select_option("text.uppercase")
     argument.fill('"só cancelar"')
     review.press("Enter")
     approve.press("Enter")
