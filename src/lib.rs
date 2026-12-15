@@ -20,6 +20,7 @@ pub mod skills;
 pub mod sqlite;
 pub mod worker;
 pub mod workflow_conditions;
+mod workflow_join;
 pub mod workflow_mcp;
 pub mod workflow_schedule;
 mod workflow_wait;

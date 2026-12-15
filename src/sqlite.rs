@@ -3,21 +3,21 @@ use crate::agent::{
     MemorySearchPage, RecalledMemory, ToolRegistry, TurnContext, TurnRecord, TurnRequest,
 };
 use crate::model::{
-    Admission, Claim, EngineStats, Error, Event, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Payload,
-    Publication, Result, Revision, RunSummary, RunView, StartRun, StepView, WorkflowSummary,
-    valid_id, validate_payload,
+    Admission, Claim, EngineStats, Error, Event, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, NodeKind,
+    Payload, Publication, Result, Revision, RunSummary, RunView, StartRun, StepView,
+    WorkflowSummary, valid_id, validate_payload,
 };
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
-use crate::{workflow_mcp, workflow_wait};
+use crate::{workflow_join, workflow_mcp, workflow_wait};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = workflow_wait::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = workflow_join::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -234,6 +234,9 @@ impl SqliteStore {
         }
         if version < workflow_wait::SCHEMA_VERSION {
             tx.execute_batch(workflow_wait::SCHEMA)?;
+        }
+        if version < workflow_join::SCHEMA_VERSION {
+            tx.execute_batch(workflow_join::SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })
@@ -461,11 +464,16 @@ pub(crate) fn enqueue_run(
             params![
                 run_id,
                 node.id,
-                predecessor.map(|edge| &edge.from),
+                predecessor
+                    .filter(|_| node.kind != NodeKind::Join)
+                    .map(|edge| &edge.from),
                 state,
                 now
             ],
         )?;
+    }
+    if selected.workflow.schema_version == workflow_join::IR_VERSION {
+        workflow_join::register(tx, run_id, &selected.workflow)?;
     }
     event(tx, run_id, None, "run.queued", now)?;
     if replay_of.is_some() {
@@ -562,7 +570,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3 | 4, _) => Ok(()),
+        (1 | 3..=5, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -742,7 +750,9 @@ impl ExecutionQueue for SqliteStore {
             .node(&node_id)
             .cloned()
             .ok_or_else(|| Error::Storage("node not in revision".into()))?;
-        let input: String = if let Some(parent) = parent {
+        let input: String = if node.kind == NodeKind::Join {
+            "{}".into()
+        } else if let Some(parent) = parent {
             tx.query_row(
                 "SELECT output FROM steps WHERE run_id=?1 AND node_id=?2 AND state='succeeded'",
                 params![run_id, parent],
@@ -845,15 +855,39 @@ pub(crate) fn finish_step(
     output: &Payload,
     now: i64,
 ) -> Result<()> {
-    let decision = Decision::for_step(tx, run, node)?;
-    let output = decision.as_ref().map_or(output, |decision| &decision.input);
+    let joined_graph = workflow_join::enabled(tx, run)?;
+    let joined = if joined_graph {
+        workflow_join::output(tx, run, node)?
+    } else {
+        None
+    };
+    let decision = if joined.is_none() {
+        Decision::for_step(tx, run, node)?
+    } else {
+        None
+    };
+    if joined
+        .as_ref()
+        .is_some_and(|value| validate_payload(value).is_err())
+    {
+        return terminal_failure(tx, run, node, Failure::InvalidOutput.code(), now);
+    }
+    let output = joined
+        .as_ref()
+        .or_else(|| decision.as_ref().map(|choice| &choice.input))
+        .unwrap_or(output);
     tx.execute(
         "UPDATE steps SET state='succeeded',output=?3,worker=NULL,deadline_ms=NULL,failure=NULL
          WHERE run_id=?1 AND node_id=?2",
         params![run, node, encode(output)?],
     )?;
     event(tx, run, Some(node), "step.succeeded", now)?;
-    if let Some(decision) = decision {
+    if joined_graph {
+        if let Some(choice) = &decision {
+            choice.record_selection(tx, run, node, now)?;
+        }
+        workflow_join::resolve(tx, run, node, decision.map(|choice| choice.port), now)?;
+    } else if let Some(decision) = decision {
         decision.record(tx, run, node, now)?;
     } else {
         workflow_mcp::open_child_gate(tx, run, node, now)?;

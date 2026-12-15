@@ -1,0 +1,34 @@
+{
+  "baseline": "82347367dc8a9af48489300016066e9d5f7a6f36",
+  "baseline_ci": 49644449214,
+  "workflow_ir": 5,
+  "sqlite_schema": 24,
+  "matrix_id": "N8-016",
+  "contract": "docs/phase-1/workflow-join-contract.md",
+  "new_rust_tests": 8,
+  "rust_passed": 162,
+  "rust_ignored": 2,
+  "python_passed": 230,
+  "process_tests": [
+    "workflow_join_smoke.py",
+    "workflow_wait_smoke.py",
+    "workflow_conditions_smoke.py",
+    "process_smoke.py"
+  ],
+  "checks": [
+    "valid_v5_dag_and_ports",
+    "durable_port_resolution",
+    "stable_input_order",
+    "ignored_branch_and_empty_object",
+    "concurrent_claim",
+    "leased_finish_rollback",
+    "timed_predecessor_and_leaf",
+    "terminal_failure_and_cancellation",
+    "payload_budget",
+    "migration_v23_armed_timer",
+    "two_workers_after_server_restart",
+    "pinned_http_replay"
+  ],
+  "scope": "Manual pure IR v5 workflows in Rust, SQLite and localhost HTTP. Studio authoring follows separately. Upstream evidence remains static.",
+  "next_task": "F1-WORKFLOW-JOIN-STUDIO"
+}

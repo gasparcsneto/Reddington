@@ -73,6 +73,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -84,6 +86,7 @@ pub enum NodeKind {
     McpPure,
     Condition,
     Wait,
+    Join,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +103,8 @@ pub struct Edge {
     pub to: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_port: Option<crate::workflow_conditions::Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_port: Option<String>,
 }
 
 pub fn valid_id(value: &str) -> bool {
@@ -130,7 +135,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3 | 4 => self.schema_version,
+            3..=5 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -155,11 +160,11 @@ impl Workflow {
             ));
         }
 
-        let mut kinds = BTreeMap::new();
+        let mut nodes = BTreeMap::new();
         let mut root = None;
         let mut has_preview = false;
         for node in &self.nodes {
-            if !valid_id(&node.id) || kinds.insert(node.id.as_str(), node.kind).is_some() {
+            if !valid_id(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
             }
             match (
@@ -168,20 +173,31 @@ impl Workflow {
                 &node.mcp,
                 &node.predicate,
                 node.wait_ms,
+                node.inputs.as_deref(),
             ) {
-                (NodeKind::Manual, None, None, None, None) if root.is_none() => {
+                (NodeKind::Manual, None, None, None, None, None) if root.is_none() => {
                     root = Some(node.id.as_str())
                 }
-                (NodeKind::Set, Some(fields), None, None, None) => validate_payload(fields)?,
-                (NodeKind::Condition, None, None, Some(predicate), None)
+                (NodeKind::Set, Some(fields), None, None, None, None) => validate_payload(fields)?,
+                (NodeKind::Condition, None, None, Some(predicate), None, None)
                     if expected_version >= 3 =>
                 {
                     predicate.validate()?;
                 }
-                (NodeKind::Wait, None, None, None, Some(duration))
-                    if expected_version == 4
+                (NodeKind::Wait, None, None, None, Some(duration), None)
+                    if expected_version >= 4
                         && (1..=crate::workflow_wait::MAX_DURATION_MS).contains(&duration) => {}
-                (NodeKind::McpPure, None, Some(preview), None, None)
+                (NodeKind::Join, None, None, None, None, Some(inputs)) if expected_version == 5 => {
+                    if !(2..=8).contains(&inputs.len())
+                        || inputs.iter().any(|port| !valid_id(port))
+                        || inputs.iter().collect::<BTreeSet<_>>().len() != inputs.len()
+                    {
+                        return Err(Error::Invalid(
+                            "join requires 2 to 8 distinct named input ports".into(),
+                        ));
+                    }
+                }
+                (NodeKind::McpPure, None, Some(preview), None, None, None)
                     if !has_preview && fixture.is_some() =>
                 {
                     preview.validate(fixture.ok_or(Error::Forbidden)?)?;
@@ -199,24 +215,22 @@ impl Workflow {
         }
         let root = root.ok_or_else(|| Error::Invalid("manual root is required".into()))?;
         let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        let mut has_parent = BTreeSet::new();
+        let mut used_inputs = BTreeSet::new();
+        let mut incoming: BTreeMap<_, usize> = nodes.keys().map(|&id| (id, 0)).collect();
         for edge in &self.edges {
             let (source, target) = (edge.from.as_str(), edge.to.as_str());
-            if !kinds.contains_key(source)
-                || !kinds.contains_key(target)
-                || source == target
-                || target == root
-                || !has_parent.insert(target)
-            {
-                return Err(Error::Invalid(
-                    "invalid edge, duplicate predecessor or edge to the root".into(),
-                ));
+            let (Some(from), Some(to)) = (nodes.get(source), nodes.get(target)) else {
+                return Err(Error::Invalid("invalid edge endpoints".into()));
+            };
+            if source == target || target == root {
+                return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = matches!(
-                (expected_version, kinds[source], edge.from_port),
-                (3 | 4, NodeKind::Condition, Some(Port::True | Port::False))
-                    | (3 | 4, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
-                    | (4, NodeKind::Wait, Some(Port::Main))
+                (expected_version, from.kind, edge.from_port),
+                (3..=5, NodeKind::Condition, Some(Port::True | Port::False))
+                    | (3..=5, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
+                    | (4 | 5, NodeKind::Wait, Some(Port::Main))
+                    | (5, NodeKind::Join, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -224,22 +238,46 @@ impl Workflow {
                     "invalid source port for workflow version and node".into(),
                 ));
             }
+            let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
+                (5, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => port,
+                (5, Some("main"), None) | (1..=4, None, _) => "main",
+                _ => {
+                    return Err(Error::Invalid(
+                        "invalid destination port for workflow version and node".into(),
+                    ));
+                }
+            };
+            if !used_inputs.insert((target, port)) {
+                return Err(Error::Invalid("duplicate destination port".into()));
+            }
+            *incoming.get_mut(target).expect("validated endpoint") += 1;
             children.entry(source).or_default().push(target);
         }
-
-        let mut reachable = BTreeSet::new();
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
-            if !reachable.insert(node) {
-                return Err(Error::Invalid("workflow contains a cycle".into()));
-            }
-            if let Some(next) = children.get(node) {
-                pending.extend(next);
+        for (&id, node) in &nodes {
+            if id != root && incoming[id] != node.inputs.as_ref().map_or(1, Vec::len) {
+                return Err(Error::Invalid(
+                    "every declared input must be connected".into(),
+                ));
             }
         }
-        if reachable.len() != kinds.len() {
+
+        let mut reachable = 0;
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            reachable += 1;
+            if let Some(next) = children.get(node) {
+                for target in next {
+                    let remaining = incoming.get_mut(target).expect("validated endpoint");
+                    *remaining -= 1;
+                    if *remaining == 0 {
+                        pending.push(target);
+                    }
+                }
+            }
+        }
+        if reachable != nodes.len() {
             return Err(Error::Invalid(
-                "every node must be reachable from the manual root".into(),
+                "workflow contains a cycle or unreachable node".into(),
             ));
         }
         Ok(())
@@ -399,6 +437,7 @@ mod tests {
             from: "set".into(),
             to: "start".into(),
             from_port: None,
+            to_port: None,
         });
         assert!(workflow.validate().is_err());
     }

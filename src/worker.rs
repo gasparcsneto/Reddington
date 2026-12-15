@@ -6,7 +6,7 @@ pub struct PureExecutor;
 impl NodeExecutor for PureExecutor {
     fn execute(&self, node: &Node, mut input: Payload) -> std::result::Result<Payload, Failure> {
         match node.kind {
-            NodeKind::Manual | NodeKind::Condition | NodeKind::Wait => {}
+            NodeKind::Manual | NodeKind::Condition | NodeKind::Wait | NodeKind::Join => {}
             NodeKind::Set => {
                 let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
                 input.extend(fields.clone());
