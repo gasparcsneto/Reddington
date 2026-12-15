@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-mcp-workflow-spec",
+  "predecessor": "docs/rades/studio-mcp-pure-state.json",
+  "baseline": "6e8030f5ed65270c879414f2b74898c424708e51",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-mcp-workflow-spec",
+  "plan_digest": "cf14c8b2a8f109f0ee13ea50b78e0e69d1c0cf35efb5a5a905bede4ef405ddc7",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md"
+  }
+}

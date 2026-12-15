@@ -1,0 +1,17 @@
+{
+  "objective": "Fixar o contrato de aprovação por revisão e preparar a implementação da reserva durável em SQLite.",
+  "tasks": [
+    {
+      "id": "F1-MCP-WORKFLOW-SPEC",
+      "title": "Especificar aprovação MCP vinculada a workflow versionado",
+      "acceptance": "Contrato registra identidade, revisão, argumentos e esquema e define limites de recuperação e testes de aceitação de um nó puro",
+      "role": "Architect", "priority": 1, "after": []
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-STORE",
+      "title": "Implementar aprovação de passo e reserva atômica em SQLite",
+      "acceptance": "Aprovação ligada à revisão e ao login, disputa entre conexões e fencing verificados em testes de store antes de ligar o subprocesso ao workflow",
+      "role": "Engineer", "priority": 2, "after": ["F1-MCP-WORKFLOW-SPEC"]
+    }
+  ]
+}

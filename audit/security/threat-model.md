@@ -16,3 +16,9 @@ Ativos protegidos incluem credenciais, conteúdo e memória, definição de work
 | S-10 | Backup e logs expõem dados operacionais | Retenção, acesso mínimo, backup cifrado onde suportado e restauração verificada | Restaurar backup autorizado, verificar permissões e trilha |
 
 A prioridade de implementação futura é S-01 a S-06 junto ao primeiro recorte executável. O RADES desta fase é um ledger local de usuário único, com arquivo local e política de referências públicas. Não compartilhe esse banco como mecanismo multiusuário. [Plano de validação](../../docs/architecture/validation.md)
+
+O contrato do nó MCP puro vincula a aprovação à revisão, ao run, ao nó, à
+identidade do operador, ao pacote da fixture e aos digests de esquema e
+argumentos. Consumo e lease compartilham uma transação. O modelo exercita
+mudança de vínculo, reuso após reinício e perda de resposta. Os testes do
+nó real permanecem critérios de implementação. [Contrato e critérios](../../docs/phase-1/mcp-workflow-spec.md)

@@ -1,0 +1,31 @@
+{
+  "schema_version": 2,
+  "id": "approved_preview",
+  "name": "Approved preview",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "manual"
+    },
+    {
+      "id": "preview",
+      "kind": "mcp_pure",
+      "mcp": {
+        "tool": "fixture.text_preview",
+        "protocol": "2025-11-25",
+        "schema_sha256": "9bf7d039d93cdbb63b08afab8840f576bebcf2a934776ad6432ea04f65832f45",
+        "fixture_sha256": "350811c5637e3e11fe34efc431e75e77c53c7dbea47f0125ebea3c5934a00b2b",
+        "arguments": {
+          "text": "áβ💡ok",
+          "limit": 3
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "preview"
+    }
+  ]
+}
