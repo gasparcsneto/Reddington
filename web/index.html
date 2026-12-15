@@ -127,6 +127,15 @@
         <details id="agent-memory-editor" open>
           <summary>Profile memory</summary>
           <p id="memory-scope"></p>
+          <form id="memory-search" aria-label="Search profile memory" aria-describedby="memory-scope" hidden>
+            <label for="memory-search-query">Search notes
+              <input id="memory-search-query" type="search" maxlength="256" spellcheck="false" autocomplete="off" required>
+            </label>
+            <button id="memory-search-submit" type="submit">Search memory</button>
+            <p id="memory-search-status" role="status"></p>
+            <ul id="memory-search-results" aria-label="Matching notes" hidden></ul>
+            <button id="memory-search-more" type="button" hidden>More results</button>
+          </form>
           <fieldset id="memory-fields" class="preview-fields" aria-label="Profile memory" aria-describedby="memory-scope">
             <label for="memory-key">Memory key
               <input id="memory-key" maxlength="64" spellcheck="false" autocomplete="off">

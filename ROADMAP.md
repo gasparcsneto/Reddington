@@ -446,3 +446,12 @@ isolation, session replacement, logout, legacy access and sanitized errors.
 The next increment connects the endpoint to the Studio.
 [API and evidence](docs/phase-1/profile-memory-text-search-api.md) ·
 [Checkpoint](docs/rades/profile-memory-text-search-api-state.json)
+
+## F1-MEMORY-TEXT-SEARCH-STUDIO
+
+Studio searches active keys within the authenticated profile and displays
+paginated metadata. The user opens a value by selecting its key. A change
+of profile or search text discards requests and old results. The next lot
+specifies explicit read grants for shared memory between profiles.
+[Studio and evidence](docs/phase-1/studio-memory-text-search.md) ·
+[Checkpoint](docs/rades/studio-memory-text-search-state.json)
