@@ -1,7 +1,9 @@
 import { profileGoals } from './profile-goals.js'
+import { profileKanban } from './profile-kanban.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
+const kanban = profileKanban(request)
 const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
 let inference
 let effect
@@ -2111,6 +2113,7 @@ async function startWorkspace() {
     byId('node-controls').hidden = true
     byId('agent-profile').value = session.principal.profile
     goals.attach(session.principal.profile)
+    kanban.attach(session.principal.profile)
     byId('memory-share-profile').textContent = `Profile ${session.principal.profile}`
     message(`Signed in to profile ${session.principal.profile}.`)
   } else {
@@ -2146,6 +2149,7 @@ byId('signin-form').onsubmit = action(async (event) => {
 byId('sign-out').onclick = action(async () => {
   signingOut = true
   goals.reset()
+  kanban.reset()
   stopStream()
   inference?.abort()
   clearMemorySearch()
@@ -2157,7 +2161,10 @@ byId('sign-out').onclick = action(async () => {
     location.reload()
   } catch (error) {
     signingOut = false
-    if (session?.principal.role === 'profile') goals.attach(session.principal.profile)
+    if (session?.principal.role === 'profile') {
+      goals.attach(session.principal.profile)
+      kanban.attach(session.principal.profile)
+    }
     throw error
   }
 })

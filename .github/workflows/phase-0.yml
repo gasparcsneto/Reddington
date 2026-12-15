@@ -24,6 +24,7 @@ jobs:
         run: |
           node --input-type=module --check < web/editor.js
           node --input-type=module --check < web/profile-goals.js
+          node --input-type=module --check < web/profile-kanban.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust

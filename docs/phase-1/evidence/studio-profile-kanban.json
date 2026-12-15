@@ -1,0 +1,59 @@
+{
+  "baseline": "7b181335aeab097813fc8fb7b6aba6bfd7343834",
+  "baseline_ci": 49578372752,
+  "browser": {
+    "studio_kanban": "passed",
+    "chromium": "156.0.8078.79",
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ]
+    ],
+    "checks": [
+      "profile_scope",
+      "keyboard",
+      "board_and_card_creation",
+      "prerequisite_changes",
+      "cycle_rejection",
+      "revision_conflict",
+      "explicit_terminal_commands",
+      "board_and_history_pagination",
+      "late_response_on_signout",
+      "no_horizontal_overflow"
+    ]
+  },
+  "goals_browser_regression": {
+    "studio_goals": "passed",
+    "chromium": "156.0.8078.79",
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ]
+    ],
+    "checks": [
+      "profile_scope",
+      "keyboard",
+      "creation",
+      "revision_conflict",
+      "explicit_completion",
+      "explicit_cancellation",
+      "list_pagination",
+      "event_pagination",
+      "late_response_on_signout",
+      "no_horizontal_overflow"
+    ]
+  },
+  "browser_command": "python3 tests/studio_profile_kanban_smoke.py --screenshots /tmp/reddington-c68-screens",
+  "network": "loopback isolado com Chromium, servidor Rust e SQLite",
+  "next_task": "F1-PROFILE-ROUTINES-CONTRACT"
+}
