@@ -179,12 +179,16 @@ def remote_receipt(task):
 
 def marker_commit(head, pr, run, task, nonce):
     tree = query("api", f"repos/{REPOSITORY}/git/commits/{head}")["tree"]["sha"]
+    identity = {"name": "Reddington RADES", "email": "rades@reddington.invalid"}
     marker = query("api", "--method", "POST", f"repos/{REPOSITORY}/git/commits",
                    payload={"tree": tree, "parents": [head],
-                            "message": f"RADES reservation {task}\n\nPR #{pr} · CI {run} · {nonce}"})
+                            "message": f"RADES reservation {task}\n\nPR #{pr} · CI {run} · {nonce}",
+                            "author": identity, "committer": identity})
     if (not re.fullmatch(r"[0-9a-f]{40}", marker["sha"])
             or marker["sha"] == head or marker["tree"]["sha"] != tree
-            or [parent["sha"] for parent in marker["parents"]] != [head]):
+            or [parent["sha"] for parent in marker["parents"]] != [head]
+            or any(marker[role].get(field) != value
+                   for role in ("author", "committer") for field, value in identity.items())):
         raise ValueError("GitHub did not confirm the immutable reservation marker")
     return marker["sha"]
 

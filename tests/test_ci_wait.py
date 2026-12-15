@@ -161,6 +161,23 @@ class DispatchTests(unittest.TestCase):
     def claim(self, db):
         return handoff.durable_claim(db, self.plan, self.state, PR, HEAD, RUN, clock=lambda: 100)
 
+    def test_marker_uses_a_fixed_technical_identity(self):
+        marker = "c" * 40
+        tree = "d" * 40
+        identity = {"name": "Reddington RADES", "email": "rades@reddington.invalid"}
+        response = {"sha": marker, "tree": {"sha": tree}, "parents": [{"sha": HEAD}],
+                    "author": identity, "committer": identity}
+        with patch.object(handoff, "query", side_effect=[{"tree": {"sha": tree}}, response]) as api:
+            self.assertEqual(handoff.marker_commit(HEAD, PR, RUN, "F1-IDENTITY", "fixture"), marker)
+            payload = api.call_args.kwargs["payload"]
+            self.assertEqual(payload["author"], identity)
+            self.assertEqual(payload["committer"], identity)
+        with patch.object(handoff, "query", side_effect=[
+            {"tree": {"sha": tree}}, {**response, "author": {"name": "unexpected"}}
+        ]):
+            with self.assertRaisesRegex(ValueError, "reservation marker"):
+                handoff.marker_commit(HEAD, PR, RUN, "F1-IDENTITY", "fixture")
+
     def test_two_runners_compete_for_one_github_ref(self):
         server = {}
         start = Barrier(2, timeout=5)
