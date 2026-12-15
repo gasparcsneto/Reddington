@@ -647,3 +647,13 @@ sanitized history and recovery after the HTTP process stops. The next
 increment adds the Studio controls and keyboard acceptance tests.
 [API and evidence](docs/phase-1/profile-goals-api.md) ·
 [Checkpoint](docs/rades/profile-goals-api-state.json)
+
+## F1-PROFILE-GOALS-STUDIO
+
+Profile members can create, revise, pause, complete and cancel goals in
+Studio. The panel pages the history, reloads a conflicting revision and
+discards delayed results at sign-out. Chromium verifies keyboard use
+on desktop and smartphone viewports. The next increment defines
+profile-scoped Kanban boards and dependency validation.
+[Studio and evidence](docs/phase-1/studio-profile-goals.md) ·
+[Checkpoint](docs/rades/studio-profile-goals-state.json)

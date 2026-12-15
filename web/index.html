@@ -113,6 +113,80 @@
         </label>
       </section>
       </div>
+      <details class="agent-panel" id="profile-goals" hidden>
+        <summary>Profile goals</summary>
+        <p id="goal-status" role="status"></p>
+        <details id="goal-create">
+          <summary>New goal</summary>
+          <form id="goal-create-form" aria-label="Create goal">
+            <fieldset class="preview-fields" id="goal-create-fields">
+              <label for="goal-new-key">Goal key
+                <input id="goal-new-key" maxlength="64" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label for="goal-new-title">Goal title
+                <input id="goal-new-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <label for="goal-new-criteria">Completion criteria
+                <textarea id="goal-new-criteria" rows="3" maxlength="2048" required></textarea>
+              </label>
+              <button type="submit">Create goal</button>
+            </fieldset>
+          </form>
+        </details>
+        <ul class="catalog-tools" id="goal-list" aria-label="Saved goals"></ul>
+        <div class="goal-actions">
+          <button id="goal-prev" type="button" hidden>Previous goals</button>
+          <button id="goal-next" type="button" hidden>Next goals</button>
+          <button id="goal-refresh" type="button">Refresh goals</button>
+        </div>
+        <section id="goal-detail" aria-labelledby="goal-title" hidden>
+          <h2 id="goal-title" tabindex="-1"></h2>
+          <p id="goal-meta"></p>
+          <div id="goal-definition">
+            <dl class="catalog-meta">
+              <dt>Completion criteria</dt>
+              <dd id="goal-criteria"></dd>
+            </dl>
+            <div class="goal-actions">
+              <button id="goal-revise" type="button" hidden>Edit definition</button>
+              <button id="goal-activate" type="button" hidden>Activate goal</button>
+              <button id="goal-pause" type="button" hidden>Pause goal</button>
+              <button id="goal-complete" type="button" hidden>Review completion</button>
+              <button id="goal-cancel" type="button" hidden>Review cancellation</button>
+            </div>
+          </div>
+          <form id="goal-edit" aria-label="Edit goal" hidden>
+            <fieldset class="preview-fields" id="goal-edit-fields">
+              <label for="goal-edit-title">Updated title
+                <input id="goal-edit-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <label for="goal-edit-criteria">Updated criteria
+                <textarea id="goal-edit-criteria" rows="3" maxlength="2048" required></textarea>
+              </label>
+              <div class="goal-actions">
+                <button type="submit">Save definition</button>
+                <button id="goal-edit-back" type="button">Close editor</button>
+              </div>
+            </fieldset>
+          </form>
+          <section id="goal-review" aria-labelledby="goal-review-title" hidden>
+            <h3 id="goal-review-title"></h3>
+            <p id="goal-review-context"></p>
+            <div class="goal-actions">
+              <button id="goal-review-confirm" type="button" aria-describedby="goal-review-context"></button>
+              <button id="goal-review-back" type="button">Back to goal</button>
+            </div>
+          </section>
+          <details id="goal-history">
+            <summary>Goal history</summary>
+            <ol id="goal-events" aria-label="Goal events"></ol>
+            <div class="goal-actions">
+              <button id="goal-events-prev" type="button" hidden>Previous events</button>
+              <button id="goal-events-next" type="button" hidden>Next events</button>
+            </div>
+          </details>
+        </section>
+      </details>
       <details class="agent-panel">
         <summary>Local agent</summary>
         <label for="agent-profile">Profile
