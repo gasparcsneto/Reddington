@@ -704,3 +704,13 @@ concurrent planners and recovery after an audit failure. The next
 increment implements and migrates the Rust store.
 [Contract and evidence](docs/phase-1/profile-routines-contract.md) ·
 [Checkpoint](docs/rades/profile-routines-contract-state.json)
+
+## F1-PROFILE-ROUTINES-STORE
+
+SQLite v18 persists profile schedules, revisioned configuration, due
+decisions and inert occurrences. Rust integration tests cover migration
+from v17, authorization, bounded history, audit rollback, concurrent
+writers and managed backup recovery. The next increment exposes the
+authenticated configuration and history through HTTP.
+[Store and evidence](docs/phase-1/profile-routines-store.md) ·
+[Checkpoint](docs/rades/profile-routines-store-state.json)

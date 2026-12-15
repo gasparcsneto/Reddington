@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 17;
+const CURRENT_SCHEMA_VERSION: i64 = 18;
 
 struct Database(PathBuf);
 
@@ -34,7 +34,17 @@ impl Drop for Database {
     }
 }
 
+fn remove_profile_routines_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TABLE profile_routine_occurrences; DROP TABLE profile_routine_decisions;
+             DROP TABLE profile_routine_config_events; DROP TABLE profile_routines;",
+        )
+        .unwrap();
+}
+
 fn remove_profile_kanban_schema(connection: &rusqlite::Connection) {
+    remove_profile_routines_schema(connection);
     connection
         .execute_batch(
             "DROP TABLE profile_kanban_events; DROP TABLE profile_kanban_dependencies;
@@ -657,3 +667,6 @@ mod profile_goals;
 
 #[path = "durable/profile_kanban.rs"]
 mod profile_kanban;
+
+#[path = "durable/profile_routines.rs"]
+mod profile_routines;
