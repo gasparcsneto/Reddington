@@ -397,3 +397,14 @@ next lot exposes the policy through the authenticated memory API
 and schedules collection.
 [Store and evidence](docs/phase-1/profile-memory-retention-store.md) ·
 [Checkpoint](docs/rades/profile-memory-retention-store-state.json)
+
+## F1-MEMORY-RETENTION-API
+
+The authenticated memory PUT accepts an absolute expiry or a
+request to clear it. The HTTP process runs bounded startup and
+periodic collection, including with external workflow workers.
+Loopback tests cover scope, legacy input, expiry, historical
+receipts and collection across restarts. The next lot integrates
+retention controls in Studio.
+[API and evidence](docs/phase-1/profile-memory-retention-api.md) ·
+[Checkpoint](docs/rades/profile-memory-retention-api-state.json)

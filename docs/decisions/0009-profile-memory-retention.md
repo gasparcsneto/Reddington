@@ -32,3 +32,9 @@ em lote. A suíte testa upgrades de v7, v8 e v9 e confirma o contrato
 dos recibos no SQLite. O ensaio HTTP confirma a fronteira nas rotas
 existentes com um prazo provisionado na fixture.
 [Implementação do store](../phase-1/profile-memory-retention-store.md)
+
+O PUT autenticado usa a mesma fronteira de identidade no momento
+da gravação de prazo. O processo HTTP agenda um lote na inicialização
+e outro a cada minuto. A coleta usa a conexão do store e permanece
+independente do modo de worker dos workflows.
+[API e coleta](../phase-1/profile-memory-retention-api.md)

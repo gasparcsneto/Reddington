@@ -33,6 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Store = Arc<Mutex<SqliteStore>>;
 type ApiResult<T> = Result<T, ApiError>;
+const MEMORY_COLLECTION_INTERVAL: Duration = Duration::from_secs(60);
 
 struct ApiError(Error);
 
@@ -414,12 +415,23 @@ async fn agent_history(
 
 async fn remember(
     State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<identity::Access>,
     Path((profile, key)): Path<(String, String)>,
     Json(update): Json<MemoryUpdate>,
 ) -> ApiResult<Json<MemoryNote>> {
     Ok(Json(
         db(store, move |s| {
-            s.remember_with_retention(&profile, &key, update.value, None, || Ok(now_ms()))
+            if let Some(retention) = update.retention {
+                let identity = identity.ok_or(Error::Forbidden)?;
+                identity.with_live_memory_write(&access, &profile, || {
+                    s.remember_with_retention(&profile, &key, update.value, Some(retention), || {
+                        access.active().then(now_ms).ok_or(Error::Forbidden)
+                    })
+                })
+            } else {
+                s.remember_with_retention(&profile, &key, update.value, None, || Ok(now_ms()))
+            }
         })
         .await?,
     ))
@@ -703,6 +715,19 @@ async fn work(store: Store, id: String) {
     }
 }
 
+async fn collect_memory(store: Store, period: Duration) {
+    let mut ticks = tokio::time::interval(period);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        match db(store.clone(), |s| s.prune_expired_memory(|| Ok(now_ms()))).await {
+            Ok(0) => {}
+            Ok(removed) => eprintln!("memory retention removed {removed} expired notes"),
+            Err(_) => eprintln!("memory retention collection failed"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
@@ -815,6 +840,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatcher = effects
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
+    let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
     let server = axum::serve(
         listener,
         app(
@@ -831,6 +857,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = tokio::signal::ctrl_c().await;
     });
     let result = server.await;
+    collector.abort();
     if let Some(dispatcher) = dispatcher {
         dispatcher.abort();
     }
@@ -856,5 +883,46 @@ mod tests {
         assert!(trusted_origin(&headers));
         headers.insert("host", "example.invalid:3217".parse().unwrap());
         assert!(!trusted_origin(&headers));
+    }
+
+    #[tokio::test]
+    async fn memory_collector_removes_notes_on_startup_and_later_ticks() {
+        use reddington::agent::MemoryRetention;
+
+        let store = Arc::new(Mutex::new(SqliteStore::open(":memory:").unwrap()));
+        let seed = |store: &mut SqliteStore, key| {
+            store
+                .remember_with_retention(
+                    "alpha",
+                    key,
+                    "fixture".into(),
+                    Some(MemoryRetention::Until { expires_ms: 1 }),
+                    || Ok(0),
+                )
+                .unwrap();
+        };
+        seed(&mut store.lock().unwrap(), "startup");
+        let collector = tokio::spawn(collect_memory(store.clone(), Duration::from_millis(40)));
+        let shared = &store;
+        let check_removed = |key: &'static str| async move {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    match shared.lock().unwrap().recall_at("alpha", key, 0) {
+                        Err(Error::NotFound) => break,
+                        Ok(_) => {}
+                        Err(other) => panic!("{other:?}"),
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+        };
+        let first = check_removed("startup").await;
+        seed(&mut store.lock().unwrap(), "periodic");
+        let second = check_removed("periodic").await;
+        collector.abort();
+        let _ = collector.await;
+        first.unwrap();
+        second.unwrap();
     }
 }
