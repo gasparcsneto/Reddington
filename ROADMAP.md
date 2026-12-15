@@ -1037,3 +1037,12 @@ read-only review, namespace conflicts, atomic import, and durable
 receipts. The next increment integrates the format with the Rust API.
 [Contract and evidence](docs/phase-1/workflow-portability-contract.md) ·
 [Checkpoint](docs/rades/workflow-portability-contract-state.json)
+
+## F1-WORKFLOW-PORTABILITY-ENGINE
+
+The operator API exports pure workflow publications with pinned
+dependencies and previews destination IDs. SQLite v27 creates the
+publications and receipt atomically after confirmation for the exact
+file and namespace. The next increment exposes the flow in Studio.
+[Engine and evidence](docs/phase-1/workflow-portability-engine.md) ·
+[Checkpoint](docs/rades/workflow-portability-engine-state.json)

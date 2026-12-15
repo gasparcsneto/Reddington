@@ -1,6 +1,6 @@
 # ADR 0025 · Pacote fechado de publicações de workflow
 
-**Estado** · Proposta verificada no modelo SQLite da Continuidade 103.
+**Estado** · Validada no runtime local Rust, SQLite e HTTP.
 
 O pacote v1 identifica um workflow raiz e reúne as publicações
 exatas que ele referencia. Cada documento contém seus bytes
@@ -17,6 +17,7 @@ recibo em uma repetição idêntica.
 
 O modelo cobre os IR puros atuais, limites de tamanho, tipos
 numéricos, referências, autorização de operador, concorrência
-e rollback. O próximo incremento integra o formato e a prévia
-com o runtime Rust e a API.
+e rollback. A API autentica o operador e exige a confirmação
+da prévia vinculada aos bytes e ao namespace.
+[API Rust](../phase-1/workflow-portability-engine.md) ·
 [Contrato e testes](../phase-1/workflow-portability-contract.md)

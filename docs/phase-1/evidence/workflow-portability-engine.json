@@ -1,0 +1,27 @@
+{
+  "baseline": "cab3c27e77fee98f0a960037f00966297f2fb8c2",
+  "baseline_ci": 49666394863,
+  "matrix_id": "N8-029",
+  "sqlite_version": 27,
+  "python_passed": 271,
+  "rust_passed": 186,
+  "rust_ignored": 2,
+  "new_rust_cases": 6,
+  "checks": [
+    "repeatable_export_and_exact_json_number_tokens",
+    "pinned_child_versions_map_to_distinct_workflow_ids",
+    "invalid_digest_duplicate_keys_and_missing_dependencies",
+    "reviewed_exact_bytes_and_namespace",
+    "collision_does_not_overwrite",
+    "receipt_and_publications_rollback",
+    "idempotent_reopen_and_concurrent_write",
+    "v26_migration_preserves_a_pinned_workflow_and_run",
+    "local_http_operator_boundary",
+    "local_http_body_limits",
+    "import_then_execute_pinned_child_after_source_update",
+    "subworkflow_http_restart_regression"
+  ],
+  "execution": "Cargo locked debug tests, Clippy with warnings denied, local networking in a separate namespace",
+  "scope": "Pure Reddington IR v1 and v3 through v7 through the Rust API. Browser acceptance is a separate task.",
+  "next_task": "F1-WORKFLOW-PORTABILITY-STUDIO"
+}
