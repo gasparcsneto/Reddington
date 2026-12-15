@@ -4,6 +4,9 @@ let inference
 let effect
 let effectRequest
 let session
+let agentSending = false
+const agentSkill = { catalog: [], review: null, selection: null, busy: false, stale: false }
+const chooseSkillAgain = '?'
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
@@ -638,6 +641,139 @@ function modelControls() {
     byId(id).disabled = local
   }
   if (session?.principal.role === 'profile') byId('agent-profile').disabled = true
+  renderAgentSkills()
+}
+
+function hasAgentSkillPanel() {
+  return session?.principal.role === 'profile' && byId('agent-model').value === 'deterministic-local'
+}
+
+function skillCandidate() {
+  const id = byId('agent-skill-choice').value
+  return agentSkill.catalog.find(({ reference }) => reference.skill_id === id)
+}
+
+function renderAgentSkills() {
+  const enabled = hasAgentSkillPanel()
+  const busy = agentSending || agentSkill.busy
+  const picked = byId('agent-skill-choice').value
+  byId('agent-skill-panel').hidden = !enabled
+  byId('agent-skill-choice').disabled = busy
+  byId('agent-skill-refresh').disabled = busy
+  byId('agent-skill-review').disabled = busy || agentSkill.stale || !skillCandidate()
+  byId('agent-skill-preview').hidden = !agentSkill.review
+  byId('agent-skill-use').disabled = busy || !agentSkill.review || Boolean(agentSkill.selection)
+  byId('agent-model').disabled = busy
+  byId('agent-send').disabled = !byId('agent-model').value || busy ||
+    (enabled && Boolean(picked) && !agentSkill.selection)
+  const review = agentSkill.review
+  byId('agent-skill-reviewed').textContent = review ? skillProvenance(review.selection) : ''
+  byId('agent-skill-digest').textContent = review?.selection.reference.package_sha256 ?? ''
+  byId('agent-skill-markdown').textContent = review?.markdown ?? ''
+}
+
+function skillProvenance({ reference, generation }) {
+  return `${reference.skill_id} · Revision ${reference.revision} · Grant ${generation}`
+}
+
+function clearReviewedSkill() {
+  agentSkill.review = null
+  agentSkill.selection = null
+  agentSkill.stale = false
+}
+
+function staleAgentSkill() {
+  clearReviewedSkill()
+  agentSkill.stale = true
+  byId('agent-skill-status').textContent = 'Skill access changed. Refresh skills and choose again.'
+}
+
+async function agentSkillAction(operation) {
+  if (!hasAgentSkillPanel() || agentSkill.busy || agentSending) return
+  agentSkill.busy = true
+  renderAgentSkills()
+  try {
+    await operation()
+  } finally {
+    agentSkill.busy = false
+    renderAgentSkills()
+  }
+}
+
+async function loadAgentSkills() {
+  const profile = encodeURIComponent(session.principal.profile)
+  const choice = byId('agent-skill-choice')
+  const needsChoice = Boolean(choice.value)
+  agentSkill.catalog = await request(`/api/agents/${profile}/skills`)
+  clearReviewedSkill()
+  choice.replaceChildren(new Option('No skill', ''))
+  for (const { title, reference } of agentSkill.catalog) {
+    choice.add(new Option(`${title} · ${reference.skill_id} · r${reference.revision}`, reference.skill_id))
+  }
+  if (needsChoice) {
+    const placeholder = new Option('Choose a skill or No skill', chooseSkillAgain)
+    placeholder.disabled = true
+    choice.add(placeholder, 0)
+    choice.value = chooseSkillAgain
+  }
+  byId('agent-skill-status').textContent = agentSkill.catalog.length ? '' : 'No skills granted to this profile.'
+}
+
+byId('agent-skill-choice').onchange = () => {
+  clearReviewedSkill()
+  byId('agent-skill-status').textContent = ''
+  renderAgentSkills()
+}
+
+byId('agent-skill-refresh').onclick = action(async () => {
+  await agentSkillAction(loadAgentSkills)
+  byId('agent-skill-choice').focus()
+})
+byId('agent-skill-review').onclick = action(async () => {
+  const button = byId('agent-skill-review')
+  const focused = document.activeElement === button
+  await agentSkillAction(async () => {
+    const entry = skillCandidate()
+    if (!entry || agentSkill.stale) return
+    const { reference, generation } = entry
+    const profile = session.principal.profile
+    const selection = { reference, generation }
+    clearReviewedSkill()
+    renderAgentSkills()
+    byId('agent-skill-status').textContent = 'Loading reviewed revision…'
+    try {
+      const result = await request(`/api/agents/${encodeURIComponent(profile)}/skills/read`, selection)
+      const admitted = result.reference
+      if (result.profile !== profile || admitted?.skill_id !== reference.skill_id ||
+          admitted.revision !== reference.revision || admitted.package_sha256 !== reference.package_sha256 ||
+          result.trust !== 'untrusted_skill_text' || typeof result.markdown !== 'string') {
+        throw new Error('Skill revision could not be verified.')
+      }
+      agentSkill.review = { selection, markdown: result.markdown }
+      byId('agent-skill-status').textContent = 'Review the text, then choose whether to use this revision.'
+    } catch (error) {
+      if (error.cause?.error === 'forbidden') staleAgentSkill()
+      else byId('agent-skill-status').textContent = ''
+      throw error
+    }
+  })
+  if (focused && agentSkill.review && [document.body, button].includes(document.activeElement)) {
+    byId('agent-skill-markdown').focus()
+  }
+})
+
+byId('agent-skill-use').onclick = () => {
+  if (agentSkill.busy || agentSending || !agentSkill.review) return
+  agentSkill.selection = agentSkill.review.selection
+  byId('agent-skill-status').textContent = 'Reviewed skill selected for local turns.'
+  renderAgentSkills()
+  byId('agent-input').focus()
+}
+
+function showRecordedSkill(selection) {
+  byId('agent-skill-receipt').hidden = !selection
+  byId('agent-skill-recorded').textContent = selection ? skillProvenance(selection) : ''
+  byId('agent-skill-recorded-digest').textContent = selection?.reference.package_sha256 ?? ''
 }
 
 async function infer(prompt) {
@@ -686,14 +822,22 @@ async function infer(prompt) {
   }
 }
 
-byId('agent-model').onchange = modelControls
+byId('agent-model').onchange = () => {
+  byId('agent-skill-choice').value = ''
+  clearReviewedSkill()
+  byId('agent-skill-status').textContent = ''
+  modelControls()
+}
 byId('agent-cancel').onclick = () => inference?.abort()
 byId('agent-send').onclick = action(async () => {
   const button = byId('agent-send')
-  button.disabled = true
-  byId('agent-model').disabled = true
+  if (button.disabled) return
+  agentSending = true
+  renderAgentSkills()
+  const skill = hasAgentSkillPanel() ? agentSkill.selection : null
   try {
     if (byId('agent-model').value === 'llama-local') {
+      showRecordedSkill(null)
       await infer(byId('agent-input').value)
       return
     }
@@ -709,15 +853,20 @@ byId('agent-send').onclick = action(async () => {
     const turn = await request(`/api/agents/${scope('agent-profile')}/${scope('agent-session')}/turns`, {
       request_key: crypto.randomUUID(), input: byId('agent-input').value,
       recall_key: scope('memory-key', true), tool,
+      ...(skill ? { skill } : {}),
     })
     byId('agent-result').textContent = JSON.stringify({
       profile: turn.profile, session: turn.session, ...turn.reply,
     }, null, 2)
+    showRecordedSkill(turn.skill)
     byId('effect-turn').value = turn.id
     message(`Recorded turn #${turn.id}.`)
+  } catch (error) {
+    if (skill && error.cause?.error === 'forbidden') staleAgentSkill()
+    throw error
   } finally {
-    byId('agent-model').disabled = false
-    button.disabled = false
+    agentSending = false
+    renderAgentSkills()
   }
 })
 
@@ -760,7 +909,6 @@ async function loadAgentCatalog(profileOnly) {
   ])
   for (const model of models) byId('agent-model').add(new Option(model.id, model.id))
   for (const tool of tools) byId('agent-tool').add(new Option(tool.id, tool.id))
-  byId('agent-send').disabled = models.length === 0
   byId('effect-panel').hidden = !effects.enabled
   modelControls()
 }
@@ -939,6 +1087,7 @@ async function startWorkspace() {
     else newDocument()
   }
   await loadAgentCatalog(profileOnly)
+  if (profileOnly) await agentSkillAction(loadAgentSkills)
   await Promise.all([loadMcpCatalog(), loadMcpPreview()])
 }
 
