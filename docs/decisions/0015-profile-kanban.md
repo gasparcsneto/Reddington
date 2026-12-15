@@ -30,3 +30,9 @@ perfil. Cada leitura combinada usa um snapshot e retorna
 páginas do histórico. As verificações do backup gerenciado
 cobrem o grafo e sua trilha após a reabertura.
 [Store e validação](../phase-1/profile-kanban-store.md)
+
+A Continuidade 067 expõe o quadro por HTTP para membros
+autenticados do perfil. O adaptador reutiliza as regras de
+sessão da API de objetivos. O cliente envia a revisão esperada
+e percorre o histórico por revisão usando o snapshot do store.
+[API autenticada](../phase-1/profile-kanban-api.md)
