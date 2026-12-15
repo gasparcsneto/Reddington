@@ -22,3 +22,9 @@ dimensão, custo de processo e isolamento. O fingerprint fixa o artefato e
 o pré-processamento. O backup gerenciado exclui o índice derivado e a
 restauração reconstrói somente notas vigentes sob configuração autorizada.
 [Contrato e ensaio](../phase-1/profile-memory-semantic-search.md)
+
+O ensaio C52 usou Qwen3-Embedding-0.6B-Q8_0 e pooling do último token
+como referência experimental. A integração do supervisor, a admissão
+por tokens e as medições em corpus representativo permanecem separadas
+da construção do índice SQLite.
+[Qualificação e evidência](../phase-1/profile-memory-embedding-probe.md)
