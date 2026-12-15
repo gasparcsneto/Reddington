@@ -684,3 +684,13 @@ tests cover competing revisions, cycles, prerequisites, session
 revocation and restart. The next increment adds the Kanban Studio.
 [API and evidence](docs/phase-1/profile-kanban-api.md) ·
 [Checkpoint](docs/rades/profile-kanban-api-state.json)
+
+## F1-PROFILE-KANBAN-STUDIO
+
+Studio presents private boards with four columns, explicit prerequisites,
+revision-aware actions and paginated history. Browser acceptance covers
+keyboard use in desktop and smartphone viewports, conflict recovery,
+cycle rejection and delayed responses at sign-out. The next increment
+defines profile-owned routines and missed-occurrence policy.
+[Studio and evidence](docs/phase-1/studio-profile-kanban.md) ·
+[Checkpoint](docs/rades/studio-profile-kanban-state.json)

@@ -85,6 +85,123 @@
         <ol id="events" aria-label="Execution events"></ol>
       </div>
     </section>
+    <details id="profile-kanban" class="kanban-workspace" hidden>
+      <summary>Kanban boards</summary>
+      <p id="kanban-status" role="status"></p>
+      <div class="kanban-toolbar">
+        <ul id="kanban-boards" class="kanban-board-list" aria-label="Saved Kanban boards"></ul>
+        <div class="kanban-actions">
+          <button id="kanban-boards-prev" type="button" hidden>Previous boards</button>
+          <button id="kanban-boards-next" type="button" hidden>Next boards</button>
+          <button id="kanban-boards-refresh" type="button">Refresh boards</button>
+        </div>
+      </div>
+      <details id="kanban-create-board">
+        <summary>New board</summary>
+        <form id="kanban-board-form" aria-label="Create Kanban board">
+          <fieldset id="kanban-board-fields" class="preview-fields kanban-form">
+            <label for="kanban-board-key">Board key
+              <input id="kanban-board-key" maxlength="64" autocomplete="off" spellcheck="false" required>
+            </label>
+            <label for="kanban-board-title">Board title
+              <input id="kanban-board-title" maxlength="160" autocomplete="off" required>
+            </label>
+            <button type="submit">Create board</button>
+          </fieldset>
+        </form>
+      </details>
+      <section id="kanban-board" class="kanban-board" aria-labelledby="kanban-heading" hidden>
+        <header class="kanban-heading">
+          <div>
+            <h2 id="kanban-heading" tabindex="-1"></h2>
+            <p id="kanban-revision"></p>
+          </div>
+          <button id="kanban-refresh" type="button">Refresh board</button>
+        </header>
+        <details id="kanban-create-card">
+          <summary>New card</summary>
+          <form id="kanban-card-form" aria-label="Create card">
+            <fieldset id="kanban-card-fields" class="preview-fields kanban-form">
+              <label for="kanban-card-key">Card key
+                <input id="kanban-card-key" maxlength="64" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label for="kanban-card-title">Card title
+                <input id="kanban-card-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <button type="submit">Create card</button>
+            </fieldset>
+          </form>
+        </details>
+        <div class="kanban-columns">
+          <section class="kanban-column" aria-labelledby="kanban-todo-heading">
+            <h3 id="kanban-todo-heading">To do</h3>
+            <ul id="kanban-todo"></ul>
+          </section>
+          <section class="kanban-column" aria-labelledby="kanban-in-progress-heading">
+            <h3 id="kanban-in-progress-heading">In progress</h3>
+            <ul id="kanban-in_progress"></ul>
+          </section>
+          <section class="kanban-column" aria-labelledby="kanban-done-heading">
+            <h3 id="kanban-done-heading">Done</h3>
+            <ul id="kanban-done"></ul>
+          </section>
+          <section class="kanban-column" aria-labelledby="kanban-cancelled-heading">
+            <h3 id="kanban-cancelled-heading">Cancelled</h3>
+            <ul id="kanban-cancelled"></ul>
+          </section>
+        </div>
+        <section id="kanban-card-detail" aria-labelledby="kanban-selected-title" hidden>
+          <h3 id="kanban-selected-title" tabindex="-1"></h3>
+          <p id="kanban-card-meta"></p>
+          <div id="kanban-card-controls">
+            <section id="kanban-dependencies" aria-labelledby="kanban-dependencies-heading" hidden>
+              <h4 id="kanban-dependencies-heading">Prerequisites</h4>
+              <ul id="kanban-linked" aria-label="Linked prerequisites"></ul>
+            </section>
+            <form id="kanban-link-form" aria-label="Add prerequisite" hidden>
+              <fieldset id="kanban-link-fields" class="preview-fields kanban-form">
+                <label for="kanban-prerequisite"><span id="kanban-prerequisite-label">Prerequisite card</span>
+                  <select id="kanban-prerequisite" aria-labelledby="kanban-prerequisite-label" required></select>
+                </label>
+                <button type="submit">Add prerequisite</button>
+              </fieldset>
+            </form>
+            <div class="kanban-actions">
+              <button id="kanban-rename" type="button" hidden>Rename card</button>
+              <button id="kanban-start" type="button" hidden>Start card</button>
+              <button id="kanban-pause" type="button" hidden>Pause card</button>
+              <button id="kanban-complete" type="button" hidden>Review card completion</button>
+              <button id="kanban-cancel" type="button" hidden>Review card cancellation</button>
+            </div>
+          </div>
+          <form id="kanban-rename-form" aria-label="Rename card" hidden>
+            <fieldset id="kanban-rename-fields" class="preview-fields kanban-form">
+              <label for="kanban-rename-title">Updated card title
+                <input id="kanban-rename-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <button type="submit">Save title</button>
+              <button id="kanban-rename-back" type="button">Close editor</button>
+            </fieldset>
+          </form>
+          <section id="kanban-review" aria-labelledby="kanban-review-title" hidden>
+            <h4 id="kanban-review-title"></h4>
+            <p id="kanban-review-context"></p>
+            <div class="kanban-actions">
+              <button id="kanban-confirm" type="button" aria-describedby="kanban-review-context"></button>
+              <button id="kanban-review-back" type="button">Back to card</button>
+            </div>
+          </section>
+        </section>
+        <details id="kanban-history">
+          <summary>Board history</summary>
+          <ol id="kanban-events" aria-label="Kanban events"></ol>
+          <div class="kanban-actions">
+            <button id="kanban-events-prev" type="button" hidden>Previous Kanban events</button>
+            <button id="kanban-events-next" type="button" hidden>Next Kanban events</button>
+          </div>
+        </details>
+      </section>
+    </details>
     <aside class="inspector" aria-label="Node inspector">
       <div id="node-controls">
       <h2 id="node-title">Inspector</h2>

@@ -679,6 +679,15 @@ fn app(
             }),
         )
         .route(
+            "/profile-kanban.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/profile-kanban.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (

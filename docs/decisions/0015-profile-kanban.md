@@ -36,3 +36,10 @@ autenticados do perfil. O adaptador reutiliza as regras de
 sessão da API de objetivos. O cliente envia a revisão esperada
 e percorre o histórico por revisão usando o snapshot do store.
 [API autenticada](../phase-1/profile-kanban-api.md)
+
+A Continuidade 068 apresenta colunas e pré-requisitos no
+Studio. Botões com navegação por teclado enviam os comandos
+sobre a revisão exibida. Ao receber conflito, o cliente
+recarrega o quadro e conserva a responsabilidade pela nova
+decisão com o membro do perfil.
+[Studio e validação](../phase-1/studio-profile-kanban.md)
