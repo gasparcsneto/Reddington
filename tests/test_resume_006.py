@@ -9,8 +9,8 @@ from rades import handoff, ledger
 
 class HandoffTests(unittest.TestCase):
     def setUp(self):
-        self.plan = json.loads(handoff.PLAN.read_text())
-        self.checkpoint = json.loads(handoff.CHECKPOINT.read_text())
+        self.plan = json.loads(Path("docs/rades/continuity-006-plan.json").read_text())
+        self.checkpoint = json.loads(Path("docs/rades/continuity-006-state.json").read_text())
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row

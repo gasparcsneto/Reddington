@@ -1,3 +1,4 @@
+mod identity;
 mod inference;
 
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
@@ -244,6 +245,7 @@ async fn get_events(
 
 struct StreamCursor {
     store: Store,
+    access: identity::Access,
     run: i64,
     after: i64,
     buffered: VecDeque<model::Event>,
@@ -252,6 +254,7 @@ struct StreamCursor {
 
 async fn watch_events(
     State(store): State<Store>,
+    Extension(access): Extension<identity::Access>,
     Path(id): Path<i64>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
@@ -265,6 +268,7 @@ async fn watch_events(
     let after = query_integer(query, "after")?.unwrap_or(0);
     let cursor = StreamCursor {
         store,
+        access,
         run: id,
         after: resume.max(after),
         buffered: VecDeque::new(),
@@ -272,6 +276,9 @@ async fn watch_events(
     };
     let stream = stream::unfold(cursor, |mut c| async move {
         loop {
+            if !c.access.active() {
+                return None;
+            }
             if let Some(event) = c.buffered.pop_front() {
                 c.after = event.sequence;
                 let payload =
@@ -379,6 +386,7 @@ async fn tools() -> Json<Vec<ToolDescriptor>> {
 
 async fn models(
     Extension(model): Extension<inference::ModelConfig>,
+    Extension(access): Extension<identity::Access>,
 ) -> Json<Vec<serde_json::Value>> {
     let mut models = vec![json!({
         "id": DeterministicProvider::ID,
@@ -388,7 +396,7 @@ async fn models(
         "context_tokens": null,
         "usage": false
     })];
-    if model.is_some() {
+    if model.is_some() && access.operator() {
         models.push(
             json!({"id":"llama-local","streaming":true,"tool_calls":false,
                            "max_input_bytes":4096,"context_tokens":null,"usage":true}),
@@ -407,12 +415,16 @@ async fn effect_availability(
 
 async fn request_effect(
     State(store): State<Store>,
+    Extension(access): Extension<identity::Access>,
     Extension(policy): Extension<EffectPolicy>,
     Json(request): Json<reddington::effects::EffectRequest>,
 ) -> ApiResult<Json<reddington::effects::Effect>> {
     let policy = policy.ok_or(Error::Forbidden)?;
     Ok(Json(
-        db(store, move |s| s.request_effect(request, &policy, now_ms())).await?,
+        db(store, move |s| {
+            s.request_effect(request, &policy, now_ms(), access.actor())
+        })
+        .await?,
     ))
 }
 
@@ -432,24 +444,29 @@ async fn effect_audit(
 
 async fn approve_effect(
     State(store): State<Store>,
-    Path(id): Path<i64>,
-    Extension(policy): Extension<EffectPolicy>,
-) -> ApiResult<Json<reddington::effects::Effect>> {
-    let policy = policy.ok_or(Error::Forbidden)?;
-    Ok(Json(
-        db(store, move |s| s.decide_effect(id, true, &policy, now_ms())).await?,
-    ))
-}
-
-async fn cancel_effect(
-    State(store): State<Store>,
+    Extension(access): Extension<identity::Access>,
     Path(id): Path<i64>,
     Extension(policy): Extension<EffectPolicy>,
 ) -> ApiResult<Json<reddington::effects::Effect>> {
     let policy = policy.ok_or(Error::Forbidden)?;
     Ok(Json(
         db(store, move |s| {
-            s.decide_effect(id, false, &policy, now_ms())
+            s.decide_effect(id, true, &policy, now_ms(), access.actor())
+        })
+        .await?,
+    ))
+}
+
+async fn cancel_effect(
+    State(store): State<Store>,
+    Extension(access): Extension<identity::Access>,
+    Path(id): Path<i64>,
+    Extension(policy): Extension<EffectPolicy>,
+) -> ApiResult<Json<reddington::effects::Effect>> {
+    let policy = policy.ok_or(Error::Forbidden)?;
+    Ok(Json(
+        db(store, move |s| {
+            s.decide_effect(id, false, &policy, now_ms(), access.actor())
         })
         .await?,
     ))
@@ -472,8 +489,13 @@ async fn dispatch_effects(store: Store, policy: Arc<reddington::effects::Policy>
     }
 }
 
-fn app(store: Store, effects: EffectPolicy, model: inference::ModelConfig) -> Router {
-    Router::new()
+fn app(
+    store: Store,
+    effects: EffectPolicy,
+    model: inference::ModelConfig,
+    identity: identity::Config,
+) -> Router {
+    let public = Router::new()
         .route(
             "/",
             get(|| async { Html(include_str!("../web/index.html")) }),
@@ -506,6 +528,14 @@ fn app(store: Store, effects: EffectPolicy, model: inference::ModelConfig) -> Ro
             }),
         )
         .route("/healthz", get(health))
+        .route(
+            "/api/session",
+            get(identity::mode)
+                .post(identity::login)
+                .delete(identity::logout),
+        );
+
+    let protected = Router::new()
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -535,6 +565,14 @@ fn app(store: Store, effects: EffectPolicy, model: inference::ModelConfig) -> Ro
         .route("/api/runs/{id}", get(get_run))
         .route("/api/runs/{id}/events", get(get_events))
         .route("/api/runs/{id}/stream", get(watch_events))
+        .route_layer(middleware::from_fn_with_state(
+            identity.clone(),
+            identity::authorize,
+        ));
+
+    public
+        .merge(protected)
+        .layer(Extension(identity))
         .layer(Extension(effects))
         .layer(Extension(model))
         .layer(DefaultBodyLimit::max(256 * 1024))
@@ -631,6 +669,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("REDDINGTON_WORKER must be local or external".into()),
     };
     let model = inference::LocalModel::load()?;
+    let identity = identity::Identity::load()?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Reddington http://{}", listener.local_addr()?);
     let effects: EffectPolicy = if let Some(config) = std::env::var_os("REDDINGTON_EFFECTS_POLICY")
@@ -654,9 +693,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatcher = effects
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
-    let server = axum::serve(listener, app(store, effects, model)).with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    });
+    let server = axum::serve(listener, app(store, effects, model, identity))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        });
     let result = server.await;
     if let Some(dispatcher) = dispatcher {
         dispatcher.abort();

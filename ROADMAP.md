@@ -75,3 +75,12 @@ The next task establishes a durable operator identity and access checks for
 profile memory, runs and audit. Model-generated tool proposals, shared memory
 and distributed runner activation follow the identity boundary and their
 respective acceptance tests. [Checkpoint](docs/rades/continuity-006-state.json)
+
+## F1-IDENTITY
+
+Local Studio authentication is available through a private identity
+configuration. Profile sessions are scoped to their own memory and turns.
+Operators control workflow execution and effects, with audit attribution
+and revocation of live run streams. The next task validates discovery
+over a controlled local MCP transport. [Identity](docs/phase-1/identity.md) ·
+[Checkpoint](docs/rades/identity-state.json)

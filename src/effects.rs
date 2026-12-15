@@ -188,6 +188,7 @@ impl SqliteStore {
         request: EffectRequest,
         policy: &Policy,
         now: i64,
+        actor: &str,
     ) -> Result<Effect> {
         if !valid_id(&request.reservation) || !valid_id(&request.request_key) {
             return Err(Error::Invalid(
@@ -278,7 +279,7 @@ impl SqliteStore {
             params![request.run_id,request.turn_id,request.request_key,profile,workflow,revision,
                 request.reservation,action,target,request.compensate_of])?;
         let id = tx.last_insert_rowid();
-        audit(&tx, id, "requested", now, "local-operator")?;
+        audit(&tx, id, "requested", now, actor)?;
         let result = view(&tx, id)?;
         tx.commit()?;
         Ok(result)
@@ -310,6 +311,7 @@ impl SqliteStore {
         approve: bool,
         policy: &Policy,
         now: i64,
+        actor: &str,
     ) -> Result<Effect> {
         let tx = self.write()?;
         let effect = view(&tx, id)?;
@@ -337,7 +339,7 @@ impl SqliteStore {
             id,
             if approve { "approved" } else { "cancelled" },
             now,
-            "local-operator",
+            actor,
         )?;
         let result = view(&tx, id)?;
         tx.commit()?;

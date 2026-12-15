@@ -1,0 +1,11 @@
+nome,versao,escopo,licenca_declarada,termos_aplicados,sha256_distribuicao,arquivos_termos,fonte
+block-buffer,0.10.4,linux x86-64 / grafo ativo,MIT OR Apache-2.0,MIT,3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71,LICENSE-MIT,https://crates.io/crates/block-buffer/0.10.4
+cfg-if,1.0.5,linux x86-64 / grafo ativo,MIT OR Apache-2.0,MIT,4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600,LICENSE-MIT,https://crates.io/crates/cfg-if/1.0.5
+cpufeatures,0.2.17,linux x86-64 / grafo ativo,MIT OR Apache-2.0,MIT,59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280,LICENSE-MIT,https://crates.io/crates/cpufeatures/0.2.17
+crypto-common,0.1.7,linux x86-64 / grafo ativo,MIT OR Apache-2.0,MIT,78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a,LICENSE-MIT,https://crates.io/crates/crypto-common/0.1.7
+digest,0.10.7,linux x86-64 / grafo ativo,MIT OR Apache-2.0,MIT,9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292,LICENSE-MIT,https://crates.io/crates/digest/0.10.7
+generic-array,0.14.7,linux x86-64 / grafo ativo,MIT,MIT,85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a,LICENSE,https://crates.io/crates/generic-array/0.14.7
+sha2,0.10.9,linux x86-64 / grafo ativo,MIT OR Apache-2.0,MIT,a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283,LICENSE-MIT,https://crates.io/crates/sha2/0.10.9
+subtle,2.6.1,linux x86-64 / grafo ativo,BSD-3-Clause,BSD-3-Clause,13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292,LICENSE,https://crates.io/crates/subtle/2.6.1
+typenum,1.20.1,linux x86-64 / grafo ativo,MIT OR Apache-2.0,MIT,b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20,LICENSE-MIT,https://crates.io/crates/typenum/1.20.1
+version_check,0.9.5,linux x86-64 / grafo ativo,MIT/Apache-2.0,MIT,0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a,LICENSE-MIT,https://crates.io/crates/version_check/0.9.5
