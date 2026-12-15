@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/hermes-acp-local-operator-state.json")
-PLAN = Path("docs/rades/hermes-acp-local-operator-plan.json")
-LEDGER = Path(".rades/hermes-acp-local-operator.sqlite")
+CHECKPOINT = Path("docs/rades/profile-memory-retention-contract-state.json")
+PLAN = Path("docs/rades/profile-memory-retention-contract-plan.json")
+LEDGER = Path(".rades/profile-memory-retention-contract.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60

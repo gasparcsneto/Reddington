@@ -8,6 +8,7 @@
 | F1-LIFECYCLE | WEB | Observabilidade local, cursores, replay de revisão, cancelamento e recuperação instrumentada | Reexecução controlada e falhas sintéticas com eventos e sem perda de estado |
 | F1-AGENT | LIFECYCLE | Agente mínimo com provider simulado e configuração explícita | Turnos reproduzíveis, política e limites sem rede nem credenciais |
 | F1-MEMORY | AGENT | Contexto e memória persistente por perfil | Isolamento entre perfis, limites e recuperação |
+| F1-MEMORY-RETENTION | MEMORY | Prazo por nota, exclusão e coleta limitada | Migração compatível, fronteira de expiração e recibos isolados [Contrato](profile-memory-retention.md) |
 | F1-TOOLS | MEMORY | Descoberta e execução por capacidades, aprovação e plugin isolado | Permissão explícita, recusa fora de escopo e recibos |
 | F1-HERMES | TOOLS e revisão de distribuição | Adaptador opcional por protocolo ou subprocesso | Contract tests com fixture local, mapa por arquivo e licenças antes de qualquer reutilização |
 | F1-DIST | LIFECYCLE e benchmarks equivalentes | Execução multi-host opcional | Protocolo de leases, backpressure e reconciliação reproduzidos com backend substituto |
