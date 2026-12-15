@@ -1,0 +1,310 @@
+{
+  "llama_cpp": "b7966",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "weights": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "weights_revision": "09816acd5d99df7be770d85ea30822623dab342c",
+  "network_interfaces": [
+    "lo"
+  ],
+  "model_threads": 1,
+  "gpu_layers": 0,
+  "output_reserve_tokens": 96,
+  "prediction_controls": {
+    "ignore_eos": true,
+    "cache_prompt": false,
+    "temperature": 0,
+    "output_marker_bias": 100
+  },
+  "modes": [
+    {
+      "mode": "default",
+      "extra_flags": [],
+      "slot_context_tokens": 768,
+      "slots": 1,
+      "output_marker_token_id": 1792,
+      "template_sha256": "872be49dbb638044ad01b60388f48d469ff2980e5f0dccdc22ec907db54d0788",
+      "calibration": {
+        "input_utf8_bytes": 33,
+        "rendered_prompt_tokens": 41,
+        "requested_output_tokens": 4,
+        "http_status": 200,
+        "finish_reason": "length",
+        "prompt_tokens": 41,
+        "completion_tokens": 4,
+        "done": true,
+        "observation": "requested_output",
+        "context_shift_log_entries": 0,
+        "tokens_without_special_parsing": 70
+      },
+      "boundary_cases": [
+        {
+          "input_utf8_bytes": 1338,
+          "rendered_prompt_tokens": 671,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 671,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1340,
+          "rendered_prompt_tokens": 672,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 672,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1342,
+          "rendered_prompt_tokens": 673,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 673,
+          "completion_tokens": 95,
+          "done": true,
+          "observation": "short_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1530,
+          "rendered_prompt_tokens": 767,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 767,
+          "completion_tokens": 1,
+          "done": true,
+          "observation": "short_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1532,
+          "rendered_prompt_tokens": 768,
+          "requested_output_tokens": 96,
+          "http_status": 400,
+          "error_type": "exceed_context_size_error",
+          "error_code": 400,
+          "n_prompt_tokens": 768,
+          "n_ctx": 768,
+          "observation": "http_refusal",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1534,
+          "rendered_prompt_tokens": 769,
+          "requested_output_tokens": 96,
+          "http_status": 400,
+          "error_type": "exceed_context_size_error",
+          "error_code": 400,
+          "n_prompt_tokens": 769,
+          "n_ctx": 768,
+          "observation": "http_refusal",
+          "context_shift_log_entries": 0
+        }
+      ]
+    },
+    {
+      "mode": "no_context_shift",
+      "extra_flags": [
+        "--no-context-shift"
+      ],
+      "slot_context_tokens": 768,
+      "slots": 1,
+      "output_marker_token_id": 1792,
+      "template_sha256": "872be49dbb638044ad01b60388f48d469ff2980e5f0dccdc22ec907db54d0788",
+      "calibration": {
+        "input_utf8_bytes": 33,
+        "rendered_prompt_tokens": 41,
+        "requested_output_tokens": 4,
+        "http_status": 200,
+        "finish_reason": "length",
+        "prompt_tokens": 41,
+        "completion_tokens": 4,
+        "done": true,
+        "observation": "requested_output",
+        "context_shift_log_entries": 0,
+        "tokens_without_special_parsing": 70
+      },
+      "boundary_cases": [
+        {
+          "input_utf8_bytes": 1338,
+          "rendered_prompt_tokens": 671,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 671,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1340,
+          "rendered_prompt_tokens": 672,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 672,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1342,
+          "rendered_prompt_tokens": 673,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 673,
+          "completion_tokens": 95,
+          "done": true,
+          "observation": "short_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1530,
+          "rendered_prompt_tokens": 767,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 767,
+          "completion_tokens": 1,
+          "done": true,
+          "observation": "short_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1532,
+          "rendered_prompt_tokens": 768,
+          "requested_output_tokens": 96,
+          "http_status": 400,
+          "error_type": "exceed_context_size_error",
+          "error_code": 400,
+          "n_prompt_tokens": 768,
+          "n_ctx": 768,
+          "observation": "http_refusal",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1534,
+          "rendered_prompt_tokens": 769,
+          "requested_output_tokens": 96,
+          "http_status": 400,
+          "error_type": "exceed_context_size_error",
+          "error_code": 400,
+          "n_prompt_tokens": 769,
+          "n_ctx": 768,
+          "observation": "http_refusal",
+          "context_shift_log_entries": 0
+        }
+      ]
+    },
+    {
+      "mode": "context_shift",
+      "extra_flags": [
+        "--context-shift"
+      ],
+      "slot_context_tokens": 768,
+      "slots": 1,
+      "output_marker_token_id": 1792,
+      "template_sha256": "872be49dbb638044ad01b60388f48d469ff2980e5f0dccdc22ec907db54d0788",
+      "calibration": {
+        "input_utf8_bytes": 33,
+        "rendered_prompt_tokens": 41,
+        "requested_output_tokens": 4,
+        "http_status": 200,
+        "finish_reason": "length",
+        "prompt_tokens": 41,
+        "completion_tokens": 4,
+        "done": true,
+        "observation": "requested_output",
+        "context_shift_log_entries": 0,
+        "tokens_without_special_parsing": 70
+      },
+      "boundary_cases": [
+        {
+          "input_utf8_bytes": 1338,
+          "rendered_prompt_tokens": 671,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 671,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1340,
+          "rendered_prompt_tokens": 672,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 672,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1342,
+          "rendered_prompt_tokens": 673,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 673,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 1
+        },
+        {
+          "input_utf8_bytes": 1530,
+          "rendered_prompt_tokens": 767,
+          "requested_output_tokens": 96,
+          "http_status": 200,
+          "finish_reason": "length",
+          "prompt_tokens": 767,
+          "completion_tokens": 96,
+          "done": true,
+          "observation": "requested_output",
+          "context_shift_log_entries": 1
+        },
+        {
+          "input_utf8_bytes": 1532,
+          "rendered_prompt_tokens": 768,
+          "requested_output_tokens": 96,
+          "http_status": 400,
+          "error_type": "exceed_context_size_error",
+          "error_code": 400,
+          "n_prompt_tokens": 768,
+          "n_ctx": 768,
+          "observation": "http_refusal",
+          "context_shift_log_entries": 0
+        },
+        {
+          "input_utf8_bytes": 1534,
+          "rendered_prompt_tokens": 769,
+          "requested_output_tokens": 96,
+          "http_status": 400,
+          "error_type": "exceed_context_size_error",
+          "error_code": 400,
+          "n_prompt_tokens": 769,
+          "n_ctx": 768,
+          "observation": "http_refusal",
+          "context_shift_log_entries": 0
+        }
+      ]
+    }
+  ]
+}

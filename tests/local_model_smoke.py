@@ -3,35 +3,16 @@
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import tempfile
 import time
-from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
 from effects_smoke import sink
+from llama_fixture import port, wait_ready
 from process_smoke import api, until_done
 from server_harness import launch, test_binary
-
-
-def port():
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
-
-
-def wait_ready(process, address):
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline and process.poll() is None:
-        try:
-            with urlopen(f"http://127.0.0.1:{address}/health", timeout=.3) as response:
-                if response.status == 200:
-                    return
-        except OSError:
-            time.sleep(.1)
-    raise TimeoutError("llama.cpp did not become ready")
 
 
 def exercise(base, peer):

@@ -1,31 +1,22 @@
 """Exercise a pinned local GGUF through the authenticated Studio in Chromium."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
-import tarfile
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
 from identity_smoke import auth_file, call
-from local_model_smoke import port, wait_ready
+from llama_fixture import PIN, pinned_model, port, wait_ready
 from profile_inference_smoke import BRIDGE, observed
 from server_harness import launch, test_binary
 from studio_mcp_workflow_smoke import sign_in
 
-ROOT = Path(__file__).resolve().parents[1]
-PIN = json.loads((ROOT / "docs/phase-1/evidence/continuity-006-offline.json").read_text())
 ROUTE = "/api/agents/alpha/session-1/model-turns"
-
-
-def sha256(path):
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def choose_profile_model(page):
@@ -118,18 +109,11 @@ def exercise(page, base, tokens, width, height):
 
 
 def main():
-    archive = Path(os.environ["REDDINGTON_TEST_LLAMA_ARCHIVE"]).resolve()
-    weights = Path(os.environ["REDDINGTON_TEST_GGUF"]).resolve()
-    archive_sha = sha256(archive)
-    weights_sha = sha256(weights)
-    assert archive_sha == PIN["llama_archive_sha256"] and weights_sha == PIN["weights_sha256"]
     with TemporaryDirectory(prefix="reddington-profile-studio-") as tmp, patch.dict(os.environ):
         root = Path(tmp)
         auth = root / "auth.json"
         tokens = auth_file(auth)
-        with tarfile.open(archive, "r:gz") as bundle:
-            bundle.extractall(root, filter="data")
-        program = root / "llama-b7966/llama-server"
+        program, weights = pinned_model(root)
         address = port()
         with (root / "server.log").open("w") as logs, subprocess.Popen(
             [str(program), "--host", "127.0.0.1", "--port", str(address), "-m", str(weights),
@@ -160,8 +144,8 @@ def main():
                     peer.wait()
     print(json.dumps({
         "computer": "linux-cpu", "build": test_binary().parent.name, "llama_cpp": PIN["llama_cpp"],
-        "llama_archive_sha256": archive_sha, "weights": PIN["weights"],
-        "weights_sha256": weights_sha, "weights_revision": PIN["weights_revision"],
+        "llama_archive_sha256": PIN["llama_archive_sha256"], "weights": PIN["weights"],
+        "weights_sha256": PIN["weights_sha256"], "weights_revision": PIN["weights_revision"],
         "context_tokens": 768, "model_threads": 1, "browser_cases": results,
         "network_interfaces": [name for _, name in socket.if_nameindex()],
     }, indent=2))
