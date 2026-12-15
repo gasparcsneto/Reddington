@@ -299,3 +299,13 @@ real profile route admitted 672 tokens and refused 673 with the same
 and skill context.
 [Guard and reproduction](docs/phase-1/local-model-context-guard.md) ·
 [Checkpoint](docs/rades/local-model-context-guard-state.json)
+
+## F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS
+
+The verified local route admits a profile's memory note and a pinned
+skill revision into the bounded model message. Synthetic peer tests
+cover revocation, isolation, reserved tokens, budget errors and a
+blocked tool delta. A real GGUF turn used both attachments after a new
+login. The next lot integrates selection and receipts in Studio.
+[Attachment and real-model evidence](docs/phase-1/profile-inference-context-attachments.md) ·
+[Checkpoint](docs/rades/profile-inference-context-attachments-state.json)

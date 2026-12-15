@@ -37,9 +37,9 @@ durante a verificação terminam com `context_unverified`. Em ambos os
 casos, a geração fica bloqueada. A rota do perfil pode já ter aberto
 o stream para anunciar o recibo durável e devolver o erro terminal.
 Se o provedor informar depois uma contagem incompatível, a ponte
-recusa a confirmação do resultado. A etapa atual admite prompts
-textuais. Anexos de memória e skill dependem da validação da mensagem
-composta em um incremento posterior.
+recusa a confirmação do resultado. A integração de memória e skill
+aplica a mesma verificação à mensagem composta.
+[Anexos na inferência por perfil](profile-inference-context-attachments.md)
 
 ## Evidência reproduzível
 

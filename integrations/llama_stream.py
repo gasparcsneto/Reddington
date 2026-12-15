@@ -51,7 +51,16 @@ def control(connection, peer, path, payload=None):
     return json.loads(data)
 
 
-def admit_context(connection, messages, expected):
+def token_ids(connection, peer, text, *, add_special, parse_special):
+    ids = control(connection, peer, "/tokenize", {
+        "content": text, "add_special": add_special, "parse_special": parse_special,
+    })["tokens"]
+    if not isinstance(ids, list) or not ids or any(type(item) is not int or item < 0 for item in ids):
+        raise ContextRejected("context_unverified")
+    return ids
+
+
+def admit_context(connection, messages, expected, contextual):
     try:
         connection.connect()
         connection.auto_open = False
@@ -70,11 +79,15 @@ def admit_context(connection, messages, expected):
         rendered = control(connection, peer, "/apply-template", {"messages": messages})["prompt"]
         if not isinstance(rendered, str) or not rendered:
             raise ContextRejected("context_unverified")
-        ids = control(connection, peer, "/tokenize", {
-            "content": rendered, "add_special": True, "parse_special": True,
-        })["tokens"]
-        if not isinstance(ids, list) or not ids or any(type(item) is not int or item < 0 for item in ids):
-            raise ContextRejected("context_unverified")
+        if contextual:
+            content = messages[0]["content"]
+            if rendered.count(content) != 1:
+                raise ContextRejected("context_unverified")
+            literal = token_ids(connection, peer, content, add_special=False, parse_special=False)
+            parsed = token_ids(connection, peer, content, add_special=False, parse_special=True)
+            if literal != parsed:
+                raise ContextRejected("context_unverified")
+        ids = token_ids(connection, peer, rendered, add_special=True, parse_special=True)
     except ContextRejected:
         raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
@@ -84,7 +97,7 @@ def admit_context(connection, messages, expected):
     return len(ids)
 
 
-def stream(port, prompt, expected=None):
+def stream(port, prompt, expected=None, contextual=False):
     payload = {
         "messages": [{"role": "user", "content": prompt}],
         "stream": True,
@@ -96,7 +109,7 @@ def stream(port, prompt, expected=None):
     try:
         measured_prompt = None
         if expected is not None:
-            measured_prompt = admit_context(connection, payload["messages"], expected)
+            measured_prompt = admit_context(connection, payload["messages"], expected, contextual)
             payload["model"] = expected["model_alias"]
         connection.request("POST", "/v1/chat/completions", json.dumps(payload),
                            {"Content-Type": "application/json", "Accept": "text/event-stream"})
@@ -147,7 +160,8 @@ if __name__ == "__main__":
         if not prompt.strip() or len(prompt) > MAX_PROMPT:
             raise ValueError("invalid prompt")
         expected = json.loads(sys.argv[2]) if len(sys.argv) > 2 else None
-        stream(int(sys.argv[1]), prompt.decode(), expected)
+        contextual = len(sys.argv) > 3 and sys.argv[3] == "attached"
+        stream(int(sys.argv[1]), prompt.decode(), expected, contextual)
     except ContextRejected as rejected:
         emit(type="error", code=rejected.code, message="Local model context was not admitted")
     except (OSError, ValueError, TypeError, AttributeError, IndexError, http.client.HTTPException):

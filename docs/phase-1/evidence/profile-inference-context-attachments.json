@@ -1,0 +1,14 @@
+{
+  "llama_cpp": "b7966",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "network_interfaces": [
+    "lo"
+  ],
+  "guarded_skill_and_memory_turn": true,
+  "memory_recalled_after_new_login": true,
+  "receipt_with_skill_generation_and_memory_timestamp": true,
+  "rendered_context_tokens_reported": 247,
+  "completion_tokens_reported": 59,
+  "chat_completion_requests": 1
+}

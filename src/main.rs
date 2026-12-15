@@ -471,7 +471,7 @@ async fn models(
             });
             if profile_stream {
                 capability["turn_transport"] = json!("profile");
-                capability["context_attachments"] = json!(false);
+                capability["context_attachments"] = json!(model.checks_context());
             }
             if model.checks_context() {
                 capability["context_preflight"] = json!(true);

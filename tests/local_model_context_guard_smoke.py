@@ -103,7 +103,7 @@ def fixture_server():
             thread.join(timeout=3)
 
 
-def configure(root, port, policy):
+def configure(root, port, policy, profiles="alpha"):
     auth = root / "auth.json"
     tokens = auth_file(auth)
     policy_path = root / "context.json"
@@ -111,7 +111,7 @@ def configure(root, port, policy):
     os.environ.update(
         REDDINGTON_AUTH_FILE=str(auth),
         REDDINGTON_LLAMA_PORT=str(port),
-        REDDINGTON_MODEL_PROFILES="alpha",
+        REDDINGTON_MODEL_PROFILES=profiles,
         REDDINGTON_MODEL_CONTEXT_POLICY=str(policy_path),
     )
     # A guarded turn must use the bundled guard even if the external path is invalid.
@@ -119,8 +119,8 @@ def configure(root, port, policy):
     return tokens
 
 
-def drive(base, token, key, text):
-    with submit(base, token, key, text) as response:
+def drive(base, token, key, text, **attachments):
+    with submit(base, token, key, text, **attachments) as response:
         events = [json.loads(line) for line in response]
     receipt = call(base, ROUTE + "/" + key, token=token)
     assert events[0] == {"type": "started", "turn_id": receipt["id"]}
@@ -142,7 +142,7 @@ def fixture(root):
             models = call(base, "/api/models", token=token)
             assert models[-1]["context_preflight"] is True
             assert models[-1]["context_tokens"] is None
-            assert models[-1]["context_attachments"] is False
+            assert models[-1]["context_attachments"] is True
             for case, code, path_count in [
                 ("over", "context_limit", 3),
                 ("alias", "context_unverified", 1),
