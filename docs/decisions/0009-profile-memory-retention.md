@@ -26,3 +26,9 @@ política de retenção do ambiente. Primeiro implemente a migração e
 as operações do store, depois a API e a interface. A extensão
 de memória e o provedor Hermes ACP conservam checkpoints independentes.
 [Especificação e aceitação](../phase-1/profile-memory-retention.md)
+
+O schema v10 implementa a referência para leitura, admissão e coleta
+em lote. A suíte testa upgrades de v7, v8 e v9 e confirma o contrato
+dos recibos no SQLite. O ensaio HTTP confirma a fronteira nas rotas
+existentes com um prazo provisionado na fixture.
+[Implementação do store](../phase-1/profile-memory-retention-store.md)

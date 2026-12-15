@@ -1,6 +1,6 @@
 use crate::agent::{
-    AgentProvider, MAX_MEMORIES_PER_PROFILE, MAX_MEMORY_BYTES, MemoryNote, ToolRegistry,
-    TurnContext, TurnRecord, TurnRequest,
+    AgentProvider, MAX_MEMORIES_PER_PROFILE, MAX_MEMORY_BYTES, MemoryNote, MemoryRetention,
+    RecalledMemory, ToolRegistry, TurnContext, TurnRecord, TurnRequest,
 };
 use crate::model::{
     Admission, Claim, EngineStats, Error, Event, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Payload,
@@ -14,9 +14,11 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = 9;
+pub(crate) const SCHEMA_VERSION: i64 = 10;
+const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
+const MEMORY_PRUNE_BATCH: u32 = 128;
 
 const SCHEMA: &str = "
 CREATE TABLE workflows (
@@ -92,6 +94,14 @@ CREATE TABLE profile_memory (
     PRIMARY KEY(profile,key)
 );
 PRAGMA user_version=3;
+";
+
+const MEMORY_RETENTION_SCHEMA: &str = "
+ALTER TABLE profile_memory ADD COLUMN expires_ms INTEGER
+    CHECK(expires_ms IS NULL OR (typeof(expires_ms)='integer' AND expires_ms>updated_ms));
+CREATE INDEX profile_memory_expiry ON profile_memory(expires_ms,profile,key)
+    WHERE expires_ms IS NOT NULL;
+PRAGMA user_version=10;
 ";
 
 pub struct SqliteStore {
@@ -179,6 +189,9 @@ impl SqliteStore {
         }
         if version < 9 {
             tx.execute_batch(crate::model_turns::SCHEMA)?;
+        }
+        if version < 10 {
+            tx.execute_batch(MEMORY_RETENTION_SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })
@@ -795,20 +808,27 @@ pub(crate) fn memory_note(
     connection: &Connection,
     profile: &str,
     key: &str,
+    now: i64,
 ) -> Result<Option<MemoryNote>> {
     Ok(connection
         .query_row(
-            "SELECT key,value,updated_ms FROM profile_memory WHERE profile=?1 AND key=?2",
-            params![profile, key],
+            "SELECT key,value,updated_ms,expires_ms FROM profile_memory WHERE profile=?1 AND key=?2
+             AND (expires_ms IS NULL OR expires_ms>?3)",
+            params![profile, key, now],
             |r| {
                 Ok(MemoryNote {
                     key: r.get(0)?,
                     value: r.get(1)?,
                     updated_ms: r.get(2)?,
+                    expires_ms: r.get(3)?,
                 })
             },
         )
         .optional()?)
+}
+
+fn memory_now_ms() -> i64 {
+    i64::try_from(UNIX_EPOCH.elapsed().unwrap_or_default().as_millis()).unwrap_or(i64::MAX)
 }
 
 impl SqliteStore {
@@ -819,6 +839,17 @@ impl SqliteStore {
         value: String,
         now: i64,
     ) -> Result<MemoryNote> {
+        self.remember_with_retention(profile, key, value, None, || Ok(now))
+    }
+
+    pub fn remember_with_retention(
+        &mut self,
+        profile: &str,
+        key: &str,
+        value: String,
+        retention: Option<MemoryRetention>,
+        clock: impl FnOnce() -> Result<i64>,
+    ) -> Result<MemoryNote> {
         check_scope(profile, key)?;
         if value.is_empty() || value.len() > MAX_MEMORY_BYTES {
             return Err(Error::Invalid(
@@ -826,42 +857,96 @@ impl SqliteStore {
             ));
         }
         let tx = self.write()?;
+        let now = clock()?;
+        tx.execute(
+            "DELETE FROM profile_memory WHERE profile=?1 AND expires_ms<=?2",
+            params![profile, now],
+        )?;
+        let previous = memory_note(&tx, profile, key, now)?;
+        let expires_ms = match retention {
+            None => previous.as_ref().and_then(|note| note.expires_ms),
+            Some(MemoryRetention::UntilDeleted) => None,
+            Some(MemoryRetention::Until { expires_ms }) => {
+                if !expires_ms
+                    .checked_sub(now)
+                    .is_some_and(|remaining| (1..=MEMORY_RETENTION_LIMIT_MS).contains(&remaining))
+                {
+                    return Err(Error::Invalid(
+                        "memory expiry must be in the next 365 days".into(),
+                    ));
+                }
+                Some(expires_ms)
+            }
+        };
         let total: u32 = tx.query_row(
             "SELECT COUNT(*) FROM profile_memory WHERE profile=?1",
             [profile],
             |r| r.get(0),
         )?;
-        if total >= MAX_MEMORIES_PER_PROFILE && memory_note(&tx, profile, key)?.is_none() {
+        if total >= MAX_MEMORIES_PER_PROFILE && previous.is_none() {
             return Err(Error::Conflict("profile memory limit reached".into()));
         }
         tx.execute(
-            "INSERT INTO profile_memory(profile,key,value,updated_ms) VALUES(?1,?2,?3,?4)
-             ON CONFLICT(profile,key) DO UPDATE SET value=excluded.value,updated_ms=excluded.updated_ms",
-            params![profile,key,value,now],
+            "INSERT INTO profile_memory(profile,key,value,updated_ms,expires_ms) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(profile,key) DO UPDATE SET value=excluded.value,
+                 updated_ms=excluded.updated_ms,expires_ms=excluded.expires_ms",
+            params![profile, key, value, now, expires_ms],
         )?;
         tx.commit()?;
         Ok(MemoryNote {
             key: key.to_owned(),
             value,
             updated_ms: now,
+            expires_ms,
         })
     }
 
     pub fn recall(&self, profile: &str, key: &str) -> Result<MemoryNote> {
+        self.recall_at(profile, key, memory_now_ms())
+    }
+
+    pub fn recall_at(&self, profile: &str, key: &str, now: i64) -> Result<MemoryNote> {
         check_scope(profile, key)?;
-        memory_note(&self.connection, profile, key)?.ok_or(Error::NotFound)
+        memory_note(&self.connection, profile, key, now)?.ok_or(Error::NotFound)
     }
 
     pub fn forget(&mut self, profile: &str, key: &str) -> Result<()> {
+        self.forget_with_clock(profile, key, || Ok(memory_now_ms()))
+    }
+
+    pub fn forget_with_clock(
+        &mut self,
+        profile: &str,
+        key: &str,
+        clock: impl FnOnce() -> Result<i64>,
+    ) -> Result<()> {
         check_scope(profile, key)?;
-        let changed = self.connection.execute(
-            "DELETE FROM profile_memory WHERE profile=?1 AND key=?2",
-            params![profile, key],
+        let tx = self.write()?;
+        let now = clock()?;
+        let changed = tx.execute(
+            "DELETE FROM profile_memory WHERE profile=?1 AND key=?2
+             AND (expires_ms IS NULL OR expires_ms>?3)",
+            params![profile, key, now],
         )?;
         if changed == 0 {
             return Err(Error::NotFound);
         }
+        tx.commit()?;
         Ok(())
+    }
+
+    pub fn prune_expired_memory(&mut self, clock: impl FnOnce() -> Result<i64>) -> Result<usize> {
+        let tx = self.write()?;
+        let now = clock()?;
+        let count = tx.execute(
+            "DELETE FROM profile_memory WHERE (profile,key) IN (
+                 SELECT profile,key FROM profile_memory WHERE expires_ms<=?1
+                 ORDER BY expires_ms,profile,key LIMIT ?2
+             )",
+            params![now, MEMORY_PRUNE_BATCH],
+        )?;
+        tx.commit()?;
+        Ok(count)
     }
 
     pub fn agent_turn(
@@ -936,20 +1021,28 @@ impl SqliteStore {
                 .map(|admission| admission.attach(&tx, access))
                 .transpose()?;
             let recalled = match request.recall_key {
-                Some(key) => memory_note(&tx, profile, &key)?,
+                Some(key) => memory_note(&tx, profile, &key, now)?,
                 None => None,
             };
+            let recalled_source = recalled
+                .as_ref()
+                .filter(|note| note.expires_ms.is_some())
+                .map(RecalledMemory::from);
             let tool_result = request
                 .tool
                 .as_ref()
                 .map(|call| ToolRegistry::local().execute(call))
                 .transpose()?;
-            let reply = provider.answer(TurnContext {
+            let mut reply = provider.answer(TurnContext {
                 input: request.input.clone(),
                 recalled,
                 tool_result,
                 skill,
             });
+            if recalled_source.is_some() {
+                reply.recalled = None;
+            }
+            reply.recalled_source = recalled_source;
             tx.execute(
                 "INSERT INTO agent_turns(profile,session,request_key,request,input,reply,created_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7)",

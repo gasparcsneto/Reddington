@@ -387,7 +387,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        9
+        10
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -587,3 +587,6 @@ mod skills;
 
 #[path = "durable/model_turns.rs"]
 mod model_turns;
+
+#[path = "durable/memory_retention.rs"]
+mod memory_retention;

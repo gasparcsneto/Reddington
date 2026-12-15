@@ -419,7 +419,7 @@ async fn remember(
 ) -> ApiResult<Json<MemoryNote>> {
     Ok(Json(
         db(store, move |s| {
-            s.remember(&profile, &key, update.value, now_ms())
+            s.remember_with_retention(&profile, &key, update.value, None, || Ok(now_ms()))
         })
         .await?,
     ))

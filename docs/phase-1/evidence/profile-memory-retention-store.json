@@ -1,0 +1,24 @@
+{
+  "baseline": "bf429817676de71c8d323d1be68da536431cd8a2",
+  "schema_version": 10,
+  "synthetic_inputs": true,
+  "deadline_provisioned_in_temporary_sqlite_fixture": true,
+  "legacy_put_shape_preserved": true,
+  "active_recall_returns_expiry": true,
+  "cross_profile_recall_status": 403,
+  "expired_recall_status": 404,
+  "expired_delete_status": 404,
+  "expired_recall_after_restart_status": 404,
+  "stored_turn_contains_note_body": false,
+  "historical_receipt_preserved_after_restart": true,
+  "same_request_key_returned_prior_receipt": true,
+  "new_turn_recalled_expired_note": false,
+  "durable_rust_tests": [
+    "memory_retention::absolute_deadline_survives_retries_and_expiry_is_inclusive",
+    "memory_retention::deterministic_history_and_replay_store_only_provenance_of_timed_notes",
+    "memory_retention::model_admission_preserves_valid_snapshot_and_refuses_expired_new_dispatch",
+    "memory_retention::v9_migration_preserves_legacy_notes_and_receipt_shape",
+    "memory_retention::write_reclaims_expired_profile_quota_without_deleting_neighbor_notes",
+    "memory_retention::prune_is_bounded_and_samples_committed_renewal_after_the_writer"
+  ]
+}

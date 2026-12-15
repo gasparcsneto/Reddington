@@ -422,8 +422,11 @@ fn v8_upgrade_and_backup_recovery_preserve_data_without_redispatch() {
     drop(store);
 
     let v8 = rusqlite::Connection::open(&source).unwrap();
-    v8.execute_batch("DROP TABLE model_turns; PRAGMA user_version=8;")
-        .unwrap();
+    v8.execute_batch(
+        "DROP INDEX profile_memory_expiry; ALTER TABLE profile_memory DROP COLUMN expires_ms;
+         DROP TABLE model_turns; PRAGMA user_version=8;",
+    )
+    .unwrap();
     drop(v8);
     assert_eq!(
         reddington::backup::verify(&source).unwrap().schema_version,
@@ -447,7 +450,7 @@ fn v8_upgrade_and_backup_recovery_preserve_data_without_redispatch() {
         reddington::backup::create(&source, &backup)
             .unwrap()
             .schema_version,
-        9
+        10
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert_eq!(
