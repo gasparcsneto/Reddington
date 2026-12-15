@@ -1,0 +1,37 @@
+{
+  "baseline": "b355a1e83cf820051a5785bbe5c2cc5f234ca906",
+  "manifest_version": 2,
+  "manifest_fingerprint": "003c676dc47cc8d1ddacb848c0dfc2ff8fcd3c05834e312f4731d634217f9567",
+  "runtime_build": "llama.cpp b7966-8872ad212 release",
+  "commands": {
+    "real": "cargo test --locked --offline --test local_memory_embedding_runtime -- --ignored --nocapture",
+    "rust": "cargo test --locked --offline --all-targets",
+    "lint": "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python": "python3 -m unittest discover -s tests"
+  },
+  "observations": [
+    "profile enablement followed a successful local inference and declined an unauthorized profile",
+    "mismatched weights rejected before profile enablement",
+    "input exceeding token window rejected before embedding dispatch",
+    "local embedding published to the SQLite index and the expected private note returned",
+    "an edit on another SQLite connection invalidated a computation in flight",
+    "abandoning a query during startup returned the slot and a new query finished"
+  ],
+  "single_run_wall_time_ms": {
+    "opt_in_ms": 2522,
+    "index_ms": 2251,
+    "query_ms": 3557,
+    "recovered_ms": 2203
+  },
+  "prompt_tokens_reported_for_query": 29,
+  "cpu_time_measured": false,
+  "peak_ram_measured": false,
+  "tests": {
+    "rust_default_passed": 81,
+    "rust_default_ignored": 2,
+    "rust_external_model_passed": 1,
+    "python_passed": 113
+  },
+  "cgroup_delegation": "unavailable on this executor; per-process RLIMIT_AS and RLIMIT_CPU applied",
+  "next": "F1-MEMORY-SEMANTIC-SEARCH-API"
+}
