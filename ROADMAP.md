@@ -170,3 +170,14 @@ and verifies that its slot becomes available. The next lot specifies
 versioned local skills and profile access.
 [Studio and cancellation evidence](docs/phase-1/studio-mcp-workflow.md) ·
 [Checkpoint](docs/rades/studio-mcp-workflow-state.json)
+
+## F1-SKILLS-CONTRACT
+
+The local skill contract defines a strict manifest and SKILL.md text,
+immutable revisions, operator publication, and profile grants fenced
+by generation. The executable model verifies provenance, cross-profile
+denials, revocation and the boundary between skill content and tool
+authorization. The next lot implements the SQLite registry and verifies
+concurrent publication and revocation.
+[Contract and tests](docs/phase-1/skills-contract.md) ·
+[Checkpoint](docs/rades/skills-contract-state.json)

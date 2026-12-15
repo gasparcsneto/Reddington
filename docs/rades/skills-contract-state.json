@@ -1,0 +1,15 @@
+{
+  "branch": "feat/f1-skills-contract",
+  "predecessor": "docs/rades/studio-mcp-workflow-state.json",
+  "baseline": "437c0d28e3b74a4f1ca394bce7897f3fd2d03760",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-skills-contract",
+  "plan_digest": "d8d086799d596a418b8c7a264108acf1ff5a445213c9acda65af1f721aeddecc",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md",
+    "F1-MCP-WORKFLOW-DISPATCH": "docs/phase-1/mcp-workflow-dispatch.md",
+    "F1-STUDIO-MCP-WORKFLOW": "docs/phase-1/studio-mcp-workflow.md",
+    "F1-SKILLS-CONTRACT": "docs/phase-1/skills-contract.md"
+  }
+}

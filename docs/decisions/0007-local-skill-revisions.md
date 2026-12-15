@@ -1,0 +1,40 @@
+# ADR 0007 · Skills locais com revisão imutável e concessão por perfil
+
+**Estado** · Contrato proposto, validado em modelo determinístico.
+
+## Contexto
+
+O Reddington precisa admitir `SKILL.md` local e vincular instruções a
+turnos autenticados. O sistema já distingue a identidade do operador,
+a sessão de perfil, o provedor, as ferramentas e a aprovação de efeitos.
+Habilidades aprendidas e importadas trazem conteúdo de origem variável.
+A descoberta por metadados precisa preservar o escopo da leitura.
+
+## Decisão
+
+O primeiro pacote usa manifesto JSON estrito e texto UTF-8 literal.
+O cadastro atribui uma revisão imutável. A publicação confirma o
+digest da revisão. A concessão para um perfil vincula uma revisão
+publicada a uma geração independente. Revogar ou substituir o vínculo
+avança a geração. Carregar o conteúdo para um turno exige uma nova
+verificação da sessão, da referência e da geração.
+
+A integração de contexto mantém a skill em uma seção de dado com
+proveniência. A política de ferramentas permanece derivada da
+configuração confiável do servidor, do perfil e do turno. Artefatos de
+identidade, instruções operacionais e configuração de ferramentas
+têm seus próprios contratos de admissão e autoridade.
+
+## Alternativas consideradas
+
+| Alternativa | Custo ou consequência |
+|---|---|
+| Descobrir arquivos em diretórios locais e abrir o caminho a cada turno | A leitura carrega o estado corrente do filesystem. Revisão reprodutível e validação de caminhos exigem uma camada de snapshot. |
+| Aprovar por id e carregar a última publicação | Uma atualização propaga bytes novos para perfis que revisaram uma versão anterior. |
+| Revisão imutável e concessão explícita no SQLite | A versão usada continua reproduzível, e atualizações e revogações têm registros verificáveis. Operadores precisam conceder explicitamente novas versões. |
+
+A terceira opção cabe no núcleo local e reutiliza a identidade e o
+padrão de transações existentes. Um feed do marketplace, transferência
+de artefatos entre instâncias, extensão do formato e revisão de
+sugestões aprendidas serão avaliados em seus próprios incrementos.
+[Contrato e evidências](../phase-1/skills-contract.md)

@@ -22,3 +22,10 @@ identidade do operador, ao pacote da fixture e aos digests de esquema e
 argumentos. Consumo e lease compartilham uma transação. O modelo exercita
 mudança de vínculo, reuso após reinício e perda de resposta. Os testes do
 nó real permanecem critérios de implementação. [Contrato e critérios](../../docs/phase-1/mcp-workflow-spec.md)
+
+O contrato de skills locais vincula o texto revisado a digest e revisão.
+Concessões por perfil usam geração para invalidar uma admissão antiga
+após revogação. O conteúdo chega ao contexto com confiança de dado,
+e a política de ferramentas é aplicada fora do modelo. Os ensaios
+em memória exercitam acesso cruzado e tentativa de ampliar permissões
+por Markdown. [Contrato e critérios](../../docs/phase-1/skills-contract.md)
