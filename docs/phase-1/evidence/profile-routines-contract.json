@@ -1,0 +1,40 @@
+{
+  "baseline": "c5b8dd429e72f3869b89c8aaa478ed613897d4db",
+  "baseline_ci": 49581075727,
+  "upstream": {
+    "project": "Hermes Agent",
+    "version": "v1.0.3",
+    "sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+    "feature": "HE-025",
+    "evidence_reused": true
+  },
+  "runtime": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "validation": {
+    "target": "python3 -m unittest discover -s tests -p test_profile_routines_contract.py -v",
+    "contract_passed": 10,
+    "python_suite_passed": 161,
+    "suite_network": "isolated loopback",
+    "checks": [
+      "profile_authority_and_revision",
+      "anchored_interval",
+      "compact_missed_window",
+      "grace_and_catch_up_boundaries",
+      "pause_reenable_and_clock_regression",
+      "concurrent_scanners_and_reopen",
+      "audit_failure_rolls_back_batch",
+      "bounded_batch_and_order",
+      "strict_schedule_and_maximum_clock",
+      "one_shot_and_sanitized_history"
+    ]
+  },
+  "proposed_caps": {
+    "routines_per_planning_batch": 32,
+    "maximum_catch_up_age_ms": 86400000,
+    "maximum_grace_ms": 60000
+  },
+  "scope": "Independent SQLite model with synthetic inputs and clocks. Rust persistence, HTTP and application supervision follow separately. Occurrences have no delivery or execution behavior.",
+  "next_task": "F1-PROFILE-ROUTINES-STORE"
+}

@@ -1,0 +1,31 @@
+# ADR 0016 · Planejamento durável de rotinas
+
+**Estado** · Proposta validada em modelo SQLite na Continuidade 069.
+
+A primeira versão agenda instantes por âncora UTC e intervalo
+fixo. A aritmética inteira define a fase e os limites sem
+depender de uma base de regras de fusos. Expressões de calendário
+terão um contrato separado para horário de verão, mudanças nas
+regras locais e instantes ambíguos.
+
+Após uma interrupção, o lote agrega horários anteriores e avalia
+o mais recente para cada rotina. Gravar uma ocorrência para cada
+horário perdido preservaria todos os acionamentos, mas faria o
+trabalho depender da duração da interrupção. O lote de 32 e o
+cálculo aritmético limitam a escrita por consulta. O histórico
+registra quantas ocorrências a janela descartou. `skip` é o
+padrão e a recuperação de até 24 horas requer escolha explícita.
+
+O cursor, a decisão e a ocorrência são persistidos na mesma
+transação SQLite. Uma revisão protege as mudanças manuais e uma
+chave única pelo horário protege as ocorrências sob reinício e
+concorrência. O último horário considerado segue com a rotina
+após editar a agenda. A decisão registra a revisão que estava
+vigente no commit.
+
+O planejador só registra ocorrências de perfis habilitados. O
+registro não autoriza chamadas de ferramentas, agentes ou
+serviços. A futura entrega terá uma política de autorização,
+deduplicação e limites independente da formação da agenda.
+[Contrato e aceitação](../phase-1/profile-routines-contract.md) ·
+[Contratos de execução](0004-runtime-contracts.md)
