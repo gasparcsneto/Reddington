@@ -1,0 +1,24 @@
+# 0012 · Busca semântica local sobre notas vigentes
+
+**Estado** · Proposto para a Fase 1.
+
+Até 32 notas por perfil permitem classificar exatamente as representações
+vigentes com uma passagem linear sobre o SQLite. O índice por revisão e
+geração fica na fronteira de autorização da nota. A publicação revalida
+esses vínculos depois de produzir o vetor em um processo local. A resposta
+serve metadados, e o valor continua disponível pelo GET autorizado.
+
+FTS5 acrescentaria busca lexical tokenizada e relevância, com regras de
+retenção para um índice textual separado. Um índice aproximado em serviço
+externo aumentaria o estado operacional e exigiria sincronizar autorização,
+vencimento e restauração fora do SQLite. A escala atual favorece a passagem
+exata. O contrato preserva a busca literal como linha de base e adia um
+índice aproximado até haver demanda e medições comparáveis.
+
+A ponte de geração local comprovou uso em loopback. Um runtime de embeddings
+precisa de qualificação própria. O probe pode comparar o modo embeddings do
+llama.cpp e um runtime dedicado, considerando licença, modelo, pooling,
+dimensão, custo de processo e isolamento. O fingerprint fixa o artefato e
+o pré-processamento. O backup gerenciado exclui o índice derivado e a
+restauração reconstrói somente notas vigentes sob configuração autorizada.
+[Contrato e ensaio](../phase-1/profile-memory-semantic-search.md)
