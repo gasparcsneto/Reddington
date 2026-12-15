@@ -16,6 +16,8 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::Duration;
 
+pub(crate) const SCHEMA_VERSION: i64 = 9;
+
 const SCHEMA: &str = "
 CREATE TABLE workflows (
     id TEXT PRIMARY KEY,
@@ -102,11 +104,11 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-fn encode(value: &impl Serialize) -> Result<String> {
+pub(crate) fn encode(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|error| Error::Storage(error.to_string()))
 }
 
-fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
+pub(crate) fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
     serde_json::from_str(value).map_err(|error| Error::Storage(error.to_string()))
 }
 
@@ -149,7 +151,7 @@ impl SqliteStore {
         )?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !(0..=8).contains(&version) {
+        if !(0..=SCHEMA_VERSION).contains(&version) {
             return Err(Error::Storage("unsupported database schema version".into()));
         }
         if version == 0 {
@@ -174,6 +176,9 @@ impl SqliteStore {
         }
         if version < 8 {
             tx.execute_batch(crate::skills::SCHEMA)?;
+        }
+        if version < 9 {
+            tx.execute_batch(crate::model_turns::SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })
@@ -777,7 +782,7 @@ impl ExecutionEvents for SqliteStore {
     }
 }
 
-fn check_scope(profile: &str, id: &str) -> Result<()> {
+pub(crate) fn check_scope(profile: &str, id: &str) -> Result<()> {
     if !valid_id(profile) || !valid_id(id) {
         return Err(Error::Invalid(
             "invalid profile, session or memory id".into(),
@@ -786,7 +791,11 @@ fn check_scope(profile: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn memory_note(connection: &Connection, profile: &str, key: &str) -> Result<Option<MemoryNote>> {
+pub(crate) fn memory_note(
+    connection: &Connection,
+    profile: &str,
+    key: &str,
+) -> Result<Option<MemoryNote>> {
     Ok(connection
         .query_row(
             "SELECT key,value,updated_ms FROM profile_memory WHERE profile=?1 AND key=?2",

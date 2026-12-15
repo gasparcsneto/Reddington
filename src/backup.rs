@@ -1,5 +1,6 @@
 //! Consistent local snapshots without overwriting the destination.
 use crate::model::{Error, Result};
+use crate::sqlite::SCHEMA_VERSION;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
@@ -25,7 +26,7 @@ fn read_only(path: &Path) -> Result<Connection> {
 
 fn check(connection: &Connection) -> Result<BackupReport> {
     let schema_version = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if !(1..=8).contains(&schema_version) {
+    if !(1..=SCHEMA_VERSION).contains(&schema_version) {
         return Err(Error::Invalid(
             "unsupported Reddington database schema".into(),
         ));

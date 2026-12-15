@@ -250,3 +250,12 @@ Studio integration and real-model acceptance.
 [Contract and acceptance plan](docs/phase-1/profile-inference-contract.md) ·
 [Decision](docs/decisions/0008-profile-inference.md) ·
 [Checkpoint](docs/rades/profile-inference-contract-state.json)
+
+## F1-PROFILE-INFERENCE-STORE
+
+SQLite v9 stores a scoped model-turn receipt, its attempt state and
+confirmed output. Independent connections verify duplicate admission,
+grant generation, session fencing and recovery from a restored backup.
+The next lot connects the store to authenticated streaming.
+[Store and acceptance evidence](docs/phase-1/profile-inference-store.md) ·
+[Checkpoint](docs/rades/profile-inference-store-state.json)
