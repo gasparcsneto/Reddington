@@ -128,6 +128,12 @@
           <summary>Profile memory</summary>
           <p id="memory-scope"></p>
           <form id="memory-search" aria-label="Search profile memory" aria-describedby="memory-scope" hidden>
+            <label id="memory-search-mode-field" for="memory-search-mode" hidden>Search mode
+              <select id="memory-search-mode">
+                <option value="literal">Literal text</option>
+                <option value="semantic">Semantic similarity</option>
+              </select>
+            </label>
             <label for="memory-search-query">Search notes
               <input id="memory-search-query" type="search" maxlength="256" spellcheck="false" autocomplete="off" required>
             </label>
