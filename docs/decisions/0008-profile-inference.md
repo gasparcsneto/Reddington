@@ -61,3 +61,11 @@ A política opcional compara as propriedades do peer com os valores
 esperados e usa a mesma conexão para renderizar, contar e gerar.
 Um pedido fora do orçamento ou uma verificação incompleta termina
 a tentativa antes de abrir a geração. [Implementação e ensaio](../phase-1/local-model-context-guard.md)
+
+## Memória e skill na mensagem
+
+O despacho compõe o pedido e os dados autorizados do instantâneo
+SQLite. A ponte verifica o trecho literal no template, compara a
+tokenização de texto e aplica o orçamento sobre a renderização
+completa. A confirmação mantém a proveniência dos anexos no recibo.
+[Implementação e ensaios](../phase-1/profile-inference-context-attachments.md)

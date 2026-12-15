@@ -144,7 +144,7 @@ impl LocalModel {
         matches!(self.bridge, Bridge::Guarded(_))
     }
 
-    fn spawn(&self) -> std::io::Result<Child> {
+    fn spawn(&self, contextual: bool) -> std::io::Result<Child> {
         let mut command = Command::new("/usr/bin/python3");
         command.args(["-I", "-u"]);
         let port = self.port.to_string();
@@ -155,6 +155,9 @@ impl LocalModel {
                 .arg(port)
                 .arg(serde_json::to_string(policy).map_err(std::io::Error::other)?),
         };
+        if contextual {
+            command.arg("attached");
+        }
         command
             .env_clear()
             .stdin(Stdio::piped())
@@ -169,6 +172,11 @@ impl LocalModel {
 #[serde(deny_unknown_fields)]
 pub struct Prompt {
     prompt: String,
+}
+
+pub(crate) enum ModelPrompt<'a> {
+    Text(&'a str),
+    Context(&'a str),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -286,11 +294,16 @@ async fn revoked(access: Option<&Access>) {
 
 pub(crate) async fn generate(
     model: &LocalModel,
-    prompt: &str,
+    prompt: ModelPrompt<'_>,
     tx: &mpsc::Sender<Event>,
     access: Option<&Access>,
     deadline: Instant,
 ) -> Result<ModelOutput, ModelTurnStop> {
+    let (prompt, contextual) = match prompt {
+        ModelPrompt::Text(text) => (text, false),
+        ModelPrompt::Context(text) if model.checks_context() => (text, true),
+        ModelPrompt::Context(_) => return Err(ModelTurnStop::ContextUnverified),
+    };
     if access.is_some_and(|access| !access.active()) {
         return Err(ModelTurnStop::SessionEnded);
     }
@@ -300,7 +313,9 @@ pub(crate) async fn generate(
     if Instant::now() >= deadline {
         return Err(ModelTurnStop::Timeout);
     }
-    let mut child = model.spawn().map_err(|_| ModelTurnStop::ProviderFailed)?;
+    let mut child = model
+        .spawn(contextual)
+        .map_err(|_| ModelTurnStop::ProviderFailed)?;
     let result = tokio::select! {
         biased;
         _ = tx.closed() => Err(ModelTurnStop::Disconnected),
@@ -372,7 +387,14 @@ pub async fn start(
     };
     let (tx, rx) = mpsc::channel(BUFFERED_FRAMES);
     tokio::spawn(async move {
-        let result = generate(&model, &request.prompt, &tx, None, Instant::now() + WINDOW).await;
+        let result = generate(
+            &model,
+            ModelPrompt::Text(&request.prompt),
+            &tx,
+            None,
+            Instant::now() + WINDOW,
+        )
+        .await;
         drop(permit);
         let event = match result {
             Ok(output) => Event::finished(&output),
@@ -411,7 +433,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(BUFFERED_FRAMES);
         let result = generate(
             &model,
-            "synthetic prompt",
+            ModelPrompt::Text("synthetic prompt"),
             &tx,
             None,
             Instant::now() + Duration::from_secs(1),

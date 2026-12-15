@@ -81,8 +81,9 @@ def peer_server():
             thread.join(timeout=3)
 
 
-def submit(base, token, key, prompt):
-    request = Request(base + ROUTE, json.dumps({"request_key": key, "input": prompt}).encode(),
+def submit(base, token, key, prompt, **attachments):
+    body = {"request_key": key, "input": prompt, **attachments}
+    request = Request(base + ROUTE, json.dumps(body).encode(),
                       {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     response = urlopen(request, timeout=5)
     assert response.status == 202
