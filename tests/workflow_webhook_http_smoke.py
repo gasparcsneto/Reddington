@@ -136,6 +136,7 @@ def main():
         os.environ["REDDINGTON_AUTH_FILE"] = str(authority)
         with launch(binary, database) as base:
             operator = signin(base, "operator", accounts["operator"])
+            assert call(base, "/api/workflow-webhook-mode", token=operator) == {"enabled": False}
             delivery(base, "disabled", status=404)
             call(base, ADMIN, token=operator, method="POST", payload=DRAFT, status=404)
 
@@ -144,6 +145,9 @@ def main():
         with log_path.open("w") as log, launch(binary, database, worker_mode="external", stderr=log) as base:
             operator = signin(base, "operator", accounts["operator"])
             profile = signin(base, "alpha", accounts["alpha"])
+            assert call(base, "/api/workflow-webhook-mode", token=operator) == {"enabled": True}
+            call(base, "/api/workflow-webhook-mode", token=profile, status=403)
+            call(base, ADMIN, token=profile, status=403)
             call(base, ADMIN, method="POST", payload=DRAFT, status=401)
             call(base, ADMIN, token=profile, method="POST", payload=DRAFT, status=403)
             for number, value in ((1, 11), (2, 22)):
@@ -155,6 +159,12 @@ def main():
             initial = draft["credential"]
             assert re.fullmatch(r"[A-Za-z0-9_-]{43}", initial) and len(urlsafe_b64decode(initial + "=")) == 32
             assert draft["webhook"]["state"] == "paused" and draft["webhook"]["generation"] == 1
+            assert call(base, ADMIN + "?limit=1", token=operator) == {
+                "items": [draft["webhook"]], "next_after": None,
+            }
+            assert call(base, ADMIN + "?after=entry&limit=1", token=operator) == {
+                "items": [], "next_after": None,
+            }
             delivery(base, initial, status=401)
             assert "credential" not in call(base, ENTRY, token=operator)
             assert command(base, operator, 1, "enable")["webhook"]["state"] == "enabled"
@@ -200,6 +210,7 @@ def main():
         "loopback_and_opt_in", "operator_provisioning", "dedicated_credential_rotation", "pinned_pure_run",
         "receipt_reuse_after_restart", "body_and_header_limits_before_read", "streamed_body_limit_and_timeout",
         "shared_queue_backpressure", "inlet_concurrency_limit", "revocation_during_read", "sanitized_responses_and_store",
+        "operator_mode_and_metadata_catalog",
     ]}))
 
 

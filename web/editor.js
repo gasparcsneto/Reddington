@@ -2,6 +2,7 @@ import { profileGoals } from './profile-goals.js'
 import { profileKanban } from './profile-kanban.js'
 import { profileRoutines } from './profile-routines.js'
 import { workflowSchedules } from './workflow-schedules.js'
+import { workflowWebhooks } from './workflow-webhooks.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -9,6 +10,7 @@ const kanban = profileKanban(request)
 const routines = profileRoutines(request)
 const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
+const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 let inference
 let effect
 let effectRequest
@@ -2124,6 +2126,7 @@ async function startWorkspace() {
   } else {
     if (session?.principal.role === 'operator') {
       schedules.attach()
+      webhooks.attach()
       byId('skill-admin').hidden = false
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
@@ -2158,6 +2161,7 @@ byId('sign-out').onclick = action(async () => {
   kanban.reset()
   routines.reset()
   schedules.reset()
+  webhooks.reset()
   stopStream()
   inference?.abort()
   clearMemorySearch()
@@ -2174,7 +2178,10 @@ byId('sign-out').onclick = action(async () => {
       kanban.attach(session.principal.profile)
       routines.attach(session.principal.profile)
     }
-    if (session?.principal.role === 'operator') schedules.attach()
+    if (session?.principal.role === 'operator') {
+      schedules.attach()
+      webhooks.attach()
+    }
     throw error
   }
 })

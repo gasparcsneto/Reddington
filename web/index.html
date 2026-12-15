@@ -165,6 +165,65 @@
           </section>
         </section>
       </details>
+      <details id="workflow-webhooks" class="workflow-webhooks" hidden>
+        <summary>Workflow webhooks</summary>
+        <p id="webhook-status" role="status"></p>
+        <div id="webhook-controls" hidden>
+          <div class="webhook-actions">
+            <button id="webhook-new" type="button">New webhook</button>
+            <button id="webhook-refresh" type="button">Refresh webhooks</button>
+          </div>
+          <ul id="webhook-list" aria-label="Saved webhooks"></ul>
+          <div class="webhook-actions">
+            <button id="webhook-prev" type="button" hidden>Previous webhooks</button>
+            <button id="webhook-next" type="button" hidden>Next webhooks</button>
+          </div>
+          <form id="webhook-form" aria-labelledby="webhook-form-title" hidden>
+            <h2 id="webhook-form-title">New local webhook</h2>
+            <fieldset id="webhook-fields">
+              <label>Endpoint name
+                <input id="webhook-name" maxlength="64" pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label>Workflow ID
+                <input id="webhook-workflow" maxlength="64" pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label>Published revision
+                <input id="webhook-publication" type="number" min="1" max="9007199254740991" required>
+              </label>
+            </fieldset>
+            <div class="webhook-actions">
+              <button type="submit">Create paused webhook</button>
+              <button id="webhook-cancel-form" type="button">Cancel</button>
+            </div>
+          </form>
+          <section id="webhook-detail" aria-labelledby="webhook-heading" hidden>
+            <h2 id="webhook-heading" tabindex="-1"></h2>
+            <p id="webhook-meta"></p>
+            <dl id="webhook-definition"></dl>
+            <div class="webhook-actions">
+              <button id="webhook-enable" type="button">Review activation</button>
+              <button id="webhook-rotate" type="button">Review credential rotation</button>
+              <button id="webhook-revoke" type="button">Review revocation</button>
+            </div>
+            <section id="webhook-review" aria-labelledby="webhook-review-heading" hidden>
+              <h2 id="webhook-review-heading" tabindex="-1"></h2>
+              <p id="webhook-review-summary"></p>
+              <div class="webhook-actions">
+                <button id="webhook-confirm" type="button"></button>
+                <button id="webhook-cancel-review" type="button">Cancel review</button>
+              </div>
+            </section>
+            <section id="webhook-issued" aria-labelledby="webhook-issued-heading" hidden>
+              <h2 id="webhook-issued-heading" tabindex="-1">Credential issued</h2>
+              <p id="webhook-issued-help">Save this credential in the sender’s private configuration before closing this panel.</p>
+              <label>Webhook credential
+                <input id="webhook-credential" readonly autocomplete="off" spellcheck="false" aria-describedby="webhook-issued-help">
+              </label>
+              <button id="webhook-hide" type="button">Clear credential</button>
+            </section>
+          </section>
+        </div>
+      </details>
     </section>
     <details id="profile-kanban" class="kanban-workspace" hidden>
       <summary>Kanban boards</summary>

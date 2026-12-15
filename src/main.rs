@@ -713,6 +713,15 @@ fn app(
             }),
         )
         .route(
+            "/workflow-webhooks.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-webhooks.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
