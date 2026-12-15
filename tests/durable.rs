@@ -252,7 +252,7 @@ fn sqlite_migrates_existing_runs_without_changing_checkpoints() {
     assert!(tick(&mut db, &PureExecutor, "w1", || 1).unwrap());
     drop(db);
     let old = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
-    old.execute_batch("DROP TABLE workflow_mcp_approvals; DROP TABLE workflow_mcp_steps; ALTER TABLE revisions DROP COLUMN ir_version; ALTER TABLE events DROP COLUMN approval_generation; ALTER TABLE events DROP COLUMN operator; DROP TABLE mcp_pure_approvals; DROP TABLE effect_audit; DROP TABLE effects; DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
+    old.execute_batch("DROP TABLE skill_events; DROP TABLE skill_grants; DROP TABLE skill_publications; DROP TABLE skill_revisions; DROP TABLE workflow_mcp_approvals; DROP TABLE workflow_mcp_steps; ALTER TABLE revisions DROP COLUMN ir_version; ALTER TABLE events DROP COLUMN approval_generation; ALTER TABLE events DROP COLUMN operator; DROP TABLE mcp_pure_approvals; DROP TABLE effect_audit; DROP TABLE effects; DROP TABLE agent_turns; DROP TABLE profile_memory; ALTER TABLE runs DROP COLUMN replay_of; ALTER TABLE events DROP COLUMN worker; PRAGMA user_version=1;")
         .unwrap();
     drop(old);
     let mut db = path.open();
@@ -386,7 +386,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        7
+        8
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -579,3 +579,6 @@ fn proposed_mcp_workflow_document_is_not_enabled_by_the_v1_runtime() {
 
 #[path = "durable/mcp.rs"]
 mod workflow_mcp;
+
+#[path = "durable/skills.rs"]
+mod skills;

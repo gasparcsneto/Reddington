@@ -38,3 +38,12 @@ padrão de transações existentes. Um feed do marketplace, transferência
 de artefatos entre instâncias, extensão do formato e revisão de
 sugestões aprendidas serão avaliados em seus próprios incrementos.
 [Contrato e evidências](../phase-1/skills-contract.md)
+
+## Implementação do registro
+
+A migração SQLite 8 materializa as chaves compostas de revisão,
+publicação e concessão. Escrita de evento e decisão compartilham a
+transação. A leitura de conteúdo usa perfil, digest, revisão e geração
+na mesma consulta. A integração HTTP deve fornecer identidade viva
+e alinhar a restauração de backups com as revogações posteriores.
+[Registro e evidências](../phase-1/skills-store.md)

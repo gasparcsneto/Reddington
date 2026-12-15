@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/skills-contract-state.json")
-PLAN = Path("docs/rades/skills-contract-plan.json")
-LEDGER = Path(".rades/skills-contract.sqlite")
+CHECKPOINT = Path("docs/rades/skills-store-state.json")
+PLAN = Path("docs/rades/skills-store-plan.json")
+LEDGER = Path(".rades/skills-store.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60
