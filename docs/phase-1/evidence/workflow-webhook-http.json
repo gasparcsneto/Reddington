@@ -1,0 +1,31 @@
+{
+  "baseline": "0256be69525c0e1c51f82753e7fd1c7a28976d1d",
+  "baseline_ci": 49619643261,
+  "schema": 21,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/workflow_webhook_http_smoke.py",
+    "python3 tests/workflow_schedule_api_smoke.py",
+    "python3 tests/process_smoke.py",
+    "python3 -m rades.handoff"
+  ],
+  "rust_passed": 142,
+  "rust_ignored": 2,
+  "http_checks": [
+    "loopback_and_opt_in",
+    "operator_provisioning",
+    "dedicated_credential_rotation",
+    "pinned_pure_run",
+    "receipt_reuse_after_restart",
+    "body_and_header_limits_before_read",
+    "streamed_body_limit_and_timeout",
+    "shared_queue_backpressure",
+    "inlet_concurrency_limit",
+    "revocation_during_read",
+    "sanitized_responses_and_store"
+  ],
+  "scope": "Real loopback HTTP, authenticated operator API, SQLite v21 and independent pure worker, using ephemeral credentials. Public ingress and Studio management are outside this increment.",
+  "next_task": "F1-WORKFLOW-WEBHOOK-STUDIO"
+}

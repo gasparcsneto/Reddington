@@ -2,11 +2,12 @@
 use crate::identity::{self, Access, Identity};
 use crate::{ApiError, Store, db, now_ms};
 use axum::Json;
-use axum::extract::{FromRequest, Request};
-use axum::http::StatusCode;
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::{StatusCode, request::Parts};
 use axum::response::{IntoResponse, Response};
 use reddington::model::{Error, Result as StoreResult};
 use reddington::profile_scope::ProfileScope;
+use reddington::skills::SkillAccess;
 use reddington::sqlite::SqliteStore;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -79,6 +80,53 @@ impl Caller {
         .map_err(|error| response_error(&access, error))?;
         clock(&access).map_err(|error| response_error(&access, ApiError(error)))?;
         Ok(result)
+    }
+}
+
+pub(crate) struct Operator {
+    identity: Arc<Identity>,
+    access: Access,
+}
+
+impl FromRequestParts<Store> for Operator {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &Store) -> Result<Self, Self::Rejection> {
+        let access = parts
+            .extensions
+            .get::<Access>()
+            .filter(|access| access.authenticated_operator())
+            .cloned()
+            .ok_or(Error::Forbidden)?;
+        let identity = parts
+            .extensions
+            .get::<identity::Config>()
+            .cloned()
+            .flatten()
+            .ok_or(Error::Forbidden)?;
+        Ok(Self { identity, access })
+    }
+}
+
+impl Operator {
+    pub(crate) async fn run<T: Send + 'static>(
+        self,
+        store: Store,
+        operation: impl FnOnce(&mut SqliteStore, SkillAccess<'_>, &Access) -> StoreResult<T>
+        + Send
+        + 'static,
+    ) -> HttpResult<T> {
+        db(store, move |store| {
+            self.identity.with_live_operator(&self.access, |_| {
+                operation(
+                    store,
+                    SkillAccess::Operator(self.access.actor()),
+                    &self.access,
+                )
+            })
+        })
+        .await
+        .map_err(IntoResponse::into_response)
     }
 }
 

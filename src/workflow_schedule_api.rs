@@ -1,21 +1,15 @@
 //! Operator-only management of local pure-workflow schedules.
-use crate::identity::{Access, Config, Identity};
-use crate::profile_resource_api::{HttpResult, body, clock, integer, pagination};
-use crate::{ApiError, Store, db};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, RawQuery, Request, State};
-use axum::http::{StatusCode, request::Parts};
-use axum::response::IntoResponse;
+use crate::Store;
+use crate::profile_resource_api::{HttpResult, Operator, body, clock, integer, pagination};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use reddington::model::{Error, Result as StoreResult};
-use reddington::skills::SkillAccess;
-use reddington::sqlite::SqliteStore;
 use reddington::workflow_schedule::{
     WorkflowSchedule, WorkflowScheduleCommand, WorkflowScheduleDefinition, WorkflowScheduleHistory,
     WorkflowSchedulePage,
 };
 use serde::Deserialize;
-use std::sync::Arc;
 
 const INVALID_PAGE: &str = "invalid workflow schedule pagination";
 const INVALID_REQUEST: &str = "Invalid workflow schedule request";
@@ -37,53 +31,6 @@ pub fn routes() -> Router<Store> {
             "/api/workflows/{id}/revisions/{revision}/schedule-revocation",
             post(revoke),
         )
-}
-
-struct Operator {
-    identity: Arc<Identity>,
-    access: Access,
-}
-
-impl FromRequestParts<Store> for Operator {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, _: &Store) -> Result<Self, Self::Rejection> {
-        let access = parts
-            .extensions
-            .get::<Access>()
-            .filter(|access| access.authenticated_operator())
-            .cloned()
-            .ok_or(Error::Forbidden)?;
-        let identity = parts
-            .extensions
-            .get::<Config>()
-            .cloned()
-            .flatten()
-            .ok_or(Error::Forbidden)?;
-        Ok(Self { identity, access })
-    }
-}
-
-impl Operator {
-    async fn run<T: Send + 'static>(
-        self,
-        store: Store,
-        operation: impl FnOnce(&mut SqliteStore, SkillAccess<'_>, &Access) -> StoreResult<T>
-        + Send
-        + 'static,
-    ) -> HttpResult<T> {
-        db(store, move |store| {
-            self.identity.with_live_operator(&self.access, |_| {
-                operation(
-                    store,
-                    SkillAccess::Operator(self.access.actor()),
-                    &self.access,
-                )
-            })
-        })
-        .await
-        .map_err(IntoResponse::into_response)
-    }
 }
 
 #[derive(Deserialize)]

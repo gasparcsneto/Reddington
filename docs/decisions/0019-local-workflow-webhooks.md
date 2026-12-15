@@ -30,3 +30,11 @@ após restaurar. O Rust valida e grava admissões pelo store. A
 fronteira de sockets e a emissão de credenciais são o próximo
 incremento.
 [Store, migração e aceitação](../phase-1/workflow-webhook-store.md)
+
+A Continuidade 086 registra a entrega e a gestão no listener
+loopback existente somente quando a instância ativa a opção e
+possui autenticação de operador. As solicitações verificam o
+endereço do peer e mantêm a reserva de processamento durante a
+operação SQLite. O teste de sockets cobre prazo real, pressão de
+capacidade e revogação antes de terminar a leitura do corpo.
+[HTTP e aceitação local](../phase-1/workflow-webhook-http.md)

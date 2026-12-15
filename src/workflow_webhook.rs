@@ -55,6 +55,38 @@ pub struct WebhookCredential {
 }
 
 impl WebhookCredential {
+    pub fn issue() -> Result<Self> {
+        use std::io::Read;
+
+        let mut raw = [0; 32];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut device| device.read_exact(&mut raw))
+            .map_err(|_| Error::Storage("webhook credential generation unavailable".into()))?;
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut token = String::with_capacity(43);
+        for chunk in raw.chunks(3) {
+            let [a, b] = [chunk[0], chunk[1]];
+            token.push(char::from(alphabet[usize::from(a >> 2)]));
+            token.push(char::from(alphabet[usize::from(((a & 3) << 4) | (b >> 4))]));
+            let third = chunk.get(2).copied().unwrap_or_default();
+            token.push(char::from(
+                alphabet[usize::from(((b & 15) << 2) | (third >> 6))],
+            ));
+            if chunk.len() == 3 {
+                token.push(char::from(alphabet[usize::from(third & 63)]));
+            }
+        }
+        Ok(Self {
+            token: token.into(),
+            verifier: Sha256::digest(raw).into(),
+        })
+    }
+
+    /// Consume an issued credential for its one-time provisioning response.
+    pub fn into_token(self) -> Box<str> {
+        self.token
+    }
+
     pub fn parse(token: &str) -> Result<Self> {
         if token.len() != 43 {
             return Err(Error::Forbidden);
