@@ -851,3 +851,12 @@ races and sanitized audit. The next increment adds the Rust store and
 transactional integration with the existing queue.
 [Contract and evidence](docs/phase-1/workflow-webhook-contract.md) ·
 [Checkpoint](docs/rades/workflow-webhook-contract-state.json)
+
+## F1-WORKFLOW-WEBHOOK-STORE
+
+SQLite v21 persists webhook registrations and receipts. Admission revalidates
+authority and shares the existing queue and pure worker. A managed backup
+retains receipts and removes credential verifiers from the copy. The next
+increment connects the store to an explicitly enabled loopback HTTP listener.
+[Store and evidence](docs/phase-1/workflow-webhook-store.md) ·
+[Checkpoint](docs/rades/workflow-webhook-store-state.json)

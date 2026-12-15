@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 20;
+const CURRENT_SCHEMA_VERSION: i64 = 21;
 
 struct Database(PathBuf);
 
@@ -34,7 +34,17 @@ impl Drop for Database {
     }
 }
 
+fn remove_workflow_webhook_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TABLE workflow_webhook_receipts; DROP TABLE workflow_webhook_audit;
+             DROP TABLE workflow_webhooks;",
+        )
+        .unwrap();
+}
+
 fn remove_workflow_schedule_schema(connection: &rusqlite::Connection) {
+    remove_workflow_webhook_schema(connection);
     connection
         .execute_batch(
             "DROP TABLE workflow_schedule_decisions; DROP TABLE workflow_schedule_admissions;
@@ -697,3 +707,5 @@ mod profile_routine_delivery;
 
 #[path = "durable/workflow_schedule.rs"]
 mod workflow_schedule;
+#[path = "durable/workflow_webhook.rs"]
+mod workflow_webhook;

@@ -22,3 +22,11 @@ validar o store antes de habilitar a superfície HTTP e antes de qualquer
 avaliação de exposição para fora de loopback.
 [Contrato e modelo](../phase-1/workflow-webhook-contract.md) ·
 [Contrato de runtime](0004-runtime-contracts.md)
+
+A Continuidade 085 aplica o contrato no SQLite v21 e exercita o
+worker puro existente. A cópia gerenciada preserva os recibos e
+remove os verificadores, com nova rotação e habilitação exigidas
+após restaurar. O Rust valida e grava admissões pelo store. A
+fronteira de sockets e a emissão de credenciais são o próximo
+incremento.
+[Store, migração e aceitação](../phase-1/workflow-webhook-store.md)
