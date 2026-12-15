@@ -1,5 +1,5 @@
 //! Linux capsule for an operator-approved local embedding model.
-use crate::memory_embeddings::MemoryEmbeddingModel;
+use crate::memory_embeddings::{MemoryEmbeddingLease, MemoryEmbeddingModel};
 use crate::model::{Error, Result as StoreResult, valid_id};
 use crate::sqlite::SqliteStore;
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,35 @@ pub struct LocalEmbedding {
     pub prompt_tokens: usize,
 }
 
+pub struct EmbeddingJob {
+    lease: MemoryEmbeddingLease,
+    permit: OwnedSemaphorePermit,
+}
+
+pub struct CompletedEmbedding {
+    lease: MemoryEmbeddingLease,
+    result: Result<LocalEmbedding, EmbeddingError>,
+}
+
+impl CompletedEmbedding {
+    pub fn publish(
+        self,
+        store: &mut SqliteStore,
+        clock: impl FnOnce() -> StoreResult<i64>,
+    ) -> Result<(), EmbeddingError> {
+        match self.result {
+            Ok(output) => Ok(store.publish_memory_embedding(&self.lease, &output.vector, clock)?),
+            Err(error) => {
+                let retryable = matches!(error, EmbeddingError::Provider | EmbeddingError::Timeout);
+                match store.fail_memory_embedding(&self.lease, retryable, clock) {
+                    Ok(()) | Err(Error::StaleLease) => Err(error),
+                    Err(storage) => Err(storage.into()),
+                }
+            }
+        }
+    }
+}
+
 pub struct LocalEmbeddingRuntime {
     archive: PathBuf,
     weights: PathBuf,
@@ -143,6 +172,17 @@ impl LocalEmbeddingRuntime {
         Ok(())
     }
 
+    pub fn allows_profile(&self, profile: &str) -> bool {
+        self.profiles.contains(profile)
+    }
+
+    async fn verify(&self) -> Result<(), EmbeddingError> {
+        let permit = self.reserve()?;
+        self.request("Verificação local de embeddings.", Purpose::Query, permit)
+            .await?;
+        Ok(())
+    }
+
     /// An explicit operator opt-in. The caller decides which configured profiles to activate.
     pub async fn enable_profile(
         &self,
@@ -152,10 +192,21 @@ impl LocalEmbeddingRuntime {
         if !self.profiles.contains(profile) {
             return Err(EmbeddingError::Forbidden);
         }
-        let permit = self.reserve()?;
-        self.request("Verificação local de embeddings.", Purpose::Query, permit)
-            .await?;
+        self.verify().await?;
         Ok(store.configure_memory_embeddings(profile, &self.fingerprint, DIMENSION, false)?)
+    }
+
+    /// Verify the shared capsule once before activating the configured profile set.
+    pub async fn enable_profiles(
+        &self,
+        store: &mut SqliteStore,
+    ) -> Result<Vec<MemoryEmbeddingModel>, EmbeddingError> {
+        self.verify().await?;
+        Ok(store.configure_memory_embedding_profiles(
+            &self.profiles,
+            &self.fingerprint,
+            DIMENSION,
+        )?)
     }
 
     /// The eventual API must also verify the live login before calling and after computing.
@@ -176,25 +227,30 @@ impl LocalEmbeddingRuntime {
         model: &MemoryEmbeddingModel,
         clock: impl Fn() -> StoreResult<i64>,
     ) -> Result<bool, EmbeddingError> {
-        self.authorize(model)?;
-        let permit = self.reserve()?;
-        let Some(lease) = store.claim_memory_embedding(model, &clock)? else {
+        let Some(job) = self.begin_index(store, model, &clock)? else {
             return Ok(false);
         };
-        match self.request(lease.text(), Purpose::Document, permit).await {
-            Ok(output) => {
-                store.publish_memory_embedding(&lease, &output.vector, clock)?;
-                Ok(true)
-            }
-            Err(error) => {
-                let retryable = matches!(error, EmbeddingError::Provider | EmbeddingError::Timeout);
-                // A concurrent edit or model swap may already have removed the reservation.
-                match store.fail_memory_embedding(&lease, retryable, clock) {
-                    Ok(()) | Err(Error::StaleLease) => Err(error),
-                    Err(storage) => Err(storage.into()),
-                }
-            }
-        }
+        self.compute_index(job).await.publish(store, clock)?;
+        Ok(true)
+    }
+
+    pub fn begin_index(
+        &self,
+        store: &mut SqliteStore,
+        model: &MemoryEmbeddingModel,
+        clock: impl FnOnce() -> StoreResult<i64>,
+    ) -> Result<Option<EmbeddingJob>, EmbeddingError> {
+        self.authorize(model)?;
+        let permit = self.reserve()?;
+        Ok(store
+            .claim_memory_embedding(model, clock)?
+            .map(|lease| EmbeddingJob { lease, permit }))
+    }
+
+    pub async fn compute_index(&self, job: EmbeddingJob) -> CompletedEmbedding {
+        let EmbeddingJob { lease, permit } = job;
+        let result = self.request(lease.text(), Purpose::Document, permit).await;
+        CompletedEmbedding { lease, result }
     }
 
     fn reserve(&self) -> Result<OwnedSemaphorePermit, EmbeddingError> {

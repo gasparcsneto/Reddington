@@ -43,3 +43,10 @@ As medições de cache e limites agregados permanecem decisões de
 implantação. A integração HTTP exige revalidação da sessão após o
 cálculo.
 [Supervisor do modelo local](../phase-1/profile-memory-embedding-runtime.md)
+
+A rota C55 exige a sessão do próprio perfil e descarta o resultado
+quando a sessão ou a geração muda. A busca retorna uma página de
+metadados, com erros distintos para indisponibilidade, concorrência e
+prazo. A ativação e a remoção das permissões vêm da configuração local
+do operador.
+[API de busca privada](../phase-1/profile-memory-semantic-api.md)
