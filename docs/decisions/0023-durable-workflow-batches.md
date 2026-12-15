@@ -19,3 +19,9 @@ propagação downstream. A ocupação de capacidade continua no nível
 do run. O modelo verifica cancelamento, concorrência, rollback e
 reabertura antes da integração em Rust.
 [Contrato e testes](../phase-1/workflow-batch-contract.md)
+
+A Continuidade 098 integra o cursor ao SQLite v25 e à fila Rust.
+O teste HTTP retomou dois intervalos após reiniciar o servidor e
+o worker e preservou a publicação original no replay. A API expõe
+progresso do passo e limites dos intervalos confirmados.
+[Motor e evidência](../phase-1/workflow-batch-engine.md)

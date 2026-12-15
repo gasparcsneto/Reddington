@@ -70,8 +70,7 @@ impl Predicate {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        let path = self.path();
-        if !(1..=16).contains(&path.len()) || path.iter().any(|key| key.len() > 64) {
+        if !crate::model::valid_payload_path(self.path()) {
             return Err(Error::Invalid("invalid condition path".into()));
         }
         let valid = match self {
@@ -93,10 +92,7 @@ impl Predicate {
     }
 
     fn select(&self, input: &Payload) -> Port {
-        let found = self.path().split_first().and_then(|(first, rest)| {
-            rest.iter()
-                .try_fold(input.get(first)?, |value, key| value.as_object()?.get(key))
-        });
+        let found = crate::model::payload_at_path(input, self.path());
         let matches = match (self, found) {
             (Self::Exists { .. }, Some(_)) => true,
             (Self::Eq { value, .. }, Some(found)) => found == value,
@@ -125,7 +121,7 @@ impl Decision {
             .query_row(
                 "SELECT r.workflow_id,r.revision FROM runs r JOIN revisions v
              ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-             WHERE r.id=?1 AND v.ir_version IN (3,4,5)",
+             WHERE r.id=?1 AND v.ir_version IN (3,4,5,6)",
                 [run],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
