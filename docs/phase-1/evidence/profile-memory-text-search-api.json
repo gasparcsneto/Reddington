@@ -1,0 +1,36 @@
+{
+  "baseline": "6720e45ab9fa80862fab6d9f46fd750801d46a80",
+  "method": "Reddington HTTP e SQLite reais em loopback no namespace de rede isolado",
+  "command": "python3 tests/memory_text_search_api_smoke.py",
+  "synthetic_inputs": true,
+  "worker_mode": "external",
+  "authorized_roles": [
+    "own_profile",
+    "operator_with_explicit_profile"
+  ],
+  "authorization_status": {
+    "unauthenticated": 401,
+    "foreign_profile": 403,
+    "replaced_login": 401,
+    "logged_out": 401,
+    "legacy_mode": 403
+  },
+  "request_status": {
+    "body_4096_bytes": 200,
+    "body_4097_bytes": 413,
+    "invalid_content_type": 415,
+    "invalid_syntax": 400,
+    "invalid_shape": 422,
+    "invalid_value": 400
+  },
+  "checks": [
+    "metadata_only",
+    "literal_unicode",
+    "stable_cursor",
+    "default_limit_ten",
+    "expired_row_hidden_before_collection",
+    "key_search_compatible",
+    "sanitized_errors_no_store"
+  ],
+  "captured_session_revalidation_test": "identity::tests::memory_access_requires_a_current_login_with_profile_scope"
+}

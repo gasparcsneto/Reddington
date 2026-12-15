@@ -436,3 +436,13 @@ cursors, and a read during an independent write. The next increment
 applies session and scope checks at the HTTP boundary.
 [Store and evidence](docs/phase-1/profile-memory-text-search-store.md) ·
 [Checkpoint](docs/rades/profile-memory-text-search-store-state.json)
+
+## F1-MEMORY-TEXT-SEARCH-API
+
+The authenticated API searches active notes in an authorized profile. It
+revalidates the session before querying SQLite, bounds the request body,
+and returns metadata with an exclusive-key cursor. Loopback tests cover
+isolation, session replacement, logout, legacy access and sanitized errors.
+The next increment connects the endpoint to the Studio.
+[API and evidence](docs/phase-1/profile-memory-text-search-api.md) ·
+[Checkpoint](docs/rades/profile-memory-text-search-api-state.json)
