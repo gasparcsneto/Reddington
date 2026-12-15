@@ -259,6 +259,13 @@ fn validate_ms(ms: i64) -> Result<i64> {
     Ok(ms)
 }
 
+fn validate_planner_profile(profile: &str, allowed_profiles: &BTreeSet<String>) -> Result<()> {
+    if !valid_id(profile) || !allowed_profiles.contains(profile) {
+        return Err(Error::Forbidden);
+    }
+    Ok(())
+}
+
 fn validate_key(key: &str) -> Result<()> {
     if !valid_id(key) {
         return Err(Error::Invalid("invalid routine key".into()));
@@ -509,6 +516,23 @@ impl SqliteStore {
         Ok(routine)
     }
 
+    /// Read-only probe so an idle supervisor does not take SQLite's write lock.
+    pub fn has_due_routines(
+        &self,
+        profile: &str,
+        allowed_profiles: &BTreeSet<String>,
+        now: i64,
+    ) -> Result<bool> {
+        validate_planner_profile(profile, allowed_profiles)?;
+        let now = validate_ms(now)?;
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM profile_routines
+               WHERE profile=?1 AND enabled=1 AND next_ms IS NOT NULL AND next_ms<=?2)",
+            params![profile, now],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Used by the trusted scheduler. The allowlist comes from server configuration.
     pub fn plan_due_routines(
         &mut self,
@@ -517,9 +541,7 @@ impl SqliteStore {
         limit: u32,
         clock: impl FnOnce() -> Result<i64>,
     ) -> Result<Vec<String>> {
-        if !valid_id(profile) || !allowed_profiles.contains(profile) {
-            return Err(Error::Forbidden);
-        }
+        validate_planner_profile(profile, allowed_profiles)?;
         if !(1..=MAX_BATCH).contains(&limit) {
             return Err(Error::Invalid("invalid routine batch limit".into()));
         }
