@@ -120,3 +120,12 @@ schema and arguments, and SQLite commits its consumption before dispatch.
 The next lot exposes explicit review and approval in the Studio.
 [Approval contract and checks](docs/phase-1/mcp-pure-approval.md) ·
 [Checkpoint](docs/rades/mcp-pure-approval-state.json)
+
+## F1-STUDIO-MCP-PURE
+
+Studio operators can review a fixed argument snapshot, approve its one-use
+receipt and explicitly run the bundled pure fixture. The panel tracks
+expiration, result and receipt status. The next lot specifies MCP approval
+bound to a versioned workflow and a controlled pure node.
+[Studio review and checks](docs/phase-1/studio-mcp-pure.md) ·
+[Checkpoint](docs/rades/studio-mcp-pure-state.json)

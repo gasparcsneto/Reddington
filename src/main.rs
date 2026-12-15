@@ -555,6 +555,7 @@ fn app(
         .route("/api/effects/{id}/cancel", post(cancel_effect))
         .route("/api/tools", get(tools))
         .route("/api/mcp/catalog", get(mcp_catalog::read))
+        .route("/api/mcp/pure", get(mcp_preview::describe))
         .route("/api/mcp/pure/approvals", post(mcp_preview::approve))
         .route(
             "/api/mcp/pure/approvals/{id}",

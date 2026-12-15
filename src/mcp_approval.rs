@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 pub const TOOL: &str = "fixture.text_preview";
 pub const PROTOCOL: &str = "2025-11-25";
 pub const SCHEMA_SHA256: &str = "9bf7d039d93cdbb63b08afab8840f576bebcf2a934776ad6432ea04f65832f45";
+pub const MAX_TEXT_CHARS: usize = 1024;
+pub const MAX_LIMIT: u16 = 80;
 const RECEIPT_TTL_MS: i64 = 120_000;
 const MAX_PENDING: u32 = 32;
 
@@ -45,8 +47,8 @@ pub struct Arguments {
 impl Arguments {
     fn digest(&self) -> Result<String> {
         if self.text.is_empty()
-            || self.text.chars().count() > 1024
-            || !(1..=80).contains(&self.limit)
+            || self.text.chars().count() > MAX_TEXT_CHARS
+            || !(1..=MAX_LIMIT).contains(&self.limit)
         {
             return Err(Error::Invalid(
                 "invalid arguments for the pinned preview schema".into(),

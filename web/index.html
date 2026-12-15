@@ -145,6 +145,42 @@
         </dl>
         <ul id="mcp-tools" class="catalog-tools" aria-label="Verified tools and schema hashes"></ul>
       </details>
+      <details class="agent-panel" id="mcp-preview" hidden>
+        <summary>MCP fixture preview</summary>
+        <dl class="catalog-meta">
+          <dt>Fixture</dt><dd><code id="mcp-preview-tool"></code></dd>
+          <dt>Schema SHA-256</dt><dd><code id="mcp-preview-schema"></code></dd>
+        </dl>
+        <form id="mcp-preview-form">
+          <fieldset id="mcp-preview-fields" class="preview-fields">
+            <label for="mcp-preview-text">Preview text
+              <textarea id="mcp-preview-text" rows="3" required></textarea>
+            </label>
+            <label for="mcp-preview-limit">Character limit
+              <input id="mcp-preview-limit" type="number" min="1" value="16" required>
+            </label>
+            <button type="submit">Review arguments</button>
+          </fieldset>
+        </form>
+        <section id="mcp-preview-review" aria-labelledby="mcp-preview-review-title" hidden>
+          <h2 id="mcp-preview-review-title">Reviewed arguments</h2>
+          <pre id="mcp-preview-args"></pre>
+          <button id="mcp-preview-approve" type="button">Approve fixture call</button>
+        </section>
+        <section id="mcp-preview-receipt" aria-labelledby="mcp-preview-receipt-title" hidden>
+          <h2 id="mcp-preview-receipt-title">Approval receipt</h2>
+          <dl class="catalog-meta">
+            <dt>Receipt ID</dt><dd><code id="mcp-preview-id"></code></dd>
+            <dt>Arguments SHA-256</dt><dd><code id="mcp-preview-digest"></code></dd>
+            <dt>Expires</dt><dd><time id="mcp-preview-expires"></time></dd>
+          </dl>
+          <button id="mcp-preview-run" type="button">Run approved fixture</button>
+          <button id="mcp-preview-refresh" type="button">Refresh receipt</button>
+          <button id="mcp-preview-reset" type="button">New review</button>
+        </section>
+        <p id="mcp-preview-status" role="status"></p>
+        <pre id="mcp-preview-result" aria-label="Fixture result" aria-live="polite" hidden></pre>
+      </details>
     </aside>
   </main>
   <footer id="status" role="status" aria-live="polite">Loading local workspace</footer>

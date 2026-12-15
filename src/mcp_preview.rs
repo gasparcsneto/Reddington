@@ -1,11 +1,13 @@
 //! Authenticated, bounded dispatch of the bundled pure MCP preview.
-use crate::identity::Access;
+use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use reddington::mcp_approval::{Approval, Arguments, PROTOCOL, Receipt, SCHEMA_SHA256, TOOL};
+use reddington::mcp_approval::{
+    Approval, Arguments, MAX_LIMIT, MAX_TEXT_CHARS, PROTOCOL, Receipt, SCHEMA_SHA256, TOOL,
+};
 use reddington::model::Error;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -115,6 +117,28 @@ pub async fn approve(
     })
     .await?;
     Ok((StatusCode::CREATED, Json(receipt)))
+}
+
+pub async fn describe(
+    Extension(config): Extension<Config>,
+    Extension(access): Extension<Access>,
+) -> Response {
+    if !access.authenticated_operator() {
+        return identity::failure(
+            StatusCode::UNAUTHORIZED,
+            "Sign in as an operator to inspect the MCP fixture",
+        );
+    }
+    Json(config.map(|_| {
+        serde_json::json!({
+            "tool": TOOL,
+            "protocol": PROTOCOL,
+            "schema_sha256": SCHEMA_SHA256,
+            "max_text_chars": MAX_TEXT_CHARS,
+            "max_limit": MAX_LIMIT
+        })
+    }))
+    .into_response()
 }
 
 pub async fn read_receipt(
