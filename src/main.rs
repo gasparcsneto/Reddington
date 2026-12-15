@@ -862,10 +862,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let identity = identity::Identity::load()?;
     let model = inference::LocalModel::load(identity.as_deref())?;
     if model.is_some() {
-        store
-            .lock()
-            .map_err(|_| "store lock failed")?
-            .recover_model_turns(now_ms())?;
+        let database = store.lock().map_err(|_| "store lock failed")?;
+        let now = now_ms();
+        database.recover_model_turns(now)?;
+        database.recover_shared_model_turns(now)?;
     }
     if identity.is_none()
         && store

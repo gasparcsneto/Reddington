@@ -7,6 +7,7 @@ use reddington::mcp_approval::Scope;
 use reddington::memory_sharing::MemoryMember;
 use reddington::model::{Error, Result as StoreResult, valid_id};
 use reddington::model_turns::ModelTurnLogin;
+use reddington::shared_model_turns::SharedTurnLogin;
 use reddington::skills::SkillAccess;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -219,6 +220,23 @@ impl Identity {
                 return Err(Error::Forbidden);
             }
             operation()
+        })
+    }
+
+    pub fn with_live_shared_model_login<T>(
+        &self,
+        access: &Access,
+        profile: &str,
+        operation: impl FnOnce(SharedTurnLogin<'_>) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        self.with_live_model_login(access, profile, |model| {
+            let principal = &access.0.as_ref().ok_or(Error::Forbidden)?.principal;
+            let recipient = self.memory_member(principal).ok_or(Error::Forbidden)?;
+            operation(SharedTurnLogin {
+                model,
+                recipient,
+                configured: &self.memory_members,
+            })
         })
     }
 
@@ -478,6 +496,8 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                     "/api/agents/{profile}/{session}/turns"
                     | "/api/agents/{profile}/{session}/model-turns"
                     | "/api/agents/{profile}/{session}/model-turns/{request_key}"
+                    | "/api/agents/{profile}/{session}/shared-model-turns"
+                    | "/api/agents/{profile}/{session}/shared-model-turns/{request_key}"
                     | "/api/memory/{profile}/{key}"
                     | "/api/memory-search/{profile}"
                     | "/api/agents/{profile}/skills"

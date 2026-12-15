@@ -451,7 +451,7 @@ fn v8_upgrade_and_backup_recovery_preserve_data_without_redispatch() {
         reddington::backup::create(&source, &backup)
             .unwrap()
             .schema_version,
-        12
+        13
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert_eq!(

@@ -36,7 +36,7 @@ fn remove_memory_sharing_schema(connection: &rusqlite::Connection) {
     connection
         .execute_batch(
             "DROP TRIGGER memory_note_revision_insert; DROP TRIGGER memory_note_revision_update;
-         DROP TABLE memory_note_revisions; DROP TABLE memory_shares; DROP TABLE memory_share_audit;",
+         DROP TABLE memory_note_revisions; DROP TABLE memory_shares; DROP TABLE shared_model_turns; DROP TABLE memory_share_audit;",
         )
         .unwrap();
 }
@@ -397,7 +397,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        12
+        13
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -606,3 +606,6 @@ mod memory_search;
 
 #[path = "durable/memory_sharing.rs"]
 mod memory_sharing;
+
+#[path = "durable/shared_model_turns.rs"]
+mod shared_model_turns;

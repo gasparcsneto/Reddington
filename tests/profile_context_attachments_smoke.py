@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from unittest.mock import patch
 
 from identity_smoke import call, signin
@@ -44,7 +44,7 @@ def prepare(base, tokens, *, markdown=SKILL_TEXT):
 def fixture_peer():
     trace = []
     seen = []
-    state = {"case": "valid"}
+    state = {"case": "valid", "release": Event()}
 
     class Peer(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -87,7 +87,7 @@ def fixture_peer():
                     count = 200 if case != "reserved" or not data["parse_special"] else 201
                 self.reply({"tokens": list(range(count))})
             else:
-                assert self.path == METHOD and case in ("valid", "tools")
+                assert self.path == METHOD and case in ("valid", "tools", "hold")
                 assert "tools" not in data and data["max_tokens"] == 96
                 assert data["messages"] == [{"role": "user", "content": seen[-1]}]
                 if case == "tools":
@@ -99,7 +99,22 @@ def fixture_peer():
                          "usage": {"prompt_tokens": 500, "completion_tokens": 1}},
                     ]
                 body = "".join("data: " + json.dumps(frame) + "\n\n" for frame in frames)
-                self.reply((body + "data: [DONE]\n\n").encode(), "text/event-stream")
+                payload = (body + "data: [DONE]\n\n").encode()
+                if case == "hold":
+                    first = payload.index(b"\n\n") + 2
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload[:first])
+                    self.wfile.flush()
+                    state["release"].wait(5)
+                    try:
+                        self.wfile.write(payload[first:])
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                else:
+                    self.reply(payload, "text/event-stream")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Peer) as peer:
         thread = Thread(target=peer.serve_forever, daemon=True)
