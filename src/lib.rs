@@ -5,6 +5,7 @@ pub mod hermes;
 pub mod mcp_approval;
 pub mod model;
 pub mod ports;
+pub mod skills;
 pub mod sqlite;
 pub mod worker;
 pub mod workflow_mcp;

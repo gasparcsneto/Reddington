@@ -181,3 +181,13 @@ authorization. The next lot implements the SQLite registry and verifies
 concurrent publication and revocation.
 [Contract and tests](docs/phase-1/skills-contract.md) ·
 [Checkpoint](docs/rades/skills-contract-state.json)
+
+## F1-SKILLS-STORE
+
+The SQLite v8 registry stores reviewed revisions, profile grants and
+audit events. Independent connections and a restored snapshot verify
+concurrent publication, durable revocation and stale admission denial.
+The next lot connects these operations to authenticated HTTP routes
+and checks profile access and session revocation.
+[SQLite registry and tests](docs/phase-1/skills-store.md) ·
+[Checkpoint](docs/rades/skills-store-state.json)
