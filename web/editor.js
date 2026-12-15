@@ -279,6 +279,10 @@ function newDocument() {
 
 async function openWorkflow(id) {
   const revision = await request(`/api/workflows/${id}`)
+  if (revision.workflow.schema_version === 3) {
+    message('Open this conditional workflow through the workflow API to preserve its numeric types.', true)
+    return
+  }
   useDocument(revision.workflow, revision.revision)
   await refreshHistory()
   await listWorkflows()
@@ -2132,7 +2136,8 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    if (saved.length) await openWorkflow(saved[0].id)
+    const editable = saved.find(entry => entry.schema_version !== 3)
+    if (editable) await openWorkflow(editable.id)
     else newDocument()
   }
   await loadAgentCatalog(profileOnly)

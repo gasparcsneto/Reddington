@@ -69,6 +69,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<crate::workflow_mcp::Preview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicate: Option<crate::workflow_conditions::Predicate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -78,6 +80,7 @@ pub enum NodeKind {
     Manual,
     Set,
     McpPure,
+    Condition,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +95,8 @@ pub struct Position {
 pub struct Edge {
     pub from: String,
     pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_port: Option<crate::workflow_conditions::Port>,
 }
 
 pub fn valid_id(value: &str) -> bool {
@@ -117,6 +122,17 @@ impl Workflow {
 
     pub(crate) fn validate_with_fixture(&self, fixture: Option<&str>) -> Result<()> {
         let expected_version = if fixture.is_some() { 2 } else { 1 };
+        self.validate_version(expected_version, fixture)
+    }
+
+    pub(crate) fn validate_manual(&self) -> Result<()> {
+        let expected_version = if self.schema_version == 3 { 3 } else { 1 };
+        self.validate_version(expected_version, None)
+    }
+
+    fn validate_version(&self, expected_version: u32, fixture: Option<&str>) -> Result<()> {
+        use crate::workflow_conditions::Port;
+
         if self.schema_version != expected_version || !valid_id(&self.id) {
             return Err(Error::Invalid(format!(
                 "expected schema_version {expected_version} and a valid workflow id"
@@ -133,17 +149,24 @@ impl Workflow {
             ));
         }
 
-        let mut ids = BTreeSet::new();
+        let mut kinds = BTreeMap::new();
         let mut root = None;
         let mut has_preview = false;
         for node in &self.nodes {
-            if !valid_id(&node.id) || !ids.insert(node.id.as_str()) {
+            if !valid_id(&node.id) || kinds.insert(node.id.as_str(), node.kind).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
             }
-            match (&node.kind, &node.fields, &node.mcp) {
-                (NodeKind::Manual, None, None) if root.is_none() => root = Some(node.id.as_str()),
-                (NodeKind::Set, Some(fields), None) => validate_payload(fields)?,
-                (NodeKind::McpPure, None, Some(preview)) if !has_preview && fixture.is_some() => {
+            match (&node.kind, &node.fields, &node.mcp, &node.predicate) {
+                (NodeKind::Manual, None, None, None) if root.is_none() => {
+                    root = Some(node.id.as_str())
+                }
+                (NodeKind::Set, Some(fields), None, None) => validate_payload(fields)?,
+                (NodeKind::Condition, None, None, Some(predicate)) if expected_version == 3 => {
+                    predicate.validate()?;
+                }
+                (NodeKind::McpPure, None, Some(preview), None)
+                    if !has_preview && fixture.is_some() =>
+                {
                     preview.validate(fixture.ok_or(Error::Forbidden)?)?;
                     has_preview = true;
                 }
@@ -162,14 +185,25 @@ impl Workflow {
         let mut has_parent = BTreeSet::new();
         for edge in &self.edges {
             let (source, target) = (edge.from.as_str(), edge.to.as_str());
-            if !ids.contains(source)
-                || !ids.contains(target)
+            if !kinds.contains_key(source)
+                || !kinds.contains_key(target)
                 || source == target
                 || target == root
                 || !has_parent.insert(target)
             {
                 return Err(Error::Invalid(
                     "invalid edge, duplicate predecessor or edge to the root".into(),
+                ));
+            }
+            let valid_port = matches!(
+                (expected_version, kinds[source], edge.from_port),
+                (3, NodeKind::Condition, Some(Port::True | Port::False))
+                    | (3, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
+                    | (1 | 2, _, None)
+            );
+            if !valid_port {
+                return Err(Error::Invalid(
+                    "invalid source port for workflow version and node".into(),
                 ));
             }
             children.entry(source).or_default().push(target);
@@ -185,7 +219,7 @@ impl Workflow {
                 pending.extend(next);
             }
         }
-        if reachable.len() != ids.len() {
+        if reachable.len() != kinds.len() {
             return Err(Error::Invalid(
                 "every node must be reachable from the manual root".into(),
             ));
@@ -220,6 +254,7 @@ pub struct WorkflowSummary {
     pub id: String,
     pub name: String,
     pub revision: i64,
+    pub schema_version: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -246,6 +281,10 @@ pub struct StepView {
     pub attempt: u32,
     pub output: Option<Payload>,
     pub failure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_port: Option<crate::workflow_conditions::Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -303,6 +342,10 @@ pub struct Event {
     pub approval_generation: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<crate::workflow_conditions::Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }
 
 #[cfg(test)]
@@ -331,6 +374,7 @@ mod tests {
         workflow.edges.push(Edge {
             from: "set".into(),
             to: "start".into(),
+            from_port: None,
         });
         assert!(workflow.validate().is_err());
     }

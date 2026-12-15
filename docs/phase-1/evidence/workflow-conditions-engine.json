@@ -1,0 +1,35 @@
+{
+  "baseline": "3dd13dd0a305ce055098ee0d54917d3405e8ad03",
+  "baseline_ci": 49627180040,
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/85#issuecomment-7747126747",
+  "schema": 22,
+  "workflow_ir": 3,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/workflow_conditions_smoke.py --studio",
+    "python3 tests/process_smoke.py",
+    "python3 tests/workflow_webhook_http_smoke.py",
+    "python3 tests/workflow_schedule_runtime_smoke.py",
+    "python3 -m rades.handoff"
+  ],
+  "conditions_rust_tests_passed": 5,
+  "rust_passed": 147,
+  "rust_ignored": 2,
+  "http_raw_input_cases_passed": 20,
+  "http_replays_passed": 3,
+  "checks": [
+    "raw_json_integer_decimal_and_exponent_retained_through_worker",
+    "exact_integer_limits_adjacent_values_boolean_null_missing",
+    "correct_float_round_trip_at_integer_precision_boundary",
+    "migration_preserves_v1_and_v2_runs_and_events",
+    "skipped_subtrees_not_claimed_or_returned_as_leaves",
+    "rollback_fencing_and_reopen",
+    "replay_pins_original_revision_and_input",
+    "schedule_and_webhook_require_v1",
+    "studio_editing_guard_for_v3"
+  ],
+  "scope": "Manual IR v3 execution with Rust, SQLite v22 and HTTP in isolated loopback. The Studio editing guard was exercised locally in Chromium. Conditional editing is a subsequent increment.",
+  "next_task": "F1-WORKFLOW-CONDITIONS-STUDIO"
+}

@@ -9,6 +9,7 @@ use crate::model::{
 };
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
+use crate::workflow_conditions::{self, Decision, Port};
 use crate::workflow_mcp;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
@@ -16,7 +17,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_webhook::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = workflow_conditions::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -228,6 +229,9 @@ impl SqliteStore {
         if version < crate::workflow_webhook::SCHEMA_VERSION {
             tx.execute_batch(crate::workflow_webhook::SCHEMA)?;
         }
+        if version < workflow_conditions::SCHEMA_VERSION {
+            tx.execute_batch(workflow_conditions::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -284,7 +288,7 @@ impl SqliteStore {
 
 impl WorkflowStore for SqliteStore {
     fn publish(&mut self, publication: Publication) -> Result<Revision> {
-        publication.workflow.validate()?;
+        publication.workflow.validate_manual()?;
         self.persist_revision(publication)
     }
 
@@ -295,12 +299,14 @@ impl WorkflowStore for SqliteStore {
     fn workflows(&self) -> Result<Vec<WorkflowSummary>> {
         let mut statement = self
             .connection
-            .prepare("SELECT id,name,revision FROM workflows ORDER BY id")?;
+            .prepare("SELECT w.id,w.name,w.revision,v.ir_version FROM workflows w
+                      JOIN revisions v ON v.workflow_id=w.id AND v.revision=w.revision ORDER BY w.id")?;
         let rows = statement.query_map([], |r| {
             Ok(WorkflowSummary {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 revision: r.get(2)?,
+                schema_version: r.get(3)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -552,7 +558,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1, _) => Ok(()),
+        (1 | 3, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -613,7 +619,7 @@ impl ExecutionQueue for SqliteStore {
         let mut output = std::collections::BTreeMap::new();
         {
             let mut statement = tx.prepare(
-                "SELECT node_id,state,attempt,output,failure FROM steps WHERE run_id=?1 ORDER BY node_id",
+                "SELECT node_id,state,attempt,output,failure,chosen_port,skipped_by FROM steps WHERE run_id=?1 ORDER BY node_id",
             )?;
             let rows = statement.query_map([id], |r| {
                 Ok((
@@ -622,13 +628,17 @@ impl ExecutionQueue for SqliteStore {
                     r.get(2)?,
                     r.get::<_, Option<String>>(3)?,
                     r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
                 ))
             })?;
             for row in rows {
-                let (node_id, state, attempt, data, failure) = row?;
+                let (node_id, state, attempt, data, failure, chosen, skipped_by) = row?;
+                let chosen_port = Port::from_checkpoint(chosen)?;
                 let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
-                if !workflow.edges.iter().any(|edge| edge.from == node_id)
-                    && let Some(data) = &decoded
+                if !workflow.edges.iter().any(|edge| {
+                    edge.from == node_id && (chosen_port.is_none() || edge.from_port == chosen_port)
+                }) && let Some(data) = &decoded
                 {
                     output.insert(node_id.clone(), data.clone());
                 }
@@ -638,6 +648,8 @@ impl ExecutionQueue for SqliteStore {
                     attempt,
                     output: decoded,
                     failure,
+                    chosen_port,
+                    skipped_by,
                 });
             }
         }
@@ -799,20 +811,26 @@ pub(crate) fn finish_step(
     output: &Payload,
     now: i64,
 ) -> Result<()> {
+    let decision = Decision::for_step(tx, run, node)?;
+    let output = decision.as_ref().map_or(output, |decision| &decision.input);
     tx.execute(
         "UPDATE steps SET state='succeeded',output=?3,worker=NULL,deadline_ms=NULL,failure=NULL
          WHERE run_id=?1 AND node_id=?2",
         params![run, node, encode(output)?],
     )?;
     event(tx, run, Some(node), "step.succeeded", now)?;
-    workflow_mcp::open_child_gate(tx, run, node, now)?;
-    tx.execute(
-        "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND parent_id=?2 AND state='waiting'",
-        params![run,node,now],
-    )?;
+    if let Some(decision) = decision {
+        decision.record(tx, run, node, now)?;
+    } else {
+        workflow_mcp::open_child_gate(tx, run, node, now)?;
+        tx.execute(
+            "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND parent_id=?2 AND state='waiting'",
+            params![run,node,now],
+        )?;
+    }
     let complete = tx.execute(
         "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
-         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state!='succeeded')",
+         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped'))",
         params![run, now],
     )?;
     if complete != 0 {
@@ -825,11 +843,14 @@ impl ExecutionEvents for SqliteStore {
     fn events(&self, run_id: i64, after: i64, limit: u32) -> Result<Vec<Event>> {
         run_row(&self.connection, run_id)?;
         let mut statement = self.connection.prepare(
-            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator FROM events
+            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision FROM events
              WHERE run_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
         )?;
-        let rows = statement.query_map(params![run_id, after, limit.clamp(1, 200)], |r| {
-            Ok(Event {
+        let rows = statement.query(params![run_id, after, limit.clamp(1, 200)])?;
+        let mut rows = rows;
+        let mut events = Vec::new();
+        while let Some(r) = rows.next()? {
+            events.push(Event {
                 sequence: r.get(0)?,
                 run_id: r.get(1)?,
                 node_id: r.get(2)?,
@@ -838,9 +859,11 @@ impl ExecutionEvents for SqliteStore {
                 worker: r.get(5)?,
                 approval_generation: r.get(6)?,
                 operator: r.get(7)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+                branch: Port::from_checkpoint(r.get(8)?)?,
+                decision: r.get(9)?,
+            });
+        }
+        Ok(events)
     }
 }
 

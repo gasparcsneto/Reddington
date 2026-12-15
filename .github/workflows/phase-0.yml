@@ -38,6 +38,7 @@ jobs:
         run: |
           cargo build --locked
           python3 tests/process_smoke.py
+          python3 tests/workflow_conditions_smoke.py
           python3 tests/workflow_schedule_runtime_smoke.py
           python3 tests/workflow_schedule_api_smoke.py
           python3 tests/workflow_webhook_http_smoke.py

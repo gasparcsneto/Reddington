@@ -19,6 +19,7 @@ pub mod shared_model_turns;
 pub mod skills;
 pub mod sqlite;
 pub mod worker;
+pub mod workflow_conditions;
 pub mod workflow_mcp;
 pub mod workflow_schedule;
 pub mod workflow_webhook;

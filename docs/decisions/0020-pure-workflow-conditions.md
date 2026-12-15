@@ -22,3 +22,11 @@ manual. A seleção de revisão para agenda e webhook continua sob os
 contratos já validados de IR v1.
 [Especificação e aceitação](../phase-1/workflow-conditions-contract.md) ·
 [Fila durável](0004-runtime-contracts.md)
+
+A Continuidade 089 implementa o contrato no motor Rust e SQLite v22.
+A admissão manual escolhe a revisão do IR, e o store reavalia a
+condição sobre o checkpoint persistido sob o lease válido. O teste
+HTTP verifica a classificação numérica após persistência, worker e
+replay. O runtime usa decodificação JSON com `float_roundtrip` para
+conservar o valor de ponto flutuante entre leituras.
+[Motor e evidências](../phase-1/workflow-conditions-engine.md)
