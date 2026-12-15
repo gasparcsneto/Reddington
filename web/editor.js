@@ -29,9 +29,10 @@ const skillRevisionCatalog = { page: null, cursors: [null] }
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
-const graphEvents = new Set(['step.branch_selected', 'step.skipped', 'step.join_ready'])
+const graphEvents = new Set(['step.branch_selected', 'step.skipped', 'step.join_ready', 'step.batch_checkpoint'])
 const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed'])
 const maxWaitMs = 86_400_000
+const maxBatchSize = 64
 const exactNumbers = typeof JSON.rawJSON === 'function' && JSON.parse('1.0', (_, value, context) => context?.source) === '1.0'
 const mcpStepEvents = new Set(['step.approval_required', 'step.mcp_approved', 'step.mcp_reserved', 'step.mcp_approval_expired'])
 const svg = 'http://www.w3.org/2000/svg'
@@ -190,7 +191,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items' }[node.kind]
     element.append(name, kind)
     const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
@@ -273,6 +274,9 @@ function renderInspector() {
   byId('condition-literal').value = condition && condition.op !== 'exists' ? JSON.stringify(condition.value) : ''
   byId('wait-control').hidden = selected?.kind !== 'wait'
   byId('wait-duration').value = selected?.wait_ms ?? ''
+  byId('batch-fields').hidden = selected?.kind !== 'batch'
+  byId('batch-path').value = selected?.item_path ? JSON.stringify(selected.item_path) : ''
+  byId('batch-size').value = selected?.batch_size ?? ''
   byId('mcp-node-fields').hidden = !mcp
   byId('mcp-node-text').value = mcp?.arguments.text ?? ''
   byId('mcp-node-limit').value = mcp?.arguments.limit ?? ''
@@ -284,6 +288,7 @@ function renderInspector() {
   byId('add-condition').hidden = state.doc.schema_version === 2
   byId('add-wait-node').hidden = state.doc.schema_version === 2
   byId('add-join-node').hidden = state.doc.schema_version === 2
+  byId('add-batch-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -400,6 +405,7 @@ function resetRun() {
   byId('result').textContent = 'Select a run or execute the workflow.'
   byId('events').replaceChildren()
   renderWaits([])
+  renderBatches([])
 }
 
 function useDocument(doc, revision) {
@@ -429,12 +435,8 @@ function newDocument() {
 
 async function openWorkflow(id) {
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
-  if (revision.workflow.schema_version === 6) {
-    message('Use the workflow API to edit workflows with batches.', true)
-    return
-  }
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
-    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs' }[revision.workflow.schema_version]
+    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches' }[revision.workflow.schema_version]
     message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
     return
   }
@@ -484,20 +486,26 @@ function storeFields() {
   }
 }
 
-function storePredicate() {
-  const node = selectedNode()
-  if (node?.kind !== 'condition') return
+function readKeyPath(text, invalidJson) {
   let path
   try {
-    path = JSON.parse(byId('condition-path').value)
+    path = JSON.parse(text)
   } catch {
-    throw new Error('Enter the field path as a JSON list of keys.')
+    throw new Error(invalidJson)
   }
   const bytes = new TextEncoder()
   if (!Array.isArray(path) || path.length < 1 || path.length > 16 ||
       path.some(key => typeof key !== 'string' || bytes.encode(key).length > 64)) {
     throw new Error('Enter 1–16 JSON string keys, each up to 64 UTF-8 bytes.')
   }
+  return path
+}
+
+function storePredicate() {
+  const node = selectedNode()
+  if (node?.kind !== 'condition') return
+  const path = readKeyPath(byId('condition-path').value, 'Enter the field path as a JSON list of keys.')
+  const bytes = new TextEncoder()
   const op = byId('condition-op').value
   const predicate = { op, path }
   if (op !== 'exists') {
@@ -526,6 +534,23 @@ function storeInspector() {
   storePredicate()
   storeWait()
   storeJoinNames()
+  storeBatch()
+}
+
+function storeBatch() {
+  const node = selectedNode()
+  if (node?.kind !== 'batch') return
+  const path = readKeyPath(byId('batch-path').value, 'Enter the items path as a JSON list of keys.')
+  const raw = byId('batch-size').value
+  const size = Number(raw)
+  if (!/^\d+$/.test(raw) || size < 1 || size > maxBatchSize) {
+    throw new Error('Enter a whole batch size from 1 to 64 items.')
+  }
+  if (node.batch_size !== size || JSON.stringify(node.item_path) !== JSON.stringify(path)) {
+    node.item_path = path
+    node.batch_size = size
+    markDirty()
+  }
 }
 
 function storeJoinNames() {
@@ -562,7 +587,7 @@ function storeWait() {
 
 async function save() {
   storeInspector()
-  if (state.doc.schema_version === 5) {
+  if (state.doc.schema_version >= 5) {
     for (const node of state.doc.nodes) {
       if (node.kind === 'manual') continue
       for (const port of node.inputs ?? ['main']) {
@@ -600,13 +625,15 @@ function drawRun(run) {
   if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
-    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state }) => ({ node_id, state, attempt,
+    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state, batch }) => ({ node_id, state, attempt,
       ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
       ...(chosen_port ? { chosen_port } : {}), ...(skipped_by ? { skipped_by } : {}),
       ...(wake_ms !== undefined ? { wake_ms, timer_state } : {}),
+      ...(batch ? { batch } : {}),
     })),
   }, null, 2)
   renderWaits(run.steps)
+  renderBatches(run.steps)
   workflowMcp.run = run
   renderWorkflowMcp()
 }
@@ -626,12 +653,39 @@ function renderWaits(steps) {
   }
 }
 
+function renderBatches(steps) {
+  const panel = byId('run-batches')
+  const list = byId('run-batch-progress')
+  const batches = steps.filter(step => step.batch)
+  panel.hidden = batches.length === 0
+  list.replaceChildren()
+  for (const { node_id, batch } of batches) {
+    const item = document.createElement('li')
+    const label = document.createElement('span')
+    label.textContent = `${node_id} · ${batch.cursor} of ${batch.total} items · ${batch.state.replaceAll('_', ' ')}`
+    item.append(label)
+    if (batch.total > 0) {
+      const progress = document.createElement('progress')
+      progress.max = batch.total
+      progress.value = batch.cursor
+      progress.setAttribute('aria-label', `Items committed for ${node_id}`)
+      item.append(progress)
+    }
+    list.append(item)
+  }
+}
+
 function appendEvent(event) {
   const line = document.createElement('li')
   line.textContent = event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
   if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
   if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : 'False'}`
   if (event.decision) line.textContent += ` · Branch of ${event.decision}`
+  if (event.kind === 'step.batch_checkpoint') {
+    const first = event.batch_first + 1
+    const last = event.batch_next
+    line.textContent += first === last ? ` · Item ${first}` : ` · Items ${first}–${last}`
+  }
   if (waitEvents.has(event.kind)) {
     const time = document.createElement('time')
     if (displayUtcTime(time, event.wake_ms, true)) line.append(' · Deadline ', time)
@@ -844,6 +898,8 @@ byId('fields').onchange = action(() => storeFields())
 byId('condition-path').onchange = action(storePredicate)
 byId('condition-literal').onchange = action(storePredicate)
 byId('wait-duration').onchange = action(storeWait)
+byId('batch-path').onchange = action(storeBatch)
+byId('batch-size').onchange = action(storeBatch)
 byId('condition-op').onchange = action(() => {
   const op = byId('condition-op').value
   byId('condition-literal-control').hidden = op === 'exists'
@@ -864,7 +920,7 @@ function edgeFrom(source, target, port, destination = 'main') {
     const parent = state.doc.nodes.find(node => node.id === source)
     edge.from_port = parent?.kind === 'condition' ? port ?? 'true' : 'main'
   }
-  if (state.doc.schema_version === 5) edge.to_port = destination
+  if (state.doc.schema_version >= 5) edge.to_port = destination
   return edge
 }
 
@@ -901,12 +957,13 @@ function addNode(config) {
   storeInspector()
   const previousVersion = state.doc.schema_version
   if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
-  if (config.kind === 'join') state.doc.schema_version = 5
+  if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
+  if (config.kind === 'batch') state.doc.schema_version = 6
   if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
   if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
   }
-  if (previousVersion < 5 && state.doc.schema_version === 5) {
+  if (previousVersion < 5 && state.doc.schema_version >= 5) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: 'main' }))
   }
   const parent = selectedNode() ?? state.doc.nodes[0]
@@ -939,6 +996,12 @@ byId('add-join-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   addNode({ kind: 'join', inputs: ['first', 'second'] })
   byId('join-port-0').focus()
+})
+byId('add-batch-node').onclick = action(() => {
+  if (!exactNumbers) throw new Error('Use the workflow API for workflows with batches in browsers without exact JSON number support.')
+  if (state.doc.schema_version === 2) return
+  addNode({ kind: 'batch', item_path: ['items'], batch_size: 5 })
+  byId('batch-path').focus()
 })
 byId('join-add-input').onclick = action(() => {
   storeJoinNames()
@@ -2479,7 +2542,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    const editable = saved.find(entry => entry.schema_version < 6 && (entry.schema_version < 3 || exactNumbers))
+    const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }

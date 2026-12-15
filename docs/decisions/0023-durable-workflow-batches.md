@@ -25,3 +25,8 @@ O teste HTTP retomou dois intervalos após reiniciar o servidor e
 o worker e preservou a publicação original no replay. A API expõe
 progresso do passo e limites dos intervalos confirmados.
 [Motor e evidência](../phase-1/workflow-batch-engine.md)
+
+A Continuidade 099 integra configuração, eventos e visualização
+do cursor no Studio. A validação em Chromium exercita progresso,
+cancelamento e replay em desktop e smartphone.
+[Studio e aceitação](../phase-1/studio-workflow-batch.md)
