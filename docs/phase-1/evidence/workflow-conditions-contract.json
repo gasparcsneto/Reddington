@@ -1,0 +1,35 @@
+{
+  "baseline": "dc2a668aa6ef29f7f5996b4e5d4fa89c6b5e44c3",
+  "baseline_ci": 49624760929,
+  "proposed_workflow_ir": 3,
+  "local_model_environment": { "python": "3.12.14", "sqlite": "3.53.1" },
+  "reference": {
+    "project": "n8n",
+    "version": "3.5.6",
+    "sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+    "matrix_id": "N8-015",
+    "observation_reused": "Continuity 002 observed two items routed above the threshold and one below."
+  },
+  "test_commands": [
+    "python3 -m unittest discover -s tests -p 'test_workflow_conditions_contract.py' -v",
+    "python3 -m unittest discover -s tests -v",
+    "python3 -m rades.handoff",
+    "git diff --check"
+  ],
+  "contract_tests_passed": 10,
+  "python_passed": 204,
+  "checks": [
+    "typed_predicates_and_missing_values",
+    "version_and_graph_validation",
+    "sorted_fanout_and_skipped_subtrees",
+    "terminal_condition_on_unwired_port",
+    "atomic_branch_checkpoint_and_rollback",
+    "retry_expiry_and_reopen",
+    "lease_attempt_exhaustion",
+    "terminal_failure_preserves_skipped_steps",
+    "replay_retains_original_publication_and_input",
+    "legacy_fanout_and_leaf_shape"
+  ],
+  "scope": "Independent Python/SQLite model for the proposed IR v3. The production Rust executor, data migration and editor integration follow in subsequent increments.",
+  "next_task": "F1-WORKFLOW-CONDITIONS-ENGINE"
+}
