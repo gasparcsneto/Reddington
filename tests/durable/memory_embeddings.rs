@@ -46,7 +46,7 @@ fn v13_migration_preserves_notes_and_keeps_profiles_opt_in() {
     let mut upgraded = path.open();
     assert_eq!(
         reddington::backup::verify(&file).unwrap().schema_version,
-        16
+        super::CURRENT_SCHEMA_VERSION
     );
     assert_eq!(
         serde_json::to_value(upgraded.recall_at("alpha", "note", 10).unwrap()).unwrap(),

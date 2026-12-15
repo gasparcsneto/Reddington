@@ -10,6 +10,15 @@ pub const MAX_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_OPEN_RUNS: u32 = 128;
 pub const MAX_ATTEMPTS: u32 = 3;
 pub const LEASE_MS: i64 = 5_000;
+pub(crate) const MAX_JSON_REVISION: i64 = (1 << 53) - 1;
+
+pub(crate) fn valid_text(text: &str, limit: usize, multiline: bool) -> bool {
+    !text.trim_matches([' ', '\t', '\r', '\n']).is_empty()
+        && text.len() <= limit
+        && text
+            .chars()
+            .all(|c| !c.is_control() || (multiline && matches!(c, '\n' | '\t')))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

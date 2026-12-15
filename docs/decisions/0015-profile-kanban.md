@@ -23,3 +23,10 @@ própria recuperação. O ID do cartão é local ao quadro e a
 projeção da trilha evita conteúdo livre.
 [Contrato e aceitação](../phase-1/profile-kanban-contract.md) ·
 [ADR de objetivos por perfil](0014-profile-goals.md)
+
+A Continuidade 066 materializa a decisão no SQLite v17. O
+scope de identidade é compartilhado com os objetivos por
+perfil. Cada leitura combinada usa um snapshot e retorna
+páginas do histórico. As verificações do backup gerenciado
+cobrem o grafo e sua trilha após a reabertura.
+[Store e validação](../phase-1/profile-kanban-store.md)

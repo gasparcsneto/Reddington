@@ -119,7 +119,7 @@ fn v14_migration_preserves_the_parent_and_existing_notes() {
     let mut upgraded = path.open();
     assert_eq!(
         reddington::backup::verify(&file).unwrap().schema_version,
-        16
+        super::CURRENT_SCHEMA_VERSION
     );
     assert_eq!(
         upgraded

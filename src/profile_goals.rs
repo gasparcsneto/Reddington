@@ -1,6 +1,6 @@
 //! Durable profile goals. The caller derives the scope from a live identity.
-use crate::model::{Error, Result, valid_id};
-use crate::skills::SkillAccess;
+use crate::model::{Error, MAX_JSON_REVISION, Result, valid_id, valid_text};
+pub use crate::profile_scope::ProfileScope as GoalScope;
 use crate::sqlite::SqliteStore;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -31,27 +31,7 @@ CREATE TABLE profile_goal_events (
 PRAGMA user_version=16;
 ";
 
-const MAX_REVISION: i64 = (1 << 53) - 1;
 const MAX_PAGE: u32 = 50;
-
-#[derive(Clone, Copy)]
-pub struct GoalScope<'a> {
-    profile: &'a str,
-    actor: &'a str,
-}
-
-impl<'a> GoalScope<'a> {
-    /// The application must obtain both actor and access from the same live login.
-    pub fn new(access: SkillAccess<'a>, profile: &'a str, actor: &'a str) -> Result<Self> {
-        if !matches!(access, SkillAccess::Profile(current) if current == profile)
-            || !valid_id(profile)
-            || !valid_id(actor)
-        {
-            return Err(Error::Forbidden);
-        }
-        Ok(Self { profile, actor })
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,15 +42,7 @@ pub struct GoalDefinition {
 
 impl GoalDefinition {
     fn validate(&self) -> Result<()> {
-        fn valid(text: &str, limit: usize, multiline: bool) -> bool {
-            !text.trim_matches([' ', '\t', '\r', '\n']).is_empty()
-                && text.len() <= limit
-                && text
-                    .chars()
-                    .all(|c| !c.is_control() || (multiline && matches!(c, '\n' | '\t')))
-        }
-
-        if !valid(&self.title, 160, false) || !valid(&self.criteria, 2048, true) {
+        if !valid_text(&self.title, 160, false) || !valid_text(&self.criteria, 2048, true) {
             return Err(Error::Invalid("invalid goal title or criteria".into()));
         }
         Ok(())
@@ -309,7 +281,7 @@ impl SqliteStore {
         clock: impl Fn() -> Result<i64>,
     ) -> Result<ProfileGoal> {
         key_is_valid(key)?;
-        if !(1..=MAX_REVISION).contains(&expected_revision) {
+        if !(1..=MAX_JSON_REVISION).contains(&expected_revision) {
             return Err(Error::Invalid("invalid goal revision".into()));
         }
         let tx = self.write()?;
@@ -318,7 +290,7 @@ impl SqliteStore {
         if goal.summary.revision != expected_revision {
             return Err(Error::Conflict("goal revision changed".into()));
         }
-        if expected_revision == MAX_REVISION {
+        if expected_revision == MAX_JSON_REVISION {
             return Err(Error::Conflict("goal revision exhausted".into()));
         }
         let event = command.transition(&mut goal)?;
@@ -383,7 +355,7 @@ impl SqliteStore {
     ) -> Result<GoalHistory> {
         key_is_valid(key)?;
         let cursor = after.unwrap_or(0);
-        if !(0..=MAX_REVISION).contains(&cursor) {
+        if !(0..=MAX_JSON_REVISION).contains(&cursor) {
             return Err(Error::Invalid("invalid goal history cursor".into()));
         }
         let snapshot = self.connection.unchecked_transaction()?;

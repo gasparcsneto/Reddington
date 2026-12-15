@@ -8,6 +8,8 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const CURRENT_SCHEMA_VERSION: i64 = 17;
+
 struct Database(PathBuf);
 
 impl Database {
@@ -32,7 +34,17 @@ impl Drop for Database {
     }
 }
 
+fn remove_profile_kanban_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TABLE profile_kanban_events; DROP TABLE profile_kanban_dependencies;
+                        DROP TABLE profile_kanban_cards; DROP TABLE profile_kanban_boards;",
+        )
+        .unwrap();
+}
+
 fn remove_profile_goal_schema(connection: &rusqlite::Connection) {
+    remove_profile_kanban_schema(connection);
     connection
         .execute_batch("DROP TABLE profile_goal_events; DROP TABLE profile_goals;")
         .unwrap();
@@ -421,7 +433,7 @@ fn backup_reads_live_wal_and_refuses_to_overwrite_an_existing_file() {
     ));
     assert_eq!(
         reddington::backup::verify(&backup).unwrap().schema_version,
-        16
+        CURRENT_SCHEMA_VERSION
     );
     let mut restored = SqliteStore::open(&backup).unwrap();
     assert!(tick(&mut restored, &PureExecutor, "restored", || 3).unwrap());
@@ -642,3 +654,6 @@ mod shared_model_turns;
 
 #[path = "durable/profile_goals.rs"]
 mod profile_goals;
+
+#[path = "durable/profile_kanban.rs"]
+mod profile_kanban;
