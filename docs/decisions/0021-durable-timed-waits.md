@@ -1,8 +1,8 @@
 # ADR 0021 · Espera UTC durável em workflows puros
 
-**Estado** · Proposta verificada em modelo SQLite na Continuidade 091.
+**Estado** · Implementada e testada no motor Rust na Continuidade 092.
 
-O IR v4 proposto acrescenta duração relativa fixa a um nó puro. O
+O IR v4 acrescenta duração relativa fixa a um nó puro. O
 armamento sob lease confirma um prazo absoluto UTC e leva o passo a
 `sleeping`. O run conserva sua vaga de execução aberta, enquanto o
 worker fica livre para outro trabalho. O limite da espera no primeiro
@@ -19,5 +19,6 @@ O relógio UTC e o SQLite permitem reabrir a fila com os mesmos prazos.
 A retomada do timer dispensa tarefas permanentes por workflow e usa as
 regras de capacidade do runtime local. Publicações IR v1 a IR v3
 mantêm suas semânticas existentes.
+[Implementação](../phase-1/workflow-wait-engine.md) ·
 [Especificação e testes](../phase-1/workflow-wait-contract.md) ·
 [Condições e checkpoints](0020-pure-workflow-conditions.md)

@@ -125,7 +125,7 @@ impl Decision {
             .query_row(
                 "SELECT r.workflow_id,r.revision FROM runs r JOIN revisions v
              ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-             WHERE r.id=?1 AND v.ir_version=3",
+             WHERE r.id=?1 AND v.ir_version IN (3,4)",
                 [run],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )

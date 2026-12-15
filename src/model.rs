@@ -71,6 +71,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predicate: Option<crate::workflow_conditions::Predicate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -81,6 +83,7 @@ pub enum NodeKind {
     Set,
     McpPure,
     Condition,
+    Wait,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +129,10 @@ impl Workflow {
     }
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
-        let expected_version = if self.schema_version == 3 { 3 } else { 1 };
+        let expected_version = match self.schema_version {
+            3 | 4 => self.schema_version,
+            _ => 1,
+        };
         self.validate_version(expected_version, None)
     }
 
@@ -156,15 +162,26 @@ impl Workflow {
             if !valid_id(&node.id) || kinds.insert(node.id.as_str(), node.kind).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
             }
-            match (&node.kind, &node.fields, &node.mcp, &node.predicate) {
-                (NodeKind::Manual, None, None, None) if root.is_none() => {
+            match (
+                node.kind,
+                &node.fields,
+                &node.mcp,
+                &node.predicate,
+                node.wait_ms,
+            ) {
+                (NodeKind::Manual, None, None, None, None) if root.is_none() => {
                     root = Some(node.id.as_str())
                 }
-                (NodeKind::Set, Some(fields), None, None) => validate_payload(fields)?,
-                (NodeKind::Condition, None, None, Some(predicate)) if expected_version == 3 => {
+                (NodeKind::Set, Some(fields), None, None, None) => validate_payload(fields)?,
+                (NodeKind::Condition, None, None, Some(predicate), None)
+                    if expected_version >= 3 =>
+                {
                     predicate.validate()?;
                 }
-                (NodeKind::McpPure, None, Some(preview), None)
+                (NodeKind::Wait, None, None, None, Some(duration))
+                    if expected_version == 4
+                        && (1..=crate::workflow_wait::MAX_DURATION_MS).contains(&duration) => {}
+                (NodeKind::McpPure, None, Some(preview), None, None)
                     if !has_preview && fixture.is_some() =>
                 {
                     preview.validate(fixture.ok_or(Error::Forbidden)?)?;
@@ -197,8 +214,9 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, kinds[source], edge.from_port),
-                (3, NodeKind::Condition, Some(Port::True | Port::False))
-                    | (3, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
+                (3 | 4, NodeKind::Condition, Some(Port::True | Port::False))
+                    | (3 | 4, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
+                    | (4, NodeKind::Wait, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -285,6 +303,10 @@ pub struct StepView {
     pub chosen_port: Option<crate::workflow_conditions::Port>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer_state: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -346,6 +368,8 @@ pub struct Event {
     pub branch: Option<crate::workflow_conditions::Port>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_ms: Option<i64>,
 }
 
 #[cfg(test)]
