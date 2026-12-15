@@ -1008,3 +1008,13 @@ capacity, cancellation, failure, and pinned replay. The next
 increment integrates the contracts with the Rust runtime.
 [Contract and evidence](docs/phase-1/subworkflow-contract.md) ·
 [Checkpoint](docs/rades/subworkflow-contract-state.json)
+
+## F1-SUBWORKFLOW-ENGINE
+
+Rust publishes and manually runs IR v7 calls to pinned pure
+publications. SQLite v26 reserves capacity for the tree and resumes
+parents from the confirmed child. Acceptance covers restart,
+concurrency, shared capacity, rollback, cancellation, and replay.
+The next increment exposes the call and tree in Studio.
+[Engine and evidence](docs/phase-1/subworkflow-engine.md) ·
+[Checkpoint](docs/rades/subworkflow-engine-state.json)

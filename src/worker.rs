@@ -10,7 +10,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Condition
             | NodeKind::Wait
             | NodeKind::Join
-            | NodeKind::Batch => {}
+            | NodeKind::Batch
+            | NodeKind::Call => {}
             NodeKind::Set => {
                 let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
                 input.extend(fields.clone());

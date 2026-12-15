@@ -10,14 +10,14 @@ use crate::model::{
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
-use crate::{workflow_batch, workflow_join, workflow_mcp, workflow_wait};
+use crate::{workflow_batch, workflow_call, workflow_join, workflow_mcp, workflow_wait};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = workflow_batch::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = workflow_call::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -241,6 +241,9 @@ impl SqliteStore {
         if version < workflow_batch::SCHEMA_VERSION {
             tx.execute_batch(workflow_batch::SCHEMA)?;
         }
+        if version < workflow_call::SCHEMA_VERSION {
+            tx.execute_batch(workflow_call::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -270,6 +273,7 @@ impl SqliteStore {
         let workflow = publication.workflow;
         let document = encode(&workflow)?;
         let tx = self.write()?;
+        workflow_call::reservation(&tx, &workflow)?;
         let current: Option<i64> = tx
             .query_row(
                 "SELECT revision FROM workflows WHERE id=?1",
@@ -359,7 +363,7 @@ pub(crate) fn terminal_failure(
     )?;
     tx.execute(
         "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping')",
+         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','awaiting_child')",
         [run],
     )?;
     workflow_wait::cancel_pending(tx, run)?;
@@ -368,7 +372,22 @@ pub(crate) fn terminal_failure(
         params![run, now],
     )?;
     event(tx, run, Some(node), "step.dead_letter", now)?;
-    event(tx, run, None, "run.dead_letter", now)
+    event(tx, run, None, "run.dead_letter", now)?;
+    workflow_call::cancel_tree(tx, run, now)
+}
+
+pub(crate) fn cancel_open_run(tx: &Transaction<'_>, id: i64, now: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE runs SET state='cancelled', finished_ms=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    tx.execute(
+        "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
+         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','awaiting_child')",
+        [id],
+    )?;
+    workflow_wait::cancel_pending(tx, id)?;
+    event(tx, id, None, "run.cancelled", now)
 }
 
 fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
@@ -424,7 +443,13 @@ fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
 
 pub(crate) fn open_run_count(tx: &Connection) -> Result<u32> {
     Ok(tx.query_row(
-        "SELECT COUNT(*) FROM runs WHERE state IN ('queued','running')",
+        "SELECT COALESCE((
+            SELECT SUM(g.reserved) FROM workflow_call_groups g JOIN runs r ON r.id=g.root_id
+            WHERE r.state IN ('queued','running')
+         ),0) + (
+            SELECT COUNT(*) FROM runs r WHERE r.state IN ('queued','running')
+            AND NOT EXISTS(SELECT 1 FROM workflow_call_members m WHERE m.run_id=r.id)
+         )",
         [],
         |row| row.get(0),
     )?)
@@ -530,10 +555,12 @@ impl SqliteStore {
 
         let selected = revision(&tx, &request.workflow_id, request.revision)?;
         check_admission(&selected, fixture)?;
-        if open_run_count(&tx)? >= MAX_OPEN_RUNS {
+        let reserved = workflow_call::reservation(&tx, &selected.workflow)?;
+        if open_run_count(&tx)? + reserved > MAX_OPEN_RUNS {
             return Err(Error::Capacity);
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
+        workflow_call::register_root(&tx, run_id, reserved)?;
         tx.commit()?;
         Ok(Admission {
             run_id,
@@ -551,6 +578,11 @@ impl SqliteStore {
     }
 
     fn replay_run(&mut self, id: i64, now: i64, fixture: Option<&str>) -> Result<Admission> {
+        if workflow_call::parent_run(&self.connection, id)?.is_some() {
+            return Err(Error::Conflict(
+                "replay the root workflow to repeat a subworkflow".into(),
+            ));
+        }
         let (workflow_id, revision, state, _, _, input, _) = run_row(&self.connection, id)?;
         if matches!(state.as_str(), "queued" | "running") {
             return Err(Error::Conflict(
@@ -573,7 +605,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=6, _) => Ok(()),
+        (1 | 3..=7, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -590,6 +622,11 @@ impl ExecutionQueue for SqliteStore {
 
     fn cancel(&mut self, id: i64, now: i64) -> Result<RunView> {
         let tx = self.write()?;
+        if workflow_call::parent_run(&tx, id)?.is_some() {
+            return Err(Error::Conflict(
+                "cancel the root workflow to stop a subworkflow".into(),
+            ));
+        }
         let (_, _, state, _, _, _, _) = run_row(&tx, id)?;
         if state == "cancelled" {
             tx.commit()?;
@@ -600,17 +637,8 @@ impl ExecutionQueue for SqliteStore {
                 "run has already reached a terminal state".into(),
             ));
         }
-        tx.execute(
-            "UPDATE runs SET state='cancelled', finished_ms=?2 WHERE id=?1",
-            params![id, now],
-        )?;
-        tx.execute(
-            "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-             WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping')",
-            [id],
-        )?;
-        workflow_wait::cancel_pending(&tx, id)?;
-        event(&tx, id, None, "run.cancelled", now)?;
+        cancel_open_run(&tx, id, now)?;
+        workflow_call::cancel_tree(&tx, id, now)?;
         tx.commit()?;
         self.run(id)
     }
@@ -631,14 +659,16 @@ impl ExecutionQueue for SqliteStore {
         let (workflow_id, number, state, created_ms, finished_ms, input, replay_of) =
             run_row(&tx, id)?;
         let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
+        let parent_run = workflow_call::parent_run(&tx, id)?;
         let mut steps = Vec::new();
         let mut output = std::collections::BTreeMap::new();
         {
             let mut statement = tx.prepare(
                 "SELECT s.node_id,s.state,s.attempt,s.output,s.failure,s.chosen_port,s.skipped_by,
-                        t.wake_ms,t.state,b.cursor,b.total,b.state FROM steps s LEFT JOIN workflow_wait_timers t
+                        t.wake_ms,t.state,b.cursor,b.total,b.state,c.child_id FROM steps s LEFT JOIN workflow_wait_timers t
                      ON t.run_id=s.run_id AND t.node_id=s.node_id LEFT JOIN workflow_batches b
-                     ON b.run_id=s.run_id AND b.node_id=s.node_id WHERE s.run_id=?1 ORDER BY s.node_id",
+                     ON b.run_id=s.run_id AND b.node_id=s.node_id LEFT JOIN workflow_calls c
+                     ON c.parent_id=s.run_id AND c.node_id=s.node_id WHERE s.run_id=?1 ORDER BY s.node_id",
             )?;
             let rows = statement.query_map([id], |r| {
                 let batch = if let Some(cursor) = r.get::<_, Option<u32>>(9)? {
@@ -661,6 +691,7 @@ impl ExecutionQueue for SqliteStore {
                     r.get(7)?,
                     r.get(8)?,
                     batch,
+                    r.get(12)?,
                 ))
             })?;
             for row in rows {
@@ -675,6 +706,7 @@ impl ExecutionQueue for SqliteStore {
                     wake_ms,
                     timer_state,
                     batch,
+                    child_run,
                 ) = row?;
                 let chosen_port = Port::from_checkpoint(chosen)?;
                 let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
@@ -695,6 +727,7 @@ impl ExecutionQueue for SqliteStore {
                     wake_ms,
                     timer_state,
                     batch,
+                    child_run,
                 });
             }
         }
@@ -707,6 +740,7 @@ impl ExecutionQueue for SqliteStore {
             created_ms,
             finished_ms,
             replay_of,
+            parent_run,
             input: decode(&input)?,
             output,
             steps,
@@ -736,6 +770,7 @@ impl ExecutionQueue for SqliteStore {
         let tx = self.write()?;
         reclaim(&tx, now)?;
         workflow_wait::resume_due(&tx, now)?;
+        workflow_call::resume_due(&tx, now)?;
         let row = tx
             .query_row(
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
@@ -832,7 +867,8 @@ impl ExecutionQueue for SqliteStore {
         let tx = self.write()?;
         let now = clock();
         valid_lease(&tx, claim, now)?;
-        if !workflow_batch::advance_if_batch(&tx, claim, now)?
+        if !workflow_call::dispatch_if_call(&tx, claim, now)?
+            && !workflow_batch::advance_if_batch(&tx, claim, now)?
             && !workflow_wait::arm_if_wait(&tx, claim, now)?
         {
             finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
@@ -929,7 +965,7 @@ impl ExecutionEvents for SqliteStore {
     fn events(&self, run_id: i64, after: i64, limit: u32) -> Result<Vec<Event>> {
         run_row(&self.connection, run_id)?;
         let mut statement = self.connection.prepare(
-            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision,wake_ms,batch_first,batch_next FROM events
+            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision,wake_ms,batch_first,batch_next,related_run FROM events
              WHERE run_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
         )?;
         let rows = statement.query(params![run_id, after, limit.clamp(1, 200)])?;
@@ -950,6 +986,7 @@ impl ExecutionEvents for SqliteStore {
                 wake_ms: r.get(10)?,
                 batch_first: r.get(11)?,
                 batch_next: r.get(12)?,
+                related_run: r.get(13)?,
             });
         }
         Ok(events)
