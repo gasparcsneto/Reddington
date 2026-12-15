@@ -100,3 +100,17 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .catalog-meta dd { margin: 0 0 6px; }
 .catalog-tools { list-style: none; padding: 0; margin: 0; font-size: .79rem; overflow-wrap: anywhere; }
 .catalog-tools li { display: grid; gap: 4px; border-top: 1px solid var(--edge); padding: 8px 0; }
+.preview-fields { border: 0; margin: 0; min-inline-size: 0; padding: 0; }
+#mcp-preview-review, #mcp-preview-receipt { margin-top: 14px; }
+#mcp-preview-args, #mcp-preview-result {
+  background: #fffdfa;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow: auto;
+}
+#mcp-preview-status { color: var(--muted); font-size: .8rem; }
+#mcp-preview-status:empty { margin: 0; }

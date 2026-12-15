@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/mcp-pure-approval-state.json")
-PLAN = Path("docs/rades/mcp-pure-approval-plan.json")
-LEDGER = Path(".rades/mcp-pure-approval.sqlite")
+CHECKPOINT = Path("docs/rades/studio-mcp-pure-state.json")
+PLAN = Path("docs/rades/studio-mcp-pure-plan.json")
+LEDGER = Path(".rades/studio-mcp-pure.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60

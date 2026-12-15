@@ -1,0 +1,17 @@
+{
+  "objective": "Expor revisão e aprovação da fixture pura no Studio e preparar o contrato de uso em workflows versionados.",
+  "tasks": [
+    {
+      "id": "F1-STUDIO-MCP-PURE",
+      "title": "Revisar e aprovar a fixture pura no Studio",
+      "acceptance": "Operador revisa os argumentos e autoriza explicitamente; o Studio apresenta o resultado e o estado do recibo",
+      "role": "Integration", "priority": 1, "after": []
+    },
+    {
+      "id": "F1-MCP-WORKFLOW-SPEC",
+      "title": "Especificar aprovação MCP vinculada a workflow versionado",
+      "acceptance": "Contrato registra identidade, revisão, argumentos e esquema e define limites de recuperação e testes de aceitação de um nó puro",
+      "role": "Architect", "priority": 2, "after": ["F1-STUDIO-MCP-PURE"]
+    }
+  ]
+}

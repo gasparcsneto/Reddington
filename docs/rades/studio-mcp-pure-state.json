@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-studio-mcp-pure",
+  "predecessor": "docs/rades/mcp-pure-approval-state.json",
+  "baseline": "054ae8d0a97a16d382da2c88bc7ffa3c198b010e",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-studio-mcp-pure",
+  "plan_digest": "7563be7c0a5e6a60239bac407a8dd1d82864e2ab0bd1d7460906624c71bb789e",
+  "completed": {
+    "F1-STUDIO-MCP-PURE": "docs/phase-1/studio-mcp-pure.md"
+  }
+}

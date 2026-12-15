@@ -4,6 +4,7 @@ let inference
 let effect
 let effectRequest
 let session
+const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
 const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
@@ -34,7 +35,7 @@ async function request(path, data, method = 'POST') {
   }
   const response = await apiFetch(path, options)
   const payload = await response.json()
-  if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`)
+  if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`, { cause: payload })
   return payload
 }
 
@@ -639,6 +640,135 @@ async function loadMcpCatalog() {
   byId('mcp-catalog').hidden = false
 }
 
+function refreshPreviewPanel() {
+  const { arguments: reviewed, receipt, busy, attempted } = mcpPreview
+  const remaining = mcpPreview.deadline - performance.now()
+  const expired = receipt && remaining <= 0
+  const unused = receipt && receipt.consumed_ms === null
+  byId('mcp-preview-fields').disabled = Boolean(busy || receipt)
+  byId('mcp-preview-review').hidden = !reviewed
+  byId('mcp-preview-args').textContent = reviewed ? JSON.stringify(reviewed, null, 2) : ''
+  byId('mcp-preview-approve').hidden = Boolean(receipt)
+  byId('mcp-preview-approve').disabled = Boolean(busy) || !reviewed
+  byId('mcp-preview-receipt').hidden = !receipt
+  byId('mcp-preview-id').textContent = receipt?.id ?? ''
+  byId('mcp-preview-digest').textContent = receipt?.arguments_sha256 ?? ''
+  const expires = byId('mcp-preview-expires')
+  expires.dateTime = receipt ? new Date(receipt.expires_ms).toISOString() : ''
+  expires.textContent = receipt ? new Date(receipt.expires_ms).toLocaleString() : ''
+  byId('mcp-preview-run').disabled = Boolean(busy || attempted || expired || !unused)
+  byId('mcp-preview-refresh').disabled = Boolean(busy) || !receipt
+  byId('mcp-preview-reset').disabled = Boolean(busy)
+
+  let status = ''
+  if (receipt) {
+    if (receipt.outcome === 'confirmed') status = 'Fixture call confirmed.'
+    else if (receipt.outcome === 'failed') status = 'Fixture call failed. Approval consumed.'
+    else if (receipt.consumed_ms !== null) status = 'Approval consumed. Outcome pending.'
+    else if (expired) status = 'Approval expired.'
+    else if (attempted) status = 'Invocation requested. Refresh the receipt to check its state.'
+    else status = 'Approved. Ready to run once.'
+  }
+  byId('mcp-preview-status').textContent = busy || status
+
+  clearTimeout(mcpPreview.timer)
+  if (unused && !expired) {
+    mcpPreview.timer = setTimeout(refreshPreviewPanel, remaining + 1)
+  }
+}
+
+async function previewAction(status, operation) {
+  if (mcpPreview.busy) return
+  mcpPreview.busy = status
+  refreshPreviewPanel()
+  try {
+    await operation()
+  } finally {
+    mcpPreview.busy = ''
+    refreshPreviewPanel()
+  }
+}
+
+byId('mcp-preview-form').oninput = () => {
+  if (mcpPreview.receipt || mcpPreview.busy) return
+  mcpPreview.arguments = null
+  refreshPreviewPanel()
+}
+byId('mcp-preview-form').onsubmit = action((event) => {
+  event.preventDefault()
+  const { fixture, receipt, busy } = mcpPreview
+  if (!fixture || receipt || busy) return
+  const text = byId('mcp-preview-text').value
+  const limit = byId('mcp-preview-limit').valueAsNumber
+  if (!text || [...text].length > fixture.max_text_chars) {
+    throw new Error(`Enter between 1 and ${fixture.max_text_chars} characters.`)
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > fixture.max_limit) {
+    throw new Error(`Enter a whole-number limit from 1 to ${fixture.max_limit}.`)
+  }
+  mcpPreview.arguments = { text, limit }
+  refreshPreviewPanel()
+})
+byId('mcp-preview-approve').onclick = action(async () => {
+  const { fixture, arguments: reviewed, receipt } = mcpPreview
+  if (!fixture || !reviewed || receipt) return
+  await previewAction('Approving fixture call…', async () => {
+    const started = performance.now()
+    const approved = await request('/api/mcp/pure/approvals', {
+      tool: fixture.tool, schema_sha256: fixture.schema_sha256, arguments: reviewed,
+    })
+    mcpPreview.receipt = approved
+    mcpPreview.deadline = started + approved.expires_ms - approved.approved_ms
+  })
+})
+byId('mcp-preview-run').onclick = action(async () => {
+  const { arguments: reviewed, receipt, attempted } = mcpPreview
+  if (!reviewed || !receipt || attempted || receipt.consumed_ms !== null || performance.now() >= mcpPreview.deadline) return
+  await previewAction('Running approved fixture…', async () => {
+    mcpPreview.attempted = true
+    try {
+      const response = await request(`/api/mcp/pure/approvals/${receipt.id}/invoke`, reviewed)
+      mcpPreview.receipt = response.receipt
+      const result = byId('mcp-preview-result')
+      result.textContent = JSON.stringify(response.result, null, 2)
+      result.hidden = false
+    } catch (error) {
+      if (error.cause?.receipt) mcpPreview.receipt = error.cause.receipt
+      throw error
+    }
+  })
+})
+byId('mcp-preview-refresh').onclick = action(async () => {
+  const { receipt } = mcpPreview
+  if (!receipt) return
+  await previewAction('Refreshing receipt…', async () => {
+    mcpPreview.receipt = await request(`/api/mcp/pure/approvals/${receipt.id}`)
+    if (mcpPreview.receipt.consumed_ms === null) mcpPreview.attempted = false
+  })
+})
+byId('mcp-preview-reset').onclick = () => {
+  if (mcpPreview.busy) return
+  mcpPreview.arguments = null
+  mcpPreview.receipt = null
+  mcpPreview.attempted = false
+  byId('mcp-preview-result').hidden = true
+  byId('mcp-preview-result').textContent = ''
+  refreshPreviewPanel()
+  byId('mcp-preview-text').focus()
+}
+
+async function loadMcpPreview() {
+  if (session?.principal.role !== 'operator') return
+  const fixture = await request('/api/mcp/pure')
+  if (!fixture) return
+  mcpPreview.fixture = fixture
+  byId('mcp-preview-tool').textContent = fixture.tool
+  byId('mcp-preview-schema').textContent = fixture.schema_sha256
+  byId('mcp-preview-limit').max = fixture.max_limit
+  byId('mcp-preview').hidden = false
+  refreshPreviewPanel()
+}
+
 async function startWorkspace() {
   const profileOnly = session?.principal.role === 'profile'
   byId('workspace').hidden = false
@@ -658,7 +788,7 @@ async function startWorkspace() {
     else newDocument()
   }
   await loadAgentCatalog(profileOnly)
-  await loadMcpCatalog()
+  await Promise.all([loadMcpCatalog(), loadMcpPreview()])
 }
 
 byId('signin-form').onsubmit = action(async (event) => {

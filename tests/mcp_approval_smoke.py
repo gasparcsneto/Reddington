@@ -40,9 +40,15 @@ def approve(base, operator, arguments, schema=SCHEMA, status=201):
 
 def exercise(base, tokens, sandbox):
     arguments = {"text": "áβ💡ok", "limit": 3}
+    call(base, "/api/mcp/pure", status=401)
     call(base, APPROVALS, method="POST", payload={}, status=401)
     operator = signin(base, "operator", tokens["operator"])
     profile = signin(base, "alpha", tokens["alpha"])
+    call(base, "/api/mcp/pure", token=profile, status=403)
+    assert call(base, "/api/mcp/pure", token=operator) == {
+        "tool": TOOL, "protocol": "2025-11-25", "schema_sha256": SCHEMA,
+        "max_text_chars": 1024, "max_limit": 80,
+    }
     approve(base, profile, arguments, status=403)
     approve(base, operator, arguments, schema="a" * 64, status=409)
     receipt = approve(base, operator, arguments)
@@ -93,6 +99,7 @@ def main():
         os.environ.pop("REDDINGTON_MCP_PREVIEW_ROOT")
         with launch(test_binary(), root / "disabled.sqlite") as base:
             operator = signin(base, "operator", tokens["operator"])
+            assert call(base, "/api/mcp/pure", token=operator) is None
             approve(base, operator, {"text": "fixture", "limit": 1}, status=403)
     print("MCP approval smoke passed: session scope, bound arguments, fixture output and single use.")
 
