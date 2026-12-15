@@ -33,7 +33,7 @@ class McpDiscoveryTests(unittest.TestCase):
     def test_rejects_identity_drift_capabilities_and_malformed_pagination(self):
         for mode, error in (
             ("version", "negotiate"), ("capability", "negotiate"),
-            ("schema", "schema differs"), ("request", "outside discovery"),
+            ("schema", "schema differs"), ("request", "outside the client policy"),
             ("duplicate", "repeated MCP tool"), ("cycle", "repeated MCP catalog cursor"),
         ):
             with self.subTest(mode=mode), self.assertRaisesRegex(ProtocolError, error):

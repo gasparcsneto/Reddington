@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-mcp-pure-call",
+  "predecessor": "docs/rades/mcp-catalog-state.json",
+  "baseline": "826e5d08015af2e6aa9cd95fb2f0ef9724c9d216",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-mcp-pure-call",
+  "plan_digest": "273731f8a33f2b6b1074ac11163ec9ff2b96fe360ef495edbfd4f787a7ef05fc",
+  "completed": {
+    "F1-MCP-PURE-CALL": "docs/phase-1/mcp-pure-call.md"
+  }
+}

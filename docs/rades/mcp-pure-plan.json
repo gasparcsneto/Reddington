@@ -1,0 +1,17 @@
+{
+  "objective": "Validar a chamada MCP pura local e preparar aprovação explícita de um operador.",
+  "tasks": [
+    {
+      "id": "F1-MCP-PURE-CALL",
+      "title": "Validar a chamada controlada da fixture MCP pura",
+      "acceptance": "Uma chamada determinística, esquema fixado, argumentos e saída verificados e prazo total validado",
+      "role": "Integration", "priority": 1, "after": []
+    },
+    {
+      "id": "F1-MCP-PURE-APPROVAL",
+      "title": "Vincular aprovação do operador a uma chamada pura revisada",
+      "acceptance": "Recibo autenticado identifica fixture, esquema e argumentos e recusa reutilização indevida",
+      "role": "Security", "priority": 2, "after": ["F1-MCP-PURE-CALL"]
+    }
+  ]
+}

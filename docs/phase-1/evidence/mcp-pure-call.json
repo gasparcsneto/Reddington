@@ -1,0 +1,30 @@
+{
+  "transport": "stdio in Bubblewrap",
+  "fixture_arguments": {
+    "text": "áβ💡ok",
+    "limit": 3
+  },
+  "observed": {
+    "protocol": "2025-11-25",
+    "tool": "fixture.text_preview",
+    "schema_sha256": "9bf7d039d93cdbb63b08afab8840f576bebcf2a934776ad6432ea04f65832f45",
+    "result": {
+      "preview": "áβ💡",
+      "truncated": true
+    }
+  },
+  "deadline_seconds": 5,
+  "negative_contract_cases": [
+    "unapproved tool",
+    "invalid or repeated arguments",
+    "schema drift",
+    "malformed structure",
+    "peer error",
+    "timeout without retry"
+  ],
+  "rpc_counts_in_contract_test": {
+    "initialize": 1,
+    "tools/list": 1,
+    "tools/call": 1
+  }
+}
