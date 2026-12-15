@@ -475,3 +475,13 @@ revocation, quotas, and recovery. The next increment connects grants to
 live HTTP identity and membership checks.
 [Store and evidence](docs/phase-1/profile-memory-sharing-store.md) ·
 [Checkpoint](docs/rades/profile-memory-sharing-store-state.json)
+
+## F1-MEMORY-SHARING-API
+
+The authenticated API supports explicit issue, discovery, opening, and
+revocation for members with a configured affiliation. SQLite v12 records
+issue and revocation in the same transaction as the grant. Loopback tests
+cover recipient isolation, a membership change across restart, concurrent
+revocation, and sanitized audit. Next comes Studio review and selection.
+[API and evidence](docs/phase-1/profile-memory-sharing-api.md) ·
+[Checkpoint](docs/rades/profile-memory-sharing-api-state.json)

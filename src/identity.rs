@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use reddington::mcp_approval::Scope;
+use reddington::memory_sharing::MemoryMember;
 use reddington::model::{Error, Result as StoreResult, valid_id};
 use reddington::model_turns::ModelTurnLogin;
 use reddington::skills::SkillAccess;
@@ -52,6 +53,7 @@ struct AccountConfig {
     role: Role,
     profile: Option<String>,
     token_sha256: String,
+    memory_affiliation: Option<String>,
 }
 
 #[derive(Clone)]
@@ -115,6 +117,7 @@ impl Access {
 
 pub struct Identity {
     accounts: HashMap<String, Account>,
+    memory_members: Vec<MemoryMember>,
     sessions: Mutex<HashMap<DigestBytes, Session>>,
 }
 
@@ -219,6 +222,32 @@ impl Identity {
         })
     }
 
+    pub fn with_live_memory_sharing<T>(
+        &self,
+        access: &Access,
+        operation: impl FnOnce(&MemoryMember, &[MemoryMember]) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        self.with_live_session(access, |session| {
+            let actor = self
+                .memory_member(&session.principal)
+                .ok_or(Error::Forbidden)?;
+            operation(actor, &self.memory_members)
+        })
+    }
+
+    pub fn allows_memory_sharing(&self, access: &Access) -> bool {
+        access.0.as_ref().is_some_and(|session| {
+            session.active(Instant::now()) && self.memory_member(&session.principal).is_some()
+        })
+    }
+
+    fn memory_member(&self, principal: &Principal) -> Option<&MemoryMember> {
+        self.memory_members.iter().find(|member| {
+            member.principal == principal.id
+                && Some(member.profile.as_str()) == principal.profile.as_deref()
+        })
+    }
+
     pub fn configured_profiles(&self) -> Vec<&str> {
         self.accounts
             .values()
@@ -258,11 +287,14 @@ impl Identity {
         }
         let mut accounts = HashMap::new();
         let mut verifiers = HashSet::new();
+        let mut affiliations = HashSet::new();
+        let mut memory_members = Vec::new();
         for AccountConfig {
             id,
             role,
             profile,
             token_sha256,
+            memory_affiliation,
         } in configs
         {
             let valid_scope = match role {
@@ -280,6 +312,19 @@ impl Identity {
             if !verifiers.insert(verifier) {
                 return Err("each principal requires a distinct token");
             }
+            if let Some(affiliation) = memory_affiliation {
+                let profile = profile
+                    .as_ref()
+                    .ok_or("memory affiliation requires a profile")?;
+                if !valid_id(&affiliation) || !affiliations.insert(affiliation.clone()) {
+                    return Err("invalid or repeated memory affiliation");
+                }
+                memory_members.push(MemoryMember {
+                    principal: id.clone(),
+                    profile: profile.clone(),
+                    affiliation,
+                });
+            }
             accounts.insert(
                 id.clone(),
                 Account {
@@ -296,6 +341,7 @@ impl Identity {
         }
         Ok(Self {
             accounts,
+            memory_members,
             sessions: Mutex::default(),
         })
     }
@@ -419,7 +465,14 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                 .get::<MatchedPath>()
                 .map(MatchedPath::as_str);
             match pattern {
-                Some("/api/models" | "/api/tools") => {}
+                Some(
+                    "/api/models"
+                    | "/api/tools"
+                    | "/api/memory-shares"
+                    | "/api/memory-shares/source/{key}"
+                    | "/api/memory-shares/{id}"
+                    | "/api/memory-shares/outgoing",
+                ) => {}
                 Some(
                     "/api/agents/{profile}/{session}/turns"
                     | "/api/agents/{profile}/{session}/model-turns"
@@ -461,6 +514,7 @@ mod tests {
     async fn captured_access_cannot_cross_a_login_replacement_or_logout() {
         let identity = Arc::new(Identity {
             accounts: HashMap::new(),
+            memory_members: Vec::new(),
             sessions: Mutex::default(),
         });
         let principal = Principal {
@@ -502,6 +556,7 @@ mod tests {
     async fn skill_reading_uses_the_live_profile_scope_after_middleware() {
         let identity = Arc::new(Identity {
             accounts: HashMap::new(),
+            memory_members: Vec::new(),
             sessions: Mutex::default(),
         });
         let principal = Principal {
@@ -542,6 +597,11 @@ mod tests {
     async fn memory_access_requires_a_current_login_with_profile_scope() {
         let identity = Arc::new(Identity {
             accounts: HashMap::new(),
+            memory_members: vec![MemoryMember {
+                principal: "notes-user".into(),
+                profile: "notes".into(),
+                affiliation: "notes-member".into(),
+            }],
             sessions: Mutex::default(),
         });
         let profile = Principal {
@@ -558,6 +618,19 @@ mod tests {
         let operator_token = identity.issue(&operator).unwrap();
         let notes = Access(identity.session(token_digest(&notes_token).unwrap()));
         let owner = Access(identity.session(token_digest(&operator_token).unwrap()));
+
+        assert_eq!(
+            identity.with_live_memory_sharing(&notes, |actor, members| {
+                assert!(identity.sessions.try_lock().is_err());
+                assert_eq!(members, std::slice::from_ref(actor));
+                Ok(actor.affiliation.clone())
+            }),
+            Ok("notes-member".into())
+        );
+        assert_eq!(
+            identity.with_live_memory_sharing(&owner, |_, _| panic!("operator sharing scope")),
+            Err::<(), _>(Error::Forbidden)
+        );
 
         assert_eq!(
             identity.with_live_memory_access(&notes, "notes", || {
@@ -578,9 +651,26 @@ mod tests {
             identity.with_live_memory_access(&Access(None), "notes", || panic!("legacy access")),
             Err::<(), _>(Error::Forbidden)
         );
-        identity.issue(&profile).unwrap();
+        let replacement = identity.issue(&profile).unwrap();
+        assert_eq!(
+            identity.with_live_memory_sharing(&notes, |_, _| panic!("stale sharing scope")),
+            Err::<(), _>(Error::Forbidden)
+        );
         assert_eq!(
             identity.with_live_memory_access(&notes, "notes", || panic!("stale access")),
+            Err::<(), _>(Error::Forbidden)
+        );
+        let current = Access(identity.session(token_digest(&replacement).unwrap()));
+        let mut profile_headers = HeaderMap::new();
+        profile_headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {replacement}").parse().unwrap(),
+        );
+        let response = logout(Extension(Some(identity.clone())), profile_headers).await;
+        assert_eq!(response.0["signed_out"], true);
+        assert_eq!(
+            identity
+                .with_live_memory_sharing(&current, |_, _| panic!("shared access after logout")),
             Err::<(), _>(Error::Forbidden)
         );
         let mut headers = HeaderMap::new();

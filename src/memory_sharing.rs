@@ -2,10 +2,11 @@
 use crate::agent::RecalledMemory;
 use crate::model::{Error, Result, valid_id};
 use crate::sqlite::SqliteStore;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const SCHEMA_VERSION: i64 = 11;
+pub(crate) const SHARE_SCHEMA_VERSION: i64 = 11;
+pub(crate) const SCHEMA_VERSION: i64 = 12;
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE memory_note_revisions (
     profile TEXT NOT NULL,
@@ -46,6 +47,17 @@ CREATE INDEX memory_shares_owner ON memory_shares(owner,expires_ms,id);
 CREATE INDEX memory_shares_recipient ON memory_shares(recipient_profile,recipient,recipient_affiliation,id);
 CREATE INDEX memory_shares_expiry ON memory_shares(expires_ms,id);
 PRAGMA user_version=11;
+";
+pub(crate) const AUDIT_SCHEMA: &str = "
+CREATE TABLE memory_share_audit (
+    id INTEGER PRIMARY KEY,
+    share_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK(operation IN ('issued','revoked')),
+    timestamp_ms INTEGER NOT NULL
+);
+PRAGMA user_version=12;
 ";
 
 const MAX_GRANT_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
@@ -144,6 +156,43 @@ pub struct SharedMemory {
 pub struct SharedMemoryPage {
     pub items: Vec<MemoryShare>,
     pub next_after: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OutgoingMemoryShare {
+    pub share: MemoryShare,
+    pub recipient: String,
+    pub recipient_profile: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OutgoingMemoryPage {
+    pub items: Vec<OutgoingMemoryShare>,
+    pub next_after: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MemoryShareAudit {
+    pub id: i64,
+    pub share_id: String,
+    pub actor: String,
+    pub owner: String,
+    pub operation: String,
+    pub timestamp_ms: i64,
+}
+
+fn audit(
+    db: &Connection,
+    owner: &MemoryMember,
+    share_id: &str,
+    operation: &str,
+    now: i64,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO memory_share_audit(share_id,actor,owner,operation,timestamp_ms) VALUES(?1,?2,?3,?4,?5)",
+        params![share_id, owner.principal, owner.profile, operation, now],
+    )?;
+    Ok(())
 }
 
 fn share_id(value: &str) -> bool {
@@ -287,7 +336,7 @@ impl SqliteStore {
                 if counts.0 >= MAX_ACTIVE || counts.1 >= MAX_ACTIVE || counts.2 >= MAX_RETAINED {
                     return Err(Error::Conflict("memory share capacity reached".into()));
                 }
-                tx.query_row(
+                let id: String = tx.query_row(
                     "INSERT INTO memory_shares(issuer,owner,issuer_affiliation,request_key,note_key,
                          note_revision,recipient,recipient_profile,recipient_affiliation,use,created_ms,expires_ms)
                      VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) RETURNING id",
@@ -295,7 +344,9 @@ impl SqliteStore {
                         request.revision, recipient.principal, recipient.profile, recipient.affiliation,
                         request.usage.as_str(), now, request.expires_ms],
                     |row| row.get(0),
-                )?
+                )?;
+                audit(&tx, owner, &id, "issued", now)?;
+                id
             }
         };
         tx.commit()?;
@@ -315,19 +366,25 @@ impl SqliteStore {
         owner: &MemoryMember,
         configured: &[MemoryMember],
         id: &str,
-        live: impl FnOnce() -> Result<()>,
+        clock: impl FnOnce() -> Result<i64>,
     ) -> Result<()> {
         owner.require_current(configured)?;
         if !share_id(id) {
             return Err(Error::NotFound);
         }
         let tx = self.write()?;
-        live()?;
+        let now = clock()?;
         let matched = tx.execute(
-            "UPDATE memory_shares SET revoked=1 WHERE id=?1 AND owner=?2",
+            "UPDATE memory_shares SET revoked=1 WHERE id=?1 AND owner=?2 AND revoked=0",
             params![id, owner.profile],
         )?;
-        if matched == 0 {
+        if matched > 0 {
+            audit(&tx, owner, id, "revoked", now)?;
+        } else if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_shares WHERE id=?1 AND owner=?2)",
+            params![id, owner.profile],
+            |row| row.get::<_, bool>(0),
+        )? {
             return Err(Error::NotFound);
         }
         tx.commit()?;
@@ -424,5 +481,66 @@ impl SqliteStore {
         )?;
         tx.commit()?;
         Ok(count)
+    }
+
+    pub fn list_outgoing_memory_shares(
+        &self,
+        owner: &MemoryMember,
+        configured: &[MemoryMember],
+        limit: usize,
+        after: Option<&str>,
+        clock: impl FnOnce() -> Result<i64>,
+    ) -> Result<OutgoingMemoryPage> {
+        owner.require_current(configured)?;
+        if !(1..=MAX_PAGE).contains(&limit) || after.is_some_and(|id| !share_id(id)) {
+            return Err(Error::Invalid("invalid shared memory page".into()));
+        }
+        let members = crate::sqlite::encode(&configured)?;
+        let mut stmt = self.connection.prepare_cached(&format!("{ACTIVE_SHARES}
+            SELECT id,owner,note_key,note_revision,updated_ms,expires_ms,use,recipient,recipient_profile
+            FROM active WHERE owner=?3 AND id>?4 ORDER BY id LIMIT ?5"))?;
+        let mut items = stmt
+            .query_map(
+                params![
+                    members,
+                    clock()?,
+                    owner.profile,
+                    after.unwrap_or(""),
+                    limit + 1
+                ],
+                |row| {
+                    Ok(OutgoingMemoryShare {
+                        share: share_row(row)?,
+                        recipient: row.get(7)?,
+                        recipient_profile: row.get(8)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let next_after = if items.len() > limit {
+            items.truncate(limit);
+            items.last().map(|item| item.share.id.clone())
+        } else {
+            None
+        };
+        Ok(OutgoingMemoryPage { items, next_after })
+    }
+
+    pub fn memory_share_audit(&self, after: i64) -> Result<Vec<MemoryShareAudit>> {
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT id,share_id,actor,owner,operation,timestamp_ms FROM memory_share_audit
+             WHERE id>?1 ORDER BY id LIMIT 100",
+        )?;
+        let events = stmt.query_map([after], |row| {
+            Ok(MemoryShareAudit {
+                id: row.get(0)?,
+                share_id: row.get(1)?,
+                actor: row.get(2)?,
+                owner: row.get(3)?,
+                operation: row.get(4)?,
+                timestamp_ms: row.get(5)?,
+            })
+        })?;
+        Ok(events.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 }

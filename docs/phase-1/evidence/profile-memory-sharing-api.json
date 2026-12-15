@@ -1,0 +1,20 @@
+{
+  "baseline": "a0660ce9b0e1534673eb106d0213a3ad5a6f821d",
+  "schema": 12,
+  "method": "Reddington HTTP e SQLite reais em loopback com namespace de rede isolado",
+  "command": "python3 tests/memory_sharing_api_smoke.py",
+  "sharing_api": "passed",
+  "synthetic_inputs": true,
+  "worker_mode": "external",
+  "uniform_404": true,
+  "session_replacement_and_logout": true,
+  "affiliation_changed_across_restart": true,
+  "concurrent_revocation": true,
+  "audit_deduplicated_and_sanitized": true,
+  "legacy": true,
+  "rust_cases": [
+    "memory_access_requires_a_current_login_with_profile_scope",
+    "audit_failures_roll_back_grant_changes_and_retries_do_not_duplicate_events",
+    "v11_backup_also_invalidates_grants_before_the_audit_migration"
+  ]
+}

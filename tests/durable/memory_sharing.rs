@@ -99,7 +99,7 @@ fn v10_notes_gain_opaque_revisions_without_changing_private_reads() {
     ));
     assert_eq!(
         reddington::backup::verify(&file).unwrap().schema_version,
-        11
+        12
     );
 }
 
@@ -165,7 +165,7 @@ fn shares_follow_both_current_affiliations_expiry_and_catalog_scope() {
             .is_empty()
     );
     assert_eq!(
-        store.revoke_memory_share(peer, &members, &first.id, || Ok(())),
+        store.revoke_memory_share(peer, &members, &first.id, || Ok(21)),
         Err(Error::NotFound)
     );
     let reassigned = [
@@ -216,7 +216,7 @@ fn concurrent_retries_deduplicate_and_revocation_orders_subsequent_reads() {
         "private"
     );
     store
-        .revoke_memory_share(&members[0], &members, &first.id, || Ok(()))
+        .revoke_memory_share(&members[0], &members, &first.id, || Ok(21))
         .unwrap();
     assert_eq!(
         another.read_shared_memory(&members[1], &members, &first.id, || Ok(21)),
@@ -317,7 +317,7 @@ fn capacity_applies_to_both_profiles_and_tombstone_reclamation_is_bounded() {
         Err(Error::Conflict(_))
     ));
     store
-        .revoke_memory_share(&members[0], &members, &id, || Ok(()))
+        .revoke_memory_share(&members[0], &members, &id, || Ok(21))
         .unwrap();
     for index in 32..128 {
         let added = store
@@ -332,7 +332,7 @@ fn capacity_applies_to_both_profiles_and_tombstone_reclamation_is_bounded() {
             )
             .unwrap();
         store
-            .revoke_memory_share(&members[0], &members, &added.id, || Ok(()))
+            .revoke_memory_share(&members[0], &members, &added.id, || Ok(21))
             .unwrap();
     }
     assert!(matches!(
@@ -372,7 +372,7 @@ fn recovery_snapshot_revokes_grants_and_preserves_tombstones_and_notes() {
         reddington::backup::create(&path.0.join("ledger.sqlite"), &backup)
             .unwrap()
             .schema_version,
-        11
+        12
     );
     let mut restored = SqliteStore::open(backup).unwrap();
     assert_eq!(
@@ -393,5 +393,116 @@ fn recovery_snapshot_revokes_grants_and_preserves_tombstones_and_notes() {
             .unwrap()
             .value,
         "still private"
+    );
+}
+
+#[test]
+fn audit_failures_roll_back_grant_changes_and_retries_do_not_duplicate_events() {
+    let path = Database::new();
+    let mut store = path.open();
+    let members = members();
+    store
+        .remember("alpha", "note", "audited body".into(), 10)
+        .unwrap();
+    let request = draft(&store, &members, "audit");
+    let config = Connection::open(path.0.join("ledger.sqlite")).unwrap();
+    let reject_audit = "CREATE TRIGGER reject_audit BEFORE INSERT ON memory_share_audit
+                        BEGIN SELECT RAISE(ABORT,'audit fixture'); END;";
+    config.execute_batch(reject_audit).unwrap();
+    assert!(matches!(
+        store.issue_memory_share(&members[0], &members, request.clone(), || Ok(15)),
+        Err(Error::Storage(_))
+    ));
+    assert!(
+        store
+            .list_shared_memory(&members[1], &members, 10, None, || Ok(15))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    config.execute_batch("DROP TRIGGER reject_audit").unwrap();
+    let grant = store
+        .issue_memory_share(&members[0], &members, request.clone(), || Ok(15))
+        .unwrap();
+    assert_eq!(
+        store
+            .issue_memory_share(&members[0], &members, request, || Ok(16))
+            .unwrap(),
+        grant
+    );
+    config.execute_batch(reject_audit).unwrap();
+    assert!(matches!(
+        store.revoke_memory_share(&members[0], &members, &grant.id, || Ok(17)),
+        Err(Error::Storage(_))
+    ));
+    assert_eq!(
+        store
+            .read_shared_memory(&members[1], &members, &grant.id, || Ok(18))
+            .unwrap()
+            .value,
+        "audited body"
+    );
+    config.execute_batch("DROP TRIGGER reject_audit").unwrap();
+    store
+        .revoke_memory_share(&members[0], &members, &grant.id, || Ok(19))
+        .unwrap();
+    store
+        .revoke_memory_share(&members[0], &members, &grant.id, || Ok(20))
+        .unwrap();
+    let events = store.memory_share_audit(0).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        (&events[0].operation[..], events[0].timestamp_ms),
+        ("issued", 15)
+    );
+    assert_eq!(
+        (&events[1].operation[..], events[1].timestamp_ms),
+        ("revoked", 19)
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("audited body")
+    );
+}
+
+#[test]
+fn v11_backup_also_invalidates_grants_before_the_audit_migration() {
+    let path = Database::new();
+    let file = path.0.join("ledger.sqlite");
+    let mut store = path.open();
+    let members = members();
+    store
+        .remember("alpha", "note", "private".into(), 10)
+        .unwrap();
+    let request = draft(&store, &members, "original");
+    let grant = store
+        .issue_memory_share(&members[0], &members, request, || Ok(15))
+        .unwrap();
+    drop(store);
+    let legacy = Connection::open(&file).unwrap();
+    legacy
+        .execute_batch("DROP TABLE memory_share_audit; PRAGMA user_version=11;")
+        .unwrap();
+    drop(legacy);
+    let copy = path.0.join("backup.sqlite");
+    assert_eq!(
+        reddington::backup::create(&file, &copy)
+            .unwrap()
+            .schema_version,
+        11
+    );
+    let reopened = SqliteStore::open(&copy).unwrap();
+    assert!(reopened.memory_share_audit(0).unwrap().is_empty());
+    assert_eq!(
+        reopened.read_shared_memory(&members[1], &members, &grant.id, || Ok(20)),
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        path.open()
+            .read_shared_memory(&members[1], &members, &grant.id, || Ok(20))
+            .unwrap()
+            .value,
+        "private"
     );
 }
