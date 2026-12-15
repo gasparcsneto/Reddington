@@ -1,0 +1,17 @@
+{
+  "objective": "Validar descoberta MCP local e preparar um catálogo somente leitura no Studio.",
+  "tasks": [
+    {
+      "id": "F1-TOOL-MCP",
+      "title": "Verificar descoberta MCP em transporte local controlado",
+      "acceptance": "Versão fixada, catálogo por permissão, recusa de capacidades inesperadas e teste isolado",
+      "role": "Integration", "priority": 1, "after": []
+    },
+    {
+      "id": "F1-MCP-CATALOG",
+      "title": "Expor o catálogo MCP verificado ao operador",
+      "acceptance": "Studio e API exibem somente snapshots locais validados, com autenticação e sem executar ferramentas",
+      "role": "Integration", "priority": 2, "after": ["F1-TOOL-MCP"]
+    }
+  ]
+}

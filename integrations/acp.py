@@ -1,160 +1,23 @@
 """Operator-run ACP v1 supervisor. No subprocess is exposed to the web API."""
 import argparse
 import contextlib
-import json
-import os
 from pathlib import Path
-import resource
-import selectors
-import signal
-import subprocess
+import json
 import sys
 import tempfile
 import time
 
-FRAME_BYTES = 65_536
-MAX_EVENTS = 128
+from integrations.stdio import PEER_HOME, ProtocolError, StdioPeer, sandbox_command
+
 MAX_PROMPT_BYTES = 8_192
-PEER_HOME = "/home/acp"
 
 
-class ProtocolError(RuntimeError):
-    """A peer failed its bounded protocol contract."""
-
-
-def limited_exec(command):
-    # This launches in a fresh process before any peer code. It is a resource
-    # boundary, not a filesystem or network sandbox.
-    for restrict, amount in (
-        (resource.RLIMIT_CPU, 60), (resource.RLIMIT_AS, 1_610_612_736),
-        (resource.RLIMIT_FSIZE, 33_554_432), (resource.RLIMIT_NOFILE, 64),
-        (resource.RLIMIT_CORE, 0),
-    ):
-        resource.setrlimit(restrict, (amount, amount))
-    os.execv(command[0], command)
-
-
-def sandbox_command(command, profile, runtimes):
-    """Deny host networking and mount only system runtime and operator inputs."""
-    launcher = Path("/usr/bin/bwrap")
-    if not launcher.is_file():
-        raise ProtocolError("ACP requires Bubblewrap with user and network namespaces")
-    mounts = [
-        str(launcher), "--unshare-all", "--die-with-parent", "--new-session",
-        "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
-    ]
-    for system in ("/usr", "/lib", "/lib64", "/bin"):
-        if Path(system).exists():
-            mounts.extend(("--ro-bind", system, system))
-    for path in runtimes:
-        source = path.resolve(strict=True)
-        if source == Path("/") or not path.is_absolute():
-            raise ProtocolError("ACP runtime mounts must be explicit absolute paths below root")
-        mounts.extend(("--ro-bind", str(source), str(path)))
-    home = profile.resolve(strict=True)
-    if home == Path("/") or not home.is_dir():
-        raise ProtocolError("ACP profile must be a dedicated directory")
-    return [*mounts, "--bind", str(home), PEER_HOME, "--chdir", PEER_HOME,
-            "--clearenv", "--setenv", "HOME", PEER_HOME, "--setenv", "HERMES_HOME", PEER_HOME,
-            "--setenv", "PATH", "/usr/bin:/bin", "--", *command]
-
-
-class Client:
+class Client(StdioPeer):
     def __init__(self, command, workdir, profile, timeout=10, peer_workdir=None):
-        self.timeout = timeout
-        local_cwd = str(Path(workdir).resolve())
-        self.cwd = peer_workdir or local_cwd
-        self.child = subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "_limit", *command],
-            cwd=local_cwd, env={"PATH":"/usr/local/bin:/usr/bin:/bin","HERMES_HOME":str(profile)},
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        os.set_blocking(self.child.stdout.fileno(), False)
-        os.set_blocking(self.child.stdin.fileno(), False)
-        self.buffer = bytearray()
-        self.sequence = 0
+        super().__init__(command, workdir, profile, timeout)
+        self.cwd = peer_workdir or str(Path(workdir).resolve())
         self.session = None
         self.capabilities = {}
-
-    def close(self):
-        if self.child.poll() is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(self.child.pid,signal.SIGTERM)
-            try:
-                self.child.wait(timeout=.3)
-            except subprocess.TimeoutExpired:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(self.child.pid,signal.SIGKILL)
-                self.child.wait(timeout=2)
-        self.child.stdin.close()
-        self.child.stdout.close()
-
-    def wait_fd(self, stream, event, deadline):
-        remaining=deadline-time.monotonic()
-        with selectors.DefaultSelector() as sel:
-            sel.register(stream,event)
-            if remaining<=0 or not sel.select(remaining):
-                raise TimeoutError("ACP process deadline exceeded")
-
-    def send(self, payload, deadline):
-        data=json.dumps(payload,separators=(",",":")).encode()+b"\n"
-        if len(data)>FRAME_BYTES:
-            raise ProtocolError("ACP request exceeds frame limit")
-        while data:
-            self.wait_fd(self.child.stdin,selectors.EVENT_WRITE,deadline)
-            try:
-                data=data[os.write(self.child.stdin.fileno(),data):]
-            except BlockingIOError:
-                continue
-            except BrokenPipeError as error:
-                raise ProtocolError("ACP process closed its input") from error
-
-    def receive(self, deadline):
-        while b"\n" not in self.buffer:
-            self.wait_fd(self.child.stdout,selectors.EVENT_READ,deadline)
-            try:
-                data=os.read(self.child.stdout.fileno(),4096)
-            except BlockingIOError:
-                continue
-            if not data:
-                raise ProtocolError("ACP process exited before replying")
-            self.buffer.extend(data)
-            if len(self.buffer)>FRAME_BYTES and b"\n" not in self.buffer[:FRAME_BYTES]:
-                raise ProtocolError("ACP response exceeds frame limit")
-        line,_,self.buffer=self.buffer.partition(b"\n")
-        if len(line)>=FRAME_BYTES:
-            raise ProtocolError("ACP response exceeds frame limit")
-        try:
-            message=json.loads(line)
-        except (ValueError,RecursionError) as error:
-            raise ProtocolError("ACP process sent invalid JSON") from error
-        if not isinstance(message,dict) or message.get("jsonrpc")!="2.0":
-            raise ProtocolError("ACP process sent an invalid frame")
-        return message
-
-    def call(self, method, params, observer=lambda _:None):
-        self.sequence+=1
-        identifier=self.sequence
-        deadline=time.monotonic()+self.timeout
-        self.send({"jsonrpc":"2.0","id":identifier,"method":method,"params":params},deadline)
-        for _ in range(MAX_EVENTS):
-            response=self.receive(deadline)
-            if "method" in response:
-                self.peer_message(response,observer,deadline)
-                continue
-            if response.get("id")!=identifier:
-                raise ProtocolError("ACP response ID does not match request")
-            if "error" in response:
-                error=response["error"]
-                code=error.get("code") if isinstance(error,dict) else None
-                code=code if type(code) is int else "unknown"
-                raise ProtocolError(f"ACP rejected {method} ({code})")
-            result=response.get("result")
-            if not isinstance(result,dict):
-                raise ProtocolError("ACP response did not provide a result object")
-            return result
-        raise ProtocolError("ACP event limit exceeded")
 
     def peer_message(self,message,observer,deadline):
         method=message["method"]
@@ -233,9 +96,6 @@ class Client:
 
 
 def main():
-    if len(sys.argv)>2 and sys.argv[1]=="_limit":
-        limited_exec(sys.argv[2:])
-        return
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout",type=float,default=10)
     parser.add_argument("--load")

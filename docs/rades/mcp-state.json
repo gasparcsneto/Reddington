@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-tool-mcp",
+  "predecessor": "docs/rades/identity-state.json",
+  "baseline": "21a229c9ff7980dc708b1caaaa820d2fdd02a211",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-tool-mcp",
+  "plan_digest": "725db499d41c1836981d35f1d29a948f40d4b918e82bfa9e54ebaef0fe48291b",
+  "completed": {
+    "F1-TOOL-MCP": "docs/phase-1/mcp-discovery.md"
+  }
+}
