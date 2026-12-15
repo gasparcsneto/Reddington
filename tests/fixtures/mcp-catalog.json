@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "protocol": "2025-11-25",
+  "peer": "local-catalog-fixture",
+  "tools": [
+    {
+      "name": "text.preview",
+      "schema_sha256": "48a8798b09a294ef5bb74aa4b2f505612943595a1c0e4bf35053cb2c2bc46e0c"
+    },
+    {
+      "name": "text.hidden",
+      "schema_sha256": "48a8798b09a294ef5bb74aa4b2f505612943595a1c0e4bf35053cb2c2bc46e0c"
+    }
+  ]
+}

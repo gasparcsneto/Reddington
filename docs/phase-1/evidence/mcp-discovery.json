@@ -1,0 +1,43 @@
+{
+  "cli_sandbox": {
+    "peer": "local-catalog-fixture",
+    "protocol": "2025-11-25",
+    "tools": [
+      {
+        "name": "text.preview",
+        "schema_sha256": "48a8798b09a294ef5bb74aa4b2f505612943595a1c0e4bf35053cb2c2bc46e0c",
+        "permission": "catalog"
+      }
+    ],
+    "denied": 2
+  },
+  "sdk_interop": {
+    "sdk": "mcp Python SDK 2.3.0",
+    "protocol": "2025-11-25",
+    "peer": "local-catalog-fixture",
+    "tools": [
+      {
+        "name": "text.preview",
+        "schema_sha256": "48a8798b09a294ef5bb74aa4b2f505612943595a1c0e4bf35053cb2c2bc46e0c",
+        "permission": "catalog"
+      }
+    ],
+    "denied": 2,
+    "network": "isolated by Bubblewrap",
+    "fixture_mounts": [
+      "official SDK environment",
+      "Python runtime",
+      "two fixture files"
+    ]
+  },
+  "negative_contract_tests": [
+    "wrong protocol",
+    "missing tools capability",
+    "schema drift",
+    "unsolicited sampling",
+    "duplicate name",
+    "cursor cycle",
+    "missing grant"
+  ],
+  "shared_sandbox_test": "read-only input, private profile, cleared environment and isolated host network"
+}

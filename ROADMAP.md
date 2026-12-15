@@ -84,3 +84,12 @@ Operators control workflow execution and effects, with audit attribution
 and revocation of live run streams. The next task validates discovery
 over a controlled local MCP transport. [Identity](docs/phase-1/identity.md) ·
 [Checkpoint](docs/rades/identity-state.json)
+
+## F1-TOOL-MCP
+
+The local discovery CLI negotiates MCP 2025-11-25 in a sandboxed process.
+It verifies explicitly permitted tool names and schema hashes before emitting
+a catalog. The next lot exposes the verified catalog to authenticated Studio
+operators. Tool execution remains a separate milestone.
+[Discovery evidence and limits](docs/phase-1/mcp-discovery.md) ·
+[Checkpoint](docs/rades/mcp-state.json)
