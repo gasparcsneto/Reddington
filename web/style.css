@@ -96,9 +96,17 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node .branch-label { position: absolute; right: 8px; margin: 0; font-size: .68rem; line-height: 1; }
 .graph-node .branch-label-true { top: 13px; color: #365442; }
 .graph-node .branch-label-false { top: 37px; color: #684438; }
+.graph-node .join-port { position: absolute; left: 9px; right: 9px; margin: 0; line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.graph-node[data-kind="join"]::before { content: ""; position: absolute; inset: 42px auto 5px 3px; border-left: 1px solid var(--edge); }
 #wires path[data-branch="true"] { stroke: #426a54; }
 #wires path[data-branch="false"] { stroke-dasharray: 5 3; }
 .port-types { margin: 6px 0 0; font-size: .75rem; color: var(--muted); }
+#join-heading { margin: 10px 0 6px; font-size: .92rem; }
+#join-inputs fieldset { min-width: 0; margin: 0 0 8px; border: 1px solid var(--edge); border-radius: 6px; padding: 8px; }
+#join-inputs label { margin: 0 0 6px; }
+#join-inputs legend { color: var(--muted); font-size: .75rem; }
+.join-input-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.join-input-actions button, #join-add-input { min-height: 38px; font-size: .75rem; }
 .agent-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge); }
 .agent-panel summary { cursor: pointer; font-size: .94rem; font-weight: 650; }
 .agent-panel button { margin-top: 8px; font-size: .8rem; }

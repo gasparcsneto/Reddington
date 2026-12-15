@@ -34,3 +34,8 @@ concorrência entre conexões e reabertura do servidor e do worker
 por HTTP. O Studio orienta o operador a editar publicações com
 portas nomeadas pela API até a etapa de edição visual.
 [Motor e evidência](../phase-1/workflow-join-engine.md)
+
+A Continuidade 096 oferece portas nomeadas no Studio e valida a
+edição, a ordem dos resultados, o histórico e o replay em desktop
+e smartphone.
+[Studio e aceitação](../phase-1/studio-workflow-join.md)

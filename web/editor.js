@@ -29,7 +29,7 @@ const skillRevisionCatalog = { page: null, cursors: [null] }
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
-const branchEvents = new Set(['step.branch_selected', 'step.skipped'])
+const graphEvents = new Set(['step.branch_selected', 'step.skipped', 'step.join_ready'])
 const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed'])
 const maxWaitMs = 86_400_000
 const exactNumbers = typeof JSON.rawJSON === 'function' && JSON.parse('1.0', (_, value, context) => context?.source) === '1.0'
@@ -118,6 +118,10 @@ function showRevision() {
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
 }
 
+function joinPortOffset(index) {
+  return 48 + index * 22
+}
+
 function drawWires() {
   wires.replaceChildren()
   for (const edge of state.doc.edges) {
@@ -128,13 +132,27 @@ function drawWires() {
     const b = point(target)
     const x = a.x + 152
     const y = a.y + (edge.from_port === 'true' ? 19 : edge.from_port === 'false' ? 43 : 30)
-    const end = b.y + 30
+    const end = b.y + (target.kind === 'join' ? joinPortOffset(target.inputs.indexOf(edge.to_port)) : 30)
     const bend = Math.max(40, Math.abs(b.x - x) * .45)
     const wire = document.createElementNS(svg, 'path')
     wire.setAttribute('d', `M${x},${y} C${x + bend},${y} ${b.x - bend},${end} ${b.x},${end}`)
     if (edge.from_port) wire.dataset.branch = edge.from_port
+    if (edge.to_port) wire.dataset.toPort = edge.to_port
     wires.append(wire)
   }
+}
+
+function drawJoinPorts(element, node) {
+  element.querySelectorAll('.join-port').forEach(item => item.remove())
+  element.style.minHeight = `${joinPortOffset(node.inputs.length - 1) + 12}px`
+  node.inputs.forEach((port, index) => {
+    const label = document.createElement('span')
+    label.className = 'join-port'
+    label.dataset.port = port
+    label.style.top = `${joinPortOffset(index) - 6}px`
+    label.textContent = port
+    element.append(label)
+  })
 }
 
 function place(element, node) {
@@ -172,15 +190,16 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches' }[node.kind]
     element.append(name, kind)
-    const ports = { manual: ['output'], condition: ['input', 'true', 'false'] }
+    const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
       const dot = document.createElement('span')
       dot.className = `port port-${port}`
       dot.setAttribute('aria-hidden', 'true')
       element.append(dot)
     }
+    if (node.kind === 'join') drawJoinPorts(element, node)
     if (node.kind === 'condition') {
       for (const branch of ['true', 'false']) {
         const label = document.createElement('span')
@@ -221,12 +240,27 @@ function selectedNode() {
   return state.doc.nodes.find((node) => node.id === state.selected)
 }
 
+function availableSources(selected) {
+  const descendants = new Set([selected.id])
+  const pending = [selected.id]
+  while (pending.length) {
+    const id = pending.pop()
+    for (const edge of state.doc.edges.filter(item => item.from === id)) {
+      if (descendants.has(edge.to)) continue
+      descendants.add(edge.to)
+      pending.push(edge.to)
+    }
+  }
+  return state.doc.nodes.filter(node => !descendants.has(node.id))
+}
+
 function renderInspector() {
   const selected = selectedNode()
   const editable = Boolean(selected && selected.kind !== 'manual')
   const mcp = selected?.mcp
   const condition = selected?.predicate
   const isSet = selected?.kind === 'set'
+  const isJoin = selected?.kind === 'join'
   byId('node-title').textContent = selected?.id ?? 'Inspector'
   const fields = byId('fields')
   fields.value = isSet ? JSON.stringify(selected.fields, null, 2) : ''
@@ -249,31 +283,104 @@ function renderInspector() {
   byId('add-mcp-node').disabled = state.doc.nodes.some((node) => node.kind === 'mcp_pure')
   byId('add-condition').hidden = state.doc.schema_version === 2
   byId('add-wait-node').hidden = state.doc.schema_version === 2
+  byId('add-join-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
-  previous.disabled = !editable
+  byId('previous-control').hidden = isJoin
+  previous.disabled = !editable || isJoin
   previous.setAttribute('aria-describedby', 'port-types')
-  byId('port-types').textContent = condition ? 'JSON object · True and False outputs' : editable ? 'Input and output · JSON object' : 'Output · JSON object'
+  byId('port-types').textContent = isJoin ? 'Named inputs · JSON object output'
+    : condition ? 'JSON object · True and False outputs' : editable ? 'Input and output · JSON object' : 'Output · JSON object'
   const incoming = state.doc.edges.find((edge) => edge.to === selected?.id)
-  byId('source-port-control').hidden = !['true', 'false'].includes(incoming?.from_port)
+  byId('source-port-control').hidden = isJoin || !['true', 'false'].includes(incoming?.from_port)
   byId('source-port').value = incoming?.from_port === 'false' ? 'false' : 'true'
-  if (editable) {
-    const descendants = new Set([selected.id])
-    const pending = [selected.id]
-    while (pending.length) {
-      const id = pending.pop()
-      for (const edge of state.doc.edges.filter((item) => item.from === id)) {
-        if (descendants.has(edge.to)) continue
-        descendants.add(edge.to)
-        pending.push(edge.to)
-      }
-    }
-    for (const node of state.doc.nodes.filter((node) => !descendants.has(node.id))) {
+  if (editable && !isJoin) {
+    if (!incoming) previous.add(new Option('Select a source', ''))
+    for (const node of availableSources(selected)) {
       previous.add(new Option(node.id, node.id))
     }
     previous.value = incoming?.from ?? ''
   }
+  renderJoin(isJoin ? selected : null)
   byId('remove-node').disabled = !editable
+}
+
+function joinButton(label, operation, disabled = false) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.textContent = label
+  button.disabled = disabled
+  button.onclick = action(operation)
+  return button
+}
+
+function renderJoin(node) {
+  byId('join-fields').hidden = !node
+  const list = byId('join-inputs')
+  list.replaceChildren()
+  if (!node) return
+  byId('join-add-input').disabled = node.inputs.length >= 8
+  const sources = availableSources(node)
+  node.inputs.forEach((port, index) => {
+    const row = document.createElement('fieldset')
+    const legend = document.createElement('legend')
+    legend.textContent = `Input ${index + 1}`
+    const nameLabel = document.createElement('label')
+    nameLabel.textContent = 'Port name'
+    const name = document.createElement('input')
+    name.id = `join-port-${index}`
+    name.dataset.joinName = ''
+    name.maxLength = 64
+    name.spellcheck = false
+    name.value = port
+    name.onchange = action(storeJoinNames)
+    nameLabel.append(name)
+    const sourceLabel = document.createElement('label')
+    sourceLabel.textContent = 'Source output'
+    const selectSource = document.createElement('select')
+    selectSource.add(new Option('Choose a source', ''))
+    for (const source of sources) {
+      for (const fromPort of source.kind === 'condition' ? ['true', 'false'] : ['main']) {
+        selectSource.add(new Option(`${source.id} · ${fromPort}`, `${source.id}:${fromPort}`))
+      }
+    }
+    const edge = state.doc.edges.find(edge => edge.to === node.id && edge.to_port === port)
+    if (edge) selectSource.value = `${edge.from}:${edge.from_port}`
+    selectSource.onchange = action(() => {
+      storeJoinNames()
+      const [source, fromPort] = selectSource.value.split(':')
+      replaceInput(node, node.inputs[index], source, fromPort)
+    })
+    sourceLabel.append(selectSource)
+    const controls = document.createElement('div')
+    controls.className = 'join-input-actions'
+    controls.append(
+      joinButton('Move earlier', () => moveJoinInput(index, index - 1), index === 0),
+      joinButton('Move later', () => moveJoinInput(index, index + 1), index === node.inputs.length - 1),
+      joinButton('Remove input', () => {
+        storeJoinNames()
+        const [removed] = node.inputs.splice(index, 1)
+        replaceInput(node, removed, '')
+        redrawJoin(Math.min(index, node.inputs.length - 1))
+      }, node.inputs.length <= 2),
+    )
+    row.append(legend, nameLabel, sourceLabel, controls)
+    list.append(row)
+  })
+}
+
+function redrawJoin(index) {
+  markDirty()
+  draw()
+  byId(`join-port-${index}`).focus()
+}
+
+function moveJoinInput(from, to) {
+  storeJoinNames()
+  const inputs = selectedNode().inputs
+  const [moved] = inputs.splice(from, 1)
+  inputs.splice(to, 0, moved)
+  redrawJoin(to)
 }
 
 function stopStream() {
@@ -322,12 +429,8 @@ function newDocument() {
 
 async function openWorkflow(id) {
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
-  if (revision.workflow.schema_version === 5) {
-    message('Use the workflow API to edit workflows with named inputs.', true)
-    return
-  }
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
-    const feature = revision.workflow.schema_version === 4 ? 'timed workflows' : 'conditions'
+    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs' }[revision.workflow.schema_version]
     message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
     return
   }
@@ -418,6 +521,25 @@ function storeInspector() {
   storeFields()
   storePredicate()
   storeWait()
+  storeJoinNames()
+}
+
+function storeJoinNames() {
+  const node = selectedNode()
+  if (node?.kind !== 'join') return
+  const ports = Array.from(byId('join-inputs').querySelectorAll('[data-join-name]'), input => input.value)
+  if (ports.some(port => !/^[A-Za-z0-9_-]{1,64}$/.test(port)) || new Set(ports).size !== ports.length) {
+    throw new Error('Use distinct port names with 1–64 letters, digits, hyphens or underscores.')
+  }
+  const renamed = new Map(node.inputs.map((port, index) => [port, ports[index]]))
+  if (node.inputs.every((port, index) => port === ports[index])) return
+  for (const edge of state.doc.edges) {
+    if (edge.to === node.id) edge.to_port = renamed.get(edge.to_port)
+  }
+  node.inputs = ports
+  drawJoinPorts(graph.querySelector(`[data-node="${node.id}"]`), node)
+  drawWires()
+  markDirty()
 }
 
 function storeWait() {
@@ -436,6 +558,16 @@ function storeWait() {
 
 async function save() {
   storeInspector()
+  if (state.doc.schema_version === 5) {
+    for (const node of state.doc.nodes) {
+      if (node.kind === 'manual') continue
+      for (const port of node.inputs ?? ['main']) {
+        if (!state.doc.edges.some(edge => edge.to === node.id && edge.to_port === port)) {
+          throw new Error(`Connect ${node.id} · ${port} to a source output.`)
+        }
+      }
+    }
+  }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
     const { text, limit } = node.mcp.arguments
@@ -506,7 +638,7 @@ function appendEvent(event) {
 async function updateRunEvent(id, source, event) {
   if (state.stream !== source) return
   appendEvent(event)
-  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !branchEvents.has(event.kind) && !waitEvents.has(event.kind)) return
+  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind)) return
   const current = await readWorkflowApi(`/api/runs/${id}`)
   if (state.stream !== source) return
   drawRun(current)
@@ -722,13 +854,27 @@ for (const id of ['mcp-node-text', 'mcp-node-limit']) {
     markDirty()
   }
 }
-function edgeFrom(source, target, port) {
+function edgeFrom(source, target, port, destination = 'main') {
   const edge = { from: source, to: target }
   if (state.doc.schema_version >= 3) {
     const parent = state.doc.nodes.find(node => node.id === source)
     edge.from_port = parent?.kind === 'condition' ? port ?? 'true' : 'main'
   }
+  if (state.doc.schema_version === 5) edge.to_port = destination
   return edge
+}
+
+function replaceInput(node, port, source, sourcePort) {
+  const index = state.doc.edges.findIndex(edge => edge.to === node.id && (edge.to_port ?? 'main') === port)
+  if (source) {
+    const next = edgeFrom(source, node.id, sourcePort, port)
+    if (index < 0) state.doc.edges.push(next)
+    else state.doc.edges[index] = next
+  } else if (index >= 0) {
+    state.doc.edges.splice(index, 1)
+  }
+  drawWires()
+  markDirty()
 }
 
 byId('previous').onchange = action(({ target }) => {
@@ -737,9 +883,7 @@ byId('previous').onchange = action(({ target }) => {
     throw new Error('Select an available JSON output.')
   }
   storeInspector()
-  state.doc.edges = state.doc.edges.map(edge => edge.to === node.id ? edgeFrom(target.value, node.id) : edge)
-  drawWires()
-  markDirty()
+  replaceInput(node, 'main', target.value)
   renderInspector()
 })
 byId('source-port').onchange = action(({ target }) => {
@@ -752,10 +896,14 @@ byId('source-port').onchange = action(({ target }) => {
 function addNode(config) {
   storeInspector()
   const previousVersion = state.doc.schema_version
-  if (config.kind === 'wait') state.doc.schema_version = 4
+  if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
+  if (config.kind === 'join') state.doc.schema_version = 5
   if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
   if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
+  }
+  if (previousVersion < 5 && state.doc.schema_version === 5) {
+    state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: 'main' }))
   }
   const parent = selectedNode() ?? state.doc.nodes[0]
   let count = state.doc.nodes.length
@@ -764,7 +912,7 @@ function addNode(config) {
   const node = { id: `step-${count}`, ...config, position: { x: Math.min(previous.x + 210, 1100), y: previous.y + 70 } }
   state.doc.nodes.push(node)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 2
-  state.doc.edges.push(edgeFrom(parent.id, node.id))
+  state.doc.edges.push(edgeFrom(parent.id, node.id, undefined, node.inputs?.[0]))
   state.selected = node.id
   markDirty()
   draw()
@@ -782,6 +930,21 @@ byId('add-wait-node').onclick = action(() => {
   addNode({ kind: 'wait', wait_ms: 1000 })
   byId('wait-duration').focus()
 })
+byId('add-join-node').onclick = action(() => {
+  if (!exactNumbers) throw new Error('Use the workflow API for workflows with named inputs in browsers without exact JSON number support.')
+  if (state.doc.schema_version === 2) return
+  addNode({ kind: 'join', inputs: ['first', 'second'] })
+  byId('join-port-0').focus()
+})
+byId('join-add-input').onclick = action(() => {
+  storeJoinNames()
+  const node = selectedNode()
+  if (node?.kind !== 'join' || node.inputs.length >= 8) return
+  let number = node.inputs.length + 1
+  while (node.inputs.includes(`input-${number}`)) number++
+  node.inputs.push(`input-${number}`)
+  redrawJoin(node.inputs.length - 1)
+})
 byId('add-mcp-node').onclick = action(() => {
   if (!workflowMcp.capability || state.doc.schema_version >= 3 || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
   const { tool, protocol, schema_sha256, fixture_sha256 } = workflowMcp.capability
@@ -790,14 +953,15 @@ byId('add-mcp-node').onclick = action(() => {
 })
 byId('remove-node').onclick = action(() => {
   const node = selectedNode()
+  if (!node || node.kind === 'manual') return
   const incoming = state.doc.edges.find((edge) => edge.to === node.id)
-  if (!incoming) return
   state.doc.nodes = state.doc.nodes.filter((item) => item.id !== node.id)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 1
-  state.doc.edges = state.doc.edges
-    .filter((edge) => edge.to !== node.id)
-    .map((edge) => edge.from === node.id ? edgeFrom(incoming.from, edge.to, incoming.from_port) : edge)
-  state.selected = incoming.from
+  const edges = state.doc.edges.filter(edge => edge.to !== node.id)
+  state.doc.edges = incoming && node.kind !== 'join'
+    ? edges.map(edge => edge.from === node.id ? edgeFrom(incoming.from, edge.to, incoming.from_port, edge.to_port) : edge)
+    : edges.filter(edge => edge.from !== node.id)
+  state.selected = incoming?.from ?? state.doc.nodes.find(node => node.kind === 'manual').id
   markDirty()
   draw()
 })
@@ -2311,7 +2475,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    const editable = saved.find(entry => entry.schema_version < 5 && (entry.schema_version < 3 || exactNumbers))
+    const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }

@@ -1,0 +1,40 @@
+{
+  "baseline": "aa34b793e83de717b7d2c94c05fcf5e39ad8ec8c",
+  "baseline_ci": 49649143284,
+  "workflow_ir": 5,
+  "matrix_id": "N8-016",
+  "python_passed": 230,
+  "rust_passed": 162,
+  "rust_ignored": 2,
+  "chromium": "156.0.8078.79",
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "local_browser_tests": [
+    "studio_workflow_join_smoke.py",
+    "studio_workflow_wait_smoke.py",
+    "studio_workflow_conditions_smoke.py"
+  ],
+  "checks": [
+    "keyboard_named_port_editing",
+    "ordered_ports_and_explicit_sources",
+    "source_output_and_cycle_guard",
+    "duplicate_names_and_incomplete_ports",
+    "manual_publication_and_execution",
+    "live_join_event",
+    "produced_and_skipped_inputs",
+    "pinned_v4_upgrade_and_reconnection",
+    "preserved_numeric_tokens",
+    "pinned_replay",
+    "legacy_browser_and_layout"
+  ],
+  "scope": "Local Chromium acceptance for the independent IR v5 join editor. Regular CI validates JavaScript syntax and the engine over HTTP. Upstream evidence remains static.",
+  "next_task": "F1-WORKFLOW-BATCH-CONTRACT"
+}
