@@ -3,6 +3,7 @@ mod inference;
 mod mcp_catalog;
 mod mcp_preview;
 mod mcp_workflow;
+mod memory_semantic_api;
 mod memory_sharing_api;
 mod profile_inference;
 mod skills_api;
@@ -684,6 +685,7 @@ fn app(
     let protected = Router::new()
         .merge(skills_api::routes())
         .merge(profile_inference::routes())
+        .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
@@ -849,9 +851,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         builder.create(parent)?;
     }
-    let store = Arc::new(Mutex::new(SqliteStore::open(path)?));
+    let mut database = SqliteStore::open(path)?;
     let worker_id = format!("local-{}", std::process::id());
     if worker_only {
+        let store = Arc::new(Mutex::new(database));
         println!("Reddington worker {worker_id}");
         tokio::select! {
             _ = work(store,worker_id) => {}
@@ -862,19 +865,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let identity = identity::Identity::load()?;
     let model = inference::LocalModel::load(identity.as_deref())?;
     if model.is_some() {
-        let database = store.lock().map_err(|_| "store lock failed")?;
         let now = now_ms();
         database.recover_model_turns(now)?;
         database.recover_shared_model_turns(now)?;
     }
-    if identity.is_none()
-        && store
-            .lock()
-            .map_err(|_| "store lock failed")?
-            .has_mcp_revisions()?
-    {
+    if identity.is_none() && database.has_mcp_revisions()? {
         return Err("workflow v2 storage requires operator authentication".into());
     }
+    let (embeddings, index_models) =
+        memory_semantic_api::load(identity.as_deref(), &mut database).await?;
+    let store = Arc::new(Mutex::new(database));
     let mcp = mcp_catalog::PinnedCatalog::load(identity.is_some())?;
     let preview = mcp_preview::Preview::load(identity.is_some())?;
     let workflow_preview = mcp_workflow::Supervisor::load(identity.is_some()).await?;
@@ -909,6 +909,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
+    let indexer = embeddings.clone().map(|runtime| {
+        tokio::spawn(memory_semantic_api::index(
+            store.clone(),
+            runtime,
+            index_models,
+        ))
+    });
     let server = axum::serve(
         listener,
         app(
@@ -919,13 +926,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             mcp,
             preview,
             workflow_preview,
-        ),
+        )
+        .layer(Extension(embeddings)),
     )
     .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
     });
     let result = server.await;
     collector.abort();
+    if let Some(indexer) = indexer {
+        indexer.abort();
+    }
     if let Some(dispatcher) = dispatcher {
         dispatcher.abort();
     }

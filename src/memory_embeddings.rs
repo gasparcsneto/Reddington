@@ -1,9 +1,10 @@
 //! Derived index over private profile notes. Callers must validate live profile authorization.
 use crate::agent::RecalledMemory;
 use crate::model::{Error, Result, valid_id};
-use crate::sqlite::SqliteStore;
+use crate::sqlite::{SqliteStore, encode};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 pub(crate) const SCHEMA_VERSION: i64 = 14;
 pub(crate) const SCHEMA: &str = "
@@ -161,6 +162,51 @@ fn similarity(query: &[f32], blob: &[u8]) -> Result<f64> {
     Ok(score)
 }
 
+fn validate_model(fingerprint: &str, dimension: usize) -> Result<()> {
+    if fingerprint.len() != 64
+        || !fingerprint
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || !(1..=MAX_DIMENSION).contains(&dimension)
+    {
+        return Err(Error::Invalid("invalid memory embedding model".into()));
+    }
+    Ok(())
+}
+
+fn configure_model(
+    connection: &Connection,
+    profile: &str,
+    fingerprint: &str,
+    dimension: usize,
+    rebuild: bool,
+) -> Result<MemoryEmbeddingModel> {
+    validate_profile(profile)?;
+    if let Some(current) = model(connection, profile)?
+        && !rebuild
+        && current.fingerprint == fingerprint
+        && current.dimension == dimension
+    {
+        return Ok(current);
+    }
+    connection.execute(
+        "DELETE FROM memory_embedding_models WHERE profile=?1",
+        [profile],
+    )?;
+    let generation = connection.query_row(
+        "INSERT INTO memory_embedding_models(profile,fingerprint,dimension) VALUES(?1,?2,?3)
+         RETURNING generation",
+        params![profile, fingerprint, dimension],
+        |row| row.get(0),
+    )?;
+    Ok(MemoryEmbeddingModel {
+        profile: profile.to_owned(),
+        fingerprint: fingerprint.to_owned(),
+        generation,
+        dimension,
+    })
+}
+
 impl SqliteStore {
     /// Opt in a profile to a qualified model. Repeating the same configuration preserves progress.
     pub fn configure_memory_embeddings(
@@ -170,40 +216,35 @@ impl SqliteStore {
         dimension: usize,
         rebuild: bool,
     ) -> Result<MemoryEmbeddingModel> {
-        validate_profile(profile)?;
-        if fingerprint.len() != 64
-            || !fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || !(1..=MAX_DIMENSION).contains(&dimension)
-        {
-            return Err(Error::Invalid("invalid memory embedding model".into()));
-        }
+        validate_model(fingerprint, dimension)?;
         let tx = self.write()?;
-        if let Some(current) = model(&tx, profile)?
-            && !rebuild
-            && current.fingerprint == fingerprint
-            && current.dimension == dimension
-        {
-            return Ok(current);
-        }
-        tx.execute(
-            "DELETE FROM memory_embedding_models WHERE profile=?1",
-            [profile],
-        )?;
-        let generation = tx.query_row(
-            "INSERT INTO memory_embedding_models(profile,fingerprint,dimension) VALUES(?1,?2,?3)
-             RETURNING generation",
-            params![profile, fingerprint, dimension],
-            |row| row.get(0),
-        )?;
+        let configured = configure_model(&tx, profile, fingerprint, dimension, rebuild)?;
         tx.commit()?;
-        Ok(MemoryEmbeddingModel {
-            profile: profile.to_owned(),
-            fingerprint: fingerprint.to_owned(),
-            generation,
-            dimension,
-        })
+        Ok(configured)
+    }
+
+    pub(crate) fn configure_memory_embedding_profiles(
+        &mut self,
+        profiles: &BTreeSet<String>,
+        fingerprint: &str,
+        dimension: usize,
+    ) -> Result<Vec<MemoryEmbeddingModel>> {
+        validate_model(fingerprint, dimension)?;
+        let tx = self.write()?;
+        let configured = profiles
+            .iter()
+            .map(|profile| configure_model(&tx, profile, fingerprint, dimension, false))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(configured)
+    }
+
+    pub fn retain_memory_embedding_profiles(&mut self, profiles: &BTreeSet<String>) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM memory_embedding_models WHERE profile NOT IN (SELECT value FROM json_each(?1))",
+            [encode(profiles)?],
+        )?;
+        Ok(())
     }
 
     pub fn disable_memory_embeddings(&mut self, profile: &str) -> Result<()> {

@@ -556,3 +556,13 @@ next increment adds the private authenticated search API, including a
 live authorization check after inference.
 [Supervisor and evidence](docs/phase-1/profile-memory-embedding-runtime.md) ·
 [Checkpoint](docs/rades/profile-memory-embedding-runtime-state.json)
+
+## F1-MEMORY-SEMANTIC-SEARCH-API
+
+Opted-in profiles can query the private SQLite semantic index through
+the authenticated loopback API. The service rechecks live login and
+generation, returns metadata, and indexes eligible private revisions
+through the bounded local supervisor. The next increment adds the
+explicit semantic search mode to Studio.
+[API and evidence](docs/phase-1/profile-memory-semantic-api.md) ·
+[Checkpoint](docs/rades/profile-memory-semantic-api-state.json)

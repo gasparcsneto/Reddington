@@ -500,6 +500,7 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                     | "/api/agents/{profile}/{session}/shared-model-turns/{request_key}"
                     | "/api/memory/{profile}/{key}"
                     | "/api/memory-search/{profile}"
+                    | "/api/memory-semantic-search/{profile}"
                     | "/api/agents/{profile}/skills"
                     | "/api/agents/{profile}/skills/read",
                 ) => {

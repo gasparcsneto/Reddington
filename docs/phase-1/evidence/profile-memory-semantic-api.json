@@ -1,0 +1,53 @@
+{
+  "baseline": "c2b5d594e6b47771fc7a25ca39331649c08d35a9",
+  "route": "POST /api/memory-semantic-search/{profile}",
+  "transport": "authenticated loopback HTTP",
+  "synthetic_inputs": true,
+  "observations": {
+    "fixed_body_and_authorization": {
+      "semantic_api": "passed",
+      "real_local_model": false,
+      "checks": [
+        "cross_profile_403",
+        "operator_403",
+        "legacy_403",
+        "login_401",
+        "disabled_503",
+        "strict_body",
+        "bounded_bytes",
+        "no_store"
+      ]
+    },
+    "local_model_and_failure_injection": {
+      "semantic_api": "passed",
+      "real_local_model": true,
+      "checks": [
+        "ready",
+        "indexing",
+        "opt_in",
+        "429_busy",
+        "504_timeout",
+        "logout_in_flight",
+        "login_replacement_in_flight",
+        "slot_recovery",
+        "generation_changed_409",
+        "metadata_only",
+        "disable_reconciled"
+      ]
+    }
+  },
+  "commands": {
+    "smoke_default": "python3 tests/memory_semantic_api_smoke.py",
+    "smoke_local": "python3 tests/memory_semantic_api_smoke.py --real",
+    "rust": "cargo test --locked --offline --all-targets",
+    "lint": "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python": "python3 -m unittest discover -s tests"
+  },
+  "suite_counts": {
+    "rust_passed": 81,
+    "rust_ignored": 2,
+    "python_passed": 113
+  },
+  "model_manifest_fingerprint": "003c676dc47cc8d1ddacb848c0dfc2ff8fcd3c05834e312f4731d634217f9567",
+  "next": "F1-MEMORY-SEMANTIC-SEARCH-STUDIO"
+}

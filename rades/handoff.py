@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/profile-memory-embedding-runtime-state.json")
-PLAN = Path("docs/rades/profile-memory-embedding-runtime-plan.json")
-LEDGER = Path(".rades/profile-memory-embedding-runtime.sqlite")
+CHECKPOINT = Path("docs/rades/profile-memory-semantic-api-state.json")
+PLAN = Path("docs/rades/profile-memory-semantic-api-plan.json")
+LEDGER = Path(".rades/profile-memory-semantic-api.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60
