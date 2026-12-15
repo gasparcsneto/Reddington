@@ -1,0 +1,102 @@
+{
+  "baseline": "da998b7bb1eae68d21434729157148b0d6d67c62",
+  "command": "python3 tests/test_memory_semantic_search_contract.py --report",
+  "reference_tests_passed": 6,
+  "synthetic_inputs": true,
+  "report": {
+    "sqlite": "3.53.1",
+    "embedding_method": "handcrafted fixture vectors",
+    "profile": "alpha",
+    "k": 5,
+    "cases": [
+      {
+        "case": "literal",
+        "relevant": [
+          "currency"
+        ],
+        "literal": [
+          "currency"
+        ],
+        "fixture_vectors": [
+          "currency",
+          "bike",
+          "transit"
+        ],
+        "literal_metrics": {
+          "returned": 1,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        },
+        "fixture_metrics": {
+          "returned": 3,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        }
+      },
+      {
+        "case": "paraphrase-pt",
+        "relevant": [
+          "transit"
+        ],
+        "literal": [],
+        "fixture_vectors": [
+          "transit",
+          "bike",
+          "currency"
+        ],
+        "literal_metrics": {
+          "returned": 0,
+          "recall_at_5": 0.0,
+          "ndcg_at_5": 0.0
+        },
+        "fixture_metrics": {
+          "returned": 3,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        }
+      },
+      {
+        "case": "paraphrase-en",
+        "relevant": [
+          "transit"
+        ],
+        "literal": [],
+        "fixture_vectors": [
+          "transit",
+          "bike",
+          "currency"
+        ],
+        "literal_metrics": {
+          "returned": 0,
+          "recall_at_5": 0.0,
+          "ndcg_at_5": 0.0
+        },
+        "fixture_metrics": {
+          "returned": 3,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        }
+      },
+      {
+        "case": "no-relevant",
+        "relevant": [],
+        "literal": [],
+        "fixture_vectors": [
+          "bike",
+          "currency",
+          "transit"
+        ],
+        "literal_metrics": {
+          "returned": 0,
+          "recall_at_5": null,
+          "ndcg_at_5": null
+        },
+        "fixture_metrics": {
+          "returned": 3,
+          "recall_at_5": null,
+          "ndcg_at_5": null
+        }
+      }
+    ]
+  }
+}

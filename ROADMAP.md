@@ -515,3 +515,15 @@ and cancellation on desktop and smartphone viewports. The next increment
 specifies local semantic search with profile scope and retention.
 [Studio and evidence](docs/phase-1/studio-shared-memory-turns.md) ·
 [Checkpoint](docs/rades/studio-shared-memory-turn-state.json)
+
+## F1-MEMORY-SEMANTIC-SEARCH-CONTRACT
+
+The proposed private search uses a local embedding provider, exact cosine
+ranking, and a derived SQLite index scoped by profile, note revision, and
+model generation. The reference tests cover authorization and invalidation
+and compare the literal query with synthetic vectors on a fixed corpus. The
+next increment qualifies an actual local embedding provider with measured
+relevance, execution cost, and isolation.
+[Contract and evidence](docs/phase-1/profile-memory-semantic-search.md) ·
+[ADR](docs/decisions/0012-profile-memory-semantic-search.md) ·
+[Checkpoint](docs/rades/profile-memory-semantic-search-contract-state.json)
