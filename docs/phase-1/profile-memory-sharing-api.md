@@ -7,6 +7,8 @@ servidor e vincula a concessão à filiação daquele principal naquele perfil.
 O operador mantém o identificador durante uma rotação de credencial da mesma
 filiação e atribui um identificador novo ao reatribuir a conta. Sessões
 existentes de perfis sem filiação continuam com sua memória privada.
+O login informa a elegibilidade pelo campo booleano `memory_sharing`.
+O Studio usa esse campo para mostrar o painel às contas participantes.
 [Identidade](../../src/identity.rs) · [Contrato](profile-memory-sharing.md)
 
 | Método e rota | Público e resultado |

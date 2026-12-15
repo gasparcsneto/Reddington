@@ -433,10 +433,11 @@ pub async fn login(Extension(config): Extension<Config>, Json(login): Json<Login
         return failure(StatusCode::UNAUTHORIZED, "Invalid operator credentials");
     }
     match config.issue(&account.principal) {
-        Ok(token) => {
-            Json(json!({"token":token,"principal":account.principal,"expires_in":TTL.as_secs()}))
-                .into_response()
-        }
+        Ok(token) => Json(json!({
+            "token":token,"principal":account.principal,"expires_in":TTL.as_secs(),
+            "memory_sharing":config.memory_member(&account.principal).is_some()
+        }))
+        .into_response(),
         Err(status) => failure(status, "Local session unavailable"),
     }
 }

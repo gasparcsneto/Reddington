@@ -485,3 +485,13 @@ cover recipient isolation, a membership change across restart, concurrent
 revocation, and sanitized audit. Next comes Studio review and selection.
 [API and evidence](docs/phase-1/profile-memory-sharing-api.md) ·
 [Checkpoint](docs/rades/profile-memory-sharing-api-state.json)
+
+## F1-MEMORY-SHARING-STUDIO
+
+An affiliated profile member can review a fixed note revision, issue or
+revoke a grant, and browse sent grants and received notes. Studio reads
+the value when the recipient selects a note. Browser checks cover keyboard
+use on desktop and smartphone viewports. The next increment admits an
+explicitly authorized reference to a local model turn.
+[Studio and evidence](docs/phase-1/studio-memory-sharing.md) ·
+[Checkpoint](docs/rades/studio-memory-sharing-state.json)
