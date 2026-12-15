@@ -36,3 +36,9 @@ independentes por revisão ou horário. O recibo e a decisão
 referenciam a revisão gravada. O backup gerenciado conserva o
 próximo horário e as ocorrências já gravadas dentro do snapshot.
 [Store Rust e testes](../phase-1/profile-routines-store.md)
+
+A Continuidade 071 expõe configuração e histórico por HTTP com
+sessão de membro vigente. A API controla comandos manuais e
+projeta coleções com cursores distintos. O supervisor interno
+continua responsável pela futura cadência de planejamento.
+[Rotas e validação de loopback](../phase-1/profile-routines-api.md)

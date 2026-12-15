@@ -1,0 +1,31 @@
+{
+  "baseline": "8a12b6202736098a4849f3ba443df428e28768aa",
+  "baseline_ci": 49585989901,
+  "transport": "authenticated HTTP on isolated loopback",
+  "schema": 18,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/profile_routines_api_smoke.py",
+    "python3 tests/profile_goals_api_smoke.py",
+    "python3 tests/profile_kanban_api_smoke.py"
+  ],
+  "checks": [
+    "profile_scope",
+    "legacy_and_operator_denial",
+    "existing_agent_session_route",
+    "strict_bodies",
+    "collection_pagination",
+    "independent_history_cursors",
+    "concurrent_revision_writers",
+    "fixed_history_fields",
+    "revocation",
+    "restart",
+    "no_dispatch"
+  ],
+  "history_source": "Synthetic decisions and occurrences seeded in the migrated SQLite fixture. Planning behavior is exercised separately by the Rust store tests.",
+  "rust_passed": 110,
+  "rust_ignored": 2,
+  "next_task": "F1-PROFILE-ROUTINES-SUPERVISOR"
+}
