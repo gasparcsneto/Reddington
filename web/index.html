@@ -151,7 +151,7 @@
               <dt>Reviewed revision</dt><dd id="agent-skill-reviewed"></dd>
               <dt>Package SHA-256</dt><dd><code id="agent-skill-digest"></code></dd>
             </dl>
-            <pre id="agent-skill-markdown" aria-label="Skill Markdown" tabindex="0"></pre>
+            <pre id="agent-skill-markdown" class="skill-markdown" aria-label="Skill Markdown" tabindex="0"></pre>
             <button id="agent-skill-use" type="button">Use reviewed skill</button>
           </div>
           <p id="agent-skill-status" role="status"></p>
@@ -166,6 +166,77 @@
           <dt>Recorded skill</dt><dd id="agent-skill-recorded"></dd>
           <dt>Package SHA-256</dt><dd><code id="agent-skill-recorded-digest"></code></dd>
         </dl>
+      </details>
+      <details class="agent-panel" id="skill-admin" hidden>
+        <summary>Manage skills</summary>
+        <form id="skill-admin-draft">
+          <fieldset class="preview-fields" id="skill-admin-draft-fields">
+            <legend>Create a draft</legend>
+            <label for="skill-admin-id">Skill ID
+              <input id="skill-admin-id" maxlength="64" required>
+            </label>
+            <label for="skill-admin-title">Title
+              <input id="skill-admin-title" maxlength="120" required>
+            </label>
+            <label for="skill-admin-text">Skill Markdown
+              <textarea id="skill-admin-text" rows="5" maxlength="16384" required></textarea>
+            </label>
+            <label for="skill-admin-head">Current head (0 for a new skill)
+              <input id="skill-admin-head" type="number" min="0" step="1" value="0" required>
+            </label>
+            <button type="submit">Create draft</button>
+          </fieldset>
+        </form>
+        <details class="skill-admin-step" id="skill-admin-reopen">
+          <summary>Open a saved revision</summary>
+          <form id="skill-admin-inspect">
+            <fieldset class="preview-fields" id="skill-admin-inspect-fields">
+              <label for="skill-admin-saved-id">Saved skill ID
+                <input id="skill-admin-saved-id" maxlength="64" required>
+              </label>
+              <label for="skill-admin-saved-revision">Revision number
+                <input id="skill-admin-saved-revision" type="number" min="1" step="1" required>
+              </label>
+              <label for="skill-admin-saved-digest">Saved package SHA-256
+                <input id="skill-admin-saved-digest" maxlength="64" required>
+              </label>
+              <button type="submit">Review saved revision</button>
+            </fieldset>
+          </form>
+        </details>
+        <section class="skill-admin-step" id="skill-admin-review" aria-labelledby="skill-admin-review-title" hidden>
+          <h2 id="skill-admin-review-title">Review revision</h2>
+          <dl class="catalog-meta">
+            <dt>Revision</dt><dd id="skill-admin-reviewed"></dd>
+            <dt>Package SHA-256</dt><dd><code id="skill-admin-digest"></code></dd>
+            <dt>Submitted by</dt><dd id="skill-admin-source"></dd>
+            <dt>Publication</dt><dd id="skill-admin-publication"></dd>
+          </dl>
+          <pre id="skill-admin-markdown" class="skill-markdown" aria-label="Reviewed Markdown" tabindex="0"></pre>
+          <button id="skill-admin-publish" type="button">Publish reviewed revision</button>
+        </section>
+        <section class="skill-admin-step" id="skill-admin-access" aria-labelledby="skill-admin-access-title" hidden>
+          <h2 id="skill-admin-access-title">Profile access</h2>
+          <form id="skill-admin-grant-form">
+            <fieldset class="preview-fields" id="skill-admin-grant-fields">
+              <label for="skill-admin-profile">Profile ID
+                <input id="skill-admin-profile" maxlength="64" required>
+              </label>
+              <button type="submit">Check current access</button>
+            </fieldset>
+          </form>
+          <div id="skill-admin-current" hidden>
+            <dl class="catalog-meta" aria-label="Current profile grant" id="skill-admin-grant-meta" tabindex="0">
+              <dt>Profile</dt><dd id="skill-admin-current-profile"></dd>
+              <dt>Grant generation</dt><dd id="skill-admin-generation"></dd>
+              <dt>Granted revision</dt><dd id="skill-admin-current-revision"></dd>
+              <dt>Granted package SHA-256</dt><dd><code id="skill-admin-current-digest"></code></dd>
+            </dl>
+            <button id="skill-admin-grant" type="button">Grant reviewed revision</button>
+            <button id="skill-admin-revoke" type="button">Revoke current grant</button>
+          </div>
+        </section>
+        <p id="skill-admin-status" role="status"></p>
       </details>
       <details class="agent-panel" id="effect-panel" hidden>
         <summary>Tool approval</summary>

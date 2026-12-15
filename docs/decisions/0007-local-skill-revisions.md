@@ -73,3 +73,11 @@ geração vistas. Depois de uma recusa por revogação, a atualização do
 catálogo exige nova escolha. O Studio mostra a proveniência a partir do
 recibo.
 [Studio e evidências](../phase-1/studio-skill-turn.md)
+
+## Administração no Studio
+
+O operador revisa a referência fixada, o conteúdo literal e a origem
+antes de publicar. A troca de concessão exige carregar o estado
+corrente do perfil. Após conflito de geração, o Studio descarta a vista
+para que uma nova operação use um estado consultado explicitamente.
+[Administração e evidências](../phase-1/studio-skill-admin.md)
