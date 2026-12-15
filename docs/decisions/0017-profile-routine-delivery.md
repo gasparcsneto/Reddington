@@ -48,3 +48,9 @@ A caixa expõe somente os campos do item paginado. O teste
 HTTP percorre concessão, publicação por supervisor e
 leitura da caixa no processo real.
 [API, respostas e validação](../phase-1/profile-routines-delivery-api.md)
+
+A Continuidade 078 mostra a geração, o destino fixo e a
+política antes de conceder pelo Studio. A caixa apresenta
+histórico paginado por perfil. A revogação e o conflito de
+geração preservam a decisão na camada de autorização HTTP.
+[Studio e testes de navegador](../phase-1/studio-profile-routine-delivery.md)

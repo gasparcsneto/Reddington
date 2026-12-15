@@ -1,0 +1,35 @@
+{
+  "baseline": "d49cbbbbc76355921872d38072298a49ca41a779",
+  "baseline_ci": 49601006112,
+  "browser": {
+    "studio_routine_delivery": "passed",
+    "chromium": "156.0.8078.79",
+    "viewports": [[1440, 900], [390, 844]],
+    "browser_timezone": "America/Sao_Paulo",
+    "checks": [
+      "profile_scope",
+      "keyboard",
+      "fixed_destination_review",
+      "explicit_authorization",
+      "stale_generation",
+      "revocation_and_regrant",
+      "local_inbox_pagination",
+      "utc_timestamps",
+      "overlapping_panel_reads",
+      "late_response_on_signout",
+      "no_horizontal_overflow"
+    ]
+  },
+  "browser_regression": {
+    "studio_routines": "passed",
+    "studio_goals": "passed",
+    "studio_kanban": "passed",
+    "viewports": [[1440, 900], [390, 844]]
+  },
+  "browser_command": "python3 tests/studio_profile_routine_delivery_smoke.py --screenshots /tmp/reddington-c78-screens",
+  "browser_network": "isolated loopback with Chromium, Rust server and SQLite",
+  "inbox_fixture": "The browser creates and revokes grants over authenticated HTTP. Inbox rows are seeded to control pagination. The runtime and HTTP delivery tests separately cover real publication.",
+  "rust_passed_locally": 124,
+  "rust_ignored_locally": 2,
+  "next_task": "F1-WORKFLOW-SCHEDULE-CONTRACT"
+}
