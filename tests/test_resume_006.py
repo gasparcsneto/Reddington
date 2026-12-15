@@ -55,16 +55,17 @@ class HandoffTests(unittest.TestCase):
 
     def test_latest_exact_ci_and_owner_are_required(self):
         sha = "d" * 40
-        prs = [{"number": 3, "isDraft": True, "headRefOid": sha}]
+        pr = {"number": 3, "state": "open", "draft": True,
+              "head": {"sha": sha, "ref": "feat/rades-exact-ci"}}
         directive = {"id": handoff.DIRECTIVE, "user": {"login": handoff.OWNER},
                      "author_association": "OWNER",
                      "issue_url": f"https://api.github.com/repos/{handoff.REPOSITORY}/issues/2"}
-        with patch.object(handoff, "query", side_effect=[prs, directive, {
+        with patch.object(handoff, "query", side_effect=[pr, directive, {
             "workflow_runs": [{"head_sha": "a" * 40, "conclusion": "success"}]
         }]):
             with self.assertRaisesRegex(ValueError, "CI"):
                 handoff.github(3)
-        with patch.object(handoff, "query", side_effect=[prs, {**directive, "author_association": "NONE"}]):
+        with patch.object(handoff, "query", side_effect=[pr, {**directive, "author_association": "NONE"}]):
             with self.assertRaisesRegex(ValueError, "owner"):
                 handoff.github(3)
 

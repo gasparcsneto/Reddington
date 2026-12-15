@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/workflow-run-retention-store-state.json")
-PLAN = Path("docs/rades/workflow-run-retention-store-plan.json")
-LEDGER = Path(".rades/workflow-run-retention-store.sqlite")
+CHECKPOINT = Path("docs/rades/rades-github-attestation-state.json")
+PLAN = Path("docs/rades/rades-github-attestation-plan.json")
+LEDGER = Path(".rades/rades-github-attestation.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2
@@ -45,9 +45,10 @@ def read_pr(pr):
 
 
 def head_matches(entry, head, branch):
+    candidate = entry.get("head")
     return (entry.get("state") == "open" and entry.get("draft") is True
-            and entry.get("head", {}).get("sha") == head
-            and entry.get("head", {}).get("ref") == branch)
+            and isinstance(candidate, dict) and candidate.get("sha") == head
+            and candidate.get("ref") == branch)
 
 
 def probe_ci(pr, head, branch):
@@ -67,16 +68,42 @@ def probe_ci(pr, head, branch):
         raise
 
 
+ACTIVE_PRS_QUERY = """
+query($owner:String!, $repository:String!, $endCursor:String) {
+  repository(owner:$owner,name:$repository) {
+    pullRequests(states:OPEN,first:100,after:$endCursor,orderBy:{field:CREATED_AT,direction:DESC}) {
+      nodes { number }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
+
+
+def active_pr_numbers():
+    owner, repository = REPOSITORY.split("/", 1)
+    numbers = query("api", "graphql", "--paginate",
+                    "-f", f"owner={owner}", "-f", f"repository={repository}",
+                    "-f", f"query={ACTIVE_PRS_QUERY}",
+                    "--jq", ".data.repository.pullRequests.nodes[].number", lines=True)
+    if any(type(number) is not int or number <= 0 for number in numbers):
+        raise ValueError("GitHub returned an invalid active pull request number")
+    return list(dict.fromkeys(numbers))
+
+
 def github(pr):
-    prs = query("api", "--paginate", f"repos/{REPOSITORY}/pulls?state=open&per_page=100",
-                "--jq", ".[] | {number, isDraft: .draft, headRefOid: .head.sha, headRefName: .head.ref}",
-                lines=True)
-    entry = next((item for item in prs if item["number"] == pr), None)
-    if entry is None or not entry["isDraft"]:
+    entry = read_pr(pr)
+    if (not isinstance(entry, dict) or entry.get("number") != pr
+            or entry.get("state") != "open" or entry.get("draft") is not True):
         raise ValueError("No open draft matches the checkpoint")
-    commit = entry["headRefOid"]
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+    head = entry.get("head")
+    if not isinstance(head, dict):
+        raise ValueError("GitHub did not return a head for the draft")
+    commit, branch = head.get("sha"), head.get("ref")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("GitHub did not return a valid commit SHA")
+    if not isinstance(branch, str) or not branch:
+        raise ValueError("GitHub did not return a branch for the draft")
     authority = query("api", f"repos/{REPOSITORY}/issues/comments/{DIRECTIVE}")
     if (authority.get("id") != DIRECTIVE or authority.get("user", {}).get("login") != OWNER
             or authority.get("author_association") != "OWNER"
@@ -85,8 +112,10 @@ def github(pr):
     observation = checked_run(commit)
     if observation.status != "success":
         raise ValueError(f"The candidate's latest PR CI is {observation.status}")
-    return entry, observation.run, [item["number"] for item in prs]
-
+    active = active_pr_numbers()
+    if pr not in active:
+        raise ValueError("The checkpoint draft is absent from the active pull requests")
+    return entry, observation.run, active
 
 def check_checkpoint(state, plan):
     if state["plan_digest"] != ledger.digest(ledger.canonical(plan)):
@@ -306,7 +335,7 @@ def main():
                     print(json.dumps(result, ensure_ascii=False))
                     return
             pr, run, active = github(args.pr)
-            if pr["headRefOid"] != local or pr["headRefName"] != state["branch"] or local_head() != local:
+            if not head_matches(pr, local, state["branch"]) or local_head() != local:
                 raise ValueError("Use a clean checkout at the exact attested draft head")
             result.update(pr=args.pr, active_prs=active, head=local, ci_run=run)
         if args.claim:
