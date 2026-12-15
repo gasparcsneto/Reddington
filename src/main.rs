@@ -1,3 +1,4 @@
+mod delegation_api;
 mod identity;
 mod inference;
 mod mcp_catalog;
@@ -685,6 +686,7 @@ fn app(
     let protected = Router::new()
         .merge(skills_api::routes())
         .merge(profile_inference::routes())
+        .merge(delegation_api::routes())
         .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
@@ -874,10 +876,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (embeddings, index_models) =
         memory_semantic_api::load(identity.as_deref(), &mut database).await?;
-    let store = Arc::new(Mutex::new(database));
+    let delegations = delegation_api::load(identity.as_deref())?;
     let mcp = mcp_catalog::PinnedCatalog::load(identity.is_some())?;
     let preview = mcp_preview::Preview::load(identity.is_some())?;
     let workflow_preview = mcp_workflow::Supervisor::load(identity.is_some()).await?;
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    let delegation_owner = delegation_api::activate(&mut database, delegations.is_some())?;
+    let store = Arc::new(Mutex::new(database));
     let worker = match std::env::var("REDDINGTON_WORKER").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("local") => {
             Some(tokio::spawn(work(store.clone(), worker_id)))
@@ -885,7 +890,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok("external") => None,
         _ => return Err("REDDINGTON_WORKER must be local or external".into()),
     };
-    let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Reddington http://{}", listener.local_addr()?);
     let effects: EffectPolicy = if let Some(config) = std::env::var_os("REDDINGTON_EFFECTS_POLICY")
     {
@@ -916,6 +920,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             index_models,
         ))
     });
+    let delegation_worker =
+        delegations
+            .clone()
+            .zip(identity.clone())
+            .map(|(profiles, identity)| {
+                tokio::spawn(delegation_api::work(
+                    store.clone(),
+                    identity,
+                    profiles,
+                    delegation_owner.clone(),
+                ))
+            });
     let server = axum::serve(
         listener,
         app(
@@ -927,7 +943,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             preview,
             workflow_preview,
         )
-        .layer(Extension(embeddings)),
+        .layer(Extension(embeddings))
+        .layer(Extension(delegations)),
     )
     .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
@@ -937,6 +954,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(indexer) = indexer {
         indexer.abort();
     }
+    if let Some(delegation_worker) = delegation_worker {
+        delegation_worker.abort();
+    }
+    drop(delegation_owner);
     if let Some(dispatcher) = dispatcher {
         dispatcher.abort();
     }

@@ -3,6 +3,7 @@ use axum::extract::{Extension, FromRequestParts, MatchedPath, Path, Request, Sta
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use reddington::delegation::{DelegationAuthority, DelegationScope};
 use reddington::mcp_approval::Scope;
 use reddington::memory_sharing::MemoryMember;
 use reddington::model::{Error, Result as StoreResult, valid_id};
@@ -12,7 +13,7 @@ use reddington::skills::SkillAccess;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs::File;
 use std::io::Read;
@@ -141,6 +142,35 @@ fn token_digest(token: &str) -> Option<DigestBytes> {
     }
 }
 
+fn live_session<'a>(
+    sessions: &HashMap<DigestBytes, Session>,
+    access: &'a Access,
+) -> StoreResult<&'a Session> {
+    let session = access.0.as_ref().ok_or(Error::Forbidden)?;
+    if !session.active(Instant::now())
+        || !sessions
+            .values()
+            .any(|active| Arc::ptr_eq(&active.revoked, &session.revoked))
+    {
+        return Err(Error::Forbidden);
+    }
+    Ok(session)
+}
+
+fn delegation_scope(session: &Session) -> StoreResult<DelegationScope> {
+    let profile = session
+        .principal
+        .profile
+        .as_deref()
+        .ok_or(Error::Forbidden)?;
+    Ok(DelegationScope::from_login(&ModelTurnLogin {
+        access: SkillAccess::Profile(profile),
+        profile,
+        scope_nonce: &session.approval_scope,
+    })?
+    .expires_at(session.expires))
+}
+
 impl Identity {
     fn with_live_session<T>(
         &self,
@@ -148,15 +178,45 @@ impl Identity {
         operation: impl FnOnce(&Session) -> StoreResult<T>,
     ) -> StoreResult<T> {
         let sessions = self.sessions.lock().map_err(|_| Error::Forbidden)?;
-        let session = access.0.as_ref().ok_or(Error::Forbidden)?;
-        if !session.active(Instant::now())
-            || !sessions
-                .values()
-                .any(|active| Arc::ptr_eq(&active.revoked, &session.revoked))
-        {
-            return Err(Error::Forbidden);
-        }
-        operation(session)
+        operation(live_session(&sessions, access)?)
+    }
+
+    pub fn with_delegation_authority<T>(
+        &self,
+        profiles: &BTreeSet<String>,
+        requester: Option<(&Access, &str)>,
+        operation: impl FnOnce(Option<&DelegationScope>, &DelegationAuthority<'_>) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        let sessions = self.sessions.lock().map_err(|_| Error::Forbidden)?;
+        let eligible = |session: &Session| {
+            session.principal.role == Role::Profile
+                && session
+                    .principal
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profiles.contains(profile))
+                && session.active(Instant::now())
+        };
+        let requested = requester
+            .map(|(access, profile)| {
+                let session = live_session(&sessions, access)?;
+                if !eligible(session) || session.principal.profile.as_deref() != Some(profile) {
+                    return Err(Error::Forbidden);
+                }
+                delegation_scope(session)
+            })
+            .transpose()?;
+        let authorized = sessions
+            .values()
+            .filter(|session| eligible(session))
+            .map(delegation_scope)
+            .collect::<StoreResult<Vec<_>>>()?;
+        operation(
+            requested.as_ref(),
+            &DelegationAuthority {
+                authorized_logins: &authorized,
+            },
+        )
     }
 
     pub fn with_live_operator<T>(
@@ -498,6 +558,11 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
                     | "/api/agents/{profile}/{session}/model-turns/{request_key}"
                     | "/api/agents/{profile}/{session}/shared-model-turns"
                     | "/api/agents/{profile}/{session}/shared-model-turns/{request_key}"
+                    | "/api/agents/{profile}/delegation-tools"
+                    | "/api/agents/{profile}/{session}/model-turns/{parent}/delegations"
+                    | "/api/agents/{profile}/{session}/model-turns/{parent}/delegations/{id}"
+                    | "/api/agents/{profile}/{session}/model-turns/{parent}/delegations/{id}/cancel"
+                    | "/api/agents/{profile}/{session}/model-turns/{parent}/delegations/{id}/events"
                     | "/api/memory/{profile}/{key}"
                     | "/api/memory-search/{profile}"
                     | "/api/memory-semantic-search/{profile}"
@@ -531,6 +596,125 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_login_during_delegation_discards_the_result() {
+        use crate::delegation_api::dispatch_one;
+        use crate::now_ms;
+        use reddington::delegation::{
+            DelegationOutcome, DelegationParent, DelegationRequest, DelegationTool,
+        };
+        use reddington::model_turns::{
+            ModelFinish, ModelOutput, ModelTurnAdmission, ModelTurnPolicy, ModelTurnRequest,
+        };
+        use reddington::sqlite::SqliteStore;
+
+        let identity = Identity {
+            accounts: HashMap::new(),
+            memory_members: Vec::new(),
+            sessions: Mutex::default(),
+        };
+        let principal = Principal {
+            id: "alice".into(),
+            role: Role::Profile,
+            profile: Some("alpha".into()),
+        };
+        let profiles = BTreeSet::from(["alpha".into()]);
+        let token = identity.issue(&principal).unwrap();
+        let access = Access(identity.session(token_digest(&token).unwrap()));
+        let store = Arc::new(Mutex::new(SqliteStore::open(":memory:").unwrap()));
+        identity
+            .with_live_model_login(&access, "alpha", |login| {
+                let mut database = store.lock().unwrap();
+                let turn = database.admit_model_turn(
+                    ModelTurnLogin { ..login },
+                    "session",
+                    ModelTurnRequest {
+                        request_key: "parent".into(),
+                        input: "synthetic".into(),
+                        recall_key: None,
+                        skill: None,
+                    },
+                    ModelTurnPolicy {
+                        config_id: "fixture",
+                        granted: true,
+                        slot_reserved: true,
+                    },
+                    || Ok(now_ms()),
+                )?;
+                let ModelTurnAdmission::Admitted(turn) = turn else {
+                    panic!("expected a fresh turn")
+                };
+                database.complete_model_turn(
+                    login,
+                    turn.receipt.id,
+                    ModelOutput {
+                        text: "synthetic result".into(),
+                        finish: ModelFinish::Stop,
+                        usage: None,
+                    },
+                    || Ok(now_ms()),
+                )
+            })
+            .unwrap();
+        let (scope, id) = identity
+            .with_delegation_authority(&profiles, Some((&access, "alpha")), |scope, authority| {
+                let scope = scope.unwrap();
+                let mut database = store.lock().unwrap();
+                let admission = database.admit_delegation(
+                    DelegationParent {
+                        scope,
+                        session: "session",
+                        request_key: "parent",
+                    },
+                    DelegationRequest {
+                        request_key: "child".into(),
+                        tool: DelegationTool::Sum,
+                        manifest_sha256: DelegationTool::Sum.manifest()?,
+                        argument: json!([1, 2]),
+                        approved: true,
+                    },
+                    authority,
+                    || Ok(now_ms()),
+                )?;
+                Ok((scope.clone(), admission.receipt.id))
+            })
+            .unwrap();
+        dispatch_one(&store, &identity, &profiles, |claim| {
+            assert_eq!(claim.id(), id);
+            assert!(store.try_lock().is_ok());
+            assert!(identity.sessions.try_lock().is_ok());
+            identity.issue(&principal).unwrap();
+            DelegationOutcome::Succeeded(json!(3))
+        })
+        .unwrap();
+        assert_eq!(
+            identity.with_delegation_authority(&profiles, Some((&access, "alpha")), |_, _| Ok(())),
+            Err(Error::Forbidden)
+        );
+        let fixture = DelegationAuthority {
+            authorized_logins: std::slice::from_ref(&scope),
+        };
+        let receipt = store
+            .lock()
+            .unwrap()
+            .delegation(
+                DelegationParent {
+                    scope: &scope,
+                    session: "session",
+                    request_key: "parent",
+                },
+                &fixture,
+                id,
+                now_ms(),
+            )
+            .unwrap();
+        assert_eq!(
+            (receipt.state.as_str(), receipt.reason.as_deref()),
+            ("cancelled", Some("authorization_ended"))
+        );
+        assert!(receipt.result.is_none());
+    }
 
     #[tokio::test]
     async fn captured_access_cannot_cross_a_login_replacement_or_logout() {

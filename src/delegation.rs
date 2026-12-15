@@ -1,5 +1,5 @@
 //! Durable reservations for explicitly approved, profile-local pure tasks.
-use crate::agent::ToolRegistry;
+use crate::agent::{ToolDescriptor, ToolRegistry};
 use crate::model::{Error, Result, valid_id};
 use crate::model_turns::ModelTurnLogin;
 use crate::skills::SkillAccess;
@@ -8,6 +8,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::time::Instant;
 
 pub(crate) const SCHEMA_VERSION: i64 = 15;
 pub(crate) const SCHEMA: &str = "
@@ -69,6 +71,7 @@ pub struct DelegationScope {
     profile: String,
     parent_digest: [u8; 32],
     digest: [u8; 32],
+    expires: Option<Instant>,
 }
 
 impl DelegationScope {
@@ -86,7 +89,18 @@ impl DelegationScope {
             profile: login.profile.into(),
             parent_digest: login.digest(),
             digest: hash.finalize().into(),
+            expires: None,
         })
+    }
+
+    pub fn expires_at(mut self, deadline: Instant) -> Self {
+        self.expires = Some(deadline);
+        self
+    }
+
+    fn active(&self) -> bool {
+        self.expires
+            .is_none_or(|deadline| Instant::now() < deadline)
     }
 }
 
@@ -99,6 +113,8 @@ pub enum DelegationTool {
 }
 
 impl DelegationTool {
+    pub const ALL: [Self; 2] = [Self::Sum, Self::Uppercase];
+
     pub fn id(self) -> &'static str {
         match self {
             Self::Sum => "math.sum",
@@ -106,8 +122,8 @@ impl DelegationTool {
         }
     }
 
-    pub fn manifest(self) -> Result<String> {
-        let descriptor = ToolRegistry::local()
+    pub fn descriptor(self) -> Result<ToolDescriptor> {
+        ToolRegistry::local()
             .list()
             .into_iter()
             .find(|tool| {
@@ -117,7 +133,11 @@ impl DelegationTool {
                     && tool.effect == "pure"
                     && tool.permission == "local:pure"
             })
-            .ok_or_else(|| Error::Storage("delegation tool is unavailable".into()))?;
+            .ok_or_else(|| Error::Storage("delegation tool is unavailable".into()))
+    }
+
+    pub fn manifest(self) -> Result<String> {
+        let descriptor = self.descriptor()?;
         let mut hash = Sha256::new();
         hash.update(b"reddington:delegation-tool:core-executor-v1\n");
         hash.update(encode(&serde_json::to_value(descriptor).map_err(
@@ -197,7 +217,7 @@ impl DelegationAuthority<'_> {
     fn allows(&self, profile: &str, digest: &[u8; 32]) -> bool {
         self.authorized_logins
             .iter()
-            .any(|scope| scope.profile == profile && &scope.digest == digest)
+            .any(|scope| scope.profile == profile && &scope.digest == digest && scope.active())
     }
 }
 
@@ -372,6 +392,7 @@ fn reconcile(connection: &Connection, authority: &DelegationAuthority<'_>, now: 
     let live: Vec<_> = authority
         .authorized_logins
         .iter()
+        .filter(|scope| scope.active())
         .map(|scope| {
             let hex: String = scope
                 .digest
@@ -645,6 +666,21 @@ impl SqliteStore {
         Ok(())
     }
 
+    pub fn delegation_claim_is_current(
+        &self,
+        authority: &DelegationAuthority<'_>,
+        claim: &DelegationClaim,
+        now: i64,
+    ) -> Result<bool> {
+        let owner = self.connection.query_row(
+            "SELECT profile,login_digest FROM agent_delegations
+             WHERE id=?1 AND state='running' AND epoch=?2 AND tool=?3 AND manifest=?4 AND lease_until>?5",
+            params![claim.id, claim.epoch, claim.tool.id(), claim.manifest, now],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, [u8; 32]>(1)?)),
+        ).optional()?;
+        Ok(owner.is_some_and(|(profile, digest)| authority.allows(&profile, &digest)))
+    }
+
     pub fn delegation(
         &self,
         origin: DelegationParent<'_>,
@@ -718,6 +754,23 @@ impl SqliteStore {
         reconcile(&tx, authority, now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn delegation_recovery_needed(&self) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_delegation_payloads)
+                    OR EXISTS(SELECT 1 FROM agent_delegations WHERE state IN ('queued','running'))",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn delegation_database_file(&self) -> Result<Option<&Path>> {
+        let path = self
+            .connection
+            .path()
+            .ok_or_else(|| Error::Storage("database path unavailable".into()))?;
+        Ok((!path.is_empty()).then(|| Path::new(path)))
     }
 
     /// Run on restart of the session owner. Open of a worker connection never invalidates logins.
