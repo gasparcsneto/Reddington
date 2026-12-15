@@ -1,5 +1,6 @@
 mod identity;
 mod inference;
+mod mcp_catalog;
 
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -494,6 +495,7 @@ fn app(
     effects: EffectPolicy,
     model: inference::ModelConfig,
     identity: identity::Config,
+    mcp: mcp_catalog::Config,
 ) -> Router {
     let public = Router::new()
         .route(
@@ -550,6 +552,7 @@ fn app(
         .route("/api/effects/{id}/approve", post(approve_effect))
         .route("/api/effects/{id}/cancel", post(cancel_effect))
         .route("/api/tools", get(tools))
+        .route("/api/mcp/catalog", get(mcp_catalog::read))
         .route("/api/models", get(models))
         .route("/api/inference", post(inference::start))
         .route(
@@ -575,6 +578,7 @@ fn app(
         .layer(Extension(identity))
         .layer(Extension(effects))
         .layer(Extension(model))
+        .layer(Extension(mcp))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(local_guard))
         .with_state(store)
@@ -661,6 +665,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    let model = inference::LocalModel::load()?;
+    let identity = identity::Identity::load()?;
+    let mcp = mcp_catalog::PinnedCatalog::load(identity.is_some())?;
     let worker = match std::env::var("REDDINGTON_WORKER").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("local") => {
             Some(tokio::spawn(work(store.clone(), worker_id)))
@@ -668,8 +675,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok("external") => None,
         _ => return Err("REDDINGTON_WORKER must be local or external".into()),
     };
-    let model = inference::LocalModel::load()?;
-    let identity = identity::Identity::load()?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Reddington http://{}", listener.local_addr()?);
     let effects: EffectPolicy = if let Some(config) = std::env::var_os("REDDINGTON_EFFECTS_POLICY")
@@ -693,7 +698,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatcher = effects
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
-    let server = axum::serve(listener, app(store, effects, model, identity))
+    let server = axum::serve(listener, app(store, effects, model, identity, mcp))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         });

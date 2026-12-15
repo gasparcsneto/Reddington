@@ -1,0 +1,17 @@
+{
+  "objective": "Expor o catálogo local MCP autenticado e preparar um contrato de invocação pura em ambiente controlado.",
+  "tasks": [
+    {
+      "id": "F1-MCP-CATALOG",
+      "title": "Expor o catálogo MCP verificado ao operador",
+      "acceptance": "Startup verifica pin e formato; API e Studio autorizam apenas operador; catálogo não executa ferramentas",
+      "role": "Integration", "priority": 1, "after": []
+    },
+    {
+      "id": "F1-MCP-PURE-CALL",
+      "title": "Especificar e validar a chamada controlada de uma ferramenta MCP pura",
+      "acceptance": "Fixture determinística local com seleção explícita do operador, esquema fixado, argumentos validados e prazos verificáveis",
+      "role": "Integration", "priority": 2, "after": ["F1-MCP-CATALOG"]
+    }
+  ]
+}

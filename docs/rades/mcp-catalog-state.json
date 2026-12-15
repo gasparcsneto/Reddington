@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-mcp-catalog",
+  "predecessor": "docs/rades/mcp-state.json",
+  "baseline": "318ad57ea65b2a0de099d1f1a02ffeadba41fed0",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-mcp-catalog",
+  "plan_digest": "a76b273a016ae12cb40f0b19358eaea793d21aa5064af9f41aa2cf6f7343b828",
+  "completed": {
+    "F1-MCP-CATALOG": "docs/phase-1/mcp-catalog.md"
+  }
+}

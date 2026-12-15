@@ -80,6 +80,12 @@ impl Access {
             .is_none_or(|session| session.principal.role == Role::Operator)
     }
 
+    pub fn authenticated_operator(&self) -> bool {
+        self.0.as_ref().is_some_and(|session| {
+            session.principal.role == Role::Operator && session.active(Instant::now())
+        })
+    }
+
     pub fn active(&self) -> bool {
         self.0
             .as_ref()
@@ -239,7 +245,7 @@ fn bearer(headers: &HeaderMap) -> Option<DigestBytes> {
     token_digest(value)
 }
 
-fn failure(status: StatusCode, message: &str) -> Response {
+pub(crate) fn failure(status: StatusCode, message: &str) -> Response {
     let mut response = (status, Json(json!({"message":message}))).into_response();
     if status == StatusCode::UNAUTHORIZED {
         response
