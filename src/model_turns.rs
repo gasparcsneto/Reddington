@@ -160,6 +160,7 @@ pub enum ModelTurnStop {
     ProviderFailed,
     InvalidOutput,
     ContextLimit,
+    ContextUnverified,
 }
 
 impl ModelTurnStop {
@@ -175,6 +176,7 @@ impl ModelTurnStop {
             Self::ProviderFailed => ("failed", "provider_failed"),
             Self::InvalidOutput => ("failed", "invalid_output"),
             Self::ContextLimit => ("failed", "context_limit"),
+            Self::ContextUnverified => ("failed", "context_unverified"),
         }
     }
 }

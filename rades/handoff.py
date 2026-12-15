@@ -15,9 +15,9 @@ from rades import ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/local-model-context-probe-state.json")
-PLAN = Path("docs/rades/local-model-context-probe-plan.json")
-LEDGER = Path(".rades/local-model-context-probe.sqlite")
+CHECKPOINT = Path("docs/rades/local-model-context-guard-state.json")
+PLAN = Path("docs/rades/local-model-context-guard-plan.json")
+LEDGER = Path(".rades/local-model-context-guard.sqlite")
 WORKFLOW = "phase-0.yml"
 BUDGET = 2
 LEASE_SECONDS = 15 * 60

@@ -13,6 +13,8 @@ use reddington::model_turns::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::convert::Infallible;
+use std::fs::File;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -23,6 +25,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 const MAX_FRAME: usize = 16_384;
+const MAX_CONTEXT_POLICY: u64 = 4_096;
 pub(crate) const WINDOW: Duration = Duration::from_millis(MODEL_TURN_WINDOW_MS as u64);
 pub(crate) const BUFFERED_FRAMES: usize = 4;
 
@@ -30,10 +33,52 @@ pub type ModelConfig = Option<Arc<LocalModel>>;
 
 pub struct LocalModel {
     port: u16,
-    bridge: PathBuf,
+    bridge: Bridge,
     quota: Arc<Semaphore>,
     profiles: BTreeSet<String>,
     pub(crate) config_id: String,
+}
+
+enum Bridge {
+    External(PathBuf),
+    Guarded(ContextPolicy),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ContextPolicy {
+    model_alias: String,
+    build_info: String,
+    context_tokens: u32,
+    template_sha256: String,
+}
+
+impl ContextPolicy {
+    fn load(path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err("model context policy must be a regular file".into());
+        }
+        let mut data = Vec::new();
+        file.take(MAX_CONTEXT_POLICY + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > MAX_CONTEXT_POLICY {
+            return Err("model context policy exceeds 4 KiB".into());
+        }
+        let policy: Self =
+            serde_json::from_slice(&data).map_err(|_| "invalid model context policy JSON")?;
+        if policy.model_alias.trim().is_empty()
+            || policy.build_info.trim().is_empty()
+            || policy.context_tokens <= 96
+            || policy.template_sha256.len() != 64
+            || !policy
+                .template_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err("invalid model context policy".into());
+        }
+        Ok(policy)
+    }
 }
 
 impl LocalModel {
@@ -42,12 +87,21 @@ impl LocalModel {
             return Ok(None);
         };
         let port: u16 = port.to_str().ok_or("invalid model port")?.parse()?;
-        let bridge = PathBuf::from(
-            std::env::var_os("REDDINGTON_MODEL_BRIDGE").ok_or("model bridge path is required")?,
-        );
-        if port == 0 || !bridge.is_absolute() || !bridge.is_file() {
-            return Err("provide a nonzero model port and an absolute bridge path".into());
+        if port == 0 {
+            return Err("provide a nonzero model port".into());
         }
+        let bridge = if let Some(policy) = std::env::var_os("REDDINGTON_MODEL_CONTEXT_POLICY") {
+            Bridge::Guarded(ContextPolicy::load(policy.into())?)
+        } else {
+            let path = PathBuf::from(
+                std::env::var_os("REDDINGTON_MODEL_BRIDGE")
+                    .ok_or("model bridge path is required")?,
+            );
+            if !path.is_absolute() || !path.is_file() {
+                return Err("provide an absolute model bridge path".into());
+            }
+            Bridge::External(path)
+        };
         let configured = identity
             .map(Identity::configured_profiles)
             .unwrap_or_default();
@@ -86,11 +140,22 @@ impl LocalModel {
         self.quota.clone().try_acquire_owned().ok()
     }
 
+    pub(crate) fn checks_context(&self) -> bool {
+        matches!(self.bridge, Bridge::Guarded(_))
+    }
+
     fn spawn(&self) -> std::io::Result<Child> {
-        Command::new("/usr/bin/python3")
-            .args(["-I", "-u"])
-            .arg(&self.bridge)
-            .arg(self.port.to_string())
+        let mut command = Command::new("/usr/bin/python3");
+        command.args(["-I", "-u"]);
+        let port = self.port.to_string();
+        match &self.bridge {
+            Bridge::External(path) => command.arg(path).arg(port),
+            Bridge::Guarded(policy) => command
+                .args(["-c", include_str!("../integrations/llama_stream.py")])
+                .arg(port)
+                .arg(serde_json::to_string(policy).map_err(std::io::Error::other)?),
+        };
+        command
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -139,6 +204,7 @@ async fn read_bridge(
     child: &mut Child,
     prompt: &str,
     tx: &mpsc::Sender<Event>,
+    guarded: bool,
 ) -> Result<ModelOutput, ModelTurnStop> {
     let mut stdin = child.stdin.take().ok_or(ModelTurnStop::ProviderFailed)?;
     stdin
@@ -148,6 +214,7 @@ async fn read_bridge(
     drop(stdin);
     let mut reader = BufReader::new(child.stdout.take().ok_or(ModelTurnStop::ProviderFailed)?);
     let mut text = String::new();
+    let mut streamed = false;
     for _ in 0..128 {
         let mut line = Vec::new();
         (&mut reader)
@@ -183,6 +250,7 @@ async fn read_bridge(
                 });
             }
             Event::Text { text: chunk } => {
+                streamed = true;
                 if text.len() + chunk.len() > MAX_MODEL_OUTPUT_BYTES {
                     return Err(ModelTurnStop::InvalidOutput);
                 }
@@ -190,6 +258,15 @@ async fn read_bridge(
                 tx.send(Event::Text { text: chunk })
                     .await
                     .map_err(|_| ModelTurnStop::Disconnected)?;
+            }
+            Event::Error {
+                code: Some(code), ..
+            } if guarded && !streamed => {
+                return Err(match code.as_str() {
+                    "context_limit" => ModelTurnStop::ContextLimit,
+                    "context_unverified" => ModelTurnStop::ContextUnverified,
+                    _ => ModelTurnStop::InvalidOutput,
+                });
             }
             _ => return Err(ModelTurnStop::InvalidOutput),
         }
@@ -229,7 +306,7 @@ pub(crate) async fn generate(
         _ = tx.closed() => Err(ModelTurnStop::Disconnected),
         _ = revoked(access) => Err(ModelTurnStop::SessionEnded),
         _ = sleep_until(deadline) => Err(ModelTurnStop::Timeout),
-        result = read_bridge(&mut child, prompt, tx) => result,
+        result = read_bridge(&mut child, prompt, tx, model.checks_context()) => result,
     };
     if result.is_err() {
         // Keep the shared slot until this child has exited and been reaped.
@@ -241,6 +318,15 @@ pub(crate) async fn generate(
 
 pub(crate) async fn notify(tx: &mpsc::Sender<Event>, event: Event) {
     let _ = timeout(Duration::from_secs(1), tx.send(event)).await;
+}
+
+pub(crate) fn problem_message(problem: ModelTurnStop) -> &'static str {
+    match problem {
+        ModelTurnStop::Timeout => "Local inference timed out",
+        ModelTurnStop::ContextLimit => "Prompt exceeds the local model context budget",
+        ModelTurnStop::ContextUnverified => "Local model context could not be verified",
+        _ => "Local inference did not complete",
+    }
 }
 
 pub(crate) fn stream_response(
@@ -292,12 +378,12 @@ pub async fn start(
             Ok(output) => Event::finished(&output),
             Err(ModelTurnStop::Disconnected) => return,
             Err(problem) => Event::Error {
-                message: match problem {
-                    ModelTurnStop::Timeout => "Local inference timed out",
-                    _ => "Local inference did not complete",
-                }
-                .into(),
-                code: None,
+                message: problem_message(problem).into(),
+                code: matches!(
+                    problem,
+                    ModelTurnStop::ContextLimit | ModelTurnStop::ContextUnverified
+                )
+                .then(|| problem.code().into()),
             },
         };
         notify(&tx, event).await;
@@ -313,8 +399,10 @@ mod tests {
     async fn timeout_reaps_the_bridge_before_returning() {
         let model = LocalModel {
             port: 1,
-            bridge: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/inference_silent.py"),
+            bridge: Bridge::External(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/inference_silent.py"),
+            ),
             quota: Arc::new(Semaphore::new(1)),
             profiles: BTreeSet::new(),
             config_id: "timeout-fixture".into(),
