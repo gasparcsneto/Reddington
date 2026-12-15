@@ -46,3 +46,11 @@ a chave do pedido para consultar o recibo na mesma sessão lógica. Dois
 viewports do Chromium confirmaram fluxo real, cancelamento e nova
 consulta. A habilitação de anexos depende de evidência específica sobre
 o contexto efetivo. [Ensaio e contadores](../phase-1/studio-profile-inference.md)
+
+## Fronteira de contexto medida
+
+O ensaio com llama.cpp b7966 e o GGUF fixado confirmou 672 tokens
+renderizados com reserva de 96 em um slot de 768. Entradas maiores
+podem receber HTTP 200 com saída curta ou com deslocamento da janela.
+A admissão futura mede a mensagem completa antes do despacho e
+preserva o teto de bytes. [Matriz e reprodução](../phase-1/local-model-context-probe.md)

@@ -279,3 +279,13 @@ recovery of the model slot after cancellation. The next lot measures the
 effective context boundary before enabling text attachments.
 [Studio and real-model evidence](docs/phase-1/studio-profile-inference.md) ·
 [Checkpoint](docs/rades/studio-profile-inference-state.json)
+
+## F1-LOCAL-MODEL-CONTEXT-PROBE
+
+The pinned llama.cpp build reported a 768-token context per slot.
+Template-aware accounting and controlled output found a 672-token
+input boundary for a 96-token reserve. The probe distinguishes HTTP
+refusal, shortened output and context shifts. The next lot implements
+preflight on the verified route before opening generation.
+[Probe and reproduction](docs/phase-1/local-model-context-probe.md) ·
+[Checkpoint](docs/rades/local-model-context-probe-state.json)
