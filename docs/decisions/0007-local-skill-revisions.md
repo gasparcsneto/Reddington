@@ -64,3 +64,12 @@ admissão SQLite sob a barreira de sessão. O anexo segue em um campo
 próprio do contexto, com confiança de dado. O recibo recupera a
 seleção da requisição persistida no esquema v8.
 [Turno e evidências](../phase-1/skills-turn-context.md)
+
+## Seleção no Studio
+
+O perfil revisa o texto literal da revisão concedida e confirma a seleção
+antes de enviar o turno. A confirmação se aplica à referência imutável e à
+geração vistas. Depois de uma recusa por revogação, a atualização do
+catálogo exige nova escolha. O Studio mostra a proveniência a partir do
+recibo.
+[Studio e evidências](../phase-1/studio-skill-turn.md)

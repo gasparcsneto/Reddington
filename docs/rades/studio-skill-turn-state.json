@@ -1,0 +1,19 @@
+{
+  "branch": "feat/f1-studio-skill-turn",
+  "predecessor": "docs/rades/skills-turn-context-state.json",
+  "baseline": "d74385bdba0df8dc507b6104ebf037b0c80030a6",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-studio-skill-turn",
+  "plan_digest": "c6aed918d7efee9d80e123de9148417187d481ed5ad2b2e30b4771e09da089c2",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md",
+    "F1-MCP-WORKFLOW-DISPATCH": "docs/phase-1/mcp-workflow-dispatch.md",
+    "F1-STUDIO-MCP-WORKFLOW": "docs/phase-1/studio-mcp-workflow.md",
+    "F1-SKILLS-CONTRACT": "docs/phase-1/skills-contract.md",
+    "F1-SKILLS-STORE": "docs/phase-1/skills-store.md",
+    "F1-SKILLS-API": "docs/phase-1/skills-api.md",
+    "F1-SKILLS-TURN-CONTEXT": "docs/phase-1/skills-turn-context.md",
+    "F1-STUDIO-SKILL-TURN": "docs/phase-1/studio-skill-turn.md"
+  }
+}

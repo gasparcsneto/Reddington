@@ -128,3 +128,27 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #workflow-mcp-panel button { min-height: 36px; font-size: .8rem; }
 #workflow-mcp-arguments { white-space: pre-wrap; max-height: 180px; overflow: auto; }
 #workflow-mcp-status:empty { margin: 0; }
+
+#agent-skill-panel {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  background: #fffdfa;
+}
+.agent-skill-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#agent-skill-panel button { min-height: 38px; }
+#agent-skill-markdown {
+  margin: 8px 0 0;
+  padding: 10px;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--paper);
+}
+#agent-skill-status { margin: 8px 0 0; font-size: .8rem; }
+#agent-skill-status:empty { margin: 0; }

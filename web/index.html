@@ -137,12 +137,35 @@
         <label id="tool-config" for="tool-argument" hidden>Tool argument
           <input id="tool-argument" value="null">
         </label>
+        <section id="agent-skill-panel" aria-labelledby="agent-skill-title" hidden>
+          <h2 id="agent-skill-title">Turn skill</h2>
+          <label for="agent-skill-choice">Skill
+            <select id="agent-skill-choice"><option value="">No skill</option></select>
+          </label>
+          <div class="agent-skill-actions">
+            <button id="agent-skill-review" type="button">Review skill</button>
+            <button id="agent-skill-refresh" type="button">Refresh skills</button>
+          </div>
+          <div id="agent-skill-preview" hidden>
+            <dl class="catalog-meta">
+              <dt>Reviewed revision</dt><dd id="agent-skill-reviewed"></dd>
+              <dt>Package SHA-256</dt><dd><code id="agent-skill-digest"></code></dd>
+            </dl>
+            <pre id="agent-skill-markdown" aria-label="Skill Markdown" tabindex="0"></pre>
+            <button id="agent-skill-use" type="button">Use reviewed skill</button>
+          </div>
+          <p id="agent-skill-status" role="status"></p>
+        </section>
         <label for="agent-input">Prompt
           <textarea id="agent-input" rows="3" maxlength="8192"></textarea>
         </label>
         <button id="agent-send" type="button" disabled>Send turn</button>
         <button id="agent-cancel" type="button" hidden>Cancel prompt</button>
         <pre id="agent-result" aria-label="Agent result" aria-live="polite"></pre>
+        <dl id="agent-skill-receipt" class="catalog-meta" aria-label="Recorded skill provenance" hidden>
+          <dt>Recorded skill</dt><dd id="agent-skill-recorded"></dd>
+          <dt>Package SHA-256</dt><dd><code id="agent-skill-recorded-digest"></code></dd>
+        </dl>
       </details>
       <details class="agent-panel" id="effect-panel" hidden>
         <summary>Tool approval</summary>

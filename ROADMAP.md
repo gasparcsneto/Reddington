@@ -210,3 +210,13 @@ and old records keep their canonical replay behavior. The next lot
 adds selection and receipt inspection in Studio.
 [Turn context and evidence](docs/phase-1/skills-turn-context.md) ·
 [Checkpoint](docs/rades/skills-turn-context-state.json)
+
+## F1-STUDIO-SKILL-TURN
+
+An authenticated profile can review granted skill revisions as literal
+text, select one by keyboard and inspect its provenance in a deterministic
+turn receipt. Desktop and smartphone tests exercise revocation and a
+fresh selection. The next lot connects operator publication and grants
+to the Studio.
+[Studio and acceptance evidence](docs/phase-1/studio-skill-turn.md) ·
+[Checkpoint](docs/rades/studio-skill-turn-state.json)
