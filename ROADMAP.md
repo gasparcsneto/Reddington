@@ -675,3 +675,12 @@ writes, bounded snapshots, rollback and managed backup recovery.
 The next increment adds the authenticated HTTP surface.
 [Store and evidence](docs/phase-1/profile-kanban-store.md) ·
 [Checkpoint](docs/rades/profile-kanban-store-state.json)
+
+## F1-PROFILE-KANBAN-API
+
+Authenticated profile members can create boards, review bounded
+snapshots and apply versioned card commands through HTTP. Loopback
+tests cover competing revisions, cycles, prerequisites, session
+revocation and restart. The next increment adds the Kanban Studio.
+[API and evidence](docs/phase-1/profile-kanban-api.md) ·
+[Checkpoint](docs/rades/profile-kanban-api-state.json)

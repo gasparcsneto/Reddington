@@ -1,0 +1,44 @@
+{
+  "baseline": "9b0e29dcfa66c67ff2aa4e8cd9fdf75f54399b93",
+  "baseline_ci": 49576594912,
+  "rust_passed": 102,
+  "rust_ignored": 2,
+  "checks": [
+    "cargo fmt --all",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings"
+  ],
+  "kanban_api": {
+    "kanban_api": "passed",
+    "checks": [
+      "authenticated_profile",
+      "strict_bodies",
+      "bounded_pages",
+      "board_isolation",
+      "concurrent_revision",
+      "cycle_and_readiness",
+      "explicit_terminal_commands",
+      "sanitized_events",
+      "capacity",
+      "revocation",
+      "restart",
+      "manual_transitions_without_dispatch"
+    ]
+  },
+  "goals_api_regression": {
+    "goals_api": "passed",
+    "checks": [
+      "auth_and_profile_scope",
+      "strict_envelopes",
+      "bounded_pages",
+      "revision_conflict",
+      "explicit_completion",
+      "sanitized_events",
+      "revocation",
+      "restart_recovery",
+      "activation_without_dispatch"
+    ]
+  },
+  "network": "isolated loopback namespace, Rust server and SQLite",
+  "next_task": "F1-PROFILE-KANBAN-STUDIO"
+}
