@@ -38,3 +38,12 @@ A Continuidade 062 mantém a espera de CI entre sessões. Use
 `python3 -m rades.handoff --pr N --wait-ci 300` para observar o SHA
 do checkout e `--claim` ao reservar a próxima tarefa autorizada.
 [Operação, limites e recuperação](ci-continuity.md)
+
+A Continuidade 108 separa o PR candidato do inventário de PRs
+ativos. A consulta direto ao candidato conserva a validação de
+rascunho, branch, SHA e CI. A listagem GraphQL pede somente os
+números dos PRs e pagina enquanto houver resultados. Se a
+listagem falhar depois de a CI ter sido observada, o próximo
+handoff usa o mesmo checkpoint de espera e revalida o candidato
+antes da reserva.
+[Evidência e operação](../phase-1/rades-github-attestation.md)

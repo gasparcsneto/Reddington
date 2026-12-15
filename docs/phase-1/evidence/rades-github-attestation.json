@@ -1,0 +1,24 @@
+{
+  "baseline": "ad2694853ef1e9547bd0b70d32c726a7aa481d9d",
+  "baseline_ci": 49672653421,
+  "new_python_cases": 7,
+  "python_passed": 286,
+  "checks": [
+    "candidate_loaded_directly",
+    "only_pr_numbers_requested_in_paginated_graphql",
+    "verified_authority_and_exact_head_ci_before_inventory",
+    "missing_nondraft_or_closed_candidate_rejected",
+    "foreign_ci_and_unauthorized_comment_rejected",
+    "candidate_must_be_present_in_active_inventory",
+    "timeout_preserves_verified_ci_and_does_not_consume_attempt"
+  ],
+  "read_only_probe": {
+    "pr": 104,
+    "head": "ad2694853ef1e9547bd0b70d32c726a7aa481d9d",
+    "actions": 49672653421,
+    "active_prs": 104,
+    "unique_prs": 104,
+    "duration_seconds_single_observation": 4.44
+  },
+  "next_task": "F1-WORKFLOW-RUN-RETENTION-API"
+}

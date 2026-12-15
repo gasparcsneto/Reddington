@@ -1077,3 +1077,13 @@ timeout while listing over one hundred open PRs. The next product
 increment exposes the retention policy to authenticated operators.
 [Store and evidence](docs/phase-1/workflow-run-retention-store.md) ·
 [Checkpoint](docs/rades/workflow-run-retention-store-state.json)
+
+## F1-RADES-GITHUB-ATTESTATION
+
+The handoff checks the candidate directly and reads active PR
+numbers through GraphQL pagination. A timeout during inventory
+keeps the exact-head CI result and leaves the implementation
+attempt budget untouched. Retention policy management is the
+next product increment.
+[Handoff and evidence](docs/phase-1/rades-github-attestation.md) ·
+[Checkpoint](docs/rades/rades-github-attestation-state.json)
