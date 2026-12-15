@@ -745,3 +745,13 @@ specifies authorization and durable identity for conditional local
 delivery in an independent model.
 [Studio and evidence](docs/phase-1/studio-profile-routines.md) ·
 [Checkpoint](docs/rades/studio-profile-routines-state.json)
+
+## F1-PROFILE-ROUTINES-DELIVERY-CONTRACT
+
+The SQLite reference specifies optional same-profile inbox delivery.
+It pins authorization to a generation, applies an explicit occurrence
+condition, and verifies revocation, competing consumers and atomic
+publication. Existing occurrences remain inert. The next increment
+implements the Rust store and migration without backfilling delivery.
+[Contract and evidence](docs/phase-1/profile-routines-delivery-contract.md) ·
+[Checkpoint](docs/rades/profile-routines-delivery-contract-state.json)
