@@ -32,8 +32,7 @@ destinos de rede não são campos de requisição.
 
 Este incremento valida texto simples. A admissão de anexos depende de
 evidência sobre o limite efetivo do contexto, inclusive o template e a
-reserva de saída. A integração dessa rota ao Studio e um ensaio por perfil
-com GGUF real estão no próximo lote.
+reserva de saída. O Studio usa essa rota para inferência por perfil. [Ensaio com GGUF real](studio-profile-inference.md)
 
 ## Evidência reproduzível
 
