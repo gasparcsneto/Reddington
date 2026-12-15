@@ -84,6 +84,87 @@
         <pre id="result" aria-label="Run result">Select a run or execute the workflow.</pre>
         <ol id="events" aria-label="Execution events"></ol>
       </div>
+      <details id="workflow-schedules" class="workflow-schedules" hidden>
+        <summary>Workflow schedules</summary>
+        <p id="schedule-status" role="status"></p>
+        <div class="schedule-actions">
+          <button id="schedule-new" type="button">New schedule</button>
+          <button id="schedule-refresh" type="button">Refresh schedules</button>
+        </div>
+        <ul id="schedule-list" aria-label="Saved schedules"></ul>
+        <div class="schedule-actions">
+          <button id="schedule-prev" type="button" hidden>Previous schedules</button>
+          <button id="schedule-next" type="button" hidden>Next schedules</button>
+        </div>
+        <form id="schedule-form" aria-labelledby="schedule-form-title" hidden>
+          <h2 id="schedule-form-title"></h2>
+          <fieldset id="schedule-fields">
+            <label id="schedule-key-field">Schedule key
+              <input id="schedule-key" required maxlength="64" pattern="[A-Za-z0-9_\-]+" spellcheck="false">
+            </label>
+            <label>Workflow ID
+              <input id="schedule-workflow" required maxlength="64" pattern="[A-Za-z0-9_\-]+" spellcheck="false">
+            </label>
+            <label>Published revision
+              <input id="schedule-publication" type="number" min="1" max="9007199254740991" required>
+            </label>
+            <label>Start date and time (UTC)
+              <input id="schedule-start" type="datetime-local" step="0.001" min="1970-01-01T00:00" max="9999-12-31T23:59:59.999" required>
+            </label>
+            <label>Frequency
+              <select id="schedule-frequency">
+                <option value="once">Once</option>
+                <option value="interval">Fixed interval</option>
+              </select>
+            </label>
+            <label id="schedule-interval-field" hidden>Interval (seconds)
+              <input id="schedule-interval" type="number" min="60" max="31536000" step="0.001" value="86400" required disabled>
+            </label>
+            <label>Late tolerance (seconds)
+              <input id="schedule-grace" type="number" min="0" max="60" step="0.001" value="60" required>
+            </label>
+            <label>Missed times
+              <select id="schedule-misfire">
+                <option value="skip">Skip missed times</option>
+                <option value="coalesce_latest">Run the latest within 24 hours</option>
+              </select>
+            </label>
+          </fieldset>
+          <div class="schedule-actions">
+            <button id="schedule-save" type="submit"></button>
+            <button id="schedule-cancel-form" type="button">Cancel edit</button>
+          </div>
+        </form>
+        <section id="schedule-detail" aria-labelledby="schedule-heading" hidden>
+          <h2 id="schedule-heading" tabindex="-1"></h2>
+          <p id="schedule-meta"></p>
+          <dl id="schedule-definition"></dl>
+          <div class="schedule-actions">
+            <button id="schedule-edit" type="button">Edit schedule</button>
+            <button id="schedule-enable" type="button">Review activation</button>
+            <button id="schedule-pause" type="button">Pause schedule</button>
+            <button id="schedule-revoke" type="button">Review publication revocation</button>
+          </div>
+          <section id="schedule-review" aria-labelledby="schedule-review-heading" hidden>
+            <h2 id="schedule-review-heading" tabindex="-1"></h2>
+            <p id="schedule-review-summary"></p>
+            <div class="schedule-actions">
+              <button id="schedule-confirm" type="button"></button>
+              <button id="schedule-cancel-review" type="button">Cancel review</button>
+            </div>
+          </section>
+          <section id="schedule-history" aria-labelledby="schedule-history-heading">
+            <h2 id="schedule-history-heading" tabindex="-1">Schedule decisions</h2>
+            <ol id="schedule-decisions"></ol>
+            <p id="schedule-no-decisions" hidden>No decisions for this page.</p>
+            <div class="schedule-actions">
+              <button id="schedule-history-prev" type="button" hidden>Previous decisions</button>
+              <button id="schedule-history-next" type="button" hidden>Next decisions</button>
+              <button id="schedule-history-refresh" type="button">Refresh decisions</button>
+            </div>
+          </section>
+        </section>
+      </details>
     </section>
     <details id="profile-kanban" class="kanban-workspace" hidden>
       <summary>Kanban boards</summary>

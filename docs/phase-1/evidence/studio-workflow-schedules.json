@@ -1,0 +1,40 @@
+{
+  "baseline": "60685fc239ea3a17869c9552e64cb6784912b964",
+  "baseline_ci": 49611999991,
+  "schema": 20,
+  "local_browser": {
+    "chromium": "156.0.8078.79",
+    "viewports": [[1440, 900], [390, 844]],
+    "timezone": "America/Sao_Paulo",
+    "backend": "Rust and SQLite on isolated loopback",
+    "result": "passed"
+  },
+  "test_commands": [
+    "node --input-type=module --check < web/editor.js",
+    "node --input-type=module --check < web/workflow-schedules.js",
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/studio_workflow_schedules_smoke.py",
+    "python3 tests/studio_profile_routine_delivery_smoke.py",
+    "python3 tests/workflow_schedule_api_smoke.py",
+    "python3 -m rades.handoff"
+  ],
+  "rust_passed": 134,
+  "rust_ignored": 2,
+  "checks": [
+    "operator_scope",
+    "keyboard",
+    "utc_input",
+    "publication_pin_review",
+    "revision_conflict",
+    "refresh_preserves_edit_revision",
+    "enable_and_pause",
+    "review_and_revoke",
+    "catalog_and_history_pagination",
+    "signout_clears_late_read",
+    "no_horizontal_overflow"
+  ],
+  "scope": "The Chromium test performs operator actions over HTTP and uses eleven seeded history decisions for pagination. Runtime generation of decisions is covered by earlier process/API tests. The hosted CI runs JavaScript syntax, Rust, and HTTP compatibility checks.",
+  "next_task": "F1-WORKFLOW-WEBHOOK-CONTRACT"
+}
