@@ -1,6 +1,6 @@
 # ADR 0026 · Retenção opt-in de detalhes de execução
 
-**Estado** · Validada no modelo, no store Rust e na API local SQLite v29.
+**Estado** · Validada no modelo, no store Rust, na API local SQLite v29 e no Studio.
 
 A política de retenção opera por workflow. A aplicação local
 exige uma prévia e confirmação de um lote pequeno. O corte fica
@@ -24,3 +24,4 @@ políticas operacionais e deve ser medido em outro incremento.
 [Contrato e aceitação](../phase-1/workflow-run-retention-contract.md)
 [Integração do store](../phase-1/workflow-run-retention-store.md)
 [Fronteira da API e verificação de prévia](../phase-1/workflow-run-retention-api.md)
+[Aceitação visual](../phase-1/studio-workflow-run-retention.md)

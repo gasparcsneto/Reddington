@@ -4,6 +4,7 @@ import { profileRoutines } from './profile-routines.js'
 import { workflowSchedules } from './workflow-schedules.js'
 import { workflowWebhooks } from './workflow-webhooks.js'
 import { workflowPortability } from './workflow-portability.js'
+import { workflowRunRetention } from './workflow-run-retention.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -13,6 +14,7 @@ const state = { doc: null, revision: null, selected: null, dirty: false, run: nu
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const portability = workflowPortability(apiFetch, openWorkflow, listWorkflows)
+const retention = workflowRunRetention(request, apiFetch, workflowJson, refreshRetainedRuns)
 let inference
 let effect
 let effectRequest
@@ -121,6 +123,7 @@ function markDirty() {
 function showRevision() {
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
   portability.publication(state.doc, state.revision)
+  retention.publication(state.doc?.id, state.revision)
 }
 
 function joinPortOffset(index) {
@@ -483,19 +486,33 @@ async function listWorkflows() {
   return entries
 }
 
-async function refreshHistory() {
+async function refreshHistory(signal) {
   if (!state.revision) return
-  const items = await request(`/api/workflows/${state.doc.id}/runs`)
+  const workflow = state.doc.id
+  const items = await request(`/api/workflows/${workflow}/runs`, undefined, 'GET', signal)
+  if (signal?.aborted || workflow !== state.doc?.id) return
   const container = byId('runs')
   container.replaceChildren()
   for (const run of items) {
     const button = document.createElement('button')
     button.type = 'button'
-    button.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
-    button.setAttribute('aria-current', String(state.run === run.id))
-    button.onclick = action(() => watch(run.id))
+    const expired = run.expired_ms !== undefined
+    button.textContent = `#${run.id} · ${expired ? 'expired' : run.state.replaceAll('_', ' ')}`
+    button.setAttribute('aria-current', String(!expired && state.run === run.id))
+    button.disabled = expired
+    if (expired) {
+      button.title = `Details expired at ${new Date(run.expired_ms).toISOString()}`
+    } else {
+      button.onclick = action(() => watch(run.id))
+    }
     container.append(button)
   }
+}
+
+async function refreshRetainedRuns(ids, signal) {
+  if (signal.aborted) return
+  if (ids.some(id => String(id?.rawJSON ?? id) === String(state.run))) resetRun()
+  await refreshHistory(signal)
 }
 
 function storeFields() {
@@ -818,7 +835,16 @@ async function watch(id) {
   resetWorkflowMcp()
   state.run = id
   byId('events').replaceChildren()
-  const run = await readWorkflowApi(`/api/runs/${id}`)
+  let run
+  try {
+    run = await readWorkflowApi(`/api/runs/${id}`)
+  } catch (error) {
+    if (state.run === id && error.cause?.error === 'run_details_expired') {
+      resetRun()
+      await refreshHistory()
+    }
+    throw error
+  }
   if (state.run !== id) return
   drawRun(run)
   if (terminal.has(run.state)) {
@@ -2639,6 +2665,7 @@ async function startWorkspace() {
       schedules.attach()
       webhooks.attach()
       portability.attach()
+      retention.attach()
       byId('skill-admin').hidden = false
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
@@ -2678,6 +2705,7 @@ byId('sign-out').onclick = action(async () => {
   schedules.reset()
   webhooks.reset()
   portability.reset()
+  retention.reset()
   stopStream()
   inference?.abort()
   clearMemorySearch()
@@ -2698,6 +2726,7 @@ byId('sign-out').onclick = action(async () => {
       schedules.attach()
       webhooks.attach()
       portability.attach()
+      retention.attach()
     }
     throw error
   }

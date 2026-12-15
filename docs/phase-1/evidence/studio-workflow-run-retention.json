@@ -1,0 +1,21 @@
+{
+  "baseline": "e08cd88b887062645d00b42a17a268ce15121d1e",
+  "baseline_ci": 49675721537,
+  "matrix_id": "N8-022",
+  "browser": "Chromium 156.0.8078.79",
+  "viewports": [[1440, 900], [390, 844]],
+  "checks": [
+    "original_brand_and_authenticated_operator",
+    "configure_opt_in_duration",
+    "review_workflow_id_cutoff_candidate_and_protected_count",
+    "keyboard_focus_and_cursor_pagination",
+    "cancel_review_and_switch_workflow",
+    "expired_review_rejected_then_refreshed",
+    "apply_only_after_explicit_confirmation",
+    "clear_open_details_and_disable_expired_run_in_history",
+    "protected_run_and_profile_isolation",
+    "portability_subworkflow_and_retention_http_regressions"
+  ],
+  "scope": "Chromium and real Rust store with temporary SQLite. GitHub CI validates JavaScript syntax and retention through HTTP. Physical disk compaction remains an operational concern.",
+  "next_task": "F1-WORKFLOW-EXPRESSIONS-CONTRACT"
+}
