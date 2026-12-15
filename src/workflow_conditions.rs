@@ -26,7 +26,7 @@ pub enum Port {
 }
 
 impl Port {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Main => "main",
             Self::True => "true",
@@ -125,7 +125,7 @@ impl Decision {
             .query_row(
                 "SELECT r.workflow_id,r.revision FROM runs r JOIN revisions v
              ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-             WHERE r.id=?1 AND v.ir_version IN (3,4)",
+             WHERE r.id=?1 AND v.ir_version IN (3,4,5)",
                 [run],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -156,7 +156,13 @@ impl Decision {
         }))
     }
 
-    pub(crate) fn record(self, tx: &Connection, run: i64, node: &str, now: i64) -> Result<()> {
+    pub(crate) fn record_selection(
+        &self,
+        tx: &Connection,
+        run: i64,
+        node: &str,
+        now: i64,
+    ) -> Result<()> {
         tx.execute(
             "UPDATE steps SET chosen_port=?3 WHERE run_id=?1 AND node_id=?2",
             params![run, node, self.port.as_str()],
@@ -165,6 +171,11 @@ impl Decision {
             "INSERT INTO events(run_id,node_id,kind,time_ms,branch) VALUES (?1,?2,'step.branch_selected',?3,?4)",
             params![run,node,now,self.port.as_str()],
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn record(self, tx: &Connection, run: i64, node: &str, now: i64) -> Result<()> {
+        self.record_selection(tx, run, node, now)?;
         let mut to_skip = Vec::new();
         for edge in self.workflow.edges.iter().filter(|edge| edge.from == node) {
             if edge.from_port == Some(self.port) {

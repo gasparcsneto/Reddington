@@ -27,3 +27,10 @@ com concorrência, propagação, fencing, rollback, reabertura e
 replay. A migração do banco Rust e a integração HTTP seguem como
 critérios do próximo incremento.
 [Contrato e evidência](../phase-1/workflow-join-contract.md)
+
+A Continuidade 095 integra o IR v5 ao SQLite v24 e à fila Rust.
+A qualificação inclui migração de uma base com timer IR v4,
+concorrência entre conexões e reabertura do servidor e do worker
+por HTTP. O Studio orienta o operador a editar publicações com
+portas nomeadas pela API até a etapa de edição visual.
+[Motor e evidência](../phase-1/workflow-join-engine.md)

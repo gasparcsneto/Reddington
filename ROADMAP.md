@@ -948,3 +948,13 @@ rollback, cancellation, and pinned replay. The next increment
 integrates the contract with the Rust runtime and validates recovery.
 [Contract and evidence](docs/phase-1/workflow-join-contract.md) ·
 [Checkpoint](docs/rades/workflow-join-contract-state.json)
+
+## F1-WORKFLOW-JOIN-ENGINE
+
+Rust publishes and manually runs IR v5. SQLite v24 records named inputs
+and resolves them from committed checkpoints and branch decisions.
+Acceptance covers worker restart over HTTP, concurrency, cancellation,
+oversized output, rollback, migration, and pinned replay. The next
+increment adds editing and inspection in Studio.
+[Engine and evidence](docs/phase-1/workflow-join-engine.md) ·
+[Checkpoint](docs/rades/workflow-join-engine-state.json)

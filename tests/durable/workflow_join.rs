@@ -1,0 +1,386 @@
+use super::{CURRENT_SCHEMA_VERSION, Database, remove_workflow_join_schema};
+use reddington::model::{Error, LEASE_MS, Publication, StartRun};
+use reddington::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
+use reddington::sqlite::SqliteStore;
+use reddington::worker::{PureExecutor, tick};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::sync::{Arc, Barrier};
+
+fn graph() -> Value {
+    json!({"schema_version":5,"id":"joined","name":"Join workflow","nodes":[
+        {"id":"start","kind":"manual"},
+        {"id":"left","kind":"set","fields":{"route":"left"}},
+        {"id":"right","kind":"set","fields":{"route":"right"}},
+        {"id":"join","kind":"join","inputs":["second","first"]},
+        {"id":"end","kind":"set","fields":{"done":true}}
+    ],"edges":[
+        {"from":"start","from_port":"main","to":"left","to_port":"main"},
+        {"from":"start","from_port":"main","to":"right","to_port":"main"},
+        {"from":"left","from_port":"main","to":"join","to_port":"first"},
+        {"from":"right","from_port":"main","to":"join","to_port":"second"},
+        {"from":"join","from_port":"main","to":"end","to_port":"main"}
+    ]})
+}
+
+fn publication(document: Value, expected_revision: Option<i64>) -> Publication {
+    Publication {
+        workflow: serde_json::from_value(document).unwrap(),
+        expected_revision,
+    }
+}
+
+fn publish(store: &mut SqliteStore, document: Value, expected_revision: Option<i64>) {
+    store
+        .publish(publication(document, expected_revision))
+        .unwrap();
+}
+
+fn queue(store: &mut SqliteStore, now: i64, input: Value) -> i64 {
+    store
+        .submit(
+            StartRun {
+                workflow_id: "joined".into(),
+                revision: None,
+                idempotency_key: None,
+                input: input.as_object().unwrap().clone(),
+            },
+            now,
+        )
+        .unwrap()
+        .run_id
+}
+
+fn tick_at(store: &mut SqliteStore, now: i64) -> bool {
+    tick(store, &PureExecutor, "driver", || now).unwrap()
+}
+
+fn drain(store: &mut SqliteStore, now: i64) {
+    for _ in 0..100 {
+        if !tick_at(store, now) {
+            return;
+        }
+    }
+    panic!("fixture failed to settle")
+}
+
+fn step(store: &SqliteStore, run: i64, id: &str) -> Value {
+    let run = store.run(run).unwrap();
+    serde_json::to_value(
+        run.steps
+            .into_iter()
+            .find(|step| step.node_id == id)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+fn event_count(store: &SqliteStore, run: i64, kind: &str) -> usize {
+    store
+        .events(run, 0, 200)
+        .unwrap()
+        .iter()
+        .filter(|event| event.kind == kind)
+        .count()
+}
+
+#[test]
+fn workflow_join_validates_ports_and_acyclic_topology() {
+    let database = Database::new();
+    let mut store = database.open();
+    for case in [
+        "wrong_version",
+        "missing_input",
+        "duplicate_input",
+        "missing_to_port",
+        "source_port",
+        "nested_cycle",
+        "too_many_inputs",
+        "detached_component",
+    ] {
+        let mut invalid = graph();
+        match case {
+            "wrong_version" => invalid["schema_version"] = json!(4),
+            "missing_input" => {
+                invalid["edges"].as_array_mut().unwrap().remove(3);
+            }
+            "duplicate_input" => invalid["edges"][3]["to_port"] = json!("first"),
+            "missing_to_port" => {
+                invalid["edges"][2]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("to_port");
+            }
+            "source_port" => invalid["edges"][2]["from_port"] = json!("true"),
+            "nested_cycle" => invalid["edges"][3]["from"] = json!("end"),
+            "too_many_inputs" => {
+                invalid["nodes"][3]["inputs"] = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"])
+            }
+            "detached_component" => {
+                invalid["edges"].as_array_mut().unwrap().remove(0);
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            matches!(
+                store.publish(publication(invalid, None)),
+                Err(Error::Invalid(_))
+            ),
+            "{case}"
+        );
+    }
+    publish(&mut store, graph(), None);
+}
+
+#[test]
+fn workflow_join_reopens_pending_wait_and_replays_pinned_order() {
+    let database = Database::new();
+    let mut store = database.open();
+    let mut spec = graph();
+    spec["nodes"][2] = json!({"id":"right","kind":"wait","wait_ms":30});
+    publish(&mut store, spec.clone(), None);
+    let run = queue(&mut store, 1, json!({"value":1.0}));
+    drain(&mut store, 1);
+    assert_eq!(step(&store, run, "join")["state"], "waiting");
+    assert_eq!(step(&store, run, "right")["wake_ms"], 31);
+    assert_eq!(event_count(&store, run, "step.join_ready"), 0);
+    drop(store);
+    let mut store = database.open();
+    spec["nodes"][3]["inputs"] = json!(["first", "second"]);
+    spec["nodes"][2]["wait_ms"] = json!(90);
+    publish(&mut store, spec, Some(1));
+    assert!(!tick_at(&mut store, 30));
+    drain(&mut store, 31);
+    let view = store.run(run).unwrap();
+    let wanted = json!({"done":true, "inputs":[
+        {"port":"second","state":"produced","value":{"value":1.0}},
+        {"port":"first","state":"produced","value":{"value":1.0,"route":"left"}}
+    ]});
+    assert_eq!(json!(view.output["end"]), wanted);
+    assert!(view.output["end"]["inputs"][0]["value"]["value"].is_f64());
+    assert_eq!(event_count(&store, run, "step.wait_elapsed"), 1);
+    assert_eq!(event_count(&store, run, "step.join_ready"), 1);
+    let replay = store.replay(run, 40).unwrap().run_id;
+    drain(&mut store, 40);
+    assert_eq!(step(&store, replay, "right")["wake_ms"], 70);
+    drain(&mut store, 70);
+    let cloned = store.run(replay).unwrap();
+    assert_eq!(
+        (cloned.revision, cloned.replay_of, cloned.output),
+        (1, Some(run), view.output)
+    );
+}
+
+#[test]
+fn workflow_join_waits_for_skips_and_preserves_an_empty_active_value() {
+    let database = Database::new();
+    let mut store = database.open();
+    let mut spec = graph();
+    spec["nodes"] = json!([
+        {"id":"start","kind":"manual"},
+        {"id":"gate","kind":"condition","predicate":{"op":"exists","path":["ok"]}},
+        {"id":"join","kind":"join","inputs":["second","first"]},
+        {"id":"end","kind":"set","fields":{}}
+    ]);
+    spec["edges"] = json!([
+        {"from":"start","from_port":"main","to":"gate","to_port":"main"},
+        {"from":"gate","from_port":"false","to":"join","to_port":"first"},
+        {"from":"gate","from_port":"true","to":"join","to_port":"second"},
+        {"from":"join","from_port":"main","to":"end","to_port":"main"}
+    ]);
+    publish(&mut store, spec.clone(), None);
+    let run = queue(&mut store, 1, json!({}));
+    drain(&mut store, 1);
+    assert_eq!(
+        json!(store.run(run).unwrap().output["end"]),
+        json!({"inputs":[
+            {"port":"second","state":"skipped"},
+            {"port":"first","state":"produced","value":{}}
+        ]})
+    );
+    assert_eq!(step(&store, run, "gate")["chosen_port"], "false");
+    spec["edges"][1]["from_port"] = json!("true");
+    publish(&mut store, spec, Some(1));
+    let ignored = queue(&mut store, 2, json!({}));
+    drain(&mut store, 2);
+    let view = store.run(ignored).unwrap();
+    assert_eq!(view.state, "succeeded");
+    assert_eq!(json!(view.output), json!({"gate":{}}));
+    for node in ["join", "end"] {
+        let skipped = step(&store, ignored, node);
+        assert_eq!(
+            (
+                skipped["state"].as_str(),
+                skipped["skipped_by"].as_str(),
+                skipped["attempt"].as_u64()
+            ),
+            (Some("skipped"), Some("gate"), Some(0))
+        );
+    }
+    assert_eq!(event_count(&store, ignored, "step.join_ready"), 0);
+}
+
+#[test]
+fn workflow_join_output_flows_through_a_waiting_leaf() {
+    let database = Database::new();
+    let mut store = database.open();
+    let mut spec = graph();
+    spec["nodes"][4] = json!({"id":"end","kind":"wait","wait_ms":10});
+    publish(&mut store, spec, None);
+    let run = queue(&mut store, 1, json!({}));
+    drain(&mut store, 1);
+    let joined = step(&store, run, "join");
+    assert_eq!(joined["state"], "succeeded");
+    assert_eq!(step(&store, run, "end")["state"], "sleeping");
+    assert!(!tick_at(&mut store, 10));
+    drain(&mut store, 11);
+    let finished = store.run(run).unwrap();
+    assert_eq!(finished.state, "succeeded");
+    assert_eq!(json!(finished.output["end"]), joined["output"]);
+    assert_eq!(event_count(&store, run, "step.wait_elapsed"), 1);
+}
+
+#[test]
+fn workflow_join_competing_writers_release_the_step_once() {
+    let database = Database::new();
+    let mut store = database.open();
+    publish(&mut store, graph(), None);
+    let run = queue(&mut store, 1, json!({}));
+    assert!(tick_at(&mut store, 1));
+    let barrier = Arc::new(Barrier::new(2));
+    std::thread::scope(|creator| {
+        let mut workers = Vec::new();
+        for name in ["one", "two"] {
+            let claim = store.claim(name, 1).unwrap().unwrap();
+            let mut writer = database.open();
+            let barrier = barrier.clone();
+            workers.push(creator.spawn(move || {
+                barrier.wait();
+                writer.finish(&claim, &claim.input, 1).unwrap();
+                barrier.wait();
+                writer.claim(name, 1).unwrap()
+            }));
+        }
+        let mut claims = workers
+            .into_iter()
+            .filter_map(|worker| worker.join().unwrap());
+        let join = claims.next().unwrap();
+        assert_eq!(join.node.id, "join");
+        assert!(claims.next().is_none());
+        store.finish(&join, &Default::default(), 1).unwrap();
+    });
+    drain(&mut store, 1);
+    assert_eq!(store.run(run).unwrap().state, "succeeded");
+    assert_eq!(step(&store, run, "join")["attempt"], 1);
+    assert_eq!(event_count(&store, run, "step.join_ready"), 1);
+}
+
+#[test]
+fn workflow_join_rolls_back_and_retries_only_a_valid_lease() {
+    let database = Database::new();
+    let mut store = database.open();
+    publish(&mut store, graph(), None);
+    let run = queue(&mut store, 1, json!({}));
+    assert!(tick_at(&mut store, 1));
+    assert!(tick_at(&mut store, 1));
+    let stale = store.claim("first", 1).unwrap().unwrap();
+    let control = Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    control
+        .execute_batch(
+            "CREATE TRIGGER fail_join BEFORE INSERT ON events WHEN NEW.kind='step.join_ready'
+        BEGIN SELECT RAISE(ABORT,'join fault'); END;",
+        )
+        .unwrap();
+    assert!(store.finish(&stale, &stale.input, 1).is_err());
+    assert_eq!(step(&store, run, "join")["state"], "waiting");
+    assert_eq!(step(&store, run, "right")["state"], "leased");
+    assert_eq!(control.query_row("SELECT state FROM workflow_inputs WHERE run_id=?1 AND node_id='join' AND port='second'",
+                                [run], |row| row.get::<_, String>(0)).unwrap(), "pending");
+    control.execute_batch("DROP TRIGGER fail_join;").unwrap();
+    drop(store);
+    let mut store = database.open();
+    let now = 2 + LEASE_MS;
+    let active = store.claim("replacement", now).unwrap().unwrap();
+    assert!(matches!(
+        store.finish(&stale, &stale.input, now),
+        Err(Error::StaleLease)
+    ));
+    store.finish(&active, &active.input, now).unwrap();
+    drain(&mut store, now);
+    assert_eq!(store.run(run).unwrap().state, "succeeded");
+    assert_eq!(event_count(&store, run, "step.join_ready"), 1);
+}
+
+#[test]
+fn workflow_join_fences_cancelled_failed_and_oversized_runs() {
+    let database = Database::new();
+    let mut store = database.open();
+    let mut spec = graph();
+    spec["nodes"][2] = json!({"id":"right","kind":"wait","wait_ms":30});
+    publish(&mut store, spec, None);
+    let cancelled = queue(&mut store, 1, json!({}));
+    drain(&mut store, 1);
+    store.cancel(cancelled, 30).unwrap();
+    drain(&mut store, 31);
+    assert_eq!(step(&store, cancelled, "join")["state"], "cancelled");
+    assert_eq!(event_count(&store, cancelled, "step.join_ready"), 0);
+
+    let failed = queue(&mut store, 40, json!({}));
+    assert!(tick_at(&mut store, 40));
+    let left = store.claim("faulty", 40).unwrap().unwrap();
+    assert_eq!(left.node.id, "left");
+    assert!(tick_at(&mut store, 40));
+    store.fail(&left, Failure::InvalidOutput, 41).unwrap();
+    drain(&mut store, 70);
+    assert_eq!(store.run(failed).unwrap().state, "dead_letter");
+    assert_eq!(step(&store, failed, "join")["state"], "cancelled");
+    assert_eq!(event_count(&store, failed, "step.wait_elapsed"), 0);
+
+    publish(&mut store, graph(), Some(1));
+    let oversized = queue(&mut store, 100, json!({"large":"x".repeat(33_000)}));
+    drain(&mut store, 100);
+    assert_eq!(store.run(oversized).unwrap().state, "dead_letter");
+    assert_eq!(step(&store, oversized, "join")["failure"], "invalid_output");
+    assert_eq!(step(&store, oversized, "end")["state"], "cancelled");
+}
+
+#[test]
+fn workflow_join_migrates_v23_with_an_armed_timer_and_unchanged_events() {
+    let database = Database::new();
+    let mut store = database.open();
+    publish(
+        &mut store,
+        json!({
+            "schema_version":4,"id":"joined","name":"Prior timed run",
+            "nodes":[{"kind":"manual","id":"start"},{"kind":"wait","id":"right","wait_ms":30}],
+            "edges":[{"from":"start","from_port":"main","to":"right"}]
+        }),
+        None,
+    );
+    let run = queue(&mut store, 1, json!({}));
+    drain(&mut store, 1);
+    let view = serde_json::to_value(store.run(run).unwrap()).unwrap();
+    let events = serde_json::to_value(store.events(run, 0, 200).unwrap()).unwrap();
+    drop(store);
+    let previous = Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    remove_workflow_join_schema(&previous);
+    previous.execute_batch("PRAGMA user_version=23").unwrap();
+    let mut store = database.open();
+    assert_eq!(
+        previous
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        CURRENT_SCHEMA_VERSION
+    );
+    assert_eq!(serde_json::to_value(store.run(run).unwrap()).unwrap(), view);
+    assert_eq!(
+        serde_json::to_value(store.events(run, 0, 200).unwrap()).unwrap(),
+        events
+    );
+    publish(&mut store, graph(), Some(1));
+    let current = queue(&mut store, 31, json!({}));
+    drain(&mut store, 31);
+    assert_eq!(store.run(run).unwrap().state, "succeeded");
+    assert_eq!(store.run(current).unwrap().state, "succeeded");
+    assert_eq!(event_count(&store, run, "step.join_ready"), 0);
+}
