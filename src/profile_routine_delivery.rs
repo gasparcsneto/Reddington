@@ -298,6 +298,21 @@ impl SqliteStore {
         Ok(grant)
     }
 
+    /// Read-only probe so an idle consumer does not take SQLite's write lock.
+    pub fn has_pending_routine_deliveries(
+        &self,
+        profile: &str,
+        allowed_profiles: &BTreeSet<String>,
+    ) -> Result<bool> {
+        validate_planner_profile(profile, allowed_profiles)?;
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM profile_routine_delivery_tickets
+               WHERE profile=?1 AND state='pending')",
+            [profile],
+            |row| row.get(0),
+        )?)
+    }
+
     /// The caller supplies the server-authorized profile set.
     pub fn deliver_pending_routine_occurrences(
         &mut self,

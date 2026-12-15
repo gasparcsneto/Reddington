@@ -11,10 +11,10 @@ def test_binary():
 
 
 @contextmanager
-def launch(binary, db_path, command=(), worker_mode="local", include_pid=False):
+def launch(binary, db_path, command=(), worker_mode="local", include_pid=False, stderr=None):
     environment = {**os.environ, "REDDINGTON_ADDR":"127.0.0.1:0",
                    "REDDINGTON_DB":str(db_path), "REDDINGTON_WORKER":worker_mode}
-    process = subprocess.Popen([str(binary), *command], stdout=subprocess.PIPE, text=True, env=environment)
+    process = subprocess.Popen([str(binary), *command], stdout=subprocess.PIPE, stderr=stderr, text=True, env=environment)
     try:
         with selectors.DefaultSelector() as ready:
             ready.register(process.stdout, selectors.EVENT_READ)

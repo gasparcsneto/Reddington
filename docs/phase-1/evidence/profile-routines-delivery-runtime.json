@@ -1,0 +1,33 @@
+{
+  "baseline": "45dd88674c6083cab791452c40163d6f5aba965d",
+  "baseline_ci": 49597550419,
+  "schema": 19,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --bin reddington profile_routines_supervisor",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/profile_routine_delivery_runtime_smoke.py",
+    "python3 tests/profile_routines_supervisor_smoke.py",
+    "python3 tests/profile_routines_api_smoke.py"
+  ],
+  "supervisor_rust_tests": 6,
+  "new_runtime_rust_tests": 2,
+  "rust_passed": 124,
+  "rust_ignored": 2,
+  "checks": [
+    "independent_planning_and_publication_batches",
+    "read_only_idle_probes",
+    "processing_previous_pending_items_after_capture_error",
+    "disabled_by_default",
+    "same_profile_inbox",
+    "revoked_and_silent_cases",
+    "process_rollback_and_restart",
+    "scope_changes_on_restart",
+    "persistent_deduplication",
+    "sanitized_failure",
+    "no_dispatch"
+  ],
+  "process_fixture": "Routine configuration is created through authenticated HTTP. The migrated database is seeded with grant and pending-delivery fixtures. The real supervisor performs capture, retry and publication over isolated loopback.",
+  "next_task": "F1-PROFILE-ROUTINES-DELIVERY-API"
+}

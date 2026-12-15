@@ -32,3 +32,11 @@ revoga concessões ativas com motivo `backup`. Isso dá ao
 perfil controle explícito sobre novas publicações após
 restaurar um snapshot antigo.
 [Store e recuperação](../phase-1/profile-routines-delivery-store.md)
+
+A Continuidade 076 conecta o consumidor ao supervisor de
+rotinas. Planejamento e publicação usam lotes e transações
+separados na mesma passagem pelos perfis autorizados.
+Consultas de leitura evitam adquirir o lock de escrita
+quando as filas estão vazias. A falha de publicação
+mantém pendências recuperáveis no reinício.
+[Supervisor de entrega e testes de processo](../phase-1/profile-routines-delivery-runtime.md)
