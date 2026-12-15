@@ -1,0 +1,29 @@
+{
+  "objective": "Validar inferência offline e tornar cada entrega do RADES retomável pelo GitHub.",
+  "tasks": [
+    {
+      "id": "C6-OFFLINE",
+      "title": "Executar um modelo offline e consumir o stream no Studio",
+      "acceptance": "Modelo público fixado, tokens do provedor, cancelamento e nova execução observados",
+      "role": "Engineer", "priority": 1, "after": []
+    },
+    {
+      "id": "C6-APPROVAL",
+      "title": "Aprovar ou negar uma ação local pelo Studio",
+      "acceptance": "A negação deixa o receptor intacto e a aprovação grava a reserva e o recibo",
+      "role": "Engineer", "priority": 2, "after": ["C6-OFFLINE"]
+    },
+    {
+      "id": "C6-RESUME",
+      "title": "Reconstituir o estado a partir de um PR validado",
+      "acceptance": "Seleção determinística e claim exclusivo, com CI e SHA conferidos",
+      "role": "Engineer", "priority": 3, "after": []
+    },
+    {
+      "id": "F1-IDENTITY",
+      "title": "Definir a fronteira de identidade do operador",
+      "acceptance": "Sessão autenticada mínima e autorização centralizada para memória, resultados e auditoria",
+      "role": "Security", "priority": 4, "after": ["C6-APPROVAL", "C6-RESUME"]
+    }
+  ]
+}

@@ -1,5 +1,8 @@
 const byId = (id) => document.getElementById(id)
 const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
+let inference
+let effect
+let effectRequest
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
 const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
@@ -287,6 +290,7 @@ function drawRun(run) {
   byId('cancel-run').hidden = terminal.has(run.state)
   byId('replay-run').hidden = !terminal.has(run.state)
   pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
+  if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
     steps: run.steps.map(({ node_id, state, attempt, output, failure }) => ({ node_id, state, attempt,
@@ -415,10 +419,71 @@ byId('memory-save').onclick = action(async () => {
   await request(`/api/memory/${scope('agent-profile')}/${key}`, { value: byId('memory-value').value }, 'PUT')
   message(`Saved memory ${key}.`)
 })
+
+function modelControls() {
+  const local = byId('agent-model').value === 'llama-local'
+  for (const id of ['agent-profile', 'agent-session', 'memory-key', 'memory-value', 'memory-save', 'agent-tool', 'tool-argument']) {
+    byId(id).disabled = local
+  }
+}
+
+async function infer(prompt) {
+  const controller = new AbortController()
+  inference = controller
+  byId('agent-cancel').hidden = false
+  const output = byId('agent-result')
+  output.textContent = ''
+  try {
+    const response = await fetch('/api/inference', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt }), signal: controller.signal,
+    })
+    if (!response.ok) throw new Error((await response.json()).message)
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    let finished = false
+    try {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += value
+        const lines = buffer.split('\n')
+        buffer = lines.pop()
+        for (const line of lines) {
+          const event = JSON.parse(line)
+          if (event.type === 'text') output.textContent += event.text
+          if (event.type === 'error') throw new Error(event.message)
+          if (event.type === 'finished') {
+            finished = true
+            if (event.usage) output.textContent += `\n\n${JSON.stringify(event.usage)}`
+            message('Local inference completed.')
+          }
+        }
+      }
+      if (!finished) throw new Error('Local stream closed before completion.')
+    } finally {
+      await reader.cancel()
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) throw error
+    message('Local prompt cancelled.')
+  } finally {
+    inference = undefined
+    byId('agent-cancel').hidden = true
+  }
+}
+
+byId('agent-model').onchange = modelControls
+byId('agent-cancel').onclick = () => inference?.abort()
 byId('agent-send').onclick = action(async () => {
   const button = byId('agent-send')
   button.disabled = true
+  byId('agent-model').disabled = true
   try {
+    if (byId('agent-model').value === 'llama-local') {
+      await infer(byId('agent-input').value)
+      return
+    }
     const id = byId('agent-tool').value
     let tool = null
     if (id) {
@@ -435,17 +500,54 @@ byId('agent-send').onclick = action(async () => {
     byId('agent-result').textContent = JSON.stringify({
       profile: turn.profile, session: turn.session, ...turn.reply,
     }, null, 2)
+    byId('effect-turn').value = turn.id
     message(`Recorded turn #${turn.id}.`)
   } finally {
+    byId('agent-model').disabled = false
     button.disabled = false
   }
 })
 
+function showEffect(record) {
+  effect = record
+  byId('effect-result').textContent = JSON.stringify(record, null, 2)
+  const waiting = record.state === 'awaiting_approval'
+  byId('effect-approve').hidden = !waiting
+  byId('effect-deny').hidden = !waiting
+  byId('effect-refresh').hidden = false
+}
+
+byId('effect-request').onclick = action(async () => {
+  const button = byId('effect-request')
+  const run_id = byId('effect-run').valueAsNumber
+  const turn_id = byId('effect-turn').valueAsNumber
+  const reservation = scope('effect-reservation')
+  if (![run_id, turn_id].every((id) => Number.isSafeInteger(id) && id > 0)) {
+    throw new Error('Enter valid run and turn IDs.')
+  }
+  const previous = effectRequest
+  const request_key = previous?.run_id === run_id && previous?.turn_id === turn_id &&
+    previous?.reservation === reservation ? previous.request_key : crypto.randomUUID()
+  effectRequest = { run_id, turn_id, reservation, request_key }
+  button.disabled = true
+  try {
+    showEffect(await request('/api/effects', effectRequest))
+    effectRequest = undefined
+  } finally {
+    button.disabled = false
+  }
+})
+byId('effect-approve').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}/approve`, {})))
+byId('effect-deny').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}/cancel`, {})))
+byId('effect-refresh').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}`)))
+
 async function loadAgentCatalog() {
-  const [models, tools] = await Promise.all([request('/api/models'), request('/api/tools')])
+  const [models, tools, effects] = await Promise.all([request('/api/models'), request('/api/tools'), request('/api/effects')])
   for (const model of models) byId('agent-model').add(new Option(model.id, model.id))
   for (const tool of tools) byId('agent-tool').add(new Option(tool.id, tool.id))
   byId('agent-send').disabled = models.length === 0
+  byId('effect-panel').hidden = !effects.enabled
+  modelControls()
 }
 
 try {

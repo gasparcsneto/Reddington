@@ -62,3 +62,16 @@ ports. [Operational evidence and next actions](docs/phase-1/continuity-005.md)
    use the evidence to scope distributed deployment.
 
 [Resumable RADES checkpoint](docs/rades/continuity-005-state.json)
+
+## Continuity 006
+
+The Studio streams real local inference through an optional llama.cpp bridge.
+Browser tests verify cancellation, a later prompt, provider usage and operator
+approval for a scoped local reservation. The RADES handoff validates the plan,
+the owner's GitHub directive, the exact reviewed SHA and its CI before
+claiming the next task on a registered runner. [Evidence and acceptance](docs/phase-1/continuity-006.md)
+
+The next task establishes a durable operator identity and access checks for
+profile memory, runs and audit. Model-generated tool proposals, shared memory
+and distributed runner activation follow the identity boundary and their
+respective acceptance tests. [Checkpoint](docs/rades/continuity-006-state.json)

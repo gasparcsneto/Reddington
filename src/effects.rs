@@ -97,6 +97,7 @@ pub struct Effect {
     pub profile: String,
     pub workflow: String,
     pub revision: i64,
+    pub reservation: String,
     pub action: String,
     pub compensate_of: Option<i64>,
     pub state: String,
@@ -131,11 +132,11 @@ fn audit(db: &Connection, id: i64, kind: &str, now: i64, actor: &str) -> Result<
 
 fn view(db: &Connection, id: i64) -> Result<Effect> {
     db.query_row(
-        "SELECT id,run_id,turn_id,profile,workflow,revision,action,compensate_of,state,attempt,failure
+        "SELECT id,run_id,turn_id,profile,workflow,revision,action,compensate_of,state,attempt,failure,reservation
          FROM effects WHERE id=?1", [id], |r| {
             Ok(Effect {id:r.get(0)?,run_id:r.get(1)?,turn_id:r.get(2)?,profile:r.get(3)?,
                 workflow:r.get(4)?,revision:r.get(5)?,action:r.get(6)?,compensate_of:r.get(7)?,
-                state:r.get(8)?,attempt:r.get(9)?,failure:r.get(10)?})
+                state:r.get(8)?,attempt:r.get(9)?,failure:r.get(10)?,reservation:r.get(11)?})
         },
     ).optional()?.ok_or(Error::NotFound)
 }

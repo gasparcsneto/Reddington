@@ -1,3 +1,5 @@
+mod inference;
+
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
@@ -375,18 +377,33 @@ async fn tools() -> Json<Vec<ToolDescriptor>> {
     Json(ToolRegistry::local().list())
 }
 
-async fn models() -> Json<serde_json::Value> {
-    Json(json!([{
+async fn models(
+    Extension(model): Extension<inference::ModelConfig>,
+) -> Json<Vec<serde_json::Value>> {
+    let mut models = vec![json!({
         "id": DeterministicProvider::ID,
         "streaming": false,
         "tool_calls": true,
         "max_input_bytes": DeterministicProvider::MAX_INPUT_BYTES,
         "context_tokens": null,
         "usage": false
-    }]))
+    })];
+    if model.is_some() {
+        models.push(
+            json!({"id":"llama-local","streaming":true,"tool_calls":false,
+                           "max_input_bytes":4096,"context_tokens":null,"usage":true}),
+        );
+    }
+    Json(models)
 }
 
 type EffectPolicy = Option<Arc<reddington::effects::Policy>>;
+
+async fn effect_availability(
+    Extension(policy): Extension<EffectPolicy>,
+) -> Json<serde_json::Value> {
+    Json(json!({"enabled": policy.is_some()}))
+}
 
 async fn request_effect(
     State(store): State<Store>,
@@ -455,7 +472,7 @@ async fn dispatch_effects(store: Store, policy: Arc<reddington::effects::Policy>
     }
 }
 
-fn app(store: Store, effects: EffectPolicy) -> Router {
+fn app(store: Store, effects: EffectPolicy, model: inference::ModelConfig) -> Router {
     Router::new()
         .route(
             "/",
@@ -494,13 +511,17 @@ fn app(store: Store, effects: EffectPolicy) -> Router {
         .route("/api/workflows/{id}/runs", get(list_runs))
         .route("/api/runs", post(submit))
         .route("/api/status", get(stats))
-        .route("/api/effects", post(request_effect))
+        .route(
+            "/api/effects",
+            get(effect_availability).post(request_effect),
+        )
         .route("/api/effects/{id}", get(read_effect))
         .route("/api/effects/{id}/audit", get(effect_audit))
         .route("/api/effects/{id}/approve", post(approve_effect))
         .route("/api/effects/{id}/cancel", post(cancel_effect))
         .route("/api/tools", get(tools))
         .route("/api/models", get(models))
+        .route("/api/inference", post(inference::start))
         .route(
             "/api/agents/{profile}/{session}/turns",
             get(agent_history).post(agent_turn),
@@ -515,6 +536,7 @@ fn app(store: Store, effects: EffectPolicy) -> Router {
         .route("/api/runs/{id}/events", get(get_events))
         .route("/api/runs/{id}/stream", get(watch_events))
         .layer(Extension(effects))
+        .layer(Extension(model))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(local_guard))
         .with_state(store)
@@ -608,6 +630,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok("external") => None,
         _ => return Err("REDDINGTON_WORKER must be local or external".into()),
     };
+    let model = inference::LocalModel::load()?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Reddington http://{}", listener.local_addr()?);
     let effects: EffectPolicy = if let Some(config) = std::env::var_os("REDDINGTON_EFFECTS_POLICY")
@@ -631,7 +654,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatcher = effects
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
-    let server = axum::serve(listener, app(store, effects)).with_graceful_shutdown(async {
+    let server = axum::serve(listener, app(store, effects, model)).with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
     });
     let result = server.await;
