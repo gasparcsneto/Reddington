@@ -3,7 +3,7 @@
 O painel da aba Agent fica disponível para um perfil autenticado no
 provedor `deterministic-local`. O Studio carrega o catálogo de concessões
 do perfil e começa com `No skill`. Para anexar uma skill, o perfil escolhe a
-revisão, aciona `Review revision` e confirma com `Use reviewed skill`.
+revisão, aciona `Review skill` e confirma com `Use reviewed skill`.
 Revisar a skill por si só não envia um turno.
 
 A revisão mostra o identificador, a revisão, a geração da concessão,
@@ -17,8 +17,8 @@ Se uma revogação ou troca de geração impedir a leitura ou admissão,
 o Studio limpa a prévia e impede o reenvio com a seleção anterior.
 Atualizar o catálogo exige escolher novamente uma revisão ou escolher
 explicitamente `No skill`. O usuário pode seguir sem skill a qualquer
-momento após o catálogo estar disponível. Operadores administram o
-registro pela API neste incremento.
+momento após o catálogo estar disponível. A administração por operadores evoluiu em um incremento posterior.
+[Administração de skills](studio-skill-admin.md)
 
 ## Evidência reproduzível
 

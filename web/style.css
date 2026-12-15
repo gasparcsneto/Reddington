@@ -139,7 +139,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 }
 .agent-skill-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 #agent-skill-panel button { min-height: 38px; }
-#agent-skill-markdown {
+.skill-markdown {
   margin: 8px 0 0;
   padding: 10px;
   max-height: 160px;
@@ -150,5 +150,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
   border-radius: 6px;
   background: var(--paper);
 }
-#agent-skill-status { margin: 8px 0 0; font-size: .8rem; }
-#agent-skill-status:empty { margin: 0; }
+#agent-skill-status, #skill-admin-status { margin: 8px 0 0; font-size: .8rem; }
+#agent-skill-status:empty, #skill-admin-status:empty { margin: 0; }
+#skill-admin .skill-admin-step, #skill-admin-draft { margin-top: 14px; }
+#skill-admin button { min-height: 38px; }
+#skill-admin legend { padding: 0; font-size: .88rem; font-weight: 650; }

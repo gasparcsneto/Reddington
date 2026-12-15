@@ -7,6 +7,7 @@ let session
 let agentSending = false
 const agentSkill = { catalog: [], review: null, selection: null, busy: false, stale: false }
 const chooseSkillAgain = '?'
+const skillAdmin = { review: null, grant: null, busy: false }
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
@@ -676,6 +677,11 @@ function skillProvenance({ reference, generation }) {
   return `${reference.skill_id} · Revision ${reference.revision} · Grant ${generation}`
 }
 
+function sameSkillReference(left, right) {
+  return Boolean(left && right && left.skill_id === right.skill_id &&
+    left.revision === right.revision && left.package_sha256 === right.package_sha256)
+}
+
 function clearReviewedSkill() {
   agentSkill.review = null
   agentSkill.selection = null
@@ -743,9 +749,7 @@ byId('agent-skill-review').onclick = action(async () => {
     byId('agent-skill-status').textContent = 'Loading reviewed revision…'
     try {
       const result = await request(`/api/agents/${encodeURIComponent(profile)}/skills/read`, selection)
-      const admitted = result.reference
-      if (result.profile !== profile || admitted?.skill_id !== reference.skill_id ||
-          admitted.revision !== reference.revision || admitted.package_sha256 !== reference.package_sha256 ||
+      if (result.profile !== profile || !sameSkillReference(result.reference, reference) ||
           result.trust !== 'untrusted_skill_text' || typeof result.markdown !== 'string') {
         throw new Error('Skill revision could not be verified.')
       }
@@ -775,6 +779,162 @@ function showRecordedSkill(selection) {
   byId('agent-skill-recorded').textContent = selection ? skillProvenance(selection) : ''
   byId('agent-skill-recorded-digest').textContent = selection?.reference.package_sha256 ?? ''
 }
+
+function renderSkillAdmin() {
+  const { review, grant, busy } = skillAdmin
+  const reference = review?.reference
+  const published = Boolean(review?.published_by)
+  for (const form of ['draft', 'inspect', 'grant']) {
+    byId(`skill-admin-${form}-fields`).disabled = busy
+  }
+  byId('skill-admin-review').hidden = !review
+  byId('skill-admin-reviewed').textContent = review ? `${review.title} · ${reference.skill_id} · r${reference.revision}` : ''
+  byId('skill-admin-digest').textContent = reference?.package_sha256 ?? ''
+  byId('skill-admin-source').textContent = review ? `${review.submitted_by} · ${review.source}` : ''
+  byId('skill-admin-publication').textContent = published ? `Published by ${review.published_by}` : 'Draft'
+  byId('skill-admin-markdown').textContent = review?.markdown ?? ''
+  byId('skill-admin-publish').hidden = published
+  byId('skill-admin-publish').disabled = busy || !review
+  byId('skill-admin-access').hidden = !published
+  byId('skill-admin-current').hidden = !grant
+  byId('skill-admin-current-profile').textContent = grant?.profile ?? ''
+  byId('skill-admin-generation').textContent = grant?.generation ?? ''
+  byId('skill-admin-current-revision').textContent = grant?.reference ? `r${grant.reference.revision}` : 'No grant'
+  byId('skill-admin-current-digest').textContent = grant?.reference?.package_sha256 ?? '—'
+  byId('skill-admin-grant').disabled = busy || !grant || sameSkillReference(grant.reference, reference)
+  byId('skill-admin-revoke').disabled = busy || !grant?.reference
+}
+
+async function skillAdminAction(operation, nextFocus, conflict) {
+  if (session?.principal.role !== 'operator' || skillAdmin.busy) return
+  skillAdmin.busy = true
+  renderSkillAdmin()
+  const status = byId('skill-admin-status')
+  status.textContent = ''
+  let completed = false
+  try {
+    status.textContent = await operation()
+    completed = true
+  } catch (error) {
+    status.textContent = conflict && error.cause?.error === 'conflict' ? conflict : error.message
+  } finally {
+    skillAdmin.busy = false
+    renderSkillAdmin()
+  }
+  if (completed && nextFocus) byId(nextFocus).focus()
+}
+
+function revisionNumber(id, minimum) {
+  const value = byId(id).valueAsNumber
+  if (!Number.isSafeInteger(value) || value < minimum) throw new Error('Enter a valid revision number.')
+  return value
+}
+
+function rememberSkillReference(reference) {
+  byId('skill-admin-saved-id').value = reference.skill_id
+  byId('skill-admin-saved-revision').value = reference.revision
+  byId('skill-admin-saved-digest').value = reference.package_sha256
+}
+
+async function inspectAdminSkill(reference) {
+  const id = encodeURIComponent(reference.skill_id)
+  const digest = encodeURIComponent(reference.package_sha256)
+  const review = await request(`/api/skills/revisions/${id}/${reference.revision}?package_sha256=${digest}`)
+  if (!sameSkillReference(review?.reference, reference) || typeof review.markdown !== 'string') {
+    throw new Error('Skill revision could not be verified.')
+  }
+  skillAdmin.review = review
+  return review.published_by ? 'Published revision loaded.' : 'Review the saved draft before publishing.'
+}
+
+byId('skill-admin-draft').onsubmit = (event) => {
+  event.preventDefault()
+  return skillAdminAction(async () => {
+    skillAdmin.review = null
+    skillAdmin.grant = null
+    renderSkillAdmin()
+    const id = scope('skill-admin-id')
+    const head = revisionNumber('skill-admin-head', 0)
+    const reference = await request(`/api/skills/revisions?expected_head=${head}`, {
+      manifest: { schema_version: 1, id, title: byId('skill-admin-title').value.trim() },
+      markdown: byId('skill-admin-text').value,
+    })
+    rememberSkillReference(reference)
+    byId('skill-admin-reopen').open = true
+    return inspectAdminSkill(reference)
+  }, 'skill-admin-markdown', 'The skill head changed. Verify the current head before creating another draft.')
+}
+
+byId('skill-admin-inspect').onsubmit = (event) => {
+  event.preventDefault()
+  return skillAdminAction(() => {
+    skillAdmin.review = null
+    skillAdmin.grant = null
+    renderSkillAdmin()
+    const digest = byId('skill-admin-saved-digest').value.trim()
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('Enter the 64-character package SHA-256.')
+    return inspectAdminSkill({
+      skill_id: scope('skill-admin-saved-id'),
+      revision: revisionNumber('skill-admin-saved-revision', 1),
+      package_sha256: digest,
+    })
+  }, 'skill-admin-markdown')
+}
+
+byId('skill-admin-publish').onclick = () => skillAdminAction(async () => {
+  const review = skillAdmin.review
+  if (!review || review.published_by) return ''
+  const reference = review.reference
+  skillAdmin.review = null
+  const published = await request('/api/skills/publications', reference)
+  if (!sameSkillReference(published, reference)) throw new Error('Publication could not be verified.')
+  skillAdmin.review = { ...review, published_by: session.principal.id }
+  return 'Revision published. Choose a profile to manage access.'
+}, 'skill-admin-profile', 'Publication changed. Verify the current revision before publishing.')
+
+function grantPath(profile, reference) {
+  return `/api/skills/grants/${encodeURIComponent(profile)}/${encodeURIComponent(reference.skill_id)}`
+}
+
+byId('skill-admin-profile').oninput = () => {
+  skillAdmin.grant = null
+  byId('skill-admin-status').textContent = ''
+  renderSkillAdmin()
+}
+
+byId('skill-admin-grant-form').onsubmit = (event) => {
+  event.preventDefault()
+  return skillAdminAction(async () => {
+    skillAdmin.grant = null
+    const review = skillAdmin.review
+    if (!review?.published_by) return ''
+    const profile = scope('skill-admin-profile')
+    const grant = await request(grantPath(profile, review.reference))
+    skillAdmin.grant = { ...grant, profile }
+    return 'Current access loaded.'
+  }, 'skill-admin-grant-meta')
+}
+
+function changeAdminGrant(operation) {
+  return skillAdminAction(async () => {
+    const { grant, review } = skillAdmin
+    if (!grant || !review?.published_by) return ''
+    const { profile, generation } = grant
+    const { reference } = review
+    const update = { operation, expected_generation: generation }
+    if (operation === 'grant') {
+      update.revision = reference.revision
+      update.package_sha256 = reference.package_sha256
+    }
+    skillAdmin.grant = null
+    const current = await request(grantPath(profile, reference), update, 'PUT')
+    skillAdmin.grant = { ...current, profile }
+    return operation === 'grant' ? 'Reviewed revision granted.' : 'Profile access revoked.'
+  }, 'skill-admin-grant-meta', 'Profile access changed. Check current access before trying again.')
+}
+
+byId('skill-admin-grant').onclick = () => changeAdminGrant('grant')
+byId('skill-admin-revoke').onclick = () => changeAdminGrant('revoke')
 
 async function infer(prompt) {
   const controller = new AbortController()
@@ -1080,6 +1240,8 @@ async function startWorkspace() {
     message(`Signed in to profile ${session.principal.profile}.`)
   } else {
     if (session?.principal.role === 'operator') {
+      byId('skill-admin').hidden = false
+      renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()

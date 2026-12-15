@@ -220,3 +220,13 @@ fresh selection. The next lot connects operator publication and grants
 to the Studio.
 [Studio and acceptance evidence](docs/phase-1/studio-skill-turn.md) ·
 [Checkpoint](docs/rades/studio-skill-turn-state.json)
+
+## F1-STUDIO-SKILL-ADMIN
+
+A Studio operator can create, inspect and publish a local skill revision,
+then grant or revoke profile access after inspecting the current
+generation. Chromium exercises two independent operators and a profile
+through the publication, grant, turn and revocation flow. The next lot
+adds a paginated operator catalog for discovering persisted revisions.
+[Studio administration evidence](docs/phase-1/studio-skill-admin.md) ·
+[Checkpoint](docs/rades/studio-skill-admin-state.json)
