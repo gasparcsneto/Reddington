@@ -367,8 +367,25 @@ async fn watch_events(
 async fn agent_turn(
     State(store): State<Store>,
     Path((profile, session)): Path<(String, String)>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<identity::Access>,
     Json(request): Json<TurnRequest>,
 ) -> ApiResult<Json<TurnRecord>> {
+    if request.skill.is_some() {
+        return Ok(Json(
+            skills_api::authorized(store, identity, access.clone(), move |s, scope, _| {
+                s.agent_turn_scoped(
+                    scope,
+                    &profile,
+                    &session,
+                    request,
+                    &DeterministicProvider,
+                    || access.active().then(now_ms).ok_or(Error::Forbidden),
+                )
+            })
+            .await?,
+        ));
+    }
     Ok(Json(
         db(store, move |s| {
             s.agent_turn(

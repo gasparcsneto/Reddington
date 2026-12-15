@@ -200,3 +200,13 @@ routes verify the live session and exact grant generation. The next
 lot admits one explicitly selected skill to a deterministic agent turn.
 [Routes and acceptance evidence](docs/phase-1/skills-api.md) ·
 [Checkpoint](docs/rades/skills-api-state.json)
+
+## F1-SKILLS-TURN-CONTEXT
+
+An authenticated profile can attach one explicitly selected skill to a
+deterministic local turn. Admission checks the current grant generation
+inside the turn transaction. The receipt retains the skill reference,
+and old records keep their canonical replay behavior. The next lot
+adds selection and receipt inspection in Studio.
+[Turn context and evidence](docs/phase-1/skills-turn-context.md) ·
+[Checkpoint](docs/rades/skills-turn-context-state.json)

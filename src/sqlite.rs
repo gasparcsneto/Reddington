@@ -8,6 +8,7 @@ use crate::model::{
     valid_id, validate_payload,
 };
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
+use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_mcp;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
@@ -862,10 +863,33 @@ impl SqliteStore {
         provider: &impl AgentProvider,
         now: i64,
     ) -> Result<TurnRecord> {
+        self.agent_turn_scoped(
+            SkillAccess::Legacy,
+            profile,
+            session,
+            request,
+            provider,
+            || Ok(now),
+        )
+    }
+
+    pub fn agent_turn_scoped(
+        &mut self,
+        access: SkillAccess<'_>,
+        profile: &str,
+        session: &str,
+        request: TurnRequest,
+        provider: &impl AgentProvider,
+        clock: impl FnOnce() -> Result<i64>,
+    ) -> Result<TurnRecord> {
         check_scope(profile, session)?;
         request.validate()?;
+        if request.skill.is_some() {
+            access.require_profile(profile)?;
+        }
         let source = encode(&request)?;
         let tx = self.write()?;
+        let now = clock()?;
         let existing = tx
             .query_row(
                 "SELECT id,request,input,reply,created_ms FROM agent_turns
@@ -882,6 +906,11 @@ impl SqliteStore {
                 },
             )
             .optional()?;
+        let admission = request
+            .skill
+            .as_ref()
+            .map(|selection| selection.admit(&tx, access, profile))
+            .transpose()?;
 
         let (id, input, reply, created_ms) = if let Some((id, previous, input, reply, created_ms)) =
             existing
@@ -893,6 +922,10 @@ impl SqliteStore {
             }
             (id, input, decode(&reply)?, created_ms)
         } else {
+            let skill = admission
+                .as_ref()
+                .map(|admission| admission.attach(&tx, access))
+                .transpose()?;
             let recalled = match request.recall_key {
                 Some(key) => memory_note(&tx, profile, &key)?,
                 None => None,
@@ -906,6 +939,7 @@ impl SqliteStore {
                 input: request.input.clone(),
                 recalled,
                 tool_result,
+                skill,
             });
             tx.execute(
                 "INSERT INTO agent_turns(profile,session,request_key,request,input,reply,created_ms)
@@ -922,6 +956,7 @@ impl SqliteStore {
             input,
             reply,
             created_ms,
+            skill: request.skill,
         })
     }
 
@@ -933,7 +968,7 @@ impl SqliteStore {
     ) -> Result<Vec<TurnRecord>> {
         check_scope(profile, session)?;
         let mut statement = self.connection.prepare(
-            "SELECT id,input,reply,created_ms FROM agent_turns
+            "SELECT id,input,reply,created_ms,json_extract(request,'$.skill') FROM agent_turns
              WHERE profile=?1 AND session=?2 AND id<?3 ORDER BY id DESC LIMIT 50",
         )?;
         let rows = statement.query_map(params![profile, session, before], |r| {
@@ -942,10 +977,11 @@ impl SqliteStore {
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)?,
+                r.get::<_, Option<String>>(4)?,
             ))
         })?;
         rows.map(|row| {
-            let (id, input, reply, created_ms) = row?;
+            let (id, input, reply, created_ms, skill) = row?;
             Ok(TurnRecord {
                 id,
                 profile: profile.to_owned(),
@@ -953,6 +989,7 @@ impl SqliteStore {
                 input,
                 reply: decode(&reply)?,
                 created_ms,
+                skill: skill.as_deref().map(decode::<SkillSelection>).transpose()?,
             })
         })
         .collect()

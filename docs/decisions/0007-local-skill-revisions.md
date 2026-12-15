@@ -55,3 +55,12 @@ do perfil usa a referência e a geração fornecidas pelo catálogo, sob
 a barreira de sessão da identidade local. O upload passa o pacote
 JSON original para a validação do store, com limite de 128 KiB.
 [Evidência do contrato HTTP](../phase-1/skills-api.md)
+
+## Contexto do turno
+
+O turno determinístico aceita uma seleção explícita de referência
+e geração. A identidade do perfil e a concessão são revalidadas na
+admissão SQLite sob a barreira de sessão. O anexo segue em um campo
+próprio do contexto, com confiança de dado. O recibo recupera a
+seleção da requisição persistida no esquema v8.
+[Turno e evidências](../phase-1/skills-turn-context.md)

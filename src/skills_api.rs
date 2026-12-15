@@ -6,10 +6,10 @@ use axum::extract::{DefaultBodyLimit, Extension, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use reddington::model::{Error, Result, valid_id};
+use reddington::model::{Error, Result};
 use reddington::skills::{
     GrantChange, MAX_SKILL_PACKAGE_BYTES, SkillAccess, SkillAttachment, SkillCatalogEntry,
-    SkillEvent, SkillGrant, SkillReference, SkillRevision,
+    SkillEvent, SkillGrant, SkillReference, SkillRevision, SkillSelection,
 };
 use reddington::sqlite::SqliteStore;
 use serde::Deserialize;
@@ -31,7 +31,7 @@ pub fn routes() -> Router<Store> {
         .route("/api/agents/{profile}/skills/read", post(read))
 }
 
-async fn authorized<T: Send + 'static>(
+pub(crate) async fn authorized<T: Send + 'static>(
     store: Store,
     config: identity::Config,
     access: Access,
@@ -42,20 +42,6 @@ async fn authorized<T: Send + 'static>(
         identity.with_live_skill_access(&access, |scope| operation(store, scope, &identity))
     })
     .await
-}
-
-fn validate_reference(reference: &SkillReference) -> Result<()> {
-    let digest = &reference.package_sha256;
-    if !valid_id(&reference.skill_id)
-        || reference.revision < 1
-        || digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(Error::Invalid("invalid skill revision or digest".into()));
-    }
-    Ok(())
 }
 
 async fn draft(
@@ -98,7 +84,7 @@ async fn inspect(
         revision,
         package_sha256: package_sha256.into(),
     };
-    validate_reference(&reference)?;
+    reference.validate()?;
     Ok(Json(
         authorized(store, config, access, move |s, scope, _| {
             s.inspect_skill(scope, &reference)
@@ -113,7 +99,7 @@ async fn publish(
     Extension(access): Extension<Access>,
     Json(reference): Json<SkillReference>,
 ) -> ApiResult<(StatusCode, Json<SkillReference>)> {
-    validate_reference(&reference)?;
+    reference.validate()?;
     authorized(store, config, access, move |s, scope, _| {
         s.publish_skill(scope, &reference, now_ms())?;
         Ok((StatusCode::CREATED, Json(reference)))
@@ -169,7 +155,7 @@ async fn change_grant(
                 revision,
                 package_sha256,
             };
-            validate_reference(&reference)?;
+            reference.validate()?;
             (expected_generation, Some(reference))
         }
         GrantUpdate::Revoke {
@@ -226,31 +212,17 @@ async fn catalog(
     ))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadRequest {
-    reference: SkillReference,
-    generation: i64,
-}
-
 async fn read(
     State(store): State<Store>,
     Extension(config): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     Path(profile): Path<String>,
-    Json(request): Json<ReadRequest>,
+    Json(request): Json<SkillSelection>,
 ) -> ApiResult<Json<SkillAttachment>> {
-    validate_reference(&request.reference)?;
-    if request.generation < 1 {
-        return Err(Error::Invalid("generation must be positive".into()).into());
-    }
+    request.validate()?;
     Ok(Json(
         authorized(store, config, access, move |s, scope, _| {
-            let admission = s.resolve_skill(scope, &profile, &request.reference)?;
-            if admission.generation() != request.generation {
-                return Err(Error::Forbidden);
-            }
-            s.attach_skill(scope, &admission)
+            s.read_skill_selection(scope, &profile, &request)
         })
         .await?,
     ))
