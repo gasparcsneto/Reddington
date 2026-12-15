@@ -289,3 +289,13 @@ refusal, shortened output and context shifts. The next lot implements
 preflight on the verified route before opening generation.
 [Probe and reproduction](docs/phase-1/local-model-context-probe.md) ·
 [Checkpoint](docs/rades/local-model-context-probe-state.json)
+
+## F1-LOCAL-MODEL-CONTEXT-GUARD
+
+An operator-enabled preflight validates the pinned peer and counts the
+rendered message on the completion connection before dispatch. The
+real profile route admitted 672 tokens and refused 673 with the same
+96-token reserve. The next lot applies the guard to authorized memory
+and skill context.
+[Guard and reproduction](docs/phase-1/local-model-context-guard.md) ·
+[Checkpoint](docs/rades/local-model-context-guard-state.json)

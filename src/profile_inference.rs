@@ -203,7 +203,7 @@ impl Attempt {
             ModelTurnStop::Disconnected | ModelTurnStop::SessionEnded
         ) {
             let (code, message) = if stopped.is_ok() {
-                (problem.code(), "Local inference did not complete")
+                (problem.code(), inference::problem_message(problem))
             } else {
                 ("storage", "Local inference outcome could not be recorded")
             };

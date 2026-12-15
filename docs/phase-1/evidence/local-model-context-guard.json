@@ -1,0 +1,20 @@
+{
+  "llama_cpp": "b7966",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "policy": {
+    "model_alias": "smollm2-guard",
+    "build_info": "b7966-8872ad212",
+    "context_tokens": 768,
+    "template_sha256": "872be49dbb638044ad01b60388f48d469ff2980e5f0dccdc22ec907db54d0788"
+  },
+  "network_interfaces": [
+    "lo"
+  ],
+  "edge_reported_usage": {
+    "prompt_tokens": 672,
+    "completion_tokens": 1
+  },
+  "over_budget_reason": "context_limit",
+  "chat_completion_requests": 1
+}

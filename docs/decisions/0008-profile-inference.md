@@ -54,3 +54,10 @@ renderizados com reserva de 96 em um slot de 768. Entradas maiores
 podem receber HTTP 200 com saída curta ou com deslocamento da janela.
 A admissão futura mede a mensagem completa antes do despacho e
 preserva o teto de bytes. [Matriz e reprodução](../phase-1/local-model-context-probe.md)
+
+## Verificação no despacho
+
+A política opcional compara as propriedades do peer com os valores
+esperados e usa a mesma conexão para renderizar, contar e gerar.
+Um pedido fora do orçamento ou uma verificação incompleta termina
+a tentativa antes de abrir a geração. [Implementação e ensaio](../phase-1/local-model-context-guard.md)
