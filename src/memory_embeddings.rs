@@ -51,6 +51,10 @@ pub struct MemoryEmbeddingModel {
 }
 
 impl MemoryEmbeddingModel {
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
     }

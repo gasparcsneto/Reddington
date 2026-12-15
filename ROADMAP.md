@@ -546,3 +546,13 @@ live vectors, and excludes derived data from managed backups. The next
 increment supervises the local embedding process before API exposure.
 [SQLite and evidence](docs/phase-1/profile-memory-semantic-store.md) ·
 [Checkpoint](docs/rades/profile-memory-semantic-store-state.json)
+
+## F1-MEMORY-SEMANTIC-SEARCH-RUNTIME
+
+The Linux embedding supervisor verifies fixed artifacts, seals its copy
+of the weights, and admits tokens before inference in a private model
+capsule. SQLite publishes vectors only for current note revisions. The
+next increment adds the private authenticated search API, including a
+live authorization check after inference.
+[Supervisor and evidence](docs/phase-1/profile-memory-embedding-runtime.md) ·
+[Checkpoint](docs/rades/profile-memory-embedding-runtime-state.json)

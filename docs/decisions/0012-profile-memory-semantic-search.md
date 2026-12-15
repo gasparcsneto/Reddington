@@ -35,3 +35,11 @@ A geração separa ativações do mesmo modelo. Cópias gerenciadas descartam
 a configuração junto com as linhas derivadas para exigir nova habilitação
 no executor restaurado.
 [Implementação no SQLite](../phase-1/profile-memory-semantic-store.md)
+
+O supervisor C54 executa uma cápsula por requisição, verifica os pesos
+em uma cópia selada e usa tokens validados como entrada da inferência.
+O manifesto v2 fixa essa entrada para delimitar a geração do índice.
+As medições de cache e limites agregados permanecem decisões de
+implantação. A integração HTTP exige revalidação da sessão após o
+cálculo.
+[Supervisor do modelo local](../phase-1/profile-memory-embedding-runtime.md)

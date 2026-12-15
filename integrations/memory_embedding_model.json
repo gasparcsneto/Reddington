@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "runtime_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "runtime_server_sha256": "2a2ab1d9ecea4243ae026c3bf196bf0b90d9bc79cae0e4437690d781703641bb",
+  "weights_sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+  "tokenizer": {
+    "container": "gguf",
+    "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+    "add_special": true,
+    "parse_special": false,
+    "embedding_input": "token_ids"
+  },
+  "pooling": "last",
+  "dimension": 1024,
+  "context_tokens": 1024,
+  "prefixes": {
+    "query": "Instruct: Given a search query, retrieve private notes relevant to the query\nQuery:",
+    "document": ""
+  },
+  "format": "normalized-f32le"
+}
