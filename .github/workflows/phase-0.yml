@@ -28,6 +28,7 @@ jobs:
           node --input-type=module --check < web/profile-routines.js
           node --input-type=module --check < web/workflow-schedules.js
           node --input-type=module --check < web/workflow-webhooks.js
+          node --input-type=module --check < web/workflow-portability.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust

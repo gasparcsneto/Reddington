@@ -1,0 +1,25 @@
+{
+  "baseline": "a182b9c45cf0243313f64cfaf8726d8372222b31",
+  "baseline_ci": 49668807219,
+  "matrix_id": "N8-029",
+  "browser": "Chromium 156.0.8078.79",
+  "viewports": [[1440, 900], [390, 844]],
+  "checks": [
+    "download_saved_r1_while_editing_r2",
+    "file_bytes_match_operator_api",
+    "authenticated_operator_only",
+    "review_focus_and_cancel_keyboard",
+    "output_references_and_exact_file_sha256",
+    "changing_destination_invalidates_review",
+    "conflict_and_unchanged_file_idempotence",
+    "import_receipt_preserves_active_document",
+    "no_run_before_separate_operator_action",
+    "imported_child_returns_314_from_pinned_revision",
+    "float_run_input_preserved",
+    "no_horizontal_page_overflow",
+    "subworkflow_startup_regression",
+    "http_portability_regression"
+  ],
+  "scope": "Real Rust and SQLite fixture with a Chromium browser in a separate local network namespace. GitHub CI checks static JavaScript and the API suite.",
+  "next_task": "F1-WORKFLOW-RUN-RETENTION-CONTRACT"
+}
