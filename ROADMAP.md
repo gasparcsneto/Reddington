@@ -319,3 +319,14 @@ The next lot returns to the Hermes ACP path to verify a local model
 turn with explicit text-only authority.
 [Studio evidence](docs/phase-1/studio-profile-context.md) ·
 [Checkpoint](docs/rades/studio-profile-context-state.json)
+
+## F1-ACP-LOCAL-TEXT-PROBE
+
+Hermes ACP v1 completed a streamed text turn and acknowledged cancellation
+against the pinned llama.cpp model in a private namespace. The small window
+required the explicit local `lmstudio` adapter context configuration.
+Both generation requests carried zero tool schemas. The next increment
+specifies a governed local route and separates completed-turn usage from
+unverified counters on cancellation.
+[Experiment](docs/phase-1/hermes-acp-local-text-probe.md) ·
+[Checkpoint](docs/rades/hermes-acp-local-text-state.json)

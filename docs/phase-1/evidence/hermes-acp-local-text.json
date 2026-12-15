@@ -1,0 +1,63 @@
+{
+  "hermes": "v1.0.3",
+  "hermes_sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+  "hermes_archive_sha256": "af15062fb9c3293e88c627da76b5e621ded98c222b14d462450c0246f9f1eb13",
+  "llama_cpp": "b7966",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "context_tokens": 4096,
+  "maximum_output_tokens": 96,
+  "synthetic_input": true,
+  "modes": {
+    "custom": {
+      "protocol_version": 1,
+      "load_session": true,
+      "session_new": true,
+      "network_interfaces": [
+        "lo"
+      ],
+      "generation_requests": [],
+      "status": "rejected_before_generation",
+      "minimum_context": 64000
+    },
+    "lmstudio": {
+      "protocol_version": 1,
+      "load_session": true,
+      "session_new": true,
+      "network_interfaces": [
+        "lo"
+      ],
+      "generation_requests": [
+        {
+          "model": "reddington-acp-fixture",
+          "stream": true,
+          "tool_count": 0
+        },
+        {
+          "model": "reddington-acp-fixture",
+          "stream": true,
+          "tool_count": 0
+        }
+      ],
+      "completed_turn": {
+        "stop_reason": "end_turn",
+        "chunks": 7,
+        "usage_reported_by_acp": {
+          "inputTokens": 552,
+          "outputTokens": 8
+        },
+        "cancel_sent_after_text": false
+      },
+      "cancelled_turn": {
+        "stop_reason": "cancelled",
+        "chunks": 1,
+        "usage_reported_by_acp": {
+          "inputTokens": 552,
+          "outputTokens": 8
+        },
+        "cancel_sent_after_text": true
+      },
+      "cancelled_usage_attributable_to_turn": false
+    }
+  }
+}
