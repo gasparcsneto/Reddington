@@ -10,7 +10,7 @@
 <body>
   <header class="masthead">
     <img src="/brand.png" width="118" height="39" alt="Reddington">
-    <div class="toolbar" id="workflow-actions">
+    <div class="toolbar" id="workflow-actions" hidden>
       <span id="revision-label">Draft</span>
       <button id="save" type="button">Save revision</button>
       <button id="run" class="primary" type="button">Run workflow</button>
@@ -56,6 +56,48 @@
           <button id="add-mcp-node" type="button" hidden>＋ MCP preview</button>
         </div>
       </header>
+      <details id="workflow-portability" class="workflow-portability" hidden>
+        <summary>Workflow import and export</summary>
+        <p id="bundle-export-empty">Open a published pure workflow to download a bundle.</p>
+        <form id="bundle-export-form" aria-label="Export workflow bundle" hidden>
+          <div class="bundle-fields">
+            <label>Revision to export
+              <input id="bundle-revision" type="number" min="1" step="1" required>
+            </label>
+            <button id="bundle-download" type="submit">Download bundle</button>
+          </div>
+          <p>Workflow <code id="bundle-export-id"></code>. The bundle uses the saved revision.</p>
+          <p id="bundle-export-status" role="status"></p>
+        </form>
+        <form id="bundle-import-form" aria-label="Import workflow bundle">
+          <div class="bundle-fields">
+            <label>Workflow bundle file
+              <input id="bundle-file" type="file" accept=".json,application/json" required>
+            </label>
+            <label>Destination namespace
+              <input id="bundle-namespace" required maxlength="32" pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false">
+            </label>
+            <button id="bundle-preview" type="submit">Preview import</button>
+          </div>
+        </form>
+        <section id="bundle-review" aria-labelledby="bundle-review-heading" hidden>
+          <h2 id="bundle-review-heading" tabindex="-1">Review workflow import</h2>
+          <dl>
+            <dt>File SHA-256</dt>
+            <dd><code id="bundle-sha"></code></dd>
+            <dt>Imported root</dt>
+            <dd><code id="bundle-root"></code></dd>
+          </dl>
+          <ul id="bundle-mappings" aria-label="Source and destination revisions"></ul>
+          <p>Import creates publications. Run the workflow separately when ready.</p>
+          <div class="bundle-actions">
+            <button id="bundle-confirm" type="button">Import publications</button>
+            <button id="bundle-cancel" type="button">Cancel import review</button>
+          </div>
+        </section>
+        <p id="bundle-import-status" role="status"></p>
+        <button id="bundle-open" type="button" hidden>Open imported workflow</button>
+      </details>
       <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
         <div id="canvas">
           <svg id="wires" aria-hidden="true"></svg>

@@ -723,6 +723,15 @@ fn app(
             }),
         )
         .route(
+            "/workflow-portability.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-portability.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (

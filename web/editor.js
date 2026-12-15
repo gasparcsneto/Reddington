@@ -3,6 +3,7 @@ import { profileKanban } from './profile-kanban.js'
 import { profileRoutines } from './profile-routines.js'
 import { workflowSchedules } from './workflow-schedules.js'
 import { workflowWebhooks } from './workflow-webhooks.js'
+import { workflowPortability } from './workflow-portability.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -11,6 +12,7 @@ const routines = profileRoutines(request)
 const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [] }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
+const portability = workflowPortability(apiFetch, openWorkflow, listWorkflows)
 let inference
 let effect
 let effectRequest
@@ -118,6 +120,7 @@ function markDirty() {
 
 function showRevision() {
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
+  portability.publication(state.doc, state.revision)
 }
 
 function joinPortOffset(index) {
@@ -2617,11 +2620,9 @@ async function loadMcpPreview() {
 async function startWorkspace() {
   const profileOnly = session?.principal.role === 'profile'
   byId('memory-search-mode').value = 'literal'
-  byId('workspace').hidden = false
   byId('signin').hidden = true
   byId('sign-out').hidden = !session
   byId('memory-share-panel').hidden = !session?.memory_sharing
-  byId('workflow-actions').hidden = profileOnly
   if (profileOnly) {
     byId('workspace').dataset.role = 'profile'
     document.querySelector('.workbench').hidden = true
@@ -2637,6 +2638,7 @@ async function startWorkspace() {
     if (session?.principal.role === 'operator') {
       schedules.attach()
       webhooks.attach()
+      portability.attach()
       byId('skill-admin').hidden = false
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
@@ -2646,6 +2648,8 @@ async function startWorkspace() {
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }
+  byId('workflow-actions').hidden = profileOnly
+  byId('workspace').hidden = false
   await loadAgentCatalog(profileOnly)
   if (profileOnly) await agentSkillAction(loadAgentSkills)
   await Promise.all([loadMcpCatalog(), loadMcpPreview()])
@@ -2673,6 +2677,7 @@ byId('sign-out').onclick = action(async () => {
   routines.reset()
   schedules.reset()
   webhooks.reset()
+  portability.reset()
   stopStream()
   inference?.abort()
   clearMemorySearch()
@@ -2692,6 +2697,7 @@ byId('sign-out').onclick = action(async () => {
     if (session?.principal.role === 'operator') {
       schedules.attach()
       webhooks.attach()
+      portability.attach()
     }
     throw error
   }

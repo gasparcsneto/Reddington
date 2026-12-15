@@ -1046,3 +1046,13 @@ publications and receipt atomically after confirmation for the exact
 file and namespace. The next increment exposes the flow in Studio.
 [Engine and evidence](docs/phase-1/workflow-portability-engine.md) ·
 [Checkpoint](docs/rades/workflow-portability-engine-state.json)
+
+## F1-WORKFLOW-PORTABILITY-STUDIO
+
+An authenticated operator can download a saved revision, review the
+exact bundle and destination, import publications, and run the
+imported workflow separately. Chromium acceptance covers desktop
+and smartphone. The next increment specifies history retention and
+which durable references require protected runs.
+[Studio and evidence](docs/phase-1/studio-workflow-portability.md) ·
+[Checkpoint](docs/rades/workflow-portability-studio-state.json)
