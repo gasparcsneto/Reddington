@@ -418,3 +418,12 @@ and smartphone viewports. The next lot specifies scoped text search
 over active notes.
 [Studio and evidence](docs/phase-1/studio-memory-retention.md) ·
 [Checkpoint](docs/rades/studio-memory-retention-state.json)
+
+## F1-MEMORY-TEXT-SEARCH-CONTRACT
+
+The proposed API defines literal search over active notes in one authorized
+profile, with metadata results and bounded key-based pagination. A SQLite
+reference verifies visibility, legacy notes and cursor behavior. Next comes
+the Rust store, followed by the authenticated endpoint and Studio.
+[Contract and evidence](docs/phase-1/profile-memory-text-search.md) ·
+[Checkpoint](docs/rades/profile-memory-text-search-contract-state.json)
