@@ -1,0 +1,41 @@
+{
+  "computer": "linux-cpu",
+  "build": "debug",
+  "llama_cpp": "b7966",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "network_interfaces": [
+    "lo"
+  ],
+  "chat_completion_requests": 2,
+  "browser_cases": [
+    {
+      "viewport": [
+        1440,
+        900
+      ],
+      "literal_keyboard_skill_review": true,
+      "memory_and_skill_provenance_after_new_login": true,
+      "stale_generation_refused": true,
+      "context_limit_refused": true,
+      "provider_usage": {
+        "prompt_tokens": 269,
+        "completion_tokens": 96
+      }
+    },
+    {
+      "viewport": [
+        390,
+        844
+      ],
+      "literal_keyboard_skill_review": true,
+      "memory_and_skill_provenance_after_new_login": true,
+      "stale_generation_refused": true,
+      "context_limit_refused": true,
+      "provider_usage": {
+        "prompt_tokens": 269,
+        "completion_tokens": 96
+      }
+    }
+  ]
+}

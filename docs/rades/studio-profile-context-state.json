@@ -1,0 +1,29 @@
+{
+  "branch": "feat/f1-studio-profile-context",
+  "predecessor": "docs/rades/profile-inference-context-attachments-state.json",
+  "baseline": "2e2dd51daf36e44caa90b3d851865f563e658613",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-studio-profile-context",
+  "plan_digest": "e52c077f09bba012d326056c164bb9eb03c6074a76f624b56818f9bd402542a4",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md",
+    "F1-MCP-WORKFLOW-DISPATCH": "docs/phase-1/mcp-workflow-dispatch.md",
+    "F1-STUDIO-MCP-WORKFLOW": "docs/phase-1/studio-mcp-workflow.md",
+    "F1-SKILLS-CONTRACT": "docs/phase-1/skills-contract.md",
+    "F1-SKILLS-STORE": "docs/phase-1/skills-store.md",
+    "F1-SKILLS-API": "docs/phase-1/skills-api.md",
+    "F1-SKILLS-TURN-CONTEXT": "docs/phase-1/skills-turn-context.md",
+    "F1-STUDIO-SKILL-TURN": "docs/phase-1/studio-skill-turn.md",
+    "F1-STUDIO-SKILL-ADMIN": "docs/phase-1/studio-skill-admin.md",
+    "F1-SKILLS-ADMIN-CATALOG": "docs/phase-1/skills-admin-catalog.md",
+    "F1-PROFILE-INFERENCE-CONTRACT": "docs/phase-1/profile-inference-contract.md",
+    "F1-PROFILE-INFERENCE-STORE": "docs/phase-1/profile-inference-store.md",
+    "F1-PROFILE-INFERENCE-BRIDGE": "docs/phase-1/profile-inference-bridge.md",
+    "F1-STUDIO-PROFILE-INFERENCE": "docs/phase-1/studio-profile-inference.md",
+    "F1-LOCAL-MODEL-CONTEXT-PROBE": "docs/phase-1/local-model-context-probe.md",
+    "F1-LOCAL-MODEL-CONTEXT-GUARD": "docs/phase-1/local-model-context-guard.md",
+    "F1-PROFILE-INFERENCE-CONTEXT-ATTACHMENTS": "docs/phase-1/profile-inference-context-attachments.md",
+    "F1-STUDIO-PROFILE-CONTEXT": "docs/phase-1/studio-profile-context.md"
+  }
+}

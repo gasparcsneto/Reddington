@@ -69,3 +69,10 @@ SQLite. A ponte verifica o trecho literal no template, compara a
 tokenização de texto e aplica o orçamento sobre a renderização
 completa. A confirmação mantém a proveniência dos anexos no recibo.
 [Implementação e ensaios](../phase-1/profile-inference-context-attachments.md)
+
+## Seleção e proveniência no Studio
+
+O Studio habilita anexos conforme a capacidade anunciada para o perfil.
+A seleção envia referência e geração da skill revisada e a chave opcional
+da memória. O recibo mostra a proveniência devolvida pela rota, inclusive
+depois de nova autenticação. [Ensaios de teclado e modelo real](../phase-1/studio-profile-context.md)

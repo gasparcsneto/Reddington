@@ -309,3 +309,13 @@ blocked tool delta. A real GGUF turn used both attachments after a new
 login. The next lot integrates selection and receipts in Studio.
 [Attachment and real-model evidence](docs/phase-1/profile-inference-context-attachments.md) ·
 [Checkpoint](docs/rades/profile-inference-context-attachments-state.json)
+
+## F1-STUDIO-PROFILE-CONTEXT
+
+Studio profiles on a verified local route can select a memory note,
+review a skill revision and recover its provenance after signing in
+again. Real-model browser tests cover stale grants and budget rejection.
+The next lot returns to the Hermes ACP path to verify a local model
+turn with explicit text-only authority.
+[Studio evidence](docs/phase-1/studio-profile-context.md) ·
+[Checkpoint](docs/rades/studio-profile-context-state.json)

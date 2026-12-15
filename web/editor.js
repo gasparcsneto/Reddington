@@ -641,6 +641,10 @@ function usesProfileInference() {
   return byId('agent-model').selectedOptions[0]?.dataset.transport === 'profile'
 }
 
+function allowsProfileModelContext() {
+  return usesProfileInference() && byId('agent-model').selectedOptions[0].dataset.attachments === 'true'
+}
+
 function modelControls() {
   const local = byId('agent-model').value === 'llama-local'
   for (const id of ['agent-profile', 'memory-key', 'memory-value', 'memory-save', 'agent-tool', 'tool-argument']) {
@@ -651,7 +655,8 @@ function modelControls() {
 }
 
 function hasAgentSkillPanel() {
-  return session?.principal.role === 'profile' && byId('agent-model').value === 'deterministic-local'
+  return session?.principal.role === 'profile' &&
+    (byId('agent-model').value === 'deterministic-local' || allowsProfileModelContext())
 }
 
 function skillCandidate() {
@@ -671,6 +676,10 @@ function renderAgentSkills() {
   byId('agent-skill-use').disabled = busy || !agentSkill.review || Boolean(agentSkill.selection)
   byId('agent-model').disabled = busy
   const profileModel = usesProfileInference()
+  const profileContext = allowsProfileModelContext()
+  byId('agent-memory-editor').hidden = profileContext
+  byId('agent-context-memory-control').hidden = !profileContext
+  byId('agent-context-memory-key').disabled = busy || !profileContext
   byId('agent-session').disabled = (profileModel && busy) ||
     (byId('agent-model').value === 'llama-local' && !profileModel)
   byId('agent-model-receipt').hidden = !profileModel
@@ -1025,12 +1034,30 @@ function showModelTurn(turn) {
     failed: 'Failed', interrupted: 'Interrupted' }[turn.state]
   byId('agent-model-turn-state').textContent = `Turn #${turn.id} · ${label}`
   byId('agent-result').textContent = turn.result ? formatInferenceResult(turn.result.text, turn.result.usage) : ''
+  showRecordedSkill(turn.context?.skill)
+  showRecordedMemory(turn.context?.memory)
   message(turn.state === 'succeeded' ? 'Local inference completed.' : `Model turn: ${label.toLowerCase()}.`)
+}
+
+function showRecordedMemory(memory) {
+  const time = byId('agent-memory-recorded-time')
+  byId('agent-memory-receipt').hidden = !memory
+  byId('agent-memory-recorded').textContent = memory?.key ?? ''
+  if (memory) {
+    const updated = new Date(memory.updated_ms)
+    time.dateTime = updated.toISOString()
+    time.textContent = updated.toLocaleString()
+  } else {
+    time.removeAttribute('datetime')
+    time.textContent = ''
+  }
 }
 
 function clearModelTurnOutput() {
   byId('agent-model-turn-state').textContent = ''
   byId('agent-result').textContent = ''
+  showRecordedSkill(null)
+  showRecordedMemory(null)
 }
 
 byId('agent-model-turn-key').oninput = () => {
@@ -1056,11 +1083,15 @@ byId('agent-model-turn-check').onclick = action(async () => {
   }
 })
 
-async function infer(prompt, focusCancel) {
+async function infer(prompt, focusCancel, skill) {
   const profile = usesProfileInference()
   const path = profile ? profileModelPath() : '/api/inference'
   const turnState = byId('agent-model-turn-state')
-  const payload = profile ? { request_key: crypto.randomUUID(), input: prompt } : { prompt }
+  const memory = allowsProfileModelContext() ? scope('agent-context-memory-key', true) : null
+  const payload = profile ? {
+    request_key: crypto.randomUUID(), input: prompt,
+    ...(memory ? { recall_key: memory } : {}), ...(skill ? { skill } : {}),
+  } : { prompt }
   if (profile) {
     byId('agent-model-turn-key').value = payload.request_key
     turnState.textContent = 'Starting…'
@@ -1072,6 +1103,7 @@ async function infer(prompt, focusCancel) {
   if (focusCancel) cancel.focus()
   const output = byId('agent-result')
   output.textContent = ''
+  let turnId
   try {
     const response = await apiFetch(path, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1079,7 +1111,10 @@ async function infer(prompt, focusCancel) {
     })
     if (!response.ok) {
       const detail = await response.json().catch(() => null)
-      throw new Error(detail?.message ?? `Local inference request failed (${response.status}).`)
+      if (profile && response.status >= 400 && response.status < 500) {
+        byId('agent-model-turn-key').value = ''
+      }
+      throw new Error(detail?.message ?? `Local inference request failed (${response.status}).`, { cause: detail })
     }
     if (profile && response.status === 200) {
       showModelTurn((await response.json()).turn)
@@ -1088,7 +1123,6 @@ async function infer(prompt, focusCancel) {
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
     let buffer = ''
     let terminal
-    let turnId
     try {
       for (;;) {
         const { value, done } = await reader.read()
@@ -1103,7 +1137,7 @@ async function infer(prompt, focusCancel) {
             turnState.textContent = `Turn #${turnId} · Running`
           }
           if (event.type === 'text') output.textContent += event.text
-          if (event.type === 'error') throw new Error(event.message)
+          if (event.type === 'error') throw new Error(event.message, { cause: event })
           if (event.type === 'finished') terminal = event
         }
       }
@@ -1111,15 +1145,26 @@ async function infer(prompt, focusCancel) {
       output.textContent = formatInferenceResult(output.textContent, terminal.usage)
       if (profile) turnState.textContent = `Turn #${turnId} · Saved`
       message('Local inference completed.')
+      if (profile && (skill || memory)) {
+        try {
+          const receipt = await apiFetch(`${path}/${payload.request_key}`, { signal: controller.signal })
+          if (!receipt.ok) throw new Error('Receipt unavailable')
+          showModelTurn(await receipt.json())
+        } catch {
+          message('Local inference completed. Check turn for context provenance.')
+        }
+      }
     } finally {
       await reader.cancel()
     }
   } catch (error) {
     if (profile) {
       output.textContent = ''
-      turnState.textContent = controller.signal.aborted
-        ? 'Cancellation requested. Check the saved state.'
-        : 'Stream ended. Check the saved state.'
+      if (!byId('agent-model-turn-key').value) turnState.textContent = 'Turn was not admitted.'
+      else if (controller.signal.aborted) turnState.textContent = 'Cancellation requested. Check the saved state.'
+      else if (turnId && error.cause?.type === 'error' && error.cause.code !== 'storage') {
+        turnState.textContent = `Turn #${turnId} · Failed`
+      } else turnState.textContent = 'Stream ended. Check the saved state.'
     }
     if (!controller.signal.aborted) throw error
     message('Local prompt cancelled.')
@@ -1132,10 +1177,10 @@ async function infer(prompt, focusCancel) {
 
 byId('agent-model').onchange = () => {
   byId('agent-skill-choice').value = ''
+  byId('agent-context-memory-key').value = ''
   clearReviewedSkill()
   byId('agent-skill-status').textContent = ''
   clearModelTurnOutput()
-  showRecordedSkill(null)
   modelControls()
 }
 byId('agent-cancel').onclick = () => inference?.abort()
@@ -1149,7 +1194,8 @@ byId('agent-send').onclick = action(async () => {
   try {
     if (byId('agent-model').value === 'llama-local') {
       showRecordedSkill(null)
-      await infer(byId('agent-input').value, focused)
+      showRecordedMemory(null)
+      await infer(byId('agent-input').value, focused, skill)
       return
     }
     const id = byId('agent-tool').value
@@ -1221,6 +1267,7 @@ async function loadAgentCatalog(profileOnly) {
   for (const model of models) {
     const option = new Option(model.id, model.id)
     if (model.turn_transport) option.dataset.transport = model.turn_transport
+    if (model.context_attachments === true) option.dataset.attachments = 'true'
     byId('agent-model').add(option)
   }
   for (const tool of tools) byId('agent-tool').add(new Option(tool.id, tool.id))

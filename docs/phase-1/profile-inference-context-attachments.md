@@ -40,8 +40,8 @@ sem ferramentas declaradas e a ponte recusa deltas de ferramenta.
   nova autenticação e uma skill concedida, e confirmou uma única geração
   via llama.cpp. O provedor informou 247 tokens de entrada e 59 de saída.
 
-O próximo lote conecta a seleção de memória e a revisão de skills no
-Studio em modo de inferência verificada.
+O Studio permite selecionar a nota e a revisão para esse turno.
+[Contexto e recibos no Studio](studio-profile-context.md)
 
 [Relatório experimental](evidence/profile-inference-context-attachments.json) ·
 [Checkpoint RADES](../rades/profile-inference-context-attachments-state.json)
