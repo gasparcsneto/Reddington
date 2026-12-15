@@ -78,6 +78,14 @@ pub struct Node {
     pub item_path: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_size: Option<usize>,
+    #[serde(
+        default,
+        rename = "workflow_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub call_workflow: Option<String>,
+    #[serde(default, rename = "revision", skip_serializing_if = "Option::is_none")]
+    pub call_revision: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
@@ -92,6 +100,7 @@ pub enum NodeKind {
     Wait,
     Join,
     Batch,
+    Call,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,7 +162,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=6 => self.schema_version,
+            3..=7 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -192,6 +201,13 @@ impl Workflow {
                     "batch configuration requires a batch node".into(),
                 ));
             }
+            if node.kind != NodeKind::Call
+                && (node.call_workflow.is_some() || node.call_revision.is_some())
+            {
+                return Err(Error::Invalid(
+                    "a pinned target requires a call node".into(),
+                ));
+            }
             match (
                 node.kind,
                 &node.fields,
@@ -222,7 +238,7 @@ impl Workflow {
                         ));
                     }
                 }
-                (NodeKind::Batch, None, None, None, None, None) if expected_version == 6 => {
+                (NodeKind::Batch, None, None, None, None, None) if expected_version >= 6 => {
                     if !node.item_path.as_deref().is_some_and(valid_payload_path)
                         || !node.batch_size.is_some_and(|size| {
                             (1..=crate::workflow_batch::MAX_BATCH_SIZE).contains(&size)
@@ -230,6 +246,17 @@ impl Workflow {
                     {
                         return Err(Error::Invalid(
                             "batch requires an item path and an integer size from 1 to 64".into(),
+                        ));
+                    }
+                }
+                (NodeKind::Call, None, None, None, None, None) if expected_version == 7 => {
+                    if !node.call_workflow.as_deref().is_some_and(valid_id)
+                        || !node
+                            .call_revision
+                            .is_some_and(|revision| (1..=9_007_199_254_740_991).contains(&revision))
+                    {
+                        return Err(Error::Invalid(
+                            "call requires a workflow ID and an exact positive revision".into(),
                         ));
                     }
                 }
@@ -263,11 +290,12 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
-                (3..=6, NodeKind::Condition, Some(Port::True | Port::False))
-                    | (3..=6, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
-                    | (4..=6, NodeKind::Wait, Some(Port::Main))
-                    | (5 | 6, NodeKind::Join, Some(Port::Main))
-                    | (6, NodeKind::Batch, Some(Port::Main))
+                (3..=7, NodeKind::Condition, Some(Port::True | Port::False))
+                    | (3..=7, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
+                    | (4..=7, NodeKind::Wait, Some(Port::Main))
+                    | (5..=7, NodeKind::Join, Some(Port::Main))
+                    | (6 | 7, NodeKind::Batch, Some(Port::Main))
+                    | (7, NodeKind::Call, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -276,10 +304,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5 | 6, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=7, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5 | 6, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=7, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -386,6 +414,8 @@ pub struct StepView {
     pub timer_state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<BatchProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_run: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -412,6 +442,8 @@ pub struct RunView {
     pub created_ms: i64,
     pub finished_ms: Option<i64>,
     pub replay_of: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_run: Option<i64>,
     pub input: Payload,
     pub output: BTreeMap<String, Payload>,
     pub steps: Vec<StepView>,
@@ -460,6 +492,8 @@ pub struct Event {
     pub batch_first: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_next: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_run: Option<i64>,
 }
 
 #[cfg(test)]

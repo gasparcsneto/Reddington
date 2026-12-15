@@ -1,0 +1,32 @@
+{
+  "baseline": "ed48e62a8d087cb94b0edcdb2d9eb988ccda5a8a",
+  "baseline_ci": 49660371245,
+  "workflow_ir": 7,
+  "sqlite_schema": 26,
+  "matrix_id": "N8-011",
+  "contract": "docs/phase-1/subworkflow-contract.md",
+  "new_rust_tests": 10,
+  "rust_passed": 180,
+  "rust_ignored": 2,
+  "python_passed": 258,
+  "process_tests": [
+    "workflow_call_smoke.py",
+    "workflow_batch_smoke.py",
+    "workflow_join_smoke.py",
+    "workflow_wait_smoke.py",
+    "process_smoke.py"
+  ],
+  "checks": [
+    "pinned_and_pure_targets",
+    "depth_and_reservation_bounds",
+    "expiry_and_dispatch_rollback",
+    "concurrent_resume_and_rollback",
+    "tree_cancellation_and_descendant_failure",
+    "payload_budget",
+    "manual_schedule_webhook_capacity",
+    "migration_v25",
+    "pinned_http_restart_and_replay"
+  ],
+  "scope": "Manual pure subworkflow calls through Rust, SQLite and localhost HTTP. Visual authoring follows in Studio.",
+  "next_task": "F1-SUBWORKFLOW-STUDIO"
+}

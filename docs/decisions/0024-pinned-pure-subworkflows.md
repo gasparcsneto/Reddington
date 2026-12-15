@@ -21,3 +21,10 @@ concorrência, a reabertura e a liberação de capacidade. A etapa
 seguinte integra as garantias à fila Rust e às entradas
 autorizadas do runtime.
 [Contrato e testes](../phase-1/subworkflow-contract.md)
+
+A Continuidade 101 integra o IR v7 e as reservas de árvore ao
+SQLite v26. A fila Rust concilia resultados presos a revisões
+fixas e reaproveita a mesma contagem de capacidade nas admissões
+manual, por agenda e por webhook. O teste HTTP preservou a filha
+quando o servidor reiniciou antes de confirmar a saída do pai.
+[Motor e evidência](../phase-1/subworkflow-engine.md)
