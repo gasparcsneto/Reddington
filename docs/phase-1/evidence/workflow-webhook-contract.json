@@ -1,0 +1,36 @@
+{
+  "baseline": "5c2a8371330c0594d3345636be44f18981105598",
+  "baseline_ci": 49614758865,
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/80#issuecomment-7745485416",
+  "contract_version": 1,
+  "reference": {
+    "project": "n8n",
+    "version": "3.5.6",
+    "sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+    "matrix_id": "N8-017",
+    "reused_observation": "Published webhook exercised on loopback in Continuity 002. The external fixture provided the tested effect deduplication."
+  },
+  "test_commands": [
+    "python3 -m unittest discover -s tests -p 'test_workflow_webhook_contract.py' -v",
+    "python3 -m unittest discover -s tests -v",
+    "python3 -m rades.handoff",
+    "git diff --check"
+  ],
+  "contract_tests_passed": 11,
+  "python_passed": 194,
+  "checks": [
+    "operator_scope_and_pure_publication_pin",
+    "loopback_opt_in_header_validation_before_body",
+    "stream_limits_and_simulated_timeout",
+    "stable_receipt_after_response_loss_and_reopen",
+    "exact_body_digest_conflict_and_endpoint_namespaces",
+    "rotation_and_revocation_of_dedicated_verifier",
+    "shared_queue_backpressure_preserves_key",
+    "simultaneous_deliveries_commit_one_receipt",
+    "revocation_fences_in_flight_body",
+    "audit_failure_rolls_back_admission",
+    "credential_absence_from_persisted_audit"
+  ],
+  "scope": "Independent Python/SQLite model. Socket handling, product persistence, migrated backup semantics and worker execution follow in later increments.",
+  "next_task": "F1-WORKFLOW-WEBHOOK-STORE"
+}

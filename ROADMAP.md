@@ -841,3 +841,13 @@ changes, and late responses after sign-out. The next increment specifies
 local authenticated webhook admission for pure workflow publications.
 [Studio and evidence](docs/phase-1/studio-workflow-schedules.md) ·
 [Checkpoint](docs/rades/studio-workflow-schedules-state.json)
+
+## F1-WORKFLOW-WEBHOOK-CONTRACT
+
+The local webhook contract pins a pure workflow publication to a dedicated
+rotatable credential and a durable receipt. The SQLite reference covers
+bounded input, queue backpressure, admission across restarts, revocation
+races and sanitized audit. The next increment adds the Rust store and
+transactional integration with the existing queue.
+[Contract and evidence](docs/phase-1/workflow-webhook-contract.md) ·
+[Checkpoint](docs/rades/workflow-webhook-contract-state.json)
