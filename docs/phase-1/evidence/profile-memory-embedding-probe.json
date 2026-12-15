@@ -1,0 +1,326 @@
+{
+  "baseline": "fd22fbe8a2ec5281ccb042d752392a081c89848f",
+  "command": "sh tests/local_memory_embedding_probe.sh",
+  "synthetic_corpus": "tests/test_memory_semantic_search_contract.py",
+  "runtime": {
+    "revision": "8872ad2125336d209a9911a82101f80095a9831d",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2023-2026 The ggml authors",
+    "archive_url": "https://github.com/ggml-org/llama.cpp/releases/download/b7966/llama-b7966-bin-ubuntu-x64.tar.gz"
+  },
+  "model": {
+    "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+    "license_declared": "Apache-2.0",
+    "gguf_url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf",
+    "card_sha256": "5dc596e802ce79342678281d42ec4b98fbee2fee241758df330cdc35cc15d29f",
+    "original_revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+    "original_card_sha256": "c34d9b7e5a267ad3fdd13227a253686bc90844ff4744a2a6a86c7c905e3d06f3",
+    "original_pooling_config_sha256": "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"
+  },
+  "manifest": {
+    "version": 1,
+    "runtime_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+    "runtime_server_sha256": "2a2ab1d9ecea4243ae026c3bf196bf0b90d9bc79cae0e4437690d781703641bb",
+    "weights_sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+    "tokenizer": {
+      "container": "gguf",
+      "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+    },
+    "pooling": "last",
+    "dimension": 1024,
+    "context_tokens": 1024,
+    "prefixes": {
+      "query": "Instruct: Given a search query, retrieve private notes relevant to the query\nQuery:",
+      "document": ""
+    },
+    "format": "normalized-f32le"
+  },
+  "manifest_fingerprint": "96dde06bca24b6f0b08d54d4535256c6bcda94a0156d037ac34fa938f90f8932",
+  "executor": {
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "bubblewrap": "0.12.0",
+    "executor_cpu_max": "400000 100000",
+    "executor_memory_max_bytes": 17179869184,
+    "runtime_build": "published release binary"
+  },
+  "report": {
+    "llama_cpp": "b7966",
+    "archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+    "server_sha256": "2a2ab1d9ecea4243ae026c3bf196bf0b90d9bc79cae0e4437690d781703641bb",
+    "gguf_sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+    "gguf_bytes": 639150592,
+    "python": "3.13.5",
+    "sqlite": "3.46.1",
+    "machine": "x86_64",
+    "network_interfaces": [
+      "lo"
+    ],
+    "workspace_mounted": false,
+    "weights_mounted_read_only": true,
+    "context": 1024,
+    "threads": 1,
+    "slots": 1,
+    "gpu_layers": 0,
+    "pooling": "last",
+    "dimension": 1024,
+    "query_prefix": "Instruct: Given a search query, retrieve private notes relevant to the query\nQuery:",
+    "document_prefix": "",
+    "k": 5,
+    "peer_limits": {
+      "virtual_address_bytes": 3221225472,
+      "cpu_seconds": 30
+    },
+    "first_process_ready_ms": 1117.92,
+    "after_cancel_process_ready_ms": 709.85,
+    "after_cancel_query": {
+      "wall_ms": 375.74,
+      "peer_cpu_ms": 360.0,
+      "prompt_tokens_reported": 21,
+      "raw_norm": 1.0
+    },
+    "initial_peer_memory": {
+      "peak_rss_kib": 797048,
+      "rss_kib": 797048
+    },
+    "peer_memory_after_cases": {
+      "peak_rss_kib": 824624,
+      "rss_kib": 824624
+    },
+    "query_median_ms": 40.65,
+    "query_max_ms": 373.49,
+    "input_boundaries": {
+      "note": {
+        "bytes": 4096,
+        "wall_ms": 8551.77,
+        "peer_cpu_ms": 8550.0,
+        "prompt_tokens_reported": 514,
+        "raw_norm": 1.0
+      },
+      "query": {
+        "bytes": 256,
+        "wall_ms": 1902.16,
+        "peer_cpu_ms": 1900.0,
+        "prompt_tokens_reported": 147,
+        "raw_norm": 1.0
+      },
+      "dense_note": {
+        "bytes": 4096,
+        "tokenizer_count": 2049,
+        "embedding_attempted": false
+      }
+    },
+    "cancellation": {
+      "busy_slot_observed": true,
+      "termination": "sigkill",
+      "exit_ms": 1031.83,
+      "returncode": -9,
+      "response_disconnected": true,
+      "peak_rss_kib": 1411352,
+      "rss_kib": 1110460
+    },
+    "document_requests": [
+      {
+        "key": "transit",
+        "wall_ms": 328.27,
+        "peer_cpu_ms": 330.0,
+        "prompt_tokens_reported": 13,
+        "raw_norm": 1.0
+      },
+      {
+        "key": "currency",
+        "wall_ms": 212.85,
+        "peer_cpu_ms": 210.0,
+        "prompt_tokens_reported": 10,
+        "raw_norm": 1.0
+      },
+      {
+        "key": "bike",
+        "wall_ms": 220.35,
+        "peer_cpu_ms": 220.0,
+        "prompt_tokens_reported": 11,
+        "raw_norm": 1.0
+      },
+      {
+        "key": "foreign",
+        "wall_ms": 214.4,
+        "peer_cpu_ms": 210.0,
+        "prompt_tokens_reported": 11,
+        "raw_norm": 1.0
+      }
+    ],
+    "cases": [
+      {
+        "case": "literal",
+        "relevant": [
+          "currency"
+        ],
+        "literal": [
+          "currency"
+        ],
+        "model": [
+          "currency",
+          "bike",
+          "transit"
+        ],
+        "stable_across_three_requests": true,
+        "literal_metrics": {
+          "returned": 1,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        },
+        "model_metrics": {
+          "returned": 3,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        },
+        "requests": [
+          {
+            "wall_ms": 373.49,
+            "peer_cpu_ms": 380.0,
+            "prompt_tokens_reported": 21,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 41.97,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 21,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 40.47,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 21,
+            "raw_norm": 1.0
+          }
+        ]
+      },
+      {
+        "case": "paraphrase-pt",
+        "relevant": [
+          "transit"
+        ],
+        "literal": [],
+        "model": [
+          "transit",
+          "bike",
+          "currency"
+        ],
+        "stable_across_three_requests": true,
+        "literal_metrics": {
+          "returned": 0,
+          "recall_at_5": 0.0,
+          "ndcg_at_5": 0.0
+        },
+        "model_metrics": {
+          "returned": 3,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        },
+        "requests": [
+          {
+            "wall_ms": 202.61,
+            "peer_cpu_ms": 200.0,
+            "prompt_tokens_reported": 29,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 39.83,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 29,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 40.33,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 29,
+            "raw_norm": 1.0
+          }
+        ]
+      },
+      {
+        "case": "paraphrase-en",
+        "relevant": [
+          "transit"
+        ],
+        "literal": [],
+        "model": [
+          "transit",
+          "currency",
+          "bike"
+        ],
+        "stable_across_three_requests": true,
+        "literal_metrics": {
+          "returned": 0,
+          "recall_at_5": 0.0,
+          "ndcg_at_5": 0.0
+        },
+        "model_metrics": {
+          "returned": 3,
+          "recall_at_5": 1.0,
+          "ndcg_at_5": 1.0
+        },
+        "requests": [
+          {
+            "wall_ms": 166.3,
+            "peer_cpu_ms": 160.0,
+            "prompt_tokens_reported": 24,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 39.62,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 24,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 39.82,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 24,
+            "raw_norm": 1.0
+          }
+        ]
+      },
+      {
+        "case": "no-relevant",
+        "relevant": [],
+        "literal": [],
+        "model": [
+          "transit",
+          "bike",
+          "currency"
+        ],
+        "stable_across_three_requests": true,
+        "literal_metrics": {
+          "returned": 0,
+          "recall_at_5": null,
+          "ndcg_at_5": null
+        },
+        "model_metrics": {
+          "returned": 3,
+          "recall_at_5": null,
+          "ndcg_at_5": null
+        },
+        "requests": [
+          {
+            "wall_ms": 162.24,
+            "peer_cpu_ms": 160.0,
+            "prompt_tokens_reported": 25,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 40.83,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 25,
+            "raw_norm": 1.0
+          },
+          {
+            "wall_ms": 40.29,
+            "peer_cpu_ms": 40.0,
+            "prompt_tokens_reported": 25,
+            "raw_norm": 1.0
+          }
+        ]
+      }
+    ]
+  }
+}

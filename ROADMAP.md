@@ -527,3 +527,13 @@ relevance, execution cost, and isolation.
 [Contract and evidence](docs/phase-1/profile-memory-semantic-search.md) ·
 [ADR](docs/decisions/0012-profile-memory-semantic-search.md) ·
 [Checkpoint](docs/rades/profile-memory-semantic-search-contract-state.json)
+
+## F1-MEMORY-SEMANTIC-SEARCH-PROVIDER-PROBE
+
+Pinned Qwen embeddings ran locally with only loopback and ranked the
+expected note first for both synthetic paraphrases. The report records
+quality, wall time, CPU, RSS, token boundaries, cancellation and restart.
+The next increment implements the derived SQLite index. A separate
+supervisor integration precedes API exposure to profiles.
+[Probe and evidence](docs/phase-1/profile-memory-embedding-probe.md) ·
+[Checkpoint](docs/rades/profile-memory-embedding-probe-state.json)
