@@ -1,0 +1,27 @@
+{
+  "baseline": "e500cfb2ef4ba392485bc51808d959739f8c749a",
+  "schema_version": 15,
+  "synthetic_inputs": true,
+  "rust_toolchain": "1.92.0",
+  "commands": {
+    "rust": "cargo test --locked --offline --all-targets",
+    "lint": "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python": "python3 -m unittest discover -s tests"
+  },
+  "integration_tests_passed": [
+    "binds_approval_and_receipt_access_to_the_original_completed_turn",
+    "competes_on_independent_connections_and_fences_late_completion",
+    "invalid_output_is_terminal_and_old_receipts_are_pruned",
+    "enforces_capacity_invalid_argument_and_bounded_retries",
+    "v14_migration_preserves_the_parent_and_existing_notes",
+    "rechecks_revocation_restart_deadline_and_approved_argument",
+    "managed_backup_keeps_receipts_and_events_but_strips_payload_and_active_claims"
+  ],
+  "suite_counts": {
+    "rust_passed": 88,
+    "rust_ignored": 2,
+    "python_passed": 122
+  },
+  "dispatch_tested": false,
+  "next_task": "F1-AGENT-DELEGATION-DISPATCH"
+}

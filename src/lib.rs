@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod backup;
+pub mod delegation;
 pub mod effects;
 pub mod hermes;
 pub mod mcp_approval;
