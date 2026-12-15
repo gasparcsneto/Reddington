@@ -1,0 +1,20 @@
+{
+  "baseline": "363ce5ec2aaaa9de329683aae50b8d77c72b4c99",
+  "synthetic_inputs": true,
+  "current_http_observation": {
+    "server": "Reddington HTTP em loopback com SQLite temporário e worker externo",
+    "existing_key_search": "PUT, GET e DELETE aprovados para o perfil dono",
+    "cross_profile_read_status": 403,
+    "proposed_search_route_status": 404,
+    "cache_control": "no-store"
+  },
+  "reference_sqlite": {
+    "version": "3.53.1",
+    "suite": "python3 tests/test_memory_text_search_contract.py -v",
+    "passed": 6,
+    "migration": "Modelo v9 com nota existente migrado para v10",
+    "query_plan": ["SEARCH profile_memory USING INDEX sqlite_autoindex_profile_memory_1 (profile=? AND key>?)"],
+    "scope_and_revoked_decisions": "modeladas pela referência de teste",
+    "measured_performance": null
+  }
+}
