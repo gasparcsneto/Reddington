@@ -724,3 +724,13 @@ revocation and restart. The next increment connects the inert planner
 to a local supervisor with explicit profile scope.
 [API and evidence](docs/phase-1/profile-routines-api.md) ·
 [Checkpoint](docs/rades/profile-routines-api-state.json)
+
+## F1-PROFILE-ROUTINES-SUPERVISOR
+
+The local HTTP process can plan inert occurrences for an explicit list
+of authenticated profiles. Read-only idle checks, bounded batches and
+progressive error backoff keep each pass controlled. Process acceptance
+covers opt-in, profile scope and restart without duplicate receipts.
+The next increment adds routine configuration and history to Studio.
+[Supervisor and evidence](docs/phase-1/profile-routines-supervisor.md) ·
+[Checkpoint](docs/rades/profile-routines-supervisor-state.json)

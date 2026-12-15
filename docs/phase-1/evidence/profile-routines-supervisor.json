@@ -1,0 +1,27 @@
+{
+  "baseline": "4cbe35efc7ed06e14d841f155c3149a937226b68",
+  "baseline_ci": 49588240015,
+  "schema": 18,
+  "test_commands": [
+    "cargo fmt --all --check",
+    "cargo test --locked --offline --bin reddington profile_routines_supervisor",
+    "cargo test --locked --offline --all-targets",
+    "cargo clippy --locked --offline --all-targets -- -D warnings",
+    "python3 tests/profile_routines_api_smoke.py",
+    "python3 tests/profile_routines_supervisor_smoke.py"
+  ],
+  "supervisor_rust_tests": 4,
+  "rust_passed": 114,
+  "rust_ignored": 2,
+  "checks": [
+    "explicit_profile_opt_in",
+    "bounded_profile_and_routine_batches",
+    "idle_probe_while_another_writer_holds_the_lock",
+    "bounded_backoff_and_reset",
+    "atomic_rollback_and_controlled_clock_restart",
+    "real_process_occurrence_and_loopback_restart",
+    "no_workflow_turn_delegation_or_effect"
+  ],
+  "process_fixture": "The times are made due in the migrated database before starting the process. The real supervisor creates the tested decisions and occurrences.",
+  "next_task": "F1-PROFILE-ROUTINES-STUDIO"
+}

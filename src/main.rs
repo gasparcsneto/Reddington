@@ -11,6 +11,7 @@ mod profile_inference;
 mod profile_kanban_api;
 mod profile_resource_api;
 mod profile_routines_api;
+mod profile_routines_supervisor;
 mod skills_api;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
@@ -890,6 +891,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let identity = identity::Identity::load()?;
+    let routine_profiles = profile_routines_supervisor::load(identity.as_deref())?;
     let model = inference::LocalModel::load(identity.as_deref())?;
     if model.is_some() {
         let now = now_ms();
@@ -937,6 +939,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatcher = effects
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
+    let routine_worker = routine_profiles
+        .map(|profiles| tokio::spawn(profile_routines_supervisor::run(store.clone(), profiles)));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
     let indexer = embeddings.clone().map(|runtime| {
         tokio::spawn(memory_semantic_api::index(
@@ -976,6 +980,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let result = server.await;
     collector.abort();
+    if let Some(routine_worker) = routine_worker {
+        routine_worker.abort();
+        let _ = routine_worker.await;
+    }
     if let Some(indexer) = indexer {
         indexer.abort();
     }

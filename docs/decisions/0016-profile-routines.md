@@ -42,3 +42,10 @@ sessão de membro vigente. A API controla comandos manuais e
 projeta coleções com cursores distintos. O supervisor interno
 continua responsável pela futura cadência de planejamento.
 [Rotas e validação de loopback](../phase-1/profile-routines-api.md)
+
+A Continuidade 072 ativa o planejamento inerte no servidor
+HTTP por lista explícita de perfis autenticados. A consulta
+ociosa usa o índice de vencimento sem iniciar escrita. A passagem
+limita o lote por perfil e espera de forma progressiva após falhas.
+O cursor SQLite governa a retomada após reinício.
+[Supervisor e recuperação](../phase-1/profile-routines-supervisor.md)
