@@ -5,7 +5,9 @@ let effect
 let effectRequest
 let session
 const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0, busy: '', attempted: false, timer: null }
+const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
+const mcpStepEvents = new Set(['step.approval_required', 'step.mcp_approved', 'step.mcp_reserved', 'step.mcp_approval_expired'])
 const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
 const wires = byId('wires')
@@ -34,8 +36,9 @@ async function request(path, data, method = 'POST') {
     ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
   }
   const response = await apiFetch(path, options)
-  const payload = await response.json()
-  if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`, { cause: payload })
+  const body = await response.text()
+  const payload = body ? JSON.parse(body) : null
+  if (!response.ok) throw new Error(payload?.message ?? `Request failed (${response.status})`, { cause: payload })
   return payload
 }
 
@@ -125,7 +128,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = node.kind === 'manual' ? 'Manual trigger' : 'Set fields'
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview' }[node.kind]
     element.append(name, kind)
     for (const port of node.kind === 'manual' ? ['output'] : ['input', 'output']) {
       const dot = document.createElement('span')
@@ -167,11 +170,22 @@ function selectedNode() {
 
 function renderInspector() {
   const selected = selectedNode()
-  const editable = selected?.kind === 'set'
+  const editable = Boolean(selected && selected.kind !== 'manual')
+  const mcp = selected?.mcp
+  const isSet = selected?.kind === 'set'
   byId('node-title').textContent = selected?.id ?? 'Inspector'
   const fields = byId('fields')
-  fields.value = editable ? JSON.stringify(selected.fields, null, 2) : ''
-  fields.disabled = !editable
+  fields.value = isSet ? JSON.stringify(selected.fields, null, 2) : ''
+  fields.disabled = !isSet
+  byId('set-fields-control').hidden = !isSet
+  byId('mcp-node-fields').hidden = !mcp
+  byId('mcp-node-text').value = mcp?.arguments.text ?? ''
+  byId('mcp-node-limit').value = mcp?.arguments.limit ?? ''
+  byId('mcp-node-limit').max = workflowMcp.capability?.max_limit ?? ''
+  byId('mcp-node-text').disabled = !workflowMcp.capability
+  byId('mcp-node-limit').disabled = !workflowMcp.capability
+  byId('add-mcp-node').hidden = !workflowMcp.capability
+  byId('add-mcp-node').disabled = state.doc.nodes.some((node) => node.kind === 'mcp_pure')
   const previous = byId('previous')
   previous.replaceChildren()
   previous.disabled = !editable
@@ -205,6 +219,7 @@ function stopStream() {
 function resetRun() {
   stopStream()
   state.run = null
+  resetWorkflowMcp()
   const pill = byId('run-state')
   pill.textContent = 'Ready'
   pill.dataset.state = 'ready'
@@ -289,6 +304,15 @@ function storeFields() {
 
 async function save() {
   storeFields()
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
+    const capability = workflowMcp.capability
+    const { text, limit } = node.mcp.arguments
+    if (!capability) throw new Error('MCP workflow dispatch is unavailable.')
+    if (!text || [...text].length > capability.max_text_chars ||
+        !Number.isInteger(limit) || limit < 1 || limit > capability.max_limit) {
+      throw new Error(`Enter 1–${capability.max_text_chars} characters and a preview limit of 1–${capability.max_limit}.`)
+    }
+  }
   state.doc.name = byId('workflow-name').value.trim()
   if (!state.dirty && state.revision) return
   const saved = await request('/api/workflows', { workflow: state.doc, expected_revision: state.revision })
@@ -312,18 +336,21 @@ function drawRun(run) {
       ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
     })),
   }, null, 2)
+  workflowMcp.run = run
+  renderWorkflowMcp()
 }
 
 function appendEvent(event) {
   const line = document.createElement('li')
   line.textContent = event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
+  if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
   byId('events').append(line)
 }
 
 async function updateRunEvent(id, source, event) {
   if (state.stream !== source) return
   appendEvent(event)
-  if (!event.kind.startsWith('run.')) return
+  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind)) return
   const current = await request(`/api/runs/${id}`)
   if (state.stream !== source) return
   drawRun(current)
@@ -371,6 +398,7 @@ async function signedEvents(id, source, signal) {
 
 async function watch(id) {
   stopStream()
+  resetWorkflowMcp()
   state.run = id
   byId('events').replaceChildren()
   const run = await request(`/api/runs/${id}`)
@@ -403,6 +431,109 @@ async function watch(id) {
   })
 }
 
+function workflowMcpStep() {
+  return workflowMcp.run?.steps.find(({ state }) => state === 'awaiting_approval' || state === 'approved')
+}
+
+function clearWorkflowMcpApproval() {
+  clearTimeout(workflowMcp.timer)
+  workflowMcp.review = null
+  workflowMcp.receipt = null
+  workflowMcp.expiry = 0
+}
+
+function resetWorkflowMcp() {
+  clearWorkflowMcpApproval()
+  workflowMcp.run = null
+  workflowMcp.busy = false
+  byId('workflow-mcp-status').textContent = ''
+  renderWorkflowMcp()
+}
+
+function renderWorkflowMcp() {
+  const step = workflowMcpStep()
+  const { capability, run, review, receipt, busy, expiry } = workflowMcp
+  byId('workflow-mcp-panel').hidden = !step
+  byId('workflow-mcp-reviewed').hidden = !step || !review
+  byId('workflow-mcp-approved').hidden = !step || !receipt
+  byId('workflow-mcp-step').textContent = step ? `${step.node_id} · Run #${run.id} · Revision ${run.revision}` : ''
+  byId('workflow-mcp-review').disabled = !capability || Boolean(busy)
+  byId('workflow-mcp-arguments').textContent = review ? JSON.stringify(review.arguments, null, 2) : ''
+  byId('workflow-mcp-proposal').textContent = review?.proposal.proposal_sha256 ?? ''
+  byId('workflow-mcp-approve').disabled = !capability || !review || Boolean(busy || receipt)
+  byId('workflow-mcp-receipt').textContent = receipt
+    ? `Approval ${receipt.generation} · ${receipt.operator} · Expires at ${new Date(receipt.expires_ms).toLocaleTimeString()}`
+    : ''
+  byId('workflow-mcp-dispatch').disabled = !capability || !receipt || Boolean(busy) || performance.now() >= expiry
+  if (step && !capability) byId('workflow-mcp-status').textContent = 'MCP workflow dispatch is unavailable.'
+}
+
+function workflowMcpAction(operation) {
+  return action(async () => {
+    const step = workflowMcpStep()
+    const run = workflowMcp.run
+    if (!workflowMcp.capability || !step || workflowMcp.busy) return
+    const ticket = {}
+    const active = () => workflowMcp.busy === ticket && state.run === run.id
+    const path = `/api/runs/${run.id}/steps/${encodeURIComponent(step.node_id)}`
+    workflowMcp.busy = ticket
+    renderWorkflowMcp()
+    try {
+      await operation({ path, run, step, active })
+    } catch (error) {
+      if (!active()) return
+      if (error.cause?.error !== 'capacity') clearWorkflowMcpApproval()
+      byId('workflow-mcp-status').textContent = error.message
+      throw error
+    } finally {
+      if (active()) {
+        workflowMcp.busy = false
+        renderWorkflowMcp()
+      }
+    }
+  })
+}
+
+byId('workflow-mcp-review').onclick = workflowMcpAction(async ({ path, run, step, active }) => {
+  clearWorkflowMcpApproval()
+  const [proposal, revision] = await Promise.all([
+    request(`${path}/mcp-approval`),
+    request(`/api/workflows/${encodeURIComponent(run.workflow_id)}?revision=${run.revision}`),
+  ])
+  const node = revision.workflow.nodes.find(({ id }) => id === step.node_id)
+  if (!active() || workflowMcpStep()?.node_id !== step.node_id) return
+  if (!node?.mcp || node.mcp.fixture_sha256 !== workflowMcp.capability.fixture_sha256) {
+    throw new Error('The pinned fixture is unavailable.')
+  }
+  workflowMcp.review = { proposal, arguments: node.mcp.arguments }
+  byId('workflow-mcp-status').textContent = 'Pinned arguments loaded for review.'
+})
+
+byId('workflow-mcp-approve').onclick = workflowMcpAction(async ({ path, active }) => {
+  const { proposal } = workflowMcp.review
+  const receipt = await request(`${path}/mcp-approval`, {
+    proposal_sha256: proposal.proposal_sha256, expected_generation: proposal.generation,
+  })
+  if (!active()) return
+  workflowMcp.receipt = receipt
+  const remaining = Math.max(0, Math.min(120000, receipt.expires_ms - Date.now()))
+  workflowMcp.expiry = performance.now() + remaining
+  workflowMcp.timer = setTimeout(() => {
+    clearWorkflowMcpApproval()
+    byId('workflow-mcp-status').textContent = 'Approval expired. Review the pinned step again.'
+    renderWorkflowMcp()
+  }, remaining)
+  byId('workflow-mcp-status').textContent = 'Step approved. Dispatch it when ready.'
+})
+
+byId('workflow-mcp-dispatch').onclick = workflowMcpAction(async ({ path, active }) => {
+  const { generation } = workflowMcp.receipt
+  await request(`${path}/mcp-dispatch`, { generation })
+  if (!active()) return
+  clearWorkflowMcpApproval()
+  message('Approved MCP step completed.')
+})
+
 byId('cancel-run').onclick = action(async () => {
   const id = state.run
   await request(`/api/runs/${id}/cancel`, {})
@@ -418,9 +549,17 @@ byId('replay-run').onclick = action(async () => {
 byId('new').onclick = () => newDocument()
 byId('workflow-name').oninput = markDirty
 byId('fields').onchange = action(() => storeFields())
+for (const id of ['mcp-node-text', 'mcp-node-limit']) {
+  byId(id).oninput = () => {
+    const node = selectedNode()
+    if (node?.kind !== 'mcp_pure' || !workflowMcp.capability) return
+    node.mcp.arguments = { text: byId('mcp-node-text').value, limit: byId('mcp-node-limit').valueAsNumber }
+    markDirty()
+  }
+}
 byId('previous').onchange = action(({ target }) => {
   const node = selectedNode()
-  if (node?.kind !== 'set' || !target.value || !Array.from(target.options).some(({ value }) => value === target.value)) {
+  if (!node || node.kind === 'manual' || !target.value || !Array.from(target.options).some(({ value }) => value === target.value)) {
     throw new Error('Select an available JSON output.')
   }
   state.doc.edges = state.doc.edges.filter((edge) => edge.to !== node.id)
@@ -428,23 +567,32 @@ byId('previous').onchange = action(({ target }) => {
   drawWires()
   markDirty()
 })
-byId('add-node').onclick = action(() => {
+function addNode(config) {
   storeFields()
   const parent = selectedNode() ?? state.doc.nodes[0]
   let count = state.doc.nodes.length
   while (state.doc.nodes.some((node) => node.id === `step-${count}`)) count++
   const previous = point(parent)
-  const node = { id: `step-${count}`, kind: 'set', fields: {}, position: { x: Math.min(previous.x + 210, 1100), y: previous.y + 70 } }
+  const node = { id: `step-${count}`, ...config, position: { x: Math.min(previous.x + 210, 1100), y: previous.y + 70 } }
   state.doc.nodes.push(node)
+  if (node.kind === 'mcp_pure') state.doc.schema_version = 2
   state.doc.edges.push({ from: parent.id, to: node.id })
   state.selected = node.id
   markDirty()
   draw()
+}
+byId('add-node').onclick = action(() => addNode({ kind: 'set', fields: {} }))
+byId('add-mcp-node').onclick = action(() => {
+  if (!workflowMcp.capability || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
+  const { tool, protocol, schema_sha256, fixture_sha256 } = workflowMcp.capability
+  addNode({ kind: 'mcp_pure', mcp: { tool, protocol, schema_sha256, fixture_sha256, arguments: { text: '', limit: 16 } } })
+  byId('mcp-node-text').focus()
 })
 byId('remove-node').onclick = action(() => {
   const node = selectedNode()
   const parent = state.doc.edges.find((edge) => edge.to === node.id)?.from
   state.doc.nodes = state.doc.nodes.filter((item) => item.id !== node.id)
+  if (node.kind === 'mcp_pure') state.doc.schema_version = 1
   state.doc.edges = state.doc.edges
     .filter((edge) => edge.to !== node.id)
     .map((edge) => edge.from === node.id ? { ...edge, from: parent } : edge)
@@ -783,6 +931,9 @@ async function startWorkspace() {
     byId('agent-profile').value = session.principal.profile
     message(`Signed in to profile ${session.principal.profile}.`)
   } else {
+    if (session?.principal.role === 'operator') {
+      workflowMcp.capability = await request('/api/mcp/workflow')
+    }
     const saved = await listWorkflows()
     if (saved.length) await openWorkflow(saved[0].id)
     else newDocument()

@@ -5,7 +5,7 @@ use crate::{ApiResult, Store, db, now_ms};
 use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
-use reddington::mcp_approval::{PROTOCOL, SCHEMA_SHA256, TOOL};
+use reddington::mcp_approval::{MAX_LIMIT, MAX_TEXT_CHARS, PROTOCOL, SCHEMA_SHA256, TOOL};
 use reddington::model::{Error, Result};
 use reddington::sqlite::SqliteStore;
 use reddington::workflow_mcp::{ApprovalReceipt, Authority, McpFailure, McpLease, Proposal};
@@ -195,7 +195,8 @@ pub async fn capability(
         return Err(Error::Forbidden.into());
     }
     Ok(Json(config.map(|_| json!({
-        "tool": TOOL, "protocol": PROTOCOL, "schema_sha256": SCHEMA_SHA256, "fixture_sha256": FIXTURE
+        "tool": TOOL, "protocol": PROTOCOL, "schema_sha256": SCHEMA_SHA256, "fixture_sha256": FIXTURE,
+        "max_text_chars": MAX_TEXT_CHARS, "max_limit": MAX_LIMIT
     }))))
 }
 

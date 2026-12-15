@@ -43,3 +43,11 @@ separada da aprovação. O supervisor limita uma chamada em andamento,
 compartilha a barreira de revogação com a identidade local e verifica a
 lease antes de iniciar e durante a execução.
 [Integração e evidências](../phase-1/mcp-workflow-dispatch.md)
+
+## Aprovação pelo Studio
+
+O editor usa a revisão fixada pelo run para apresentar a proposta.
+Revisão, aprovação e despacho permanecem ações distintas do operador.
+A continuidade integra a regressão com um peer lento em isolamento
+real para verificar cancelamento após a reserva e liberação da vaga.
+[Evidências do Studio](../phase-1/studio-mcp-workflow.md)

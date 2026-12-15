@@ -1,0 +1,15 @@
+{
+  "branch": "feat/f1-studio-mcp-workflow",
+  "predecessor": "docs/rades/mcp-workflow-dispatch-state.json",
+  "baseline": "cbb424b927278d54d335c87e28563ff1c369d204",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/12#issuecomment-7722312893",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-studio-mcp-workflow",
+  "plan_digest": "445393f27c89ab13cd3a8192e56556d4c924904ac17f91729dbe71468278e254",
+  "completed": {
+    "F1-MCP-WORKFLOW-SPEC": "docs/phase-1/mcp-workflow-spec.md",
+    "F1-MCP-WORKFLOW-STORE": "docs/phase-1/mcp-workflow-store.md",
+    "F1-MCP-WORKFLOW-DISPATCH": "docs/phase-1/mcp-workflow-dispatch.md",
+    "F1-STUDIO-MCP-WORKFLOW": "docs/phase-1/studio-mcp-workflow.md"
+  }
+}

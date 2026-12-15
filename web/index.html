@@ -46,7 +46,10 @@
         <label for="workflow-name">Workflow name
           <input id="workflow-name" maxlength="120">
         </label>
-        <button id="add-node" type="button">＋ Set node</button>
+        <div class="node-palette" role="group" aria-label="Add a node">
+          <button id="add-node" type="button">＋ Set node</button>
+          <button id="add-mcp-node" type="button" hidden>＋ MCP preview</button>
+        </div>
       </header>
       <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
         <div id="canvas">
@@ -62,6 +65,21 @@
           <button id="replay-run" type="button" hidden>Replay pinned revision</button>
         </div>
       </div>
+      <section id="workflow-mcp-panel" aria-labelledby="workflow-mcp-title" hidden>
+        <h2 id="workflow-mcp-title">MCP step approval</h2>
+        <p id="workflow-mcp-step"></p>
+        <button id="workflow-mcp-review" type="button">Review pinned step</button>
+        <div id="workflow-mcp-reviewed" hidden>
+          <pre id="workflow-mcp-arguments" aria-label="Pinned MCP arguments"></pre>
+          <p>Proposal <code id="workflow-mcp-proposal"></code></p>
+          <button id="workflow-mcp-approve" type="button">Approve workflow step</button>
+        </div>
+        <div id="workflow-mcp-approved" hidden>
+          <p id="workflow-mcp-receipt"></p>
+          <button id="workflow-mcp-dispatch" type="button">Dispatch approved step</button>
+        </div>
+        <p id="workflow-mcp-status" role="status"></p>
+      </section>
       <div class="output">
         <pre id="result" aria-label="Run result">Select a run or execute the workflow.</pre>
         <ol id="events" aria-label="Execution events"></ol>
@@ -74,9 +92,17 @@
         <select id="previous"></select>
       </label>
       <p id="port-types" class="port-types"></p>
-      <label for="fields">Set fields
+      <label id="set-fields-control" for="fields">Set fields
         <textarea id="fields" rows="7" spellcheck="false"></textarea>
       </label>
+      <div id="mcp-node-fields" hidden>
+        <label for="mcp-node-text">Text to preview
+          <textarea id="mcp-node-text" rows="4" maxlength="2048"></textarea>
+        </label>
+        <label for="mcp-node-limit">Characters to keep
+          <input id="mcp-node-limit" type="number" min="1" step="1">
+        </label>
+      </div>
       <button id="remove-node" type="button">Remove selected node</button>
       <section class="initial-input">
         <h2>Run input</h2>
