@@ -870,3 +870,13 @@ read timeout, admission backpressure and revocation in flight. The next
 increment adds authenticated webhook management to Studio.
 [HTTP and evidence](docs/phase-1/workflow-webhook-http.md) ·
 [Checkpoint](docs/rades/workflow-webhook-http-state.json)
+
+## F1-WORKFLOW-WEBHOOK-STUDIO
+
+Studio gives operators a paged webhook catalog, pinned publication
+review, and one-time credential display. Chromium acceptance covers
+keyboard navigation, mobile layout, concurrent generation changes,
+and credential cleanup. The next increment specifies deterministic
+conditions and branching for pure workflows.
+[Studio and evidence](docs/phase-1/studio-workflow-webhooks.md) ·
+[Checkpoint](docs/rades/studio-workflow-webhooks-state.json)

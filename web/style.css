@@ -307,21 +307,23 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #routine-delivery-review { background: var(--paper); }
 #routine-delivery-review-heading { font-size: .95rem; margin: 0; }
 
-.workflow-schedules { margin: 0 15px 15px; padding: 13px; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; min-width: 0; }
-.workflow-schedules summary { cursor: pointer; font-weight: 650; padding: 9px 0; }
-.workflow-schedules button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
-.workflow-schedules h2, .workflow-schedules p, #schedule-decisions { overflow-wrap: anywhere; }
-.workflow-schedules p, #schedule-definition dt { color: var(--muted); font-size: .84rem; }
-#schedule-status:empty, #schedule-list:empty { margin: 0; }
-.schedule-actions, #schedule-list { display: flex; flex-wrap: wrap; gap: 8px; }
-#schedule-list { padding: 0; list-style: none; }
-#schedule-list li { max-width: 100%; }
-#schedule-list button[aria-current="true"] { border-color: var(--accent); background: #f2e2db; }
-#schedule-form, #schedule-detail, #schedule-history { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--edge); }
-#schedule-fields, #schedule-definition { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px 16px; min-width: 0; }
-#schedule-fields { border: 0; margin: 12px 0; padding: 0; }
-#schedule-fields input, #schedule-fields select { min-width: 0; min-height: 44px; }
-#schedule-definition dd { margin: 4px 0 0; font-size: .88rem; overflow-wrap: anywhere; }
-#schedule-review { margin-top: 12px; padding: 12px; background: var(--paper); border: 1px solid var(--edge); border-radius: 7px; }
+:is(.workflow-schedules, .workflow-webhooks) { margin: 0 15px 15px; padding: 13px; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; min-width: 0; }
+:is(.workflow-schedules, .workflow-webhooks) summary { cursor: pointer; font-weight: 650; padding: 9px 0; }
+:is(.workflow-schedules, .workflow-webhooks) button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+:is(.workflow-schedules, .workflow-webhooks) :is(h2, p), #schedule-decisions { overflow-wrap: anywhere; }
+:is(.workflow-schedules, .workflow-webhooks) p, #schedule-definition dt, #webhook-definition dt { color: var(--muted); font-size: .84rem; }
+#schedule-status:empty, #schedule-list:empty, #webhook-status:empty, #webhook-list:empty { margin: 0; }
+.schedule-actions, #schedule-list, .webhook-actions, #webhook-list { display: flex; flex-wrap: wrap; gap: 8px; }
+#schedule-list, #webhook-list { padding: 0; list-style: none; }
+#schedule-list li, #webhook-list li { max-width: 100%; }
+:is(#schedule-list, #webhook-list) button[aria-current="true"] { border-color: var(--accent); background: #f2e2db; }
+#schedule-form, #schedule-detail, #schedule-history, #webhook-form, #webhook-detail { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--edge); }
+#schedule-fields, #schedule-definition, #webhook-fields, #webhook-definition { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px 16px; min-width: 0; }
+#schedule-fields, #webhook-fields { border: 0; margin: 12px 0; padding: 0; }
+#schedule-fields input, #schedule-fields select, #webhook-fields input { min-width: 0; min-height: 44px; }
+#schedule-definition dd, #webhook-definition dd { margin: 4px 0 0; font-size: .88rem; overflow-wrap: anywhere; }
+#schedule-review, #webhook-review, #webhook-issued { margin-top: 12px; padding: 12px; background: var(--paper); border: 1px solid var(--edge); border-radius: 7px; }
 #schedule-decisions { padding-inline-start: 22px; font-size: .84rem; }
 #schedule-decisions li { margin: 6px 0; }
+
+#webhook-issued button { margin-top: 8px; }

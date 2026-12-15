@@ -1,9 +1,9 @@
 //! Opt-in, loopback-only HTTP surface for local workflow webhooks.
-use crate::profile_resource_api::{HttpResult, Operator, body, clock};
+use crate::profile_resource_api::{HttpResult, Operator, body, clock, pagination};
 use crate::{ApiError, Store, db, now_ms};
 use axum::body::Body;
 use axum::extract::{
-    ConnectInfo, DefaultBodyLimit, Path, Request, State, rejection::PathRejection,
+    ConnectInfo, DefaultBodyLimit, Path, RawQuery, Request, State, rejection::PathRejection,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -12,7 +12,7 @@ use axum::{Extension, Json, Router};
 use futures_util::StreamExt;
 use reddington::model::{Error, valid_id};
 use reddington::workflow_webhook::{
-    MAX_BODY_BYTES, WebhookCredential, WorkflowWebhook, WorkflowWebhookCommand,
+    MAX_BODY_BYTES, WebhookCredential, WorkflowWebhook, WorkflowWebhookCommand, WorkflowWebhookPage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -43,13 +43,17 @@ fn enabled(value: Option<&OsStr>, authenticated: bool) -> Result<bool, &'static 
 }
 
 pub fn management_routes(enabled: bool) -> Router<Store> {
+    let routes = Router::new().route(
+        "/api/workflow-webhook-mode",
+        get(move |_: Operator| async move { Json(json!({ "enabled": enabled })) }),
+    );
     if !enabled {
-        return Router::new();
+        return routes;
     }
-    Router::new()
+    routes
         .route(
             "/api/workflow-webhooks",
-            post(create).layer(DefaultBodyLimit::max(4096)),
+            get(list).post(create).layer(DefaultBodyLimit::max(4096)),
         )
         .route("/api/workflow-webhooks/{endpoint}", get(read))
         .route(
@@ -95,6 +99,21 @@ struct Management {
     webhook: WorkflowWebhook,
     #[serde(skip_serializing_if = "Option::is_none")]
     credential: Option<Box<str>>,
+}
+
+async fn list(
+    operator: Operator,
+    State(store): State<Store>,
+    RawQuery(query): RawQuery,
+) -> HttpResult<Json<WorkflowWebhookPage>> {
+    let (after, limit) = pagination(query.as_deref(), "invalid webhook page")?;
+    let after = after.map(str::to_owned);
+    operator
+        .run(store, move |store, scope, _| {
+            store.workflow_webhooks(scope, after.as_deref(), limit)
+        })
+        .await
+        .map(Json)
 }
 
 async fn create(

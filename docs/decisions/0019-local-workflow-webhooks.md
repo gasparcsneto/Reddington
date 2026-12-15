@@ -38,3 +38,10 @@ endereço do peer e mantêm a reserva de processamento durante a
 operação SQLite. O teste de sockets cobre prazo real, pressão de
 capacidade e revogação antes de terminar a leitura do corpo.
 [HTTP e aceitação local](../phase-1/workflow-webhook-http.md)
+
+A Continuidade 087 adiciona o catálogo de metadados e a consulta de
+modo para operadores no Studio. O painel vincula os comandos à geração
+revisada e exibe a credencial somente na resposta de emissão corrente.
+A validação em Chromium cobre conflito, navegação por teclado e
+logout durante uma rotação pendente.
+[Studio e aceitação](../phase-1/studio-workflow-webhooks.md)

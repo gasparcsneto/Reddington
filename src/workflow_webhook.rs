@@ -8,7 +8,7 @@ use crate::profile_routines::validate_ms;
 use crate::skills::SkillAccess;
 use crate::sqlite::{SqliteStore, encode, enqueue_run, open_run_count, revision};
 pub use payload::MAX_BODY_BYTES;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -141,6 +141,12 @@ pub struct WorkflowWebhook {
     pub credential_configured: bool,
 }
 
+#[derive(Serialize)]
+pub struct WorkflowWebhookPage {
+    pub items: Vec<WorkflowWebhook>,
+    pub next_after: Option<String>,
+}
+
 pub enum WorkflowWebhookCommand<'a> {
     Enable,
     Rotate(&'a WebhookCredential),
@@ -153,21 +159,33 @@ struct RegisteredWebhook {
     verifier: Option<Vec<u8>>,
 }
 
+const METADATA: &str = "endpoint,workflow_id,publication,generation,state,verifier IS NOT NULL";
+
+fn metadata(row: &Row<'_>) -> rusqlite::Result<WorkflowWebhook> {
+    Ok(WorkflowWebhook {
+        endpoint: row.get(0)?,
+        workflow_id: row.get(1)?,
+        publication: row.get(2)?,
+        generation: row.get(3)?,
+        state: row.get(4)?,
+        credential_configured: row.get(5)?,
+    })
+}
+
 fn find(db: &Connection, endpoint: &str) -> Result<RegisteredWebhook> {
     db.query_row(
-        "SELECT id,workflow_id,publication,generation,state,verifier FROM workflow_webhooks WHERE endpoint=?1",
-        [endpoint], |row| {
-            let verifier = row.get::<_, Option<Vec<u8>>>(5)?;
+        &format!("SELECT {METADATA},id,verifier FROM workflow_webhooks WHERE endpoint=?1"),
+        [endpoint],
+        |row| {
             Ok(RegisteredWebhook {
-                id: row.get(0)?,
-                metadata: WorkflowWebhook {
-                    endpoint: endpoint.into(), workflow_id: row.get(1)?, publication: row.get(2)?,
-                    generation: row.get(3)?, state: row.get(4)?, credential_configured: verifier.is_some(),
-                },
-                verifier,
+                id: row.get(6)?,
+                metadata: metadata(row)?,
+                verifier: row.get(7)?,
             })
         },
-    ).optional()?.ok_or(Error::NotFound)
+    )
+    .optional()?
+    .ok_or(Error::NotFound)
 }
 
 fn validate_pin(db: &Connection, workflow_id: &str, publication: i64) -> Result<Revision> {
@@ -257,6 +275,28 @@ pub(crate) fn sanitize_backup(db: &mut Connection, now: i64) -> Result<bool> {
 }
 
 impl SqliteStore {
+    pub fn workflow_webhooks(
+        &self,
+        access: SkillAccess<'_>,
+        after: Option<&str>,
+        limit: u32,
+    ) -> Result<WorkflowWebhookPage> {
+        access.operator()?;
+        if !(1..=32).contains(&limit) || after.is_some_and(|cursor| !valid_id(cursor)) {
+            return Err(Error::Invalid("invalid webhook page".into()));
+        }
+        let mut items = self.connection.prepare(&format!(
+            "SELECT {METADATA} FROM workflow_webhooks WHERE endpoint>?1 ORDER BY endpoint LIMIT ?2",
+        ))?.query_map(params![after.unwrap_or_default(), limit+1], metadata)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut next_after = None;
+        if items.len() > limit as usize {
+            items.pop();
+            next_after = items.last().map(|item| item.endpoint.clone());
+        }
+        Ok(WorkflowWebhookPage { items, next_after })
+    }
+
     pub fn workflow_webhook(
         &self,
         access: SkillAccess<'_>,
