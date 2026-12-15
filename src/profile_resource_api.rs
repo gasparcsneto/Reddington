@@ -13,7 +13,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 pub(crate) type HttpResult<T> = Result<T, Response>;
-const PAGE_SIZE: u32 = 20;
+pub(crate) const PAGE_SIZE: u32 = 20;
 
 pub(crate) struct Caller {
     identity: Arc<Identity>,
@@ -98,7 +98,7 @@ pub(crate) async fn body<T: DeserializeOwned>(
     Ok(value)
 }
 
-fn invalid_page(message: &str) -> Response {
+pub(crate) fn invalid_page(message: &str) -> Response {
     ApiError(Error::Invalid(message.into())).into_response()
 }
 

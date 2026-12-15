@@ -714,3 +714,13 @@ writers and managed backup recovery. The next increment exposes the
 authenticated configuration and history through HTTP.
 [Store and evidence](docs/phase-1/profile-routines-store.md) ·
 [Checkpoint](docs/rades/profile-routines-store-state.json)
+
+## F1-PROFILE-ROUTINES-API
+
+Authenticated profile members can create, replace, enable and pause
+schedules through HTTP, and inspect three independently paged history
+collections. Loopback tests cover session scope, revision conflicts,
+revocation and restart. The next increment connects the inert planner
+to a local supervisor with explicit profile scope.
+[API and evidence](docs/phase-1/profile-routines-api.md) ·
+[Checkpoint](docs/rades/profile-routines-api-state.json)

@@ -10,6 +10,7 @@ mod profile_goals_api;
 mod profile_inference;
 mod profile_kanban_api;
 mod profile_resource_api;
+mod profile_routines_api;
 mod skills_api;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
@@ -710,6 +711,7 @@ fn app(
         .merge(delegation_api::routes())
         .merge(profile_goals_api::routes())
         .merge(profile_kanban_api::routes())
+        .merge(profile_routines_api::routes())
         .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
