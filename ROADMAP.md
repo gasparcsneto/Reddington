@@ -111,3 +111,12 @@ checks the pinned input and output schemas. The next lot binds operator
 approval to the tool schema and arguments with a limited-use receipt.
 [Call contract and evidence](docs/phase-1/mcp-pure-call.md) ·
 [Checkpoint](docs/rades/mcp-pure-state.json)
+
+## F1-MCP-PURE-APPROVAL
+
+A local authenticated operator can approve the bundled MCP preview fixture
+and consume its session-scoped receipt once. The receipt binds the reviewed
+schema and arguments, and SQLite commits its consumption before dispatch.
+The next lot exposes explicit review and approval in the Studio.
+[Approval contract and checks](docs/phase-1/mcp-pure-approval.md) ·
+[Checkpoint](docs/rades/mcp-pure-approval-state.json)

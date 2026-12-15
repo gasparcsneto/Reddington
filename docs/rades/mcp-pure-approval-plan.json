@@ -1,0 +1,17 @@
+{
+  "objective": "Validar um recibo autenticado de uso único e preparar a revisão explícita da fixture pura no Studio.",
+  "tasks": [
+    {
+      "id": "F1-MCP-PURE-APPROVAL",
+      "title": "Vincular aprovação do operador a uma chamada pura revisada",
+      "acceptance": "Recibo autenticado identifica fixture, esquema e argumentos e recusa reutilização indevida",
+      "role": "Security", "priority": 1, "after": []
+    },
+    {
+      "id": "F1-STUDIO-MCP-PURE",
+      "title": "Revisar e aprovar a fixture pura no Studio",
+      "acceptance": "Operador revisa os argumentos e autoriza explicitamente; o Studio apresenta o resultado e o estado do recibo",
+      "role": "Integration", "priority": 2, "after": ["F1-MCP-PURE-APPROVAL"]
+    }
+  ]
+}

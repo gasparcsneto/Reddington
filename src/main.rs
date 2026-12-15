@@ -1,6 +1,7 @@
 mod identity;
 mod inference;
 mod mcp_catalog;
+mod mcp_preview;
 
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -496,6 +497,7 @@ fn app(
     model: inference::ModelConfig,
     identity: identity::Config,
     mcp: mcp_catalog::Config,
+    preview: mcp_preview::Config,
 ) -> Router {
     let public = Router::new()
         .route(
@@ -553,6 +555,15 @@ fn app(
         .route("/api/effects/{id}/cancel", post(cancel_effect))
         .route("/api/tools", get(tools))
         .route("/api/mcp/catalog", get(mcp_catalog::read))
+        .route("/api/mcp/pure/approvals", post(mcp_preview::approve))
+        .route(
+            "/api/mcp/pure/approvals/{id}",
+            get(mcp_preview::read_receipt),
+        )
+        .route(
+            "/api/mcp/pure/approvals/{id}/invoke",
+            post(mcp_preview::invoke),
+        )
         .route("/api/models", get(models))
         .route("/api/inference", post(inference::start))
         .route(
@@ -579,6 +590,7 @@ fn app(
         .layer(Extension(effects))
         .layer(Extension(model))
         .layer(Extension(mcp))
+        .layer(Extension(preview))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(local_guard))
         .with_state(store)
@@ -668,6 +680,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let model = inference::LocalModel::load()?;
     let identity = identity::Identity::load()?;
     let mcp = mcp_catalog::PinnedCatalog::load(identity.is_some())?;
+    let preview = mcp_preview::Preview::load(identity.is_some())?;
     let worker = match std::env::var("REDDINGTON_WORKER").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("local") => {
             Some(tokio::spawn(work(store.clone(), worker_id)))
@@ -698,7 +711,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dispatcher = effects
         .clone()
         .map(|policy| tokio::spawn(dispatch_effects(store.clone(), policy)));
-    let server = axum::serve(listener, app(store, effects, model, identity, mcp))
+    let server = axum::serve(listener, app(store, effects, model, identity, mcp, preview))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         });

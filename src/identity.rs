@@ -3,6 +3,7 @@ use axum::extract::{Extension, FromRequestParts, MatchedPath, Path, Request, Sta
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use reddington::mcp_approval::Scope;
 use reddington::model::valid_id;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -54,6 +55,7 @@ struct AccountConfig {
 #[derive(Clone)]
 struct Session {
     principal: Principal,
+    approval_scope: [u8; 32],
     expires: Instant,
     revoked: Arc<AtomicBool>,
 }
@@ -80,9 +82,20 @@ impl Access {
             .is_none_or(|session| session.principal.role == Role::Operator)
     }
 
-    pub fn authenticated_operator(&self) -> bool {
-        self.0.as_ref().is_some_and(|session| {
+    fn operator_session(&self) -> Option<&Session> {
+        self.0.as_ref().filter(|session| {
             session.principal.role == Role::Operator && session.active(Instant::now())
+        })
+    }
+
+    pub fn authenticated_operator(&self) -> bool {
+        self.operator_session().is_some()
+    }
+
+    pub fn approval_scope(&self) -> Option<Scope> {
+        self.operator_session().map(|session| Scope {
+            operator: session.principal.id.clone(),
+            login_scope: session.approval_scope,
         })
     }
 
@@ -202,12 +215,12 @@ impl Identity {
     }
 
     fn issue(&self, principal: &Principal) -> Result<String, StatusCode> {
-        let mut bytes = [0; 32];
+        let mut bytes = [0; 64];
         File::open("/dev/urandom")
             .and_then(|mut file| file.read_exact(&mut bytes))
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let mut token = String::with_capacity(64);
-        for byte in bytes {
+        for byte in &bytes[..32] {
             write!(token, "{byte:02x}").expect("write to string");
         }
         let mut sessions = self
@@ -228,6 +241,7 @@ impl Identity {
             Sha256::digest(token.as_bytes()).into(),
             Session {
                 principal: principal.clone(),
+                approval_scope: bytes[32..].try_into().expect("32 random scope bytes"),
                 expires: now + TTL,
                 revoked: Arc::default(),
             },

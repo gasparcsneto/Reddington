@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-mcp-pure-approval",
+  "predecessor": "docs/rades/mcp-pure-state.json",
+  "baseline": "ffc060620bd3c20d9a8e193a27d7c187445a4c01",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-mcp-pure-approval",
+  "plan_digest": "4bdbfc116fbb381f2e8d717c6263e852838afec018b1da89dde36c3bed9e93d3",
+  "completed": {
+    "F1-MCP-PURE-APPROVAL": "docs/phase-1/mcp-pure-approval.md"
+  }
+}
