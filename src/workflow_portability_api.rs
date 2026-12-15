@@ -1,12 +1,11 @@
-use crate::profile_resource_api::{HttpResult, Operator};
-use crate::{ApiError, Store};
+use crate::Store;
+use crate::profile_resource_api::{HttpResult, Operator, confirmed_sha256};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use reddington::model::Error;
 use reddington::workflow_portability::{ImportPlan, ImportReceipt, MAX_BUNDLE, PublicationRef};
 
 pub fn routes() -> Router<Store> {
@@ -65,23 +64,8 @@ async fn import(
     headers: HeaderMap,
     body: Bytes,
 ) -> HttpResult<(StatusCode, Json<ImportReceipt>)> {
-    let confirmation = headers
-        .get(header::IF_MATCH)
-        .and_then(|header| header.to_str().ok())
-        .and_then(|value| value.strip_prefix('"')?.strip_suffix('"'))
-        .filter(|value| {
-            value.len() == 64
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-        })
-        .ok_or_else(|| {
-            ApiError(Error::Invalid(
-                "confirm the reviewed import token with If-Match".into(),
-            ))
-            .into_response()
-        })?
-        .to_owned();
+    let confirmation =
+        confirmed_sha256(&headers, "confirm the reviewed import token with If-Match")?;
     let receipt = operator
         .run(store, move |store, _, _| {
             store.import_workflow_bundle(&body, &namespace, &confirmation)

@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_run_retention::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_run_retention::REVIEW_SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -251,6 +251,9 @@ impl SqliteStore {
         }
         if version < crate::workflow_run_retention::SCHEMA_VERSION {
             tx.execute_batch(crate::workflow_run_retention::SCHEMA)?;
+        }
+        if version < crate::workflow_run_retention::REVIEW_SCHEMA_VERSION {
+            tx.execute_batch(crate::workflow_run_retention::REVIEW_SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })

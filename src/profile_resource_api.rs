@@ -3,7 +3,7 @@ use crate::identity::{self, Access, Identity};
 use crate::{ApiError, Store, db, now_ms};
 use axum::Json;
 use axum::extract::{FromRequest, FromRequestParts, Request};
-use axum::http::{StatusCode, request::Parts};
+use axum::http::{HeaderMap, StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
 use reddington::model::{Error, Result as StoreResult};
 use reddington::profile_scope::ProfileScope;
@@ -144,6 +144,21 @@ pub(crate) async fn body<T: DeserializeOwned>(
                 .into_response()
         })?;
     Ok(value)
+}
+
+pub(crate) fn confirmed_sha256(headers: &HeaderMap, message: &'static str) -> HttpResult<String> {
+    headers
+        .get(header::IF_MATCH)
+        .and_then(|header| header.to_str().ok())
+        .and_then(|value| value.strip_prefix('"')?.strip_suffix('"'))
+        .filter(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        })
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError(Error::Invalid(message.into())).into_response())
 }
 
 pub(crate) fn invalid_page(message: &str) -> Response {
