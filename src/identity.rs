@@ -203,6 +203,22 @@ impl Identity {
         })
     }
 
+    pub fn with_live_memory_write<T>(
+        &self,
+        access: &Access,
+        profile: &str,
+        operation: impl FnOnce() -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        self.with_live_session(access, |session| {
+            if session.principal.role == Role::Profile
+                && session.principal.profile.as_deref() != Some(profile)
+            {
+                return Err(Error::Forbidden);
+            }
+            operation()
+        })
+    }
+
     pub fn configured_profiles(&self) -> Vec<&str> {
         self.accounts
             .values()
@@ -518,6 +534,53 @@ mod tests {
         assert_eq!(
             identity.with_live_skill_access(&current, |_| Ok(())),
             Err(Error::Forbidden)
+        );
+    }
+
+    #[test]
+    fn memory_policy_requires_a_current_login_with_profile_scope() {
+        let identity = Identity {
+            accounts: HashMap::new(),
+            sessions: Mutex::default(),
+        };
+        let profile = Principal {
+            id: "notes-user".into(),
+            role: Role::Profile,
+            profile: Some("notes".into()),
+        };
+        let operator = Principal {
+            id: "owner".into(),
+            role: Role::Operator,
+            profile: None,
+        };
+        let notes_token = identity.issue(&profile).unwrap();
+        let operator_token = identity.issue(&operator).unwrap();
+        let notes = Access(identity.session(token_digest(&notes_token).unwrap()));
+        let owner = Access(identity.session(token_digest(&operator_token).unwrap()));
+
+        assert_eq!(
+            identity.with_live_memory_write(&notes, "notes", || {
+                assert!(identity.sessions.try_lock().is_err());
+                Ok(())
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            identity.with_live_memory_write(&notes, "neighbor", || panic!("cross-profile write")),
+            Err::<(), _>(Error::Forbidden)
+        );
+        assert_eq!(
+            identity.with_live_memory_write(&owner, "neighbor", || Ok(())),
+            Ok(())
+        );
+        assert_eq!(
+            identity.with_live_memory_write(&Access(None), "notes", || panic!("legacy write")),
+            Err::<(), _>(Error::Forbidden)
+        );
+        identity.issue(&profile).unwrap();
+        assert_eq!(
+            identity.with_live_memory_write(&notes, "notes", || panic!("stale write")),
+            Err::<(), _>(Error::Forbidden)
         );
     }
 }

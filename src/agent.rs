@@ -1,6 +1,6 @@
 use crate::model::{Error, Result, valid_id};
 use crate::skills::{SkillAttachment, SkillSelection};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 const MAX_TEXT: usize = 8_192;
@@ -138,6 +138,26 @@ pub enum MemoryRetention {
 #[serde(deny_unknown_fields)]
 pub struct MemoryUpdate {
     pub value: String,
+    #[serde(default, deserialize_with = "deserialize_retention")]
+    pub retention: Option<MemoryRetention>,
+}
+
+fn deserialize_retention<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<MemoryRetention>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+    enum Input {
+        Until { expires_ms: i64 },
+        UntilDeleted {},
+    }
+    Ok(Some(match Input::deserialize(deserializer)? {
+        Input::Until { expires_ms } => MemoryRetention::Until { expires_ms },
+        Input::UntilDeleted {} => MemoryRetention::UntilDeleted,
+    }))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

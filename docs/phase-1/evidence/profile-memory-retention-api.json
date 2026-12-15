@@ -1,0 +1,31 @@
+{
+  "baseline": "71a137aa89c4566ec1c811b814487ca71e2917e7",
+  "synthetic_inputs": true,
+  "authenticated_policy": [
+    "owner_profile",
+    "operator",
+    "absolute_retry",
+    "clear_deadline"
+  ],
+  "refusals": [
+    "other_profile",
+    "unauthenticated",
+    "stale_login",
+    "legacy_policy",
+    "null",
+    "unknown_field",
+    "unknown_mode",
+    "invalid_type",
+    "expired",
+    "above_maximum"
+  ],
+  "active_legacy_update_preserved_expiry": true,
+  "expired_recall_and_delete_status": 404,
+  "history_and_idempotent_replay_preserved": true,
+  "worker_mode": "external",
+  "expired_before_startup": 161,
+  "first_startup_removed": 128,
+  "second_startup_remaining": 0,
+  "second_startup_removed": 33,
+  "periodic_rust_case": "memory_collector_removes_notes_on_startup_and_later_ticks"
+}
