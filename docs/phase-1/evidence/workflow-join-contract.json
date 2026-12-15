@@ -1,0 +1,35 @@
+{
+  "baseline": "37c4bbf16e9f9d35810b6d3f21e84a96f70a007b",
+  "baseline_ci": 49639874447,
+  "matrix_id": "N8-016",
+  "workflow_ir_proposal": 5,
+  "model_environment": {
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "limits": {
+    "nodes": 100,
+    "edges": 99,
+    "min_join_inputs": 2,
+    "max_join_inputs": 8,
+    "max_payload_bytes": 65536
+  },
+  "new_contract_tests": 13,
+  "python_passed": 230,
+  "checks": [
+    "explicit_ports_and_reachable_dag",
+    "single_readiness_transition",
+    "ordered_objects_and_exact_types",
+    "mixed_and_fully_skipped_branches",
+    "stable_skip_provenance",
+    "wait_before_or_after_join",
+    "reopen_and_pinned_replay",
+    "fencing_and_rollback",
+    "concurrent_writers_and_claim",
+    "terminal_failure_cancellation_and_payload_budget",
+    "coexistence_with_existing_condition_and_wait_models"
+  ],
+  "upstream": "Static N8-016 evidence for n8n 3.5.6 at e0804bab8702a0a0313b632e4180f3a3cfff4226. Upstream runtime observation is unverified for this requirement.",
+  "scope": "Independent Python and SQLite model. Rust migration, HTTP worker integration and Studio remain pending.",
+  "next_task": "F1-WORKFLOW-JOIN-ENGINE"
+}

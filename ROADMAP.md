@@ -938,3 +938,13 @@ publications, exact numbers, waiting, resumption and cancellation. The next
 increment specifies deterministic branch joins for pure workflows.
 [Studio and evidence](docs/phase-1/studio-workflow-wait.md) ·
 [Checkpoint](docs/rades/studio-workflow-wait-state.json)
+
+## F1-WORKFLOW-JOIN-CONTRACT
+
+The proposed IR v5 adds named destination ports and a pure join step.
+Each input resolves from its upstream checkpoint or a durable skip.
+The SQLite model verifies declared output order, waits, concurrency,
+rollback, cancellation, and pinned replay. The next increment
+integrates the contract with the Rust runtime and validates recovery.
+[Contract and evidence](docs/phase-1/workflow-join-contract.md) ·
+[Checkpoint](docs/rades/workflow-join-contract-state.json)
