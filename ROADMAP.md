@@ -239,3 +239,14 @@ the exact package reference on demand. The next lot specifies a scoped
 profile turn backed by local inference.
 [Catalog and acceptance evidence](docs/phase-1/skills-admin-catalog.md) ·
 [Checkpoint](docs/rades/skills-admin-catalog-state.json)
+
+## F1-PROFILE-INFERENCE-CONTRACT
+
+The profile inference design separates scoped SQLite admission from
+streaming model execution. The reference model checks live identity,
+pinned context, idempotency and late completion fencing. Runtime work
+starts with the SQLite store, followed by the authenticated bridge,
+Studio integration and real-model acceptance.
+[Contract and acceptance plan](docs/phase-1/profile-inference-contract.md) ·
+[Decision](docs/decisions/0008-profile-inference.md) ·
+[Checkpoint](docs/rades/profile-inference-contract-state.json)

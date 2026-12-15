@@ -1,0 +1,25 @@
+# ADR 0008 · Turno de inferência local por perfil
+
+**Estado** · Proposta com modelo de referência executável.
+
+A inferência local já atende o operador por uma rota efêmera.
+O agente determinístico salva turnos pelo contrato síncrono do SQLite.
+Perfis precisam de geração com contexto autorizado, stream privado e
+estado consultável depois de uma desconexão.
+
+| Alternativa | Consequência |
+|---|---|
+| Adicionar o provedor assíncrono à transação do turno determinístico | Geração ou cancelamento pode reter escritor SQLite e a barreira de sessão por dezenas de segundos. |
+| Liberar a rota efêmera do operador para todos os perfis | Concessão, seleção de contexto, histórico e retentativas ficam sem contrato de admissão. |
+| Admissão explícita por perfil e tentativa durável antes do despacho | Transações curtas e fencing do resultado, com registro distinto do turno determinístico. Exige um contrato pequeno de recuperação. |
+
+A terceira opção é a referência. O SQLite guarda a identidade do pedido,
+o estado da tentativa e o resultado confirmado. Uma cópia temporária dos
+anexos autorizados acompanha o runner local fora da transação. A ponte
+compartilha o limite de execução já usado pela inferência local. A
+habilitação de anexos depende de verificação do limite efetivo do modelo.
+
+A primeira implementação deve concentrar-se em persistência e autorização.
+Um lote seguinte conecta a ponte para validar cancelamento, cotas e
+contenção de processo. O Studio e o ensaio real entram depois do
+contrato HTTP. [Especificação e aceitação](../phase-1/profile-inference-contract.md)
