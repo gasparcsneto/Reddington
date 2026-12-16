@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 33;
+const CURRENT_SCHEMA_VERSION: i64 = 34;
 
 struct Database(PathBuf);
 
@@ -34,7 +34,14 @@ impl Drop for Database {
     }
 }
 
+fn remove_workflow_draft_restore_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch("DROP TABLE workflow_draft_restorations;")
+        .unwrap();
+}
+
 fn remove_workflow_draft_schema(connection: &rusqlite::Connection) {
+    remove_workflow_draft_restore_schema(connection);
     connection
         .execute_batch("DROP TABLE workflow_draft_publications; DROP TABLE workflow_drafts;")
         .unwrap();
@@ -841,3 +848,6 @@ mod workflow_draft;
 
 #[path = "durable/workflow_revision_comparison.rs"]
 mod workflow_revision_comparison;
+
+#[path = "durable/workflow_revision_restore.rs"]
+mod workflow_revision_restore;

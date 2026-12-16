@@ -1381,3 +1381,13 @@ run preservation, a durable receipt, concurrent confirmation and rollback.
 Next, implement the restoration transaction in the draft store.
 [Contract and evidence](docs/phase-1/workflow-revision-restore-contract.md) ·
 [Checkpoint](docs/rades/workflow-revision-restore-contract-state.json)
+
+### Durable workflow revision restoration
+
+SQLite migration 34 adds durable restoration receipts. A restoration
+copies a historical revision into a new draft generation with
+publication and generation preconditions. The transaction preserves
+the active publication and existing runs. Next, expose confirmation
+and receipt recovery through the authenticated operator API.
+[Store and evidence](docs/phase-1/workflow-revision-restore-store.md) ·
+[Checkpoint](docs/rades/workflow-revision-restore-store-state.json)

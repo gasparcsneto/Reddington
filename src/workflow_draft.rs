@@ -3,10 +3,11 @@
 use crate::model::{Error, Publication, Result, Revision, Workflow, valid_id};
 use crate::skills::SkillAccess;
 use crate::sqlite::{SqliteStore, append_revision, decode, encode, latest_revision, revision};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const SCHEMA_VERSION: i64 = 33;
+pub(crate) const RESTORE_SCHEMA_VERSION: i64 = 34;
 const MAX_DRAFT_BYTES: usize = crate::workflow_portability::MAX_BUNDLE;
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE workflow_drafts (
@@ -29,6 +30,38 @@ CREATE TABLE workflow_draft_publications (
 );
 PRAGMA user_version=33;
 ";
+
+pub(crate) const RESTORE_SCHEMA: &str = "
+CREATE TABLE workflow_draft_restorations (
+    workflow_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    source_revision INTEGER NOT NULL,
+    base_revision INTEGER NOT NULL,
+    expected_generation INTEGER CHECK(expected_generation > 0),
+    generation INTEGER NOT NULL CHECK(generation > 0),
+    PRIMARY KEY(workflow_id, request_key),
+    FOREIGN KEY(workflow_id, source_revision) REFERENCES revisions(workflow_id, revision),
+    FOREIGN KEY(workflow_id, base_revision) REFERENCES revisions(workflow_id, revision)
+);
+PRAGMA user_version=34;
+";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreWorkflowDraft {
+    pub request_key: String,
+    pub source_revision: i64,
+    pub expected_revision: i64,
+    pub expected_generation: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct WorkflowDraftRestoration {
+    pub generation: i64,
+    pub source_revision: i64,
+    pub base_revision: i64,
+}
 
 #[derive(Debug, Serialize)]
 pub struct WorkflowDraft {
@@ -118,49 +151,112 @@ impl SqliteStore {
         now: i64,
     ) -> Result<WorkflowDraft> {
         let actor = access.operator()?;
-        let workflow = request.workflow;
-        check_id(&workflow.id)?;
-        let document = encode(&workflow)?;
-        if document.len() > MAX_DRAFT_BYTES {
-            return Err(Error::Invalid(
-                "workflow draft exceeds the document byte limit".into(),
-            ));
+        let document = draft_document(&request.workflow)?;
+        let tx = self.write()?;
+        let draft = write_draft(&tx, request, &document, actor, now)?;
+        tx.commit()?;
+        Ok(draft)
+    }
+
+    pub fn restore_workflow_draft(
+        &mut self,
+        access: SkillAccess<'_>,
+        workflow: &str,
+        request: RestoreWorkflowDraft,
+        now: i64,
+    ) -> Result<WorkflowDraftRestoration> {
+        let actor = access.operator()?;
+        check_id(workflow)?;
+        if !valid_id(&request.request_key)
+            || request.source_revision < 1
+            || request.expected_revision < 1
+            || request
+                .expected_generation
+                .is_some_and(|generation| generation < 1)
+        {
+            return Err(Error::Invalid("invalid workflow draft restoration".into()));
         }
 
         let tx = self.write()?;
-        let current: Option<i64> = tx
+        let previous: Option<(String, i64, i64, Option<i64>, i64)> = tx
             .query_row(
-                "SELECT generation FROM workflow_drafts WHERE workflow_id=?1",
-                [&workflow.id],
+                "SELECT actor, source_revision, base_revision, expected_generation, generation
+             FROM workflow_draft_restorations WHERE workflow_id=?1 AND request_key=?2",
+                params![workflow, request.request_key],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some((
+            recorded_actor,
+            source_revision,
+            base_revision,
+            expected_generation,
+            generation,
+        )) = previous
+        {
+            if recorded_actor != actor
+                || source_revision != request.source_revision
+                || base_revision != request.expected_revision
+                || expected_generation != request.expected_generation
+            {
+                return Err(Error::Conflict(
+                    "workflow restoration request has different parameters".into(),
+                ));
+            }
+            return Ok(WorkflowDraftRestoration {
+                generation,
+                source_revision,
+                base_revision,
+            });
+        }
+
+        let source = revision(&tx, workflow, Some(request.source_revision))?.workflow;
+        let active_ir: Option<u32> = tx
+            .query_row(
+                "SELECT p.ir_version FROM workflows w JOIN revisions p
+               ON p.workflow_id=w.id AND p.revision=w.revision
+             WHERE w.id=?1 AND w.revision=?2",
+                params![workflow, request.expected_revision],
                 |row| row.get(0),
             )
             .optional()?;
-        if request.expected_generation != current
-            || request.base_revision != latest_revision(&tx, &workflow.id)?
-        {
-            return Err(Error::Conflict(
-                "workflow draft generation or published revision changed".into(),
-            ));
+        let active_ir = active_ir
+            .ok_or_else(|| Error::Conflict("workflow published revision changed".into()))?;
+        if active_ir == 2 || source.schema_version == 2 {
+            return Err(Error::Forbidden);
         }
-        let generation = current
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| Error::Conflict("workflow draft generation exhausted".into()))?;
+        let document = draft_document(&source)?;
+        let draft = write_draft(
+            &tx,
+            SaveWorkflowDraft {
+                workflow: source,
+                expected_generation: request.expected_generation,
+                base_revision: Some(request.expected_revision),
+            },
+            &document,
+            actor,
+            now,
+        )?;
         tx.execute(
-            "INSERT INTO workflow_drafts(workflow_id,generation,base_revision,document,updated_ms,actor)
-             VALUES(?1,?2,?3,?4,?5,?6)
-             ON CONFLICT(workflow_id) DO UPDATE SET generation=excluded.generation,
-                base_revision=excluded.base_revision,document=excluded.document,
-                updated_ms=excluded.updated_ms,actor=excluded.actor",
-            params![workflow.id,generation,request.base_revision,document,now,actor],
+            "INSERT INTO workflow_draft_restorations
+             (workflow_id,request_key,actor,source_revision,base_revision,expected_generation,generation)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![workflow,request.request_key,actor,request.source_revision,request.expected_revision,
+                    request.expected_generation,draft.generation],
         )?;
         tx.commit()?;
-        Ok(WorkflowDraft {
-            generation,
-            base_revision: request.base_revision,
-            updated_ms: now,
-            actor: actor.into(),
-            workflow,
+        Ok(WorkflowDraftRestoration {
+            generation: draft.generation,
+            source_revision: request.source_revision,
+            base_revision: request.expected_revision,
         })
     }
 
@@ -207,6 +303,60 @@ impl SqliteStore {
         tx.commit()?;
         Ok(published)
     }
+}
+
+fn draft_document(workflow: &Workflow) -> Result<String> {
+    check_id(&workflow.id)?;
+    let document = encode(workflow)?;
+    if document.len() > MAX_DRAFT_BYTES {
+        return Err(Error::Invalid(
+            "workflow draft exceeds the document byte limit".into(),
+        ));
+    }
+    Ok(document)
+}
+
+fn write_draft(
+    tx: &Transaction<'_>,
+    request: SaveWorkflowDraft,
+    document: &str,
+    actor: &str,
+    now: i64,
+) -> Result<WorkflowDraft> {
+    let workflow = request.workflow;
+    let current: Option<i64> = tx
+        .query_row(
+            "SELECT generation FROM workflow_drafts WHERE workflow_id=?1",
+            [&workflow.id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if request.expected_generation != current
+        || request.base_revision != latest_revision(tx, &workflow.id)?
+    {
+        return Err(Error::Conflict(
+            "workflow draft generation or published revision changed".into(),
+        ));
+    }
+    let generation = current
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| Error::Conflict("workflow draft generation exhausted".into()))?;
+    tx.execute(
+        "INSERT INTO workflow_drafts(workflow_id,generation,base_revision,document,updated_ms,actor)
+         VALUES(?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(workflow_id) DO UPDATE SET generation=excluded.generation,
+            base_revision=excluded.base_revision,document=excluded.document,
+            updated_ms=excluded.updated_ms,actor=excluded.actor",
+        params![workflow.id,generation,request.base_revision,document,now,actor],
+    )?;
+    Ok(WorkflowDraft {
+        generation,
+        base_revision: request.base_revision,
+        updated_ms: now,
+        actor: actor.into(),
+        workflow,
+    })
 }
 
 fn check_id(workflow: &str) -> Result<()> {
