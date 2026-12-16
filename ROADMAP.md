@@ -1150,3 +1150,13 @@ runs. The next increment integrates the Rust queue and the
 authenticated entry point.
 [Contract and evidence](docs/phase-1/workflow-partial-execution-contract.md) ·
 [Checkpoint](docs/rades/workflow-partial-execution-contract-state.json)
+
+## F1-WORKFLOW-PARTIAL-EXECUTION-ENGINE
+
+SQLite v30 stores a pinned execution projection and only queues
+its selected steps. The operator API exercises conditional
+destinations, resume, replay and effect isolation through the
+normal Rust queue. The next increment exposes the action,
+scope and result in Studio.
+[Engine and evidence](docs/phase-1/workflow-partial-execution-engine.md) ·
+[Checkpoint](docs/rades/workflow-partial-execution-engine-state.json)

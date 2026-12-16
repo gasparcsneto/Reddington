@@ -16,6 +16,7 @@ mod profile_routines_supervisor;
 mod skills_api;
 mod supervision_cadence;
 mod workflow_expression_api;
+mod workflow_partial_api;
 mod workflow_portability_api;
 mod workflow_run_retention_api;
 mod workflow_schedule_api;
@@ -779,6 +780,7 @@ fn app(
         .merge(skills_api::routes())
         .merge(workflow_schedule_api::routes())
         .merge(workflow_expression_api::routes())
+        .merge(workflow_partial_api::routes())
         .merge(workflow_portability_api::routes())
         .merge(workflow_run_retention_api::routes())
         .merge(profile_inference::routes())

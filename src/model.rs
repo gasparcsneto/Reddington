@@ -463,6 +463,8 @@ pub struct RunSummary {
     pub created_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_target: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -476,6 +478,8 @@ pub struct RunView {
     pub replay_of: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_run: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<crate::workflow_partial::PartialRunView>,
     pub input: Payload,
     pub output: BTreeMap<String, Payload>,
     pub steps: Vec<StepView>,

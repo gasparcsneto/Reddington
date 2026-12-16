@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_run_retention::REVIEW_SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_partial::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -254,6 +254,9 @@ impl SqliteStore {
         }
         if version < crate::workflow_run_retention::REVIEW_SCHEMA_VERSION {
             tx.execute_batch(crate::workflow_run_retention::REVIEW_SCHEMA)?;
+        }
+        if version < crate::workflow_partial::SCHEMA_VERSION {
+            tx.execute_batch(crate::workflow_partial::SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })
@@ -532,6 +535,7 @@ impl SqliteStore {
         now: i64,
         replay_of: Option<i64>,
         fixture: Option<&str>,
+        target: Option<&str>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
         if request
@@ -543,21 +547,27 @@ impl SqliteStore {
         }
         let input = encode(&request.input)?;
         let tx = self.write()?;
-        if let Some(source) = replay_of {
+        let replay_plan = if let Some(source) = replay_of {
             crate::workflow_run_retention::ensure_available(&tx, source)?;
-        }
+            crate::workflow_partial::read(&tx, source)?
+        } else {
+            None
+        };
         if let Some(key) = &request.idempotency_key {
             let prior = tx.query_row(
-                "SELECT id,revision,input FROM runs WHERE workflow_id=?1 AND idempotency_key=?2",
+                "SELECT r.id,r.revision,r.input,p.target FROM runs r
+                 LEFT JOIN workflow_partial_runs p ON p.run_id=r.id WHERE r.workflow_id=?1 AND r.idempotency_key=?2",
                 params![request.workflow_id,key],
-                |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)),
+                |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?)),
             ).optional()?;
-            if let Some((run_id, revision, previous_input)) = prior {
+            if let Some((run_id, revision, previous_input, previous_target)) = prior {
                 if previous_input != input
+                    || previous_target.as_deref() != target
                     || request.revision.is_some_and(|value| value != revision)
                 {
                     return Err(Error::Conflict(
-                        "idempotency key already has another input or revision".into(),
+                        "idempotency key already has another input, revision or execution scope"
+                            .into(),
                     ));
                 }
                 let pinned = self::revision(&tx, &request.workflow_id, Some(revision))?;
@@ -571,13 +581,26 @@ impl SqliteStore {
             }
         }
 
-        let selected = revision(&tx, &request.workflow_id, request.revision)?;
+        let mut selected = revision(&tx, &request.workflow_id, request.revision)?;
         check_admission(&selected, fixture)?;
+        let plan = match target {
+            Some(destination) => Some(crate::workflow_partial::PartialPlan::build(
+                &selected.workflow,
+                destination,
+            )?),
+            None => replay_plan,
+        };
+        if let Some(plan) = &plan {
+            selected.workflow = plan.project(&selected.workflow)?;
+        }
         let reserved = workflow_call::reservation(&tx, &selected.workflow)?;
         if open_run_count(&tx)? + reserved > MAX_OPEN_RUNS {
             return Err(Error::Capacity);
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
+        if let Some(plan) = &plan {
+            crate::workflow_partial::insert(&tx, run_id, plan)?;
+        }
         workflow_call::register_root(&tx, run_id, reserved)?;
         tx.commit()?;
         Ok(Admission {
@@ -587,8 +610,25 @@ impl SqliteStore {
         })
     }
 
+    pub fn submit_partial(
+        &mut self,
+        request: StartRun,
+        target: &str,
+        now: i64,
+    ) -> Result<Admission> {
+        if !request
+            .revision
+            .is_some_and(|revision| (1..=crate::model::MAX_JSON_REVISION).contains(&revision))
+        {
+            return Err(Error::Invalid(
+                "partial execution requires an explicit positive revision".into(),
+            ));
+        }
+        self.submit_run(request, now, None, None, Some(target))
+    }
+
     pub fn submit_mcp(&mut self, request: StartRun, fixture: &str, now: i64) -> Result<Admission> {
-        self.submit_run(request, now, None, Some(fixture))
+        self.submit_run(request, now, None, Some(fixture), None)
     }
 
     pub fn replay_mcp(&mut self, id: i64, fixture: &str, now: i64) -> Result<Admission> {
@@ -617,6 +657,7 @@ impl SqliteStore {
             now,
             Some(id),
             fixture,
+            None,
         )
     }
 }
@@ -631,7 +672,7 @@ fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
 
 impl ExecutionQueue for SqliteStore {
     fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission> {
-        self.submit_run(request, now, None, None)
+        self.submit_run(request, now, None, None, None)
     }
 
     fn replay(&mut self, id: i64, now: i64) -> Result<Admission> {
@@ -678,6 +719,7 @@ impl ExecutionQueue for SqliteStore {
             run_row(&tx, id)?;
         let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
         let parent_run = workflow_call::parent_run(&tx, id)?;
+        let partial_plan = crate::workflow_partial::read(&tx, id)?;
         let mut steps = Vec::new();
         let mut output = std::collections::BTreeMap::new();
         {
@@ -728,10 +770,14 @@ impl ExecutionQueue for SqliteStore {
                 ) = row?;
                 let chosen_port = Port::from_checkpoint(chosen)?;
                 let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
-                if !workflow.edges.iter().any(|edge| {
-                    edge.from == node_id && (chosen_port.is_none() || edge.from_port == chosen_port)
-                }) && let Some(data) = &decoded
-                {
+                let visible_output = match &partial_plan {
+                    Some(plan) => plan.target == node_id,
+                    None => !workflow.edges.iter().any(|edge| {
+                        edge.from == node_id
+                            && (chosen_port.is_none() || edge.from_port == chosen_port)
+                    }),
+                };
+                if visible_output && let Some(data) = &decoded {
                     output.insert(node_id.clone(), data.clone());
                 }
                 steps.push(StepView {
@@ -749,6 +795,19 @@ impl ExecutionQueue for SqliteStore {
                 });
             }
         }
+        let partial = partial_plan
+            .map(|plan| {
+                let target_state = steps
+                    .iter()
+                    .find(|step| step.node_id == plan.target)
+                    .ok_or_else(|| {
+                        Error::Storage("partial execution target step is missing".into())
+                    })?
+                    .state
+                    .clone();
+                Ok::<_, Error>(crate::workflow_partial::PartialRunView { plan, target_state })
+            })
+            .transpose()?;
         tx.commit()?;
         Ok(RunView {
             id,
@@ -759,6 +818,7 @@ impl ExecutionQueue for SqliteStore {
             finished_ms,
             replay_of,
             parent_run,
+            partial,
             input: decode(&input)?,
             output,
             steps,
@@ -767,8 +827,9 @@ impl ExecutionQueue for SqliteStore {
 
     fn runs(&self, workflow_id: &str, before: i64) -> Result<Vec<RunSummary>> {
         let mut statement = self.connection.prepare(
-            "SELECT id,revision,state,created_ms,expired_ms FROM runs
-             WHERE workflow_id=?1 AND id<?2 ORDER BY id DESC LIMIT 50",
+            "SELECT r.id,r.revision,r.state,r.created_ms,r.expired_ms,p.target FROM runs r
+             LEFT JOIN workflow_partial_runs p ON p.run_id=r.id
+             WHERE r.workflow_id=?1 AND r.id<?2 ORDER BY r.id DESC LIMIT 50",
         )?;
         let rows = statement.query_map(params![workflow_id, before], |r| {
             Ok(RunSummary {
@@ -777,6 +838,7 @@ impl ExecutionQueue for SqliteStore {
                 state: r.get(2)?,
                 created_ms: r.get(3)?,
                 expired_ms: r.get(4)?,
+                partial_target: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

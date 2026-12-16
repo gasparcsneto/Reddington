@@ -1,0 +1,23 @@
+{
+  "baseline": "6da6db7868b8072683159d701af1a78add6ecd95",
+  "baseline_ci": 49681641537,
+  "sqlite_schema": 30,
+  "matrix_id": "N8-013",
+  "new_rust_cases": 7,
+  "rust_passed": 212,
+  "rust_ignored": 2,
+  "checks": [
+    "ancestor_projection_on_legacy_publication",
+    "conditional_destination_can_be_skipped",
+    "named_join_after_restart_and_wait",
+    "immutable_revision_and_scope_bound_replay",
+    "idempotency_conflicts_with_full_mode_or_other_destination",
+    "denial_of_call_ancestors_and_effect_binding",
+    "rollback_and_two_concurrent_admissions",
+    "migration_preserves_full_history",
+    "authenticated_http_partial_mode_and_durable_replay",
+    "controlled_effect_receiver_remains_untouched",
+    "full_runtime_process_condition_join_call_and_expression_regressions"
+  ],
+  "next_task": "F1-WORKFLOW-PARTIAL-EXECUTION-STUDIO"
+}
