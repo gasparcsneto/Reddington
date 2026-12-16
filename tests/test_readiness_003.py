@@ -32,7 +32,8 @@ class ReadinessTest(unittest.TestCase):
         actual = {(p["name"], p["version"], p["checksum"])
                   for p in lock["package"] if p.get("source")}
         audited = set()
-        for name in ("f1-dependencies.csv", "identity-dependencies.csv"):
+        for name in ("f1-dependencies.csv", "identity-dependencies.csv",
+                     "postgres-experimental-dependencies.csv"):
             with (ROOT / "audit/licensing" / name).open(newline="") as data:
                 audited.update((r["nome"], r["versao"], r["sha256_distribuicao"]) for r in csv.DictReader(data))
         self.assertEqual(actual, audited)

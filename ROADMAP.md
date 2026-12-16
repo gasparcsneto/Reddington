@@ -1482,3 +1482,12 @@ a disposable Unix-socket PostgreSQL cluster. The next increment
 qualifies pure publication and admission behind explicit opt-in.
 [Driver review](docs/phase-1/distributed-postgres-driver-review.md) ·
 [Checkpoint](docs/rades/distributed-postgres-driver-review-state.json)
+
+### Optional PostgreSQL admission
+
+The PostgreSQL laboratory can publish immutable revisions and admit pure
+manual/set workflows using an explicitly enabled Cargo feature. SQLite
+remains the default. The next increment covers durable worker leases
+under the same opt-in boundary.
+[Admission contract](docs/phase-1/distributed-postgres-pure-admission.md) ·
+[Checkpoint](docs/rades/distributed-postgres-pure-admission-state.json)

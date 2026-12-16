@@ -7,6 +7,7 @@ use crate::model::{
     MAX_OPEN_RUNS, NodeKind, Payload, Publication, Result, Revision, RunSummary, RunView, StartRun,
     StepView, WorkflowSummary, valid_id, validate_payload,
 };
+pub(crate) use crate::model::{decode, encode};
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
@@ -15,8 +16,6 @@ use crate::{
     workflow_portability, workflow_wait,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -118,14 +117,6 @@ impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         Self::Storage(error.to_string())
     }
-}
-
-pub(crate) fn encode(value: &impl Serialize) -> Result<String> {
-    serde_json::to_string(value).map_err(|error| Error::Storage(error.to_string()))
-}
-
-pub(crate) fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
-    serde_json::from_str(value).map_err(|error| Error::Storage(error.to_string()))
 }
 
 pub(crate) fn event(
