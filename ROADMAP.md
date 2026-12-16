@@ -1181,3 +1181,13 @@ partial scope, pinned replay and fenced recovery. The next increment
 integrates the contract with the Rust worker and operator API.
 [Contract and evidence](docs/phase-1/workflow-switch-contract.md) ·
 [Checkpoint](docs/rades/workflow-switch-contract-state.json)
+
+## F1-WORKFLOW-SWITCH-ENGINE
+
+Rust executes the IR v9 Switch and commits its named route with the
+step checkpoint, output and downstream input transitions. The HTTP
+acceptance covers partial execution, pinned replay and closed bundles
+that include a Switch child. The next increment adds Studio editing
+and inspection of named routes.
+[Engine and evidence](docs/phase-1/workflow-switch-engine.md) ·
+[Checkpoint](docs/rades/workflow-switch-engine-state.json)

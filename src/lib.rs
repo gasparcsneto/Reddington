@@ -29,5 +29,6 @@ pub mod workflow_partial;
 pub mod workflow_portability;
 pub mod workflow_run_retention;
 pub mod workflow_schedule;
+pub mod workflow_switch;
 mod workflow_wait;
 pub mod workflow_webhook;

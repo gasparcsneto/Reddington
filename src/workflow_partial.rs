@@ -36,7 +36,7 @@ impl PartialPlan {
     pub(crate) fn build(workflow: &Workflow, target: &str) -> Result<Self> {
         if !matches!(
             workflow.schema_version,
-            1 | 3..=crate::workflow_expressions::IR_VERSION
+            1 | 3..=crate::model::LATEST_WORKFLOW_IR
         ) {
             return Err(Error::Invalid(
                 "partial execution requires a pure publication".into(),
@@ -80,22 +80,18 @@ impl PartialPlan {
             .cloned()
             .collect();
         for edge in &mut edges {
-            edge.from_port.get_or_insert(Port::Main);
+            if edge.from_route.is_none() {
+                edge.from_port.get_or_insert(Port::Main);
+            }
             edge.to_port.get_or_insert_with(|| "main".into());
         }
         edges.sort_by(|left, right| {
-            (
-                &left.to,
-                &left.to_port,
-                &left.from,
-                left.from_port.map(Port::as_str),
-            )
-                .cmp(&(
-                    &right.to,
-                    &right.to_port,
-                    &right.from,
-                    right.from_port.map(Port::as_str),
-                ))
+            (&left.to, &left.to_port, &left.from, left.source_port()).cmp(&(
+                &right.to,
+                &right.to_port,
+                &right.from,
+                right.source_port(),
+            ))
         });
         Ok(Self {
             version: 1,

@@ -1,7 +1,7 @@
+use crate::model::LATEST_WORKFLOW_IR as MAX_IR;
 use crate::model::{Error, NodeKind, Result, Workflow, valid_id};
 use crate::sqlite::SqliteStore;
 use crate::workflow_call;
-use crate::workflow_expressions::IR_VERSION as MAX_IR;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};

@@ -1,0 +1,24 @@
+{
+  "baseline": "44edf227bcc02048b0b0b0b4510ff4f1ccea7049",
+  "baseline_ci": 49686426740,
+  "matrix_id": "N8-015",
+  "workflow_ir": 9,
+  "sqlite_schema": 31,
+  "new_rust_cases": 6,
+  "rust_passed": 218,
+  "rust_ignored": 2,
+  "checks": [
+    "ordered_named_rule_validation_and_fallback",
+    "typed_passthrough_fanout_and_ordered_join_disposition",
+    "named_and_binary_routing_with_wait_batch_and_transform",
+    "exact_partial_scope_and_named_route_after_restart",
+    "pinned_replay_after_rule_reordering",
+    "route_checkpoint_event_and_outgoing_disposition_roll_back_together",
+    "expired_worker_cannot_commit_after_recovery",
+    "sqlite_v30_migration_preserves_prior_binary_partial_view_and_events",
+    "operator_only_named_routes_and_pinned_bundle_with_separate_worker",
+    "retention_preview_accepts_eligible_v9_runs"
+  ],
+  "scope": "Temporary SQLite and isolated localhost HTTP with a separate local worker. Studio editing is pending.",
+  "next_task": "F1-WORKFLOW-SWITCH-STUDIO"
+}

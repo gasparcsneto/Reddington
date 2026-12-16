@@ -24,8 +24,8 @@ satisfaça a segunda regra. Uma conexão declara a rota pela qual recebe
 a saída, por exemplo
 `{"from":"classify","from_route":"review","to":"queue","to_port":"main"}`.
 `from_port` continua a representar as portas fixas dos demais nós.
-Uma conexão do Switch usa somente `from_route`. Rota de outro nó,
-nome ausente ou não declarado e presença simultânea das duas
+Uma conexão do Switch usa `from_route`. Rota de outro nó,
+nome ausente ou não declarado e preenchimento das duas
 representações impedem a publicação.
 
 As portas do Switch são IDs ASCII com distinção entre maiúsculas e

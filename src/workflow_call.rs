@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 pub(crate) const SCHEMA_VERSION: i64 = 26;
 pub(crate) const IR_VERSION: u32 = 7;
-const MAX_IR: u32 = crate::workflow_expressions::IR_VERSION;
+const MAX_IR: u32 = crate::model::LATEST_WORKFLOW_IR;
 const MAX_DEPTH: u32 = 4;
 const MAX_TREE_RUNS: u32 = 16;
 const RESUME_BATCH: u32 = 32;

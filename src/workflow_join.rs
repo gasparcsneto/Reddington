@@ -30,8 +30,8 @@ PRAGMA user_version=24;
 
 pub(crate) fn register(tx: &Transaction<'_>, run: i64, workflow: &Workflow) -> Result<()> {
     let mut statement = tx.prepare(
-        "INSERT INTO workflow_inputs(run_id,node_id,port,ordinal,source_id,source_port)
-         VALUES (?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO workflow_inputs(run_id,node_id,port,ordinal,source_id,source_port,source_route)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
     )?;
     for edge in &workflow.edges {
         let target = workflow
@@ -40,9 +40,15 @@ pub(crate) fn register(tx: &Transaction<'_>, run: i64, workflow: &Workflow) -> R
         let port = edge.to_port.as_deref().ok_or_else(|| {
             Error::Storage("destination port missing from the pinned workflow".into())
         })?;
-        let source_port = edge
-            .from_port
-            .ok_or_else(|| Error::Storage("source port missing from the pinned workflow".into()))?;
+        let source_port = match (edge.from_port, edge.from_route.as_deref()) {
+            (Some(port), None) => port,
+            (None, Some(_)) => Port::Main,
+            _ => {
+                return Err(Error::Storage(
+                    "invalid source port in the pinned workflow".into(),
+                ));
+            }
+        };
         let ordinal = match &target.inputs {
             Some(inputs) => inputs
                 .iter()
@@ -58,7 +64,8 @@ pub(crate) fn register(tx: &Transaction<'_>, run: i64, workflow: &Workflow) -> R
             port,
             ordinal,
             edge.from,
-            source_port.as_str()
+            source_port.as_str(),
+            edge.from_route
         ])?;
     }
     Ok(())
@@ -111,14 +118,14 @@ pub(crate) fn resolve(
     tx: &Transaction<'_>,
     run: i64,
     node: &str,
-    selected: Option<Port>,
+    selected: Option<&str>,
     now: i64,
 ) -> Result<()> {
     let mut pending = vec![(node.to_owned(), selected, None::<String>)];
     while let Some((source, selected, cause)) = pending.pop() {
         let targets = {
             let mut statement = tx.prepare(
-                "SELECT node_id,port,source_port FROM workflow_inputs
+                "SELECT node_id,port,coalesce(source_route,source_port) FROM workflow_inputs
                  WHERE run_id=?1 AND source_id=?2 ORDER BY node_id,ordinal",
             )?;
             let rows = statement.query_map(params![run, source], |row| {
@@ -133,7 +140,7 @@ pub(crate) fn resolve(
         for (target, port, source_port) in targets {
             let decision = cause.as_deref().or_else(|| {
                 selected
-                    .filter(|active| active.as_str() != source_port)
+                    .filter(|active| *active != source_port)
                     .map(|_| source.as_str())
             });
             let state = if decision.is_some() {

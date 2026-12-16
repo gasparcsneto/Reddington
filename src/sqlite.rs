@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_partial::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_switch::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -257,6 +257,9 @@ impl SqliteStore {
         }
         if version < crate::workflow_partial::SCHEMA_VERSION {
             tx.execute_batch(crate::workflow_partial::SCHEMA)?;
+        }
+        if version < crate::workflow_switch::SCHEMA_VERSION {
+            tx.execute_batch(crate::workflow_switch::SCHEMA)?;
         }
         tx.commit()?;
         Ok(Self { connection })
@@ -664,7 +667,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=crate::workflow_expressions::IR_VERSION, _) => Ok(()),
+        (1 | 3..=crate::model::LATEST_WORKFLOW_IR, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -725,7 +728,7 @@ impl ExecutionQueue for SqliteStore {
         {
             let mut statement = tx.prepare(
                 "SELECT s.node_id,s.state,s.attempt,s.output,s.failure,s.chosen_port,s.skipped_by,
-                        t.wake_ms,t.state,b.cursor,b.total,b.state,c.child_id FROM steps s LEFT JOIN workflow_wait_timers t
+                        t.wake_ms,t.state,b.cursor,b.total,b.state,c.child_id,s.chosen_route FROM steps s LEFT JOIN workflow_wait_timers t
                      ON t.run_id=s.run_id AND t.node_id=s.node_id LEFT JOIN workflow_batches b
                      ON b.run_id=s.run_id AND b.node_id=s.node_id LEFT JOIN workflow_calls c
                      ON c.parent_id=s.run_id AND c.node_id=s.node_id WHERE s.run_id=?1 ORDER BY s.node_id",
@@ -752,6 +755,7 @@ impl ExecutionQueue for SqliteStore {
                     r.get(8)?,
                     batch,
                     r.get(12)?,
+                    r.get::<_, Option<String>>(13)?,
                 ))
             })?;
             for row in rows {
@@ -767,14 +771,18 @@ impl ExecutionQueue for SqliteStore {
                     timer_state,
                     batch,
                     child_run,
+                    chosen_route,
                 ) = row?;
                 let chosen_port = Port::from_checkpoint(chosen)?;
+                let selected = chosen_route
+                    .as_deref()
+                    .or_else(|| chosen_port.map(Port::as_str));
                 let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
                 let visible_output = match &partial_plan {
                     Some(plan) => plan.target == node_id,
                     None => !workflow.edges.iter().any(|edge| {
                         edge.from == node_id
-                            && (chosen_port.is_none() || edge.from_port == chosen_port)
+                            && (selected.is_none() || edge.source_port() == selected)
                     }),
                 };
                 if visible_output && let Some(data) = &decoded {
@@ -787,6 +795,7 @@ impl ExecutionQueue for SqliteStore {
                     output: decoded,
                     failure,
                     chosen_port,
+                    chosen_route,
                     skipped_by,
                     wake_ms,
                     timer_state,
@@ -1021,7 +1030,13 @@ pub(crate) fn finish_step(
         if let Some(choice) = &decision {
             choice.record_selection(tx, run, node, now)?;
         }
-        workflow_join::resolve(tx, run, node, decision.map(|choice| choice.port), now)?;
+        workflow_join::resolve(
+            tx,
+            run,
+            node,
+            decision.as_ref().map(Decision::selected_port),
+            now,
+        )?;
     } else if let Some(decision) = decision {
         decision.record(tx, run, node, now)?;
     } else {
@@ -1047,7 +1062,7 @@ impl ExecutionEvents for SqliteStore {
         let tx = self.connection.unchecked_transaction()?;
         crate::workflow_run_retention::ensure_available(&tx, run_id)?;
         let mut statement = tx.prepare(
-            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision,wake_ms,batch_first,batch_next,related_run FROM events
+            "SELECT sequence,run_id,node_id,kind,time_ms,worker,approval_generation,operator,branch,decision,wake_ms,batch_first,batch_next,related_run,route FROM events
              WHERE run_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
         )?;
         let rows = statement.query(params![run_id, after, limit.clamp(1, 200)])?;
@@ -1069,6 +1084,7 @@ impl ExecutionEvents for SqliteStore {
                 batch_first: r.get(11)?,
                 batch_next: r.get(12)?,
                 related_run: r.get(13)?,
+                route: r.get(14)?,
             });
         }
         drop(rows);

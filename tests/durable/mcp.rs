@@ -320,6 +320,7 @@ fn completion_is_fenced_and_releases_only_validated_output() {
         from: NODE.into(),
         to: "set".into(),
         from_port: None,
+        from_route: None,
         to_port: None,
     });
     publish_fixture(&mut db, doc, None);
