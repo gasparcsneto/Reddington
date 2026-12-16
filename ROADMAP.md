@@ -1473,3 +1473,12 @@ through the workflow, queue, and event ports. The next increment reviews
 PostgreSQL driver options and their dependencies against this contract.
 [Contract suite](docs/phase-1/distributed-queue-port-contract-tests.md) ·
 [Checkpoint](docs/rades/distributed-queue-port-contract-tests-state.json)
+
+### Optional PostgreSQL driver review
+
+The local review resolved and compiled three candidate graphs. It
+exercised the synchronous driver through a Tokio blocking task against
+a disposable Unix-socket PostgreSQL cluster. The next increment
+qualifies pure publication and admission behind explicit opt-in.
+[Driver review](docs/phase-1/distributed-postgres-driver-review.md) ·
+[Checkpoint](docs/rades/distributed-postgres-driver-review-state.json)

@@ -1,0 +1,1567 @@
+{
+  "baseline": "518088cc765af387bd4cc9a055d728d022aa21e7",
+  "baseline_ci": 49727699150,
+  "scope": "disposable candidate manifests and Linux x86-64 normal/build graph; synchronous driver exercised by the local Unix-socket probe",
+  "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "candidate_packages": [
+    {
+      "crate": "postgres",
+      "version": "0.19.15",
+      "checksum": "e1a55372887678206509240ec3c7dccea84d15752ed5a08a5c39ab7c73726def",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "archive": "https://static.crates.io/crates/postgres/postgres-0.19.15.crate",
+      "notice_digests": {
+        "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "LICENSE-MIT": "4d033ae2577fa5055e26ed7e4aa3b885522f20570d18366bbc0178e0ddc19e0f"
+      },
+      "dependencies": {
+        "tokio": {
+          "version": "1.0",
+          "features": [
+            "rt",
+            "time"
+          ]
+        },
+        "tokio-postgres": {
+          "version": "0.7.19"
+        }
+      }
+    },
+    {
+      "crate": "tokio-postgres",
+      "version": "0.7.19",
+      "checksum": "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "archive": "https://static.crates.io/crates/tokio-postgres/tokio-postgres-0.7.19.crate",
+      "notice_digests": {
+        "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "LICENSE-MIT": "4d033ae2577fa5055e26ed7e4aa3b885522f20570d18366bbc0178e0ddc19e0f"
+      },
+      "dependencies": {
+        "tokio": {
+          "version": "1.27",
+          "features": [
+            "io-util"
+          ]
+        }
+      }
+    },
+    {
+      "crate": "sqlx",
+      "version": "0.8.6",
+      "checksum": "1fefb893899429669dcdd979aff487bd78f4064e5e7907e4269081e0ef7d97dc",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "archive": "https://static.crates.io/crates/sqlx/sqlx-0.8.6.crate",
+      "notice_digests": {
+        "LICENSE-APACHE": "9be39331309bc958aab10457c1a8459c038ae95662f26dfcf6c9088e2b3d653f",
+        "LICENSE-MIT": "44b1600a26039a75b28e1ce154a5dd163b16549f50e34fa577d9efe9c1bae179"
+      },
+      "dependencies": {
+        "sqlx-core": {
+          "version": "=0.8.6",
+          "features": [
+            "offline",
+            "migrate"
+          ]
+        },
+        "sqlx-postgres": {
+          "version": "=0.8.6",
+          "optional": true
+        }
+      }
+    }
+  ],
+  "candidate_resolutions": {
+    "sync": {
+      "selected_packages": 107,
+      "new_package_version_pairs": 41,
+      "manifest_sha256": "ec0c5d136ebb8621ad3e36666be3364fe6963315a8f42ae3ce919a98b1bb178a",
+      "lock_sha256": "fcddb31869dabfba9dbc406828a10b367005474ff0790e8b6b43a9a84d50a966",
+      "new_license_counts": {
+        "MIT OR Apache-2.0": 28,
+        "Unlicense OR MIT": 1,
+        "Apache-2.0 OR MIT": 3,
+        "MIT/Apache-2.0": 2,
+        "MIT": 3,
+        "Zlib OR Apache-2.0 OR MIT": 1,
+        "(MIT OR Apache-2.0) AND Unicode-3.0": 2,
+        "Apache-2.0 OR BSL-1.0 OR MIT": 1
+      },
+      "offline_command": "cargo build --locked --offline"
+    },
+    "async": {
+      "selected_packages": 106,
+      "new_package_version_pairs": 40,
+      "manifest_sha256": "47200577e5d227f49f0c9b40108347f51806ee4dca171724d528239bff2f1470",
+      "lock_sha256": "d0cab75084b185a6698ab713873fbf1c48d80c1b4b560ee8b050faa35e80e617",
+      "new_license_counts": {
+        "MIT OR Apache-2.0": 27,
+        "Unlicense OR MIT": 1,
+        "Apache-2.0 OR MIT": 3,
+        "MIT/Apache-2.0": 2,
+        "MIT": 3,
+        "Zlib OR Apache-2.0 OR MIT": 1,
+        "(MIT OR Apache-2.0) AND Unicode-3.0": 2,
+        "Apache-2.0 OR BSL-1.0 OR MIT": 1
+      },
+      "offline_command": "cargo check --locked --offline"
+    },
+    "sqlx": {
+      "selected_packages": 150,
+      "new_package_version_pairs": 84,
+      "manifest_sha256": "c0f0164b1950ed0b95d7546593eba968bc94fc460f525b0bfdabff390f092a13",
+      "lock_sha256": "7a5dc39abaa518d6bcde6dac412bcee9d1e32b1f2e034d06dbde485ba81c6d0d",
+      "new_license_counts": {
+        "MIT OR Apache-2.0": 44,
+        "MIT": 7,
+        "Apache-2.0 OR MIT": 8,
+        "Unlicense OR MIT": 1,
+        "Unicode-3.0": 18,
+        "MIT/Apache-2.0": 1,
+        "Zlib OR Apache-2.0 OR MIT": 1,
+        "(MIT OR Apache-2.0) AND Unicode-3.0": 2,
+        "Apache-2.0 OR BSL-1.0 OR MIT": 1,
+        "BSD-2-Clause OR Apache-2.0 OR MIT": 1
+      },
+      "offline_command": "cargo check --locked --offline"
+    }
+  },
+  "additional_package_versions": [
+    {
+      "name": "allocator-api2",
+      "version": "0.2.22",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.63",
+      "checksum": "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "async-trait",
+      "version": "0.1.92",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71",
+      "checksum": "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "atoi",
+      "version": "2.0.0",
+      "license": "MIT",
+      "rust_version": "1.57.0",
+      "checksum": "f28d99ec8bfea296261ca1af174f24225171fea9664ba9003cbebee704810528",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "autocfg",
+      "version": "1.5.2",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.0",
+      "checksum": "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "base64",
+      "version": "0.22.1",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.48.0",
+      "checksum": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "base64",
+      "version": "0.23.1",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71.0",
+      "checksum": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "block-buffer",
+      "version": "0.12.2",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "byteorder",
+      "version": "1.5.1",
+      "license": "Unlicense OR MIT",
+      "rust_version": "1.60",
+      "checksum": "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "chacha20",
+      "version": "0.10.2",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "cmov",
+      "version": "0.5.4",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.85",
+      "checksum": "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "const-oid",
+      "version": "0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.85",
+      "checksum": "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "cpufeatures",
+      "version": "0.3.2",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "crc",
+      "version": "3.4.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.83",
+      "checksum": "5eb8a2a1cd12ab0d987a5d5e825195d372001a4094a0376319d5a0ad71c1ba0d",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "crc-catalog",
+      "version": "2.5.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "crossbeam-queue",
+      "version": "0.3.14",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.60",
+      "checksum": "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "crossbeam-utils",
+      "version": "0.8.23",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.60",
+      "checksum": "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "crypto-common",
+      "version": "0.2.2",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "ctutils",
+      "version": "0.4.9",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.87",
+      "checksum": "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "digest",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "displaydoc",
+      "version": "0.2.7",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71.0",
+      "checksum": "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "dotenvy",
+      "version": "0.15.7",
+      "license": "MIT",
+      "rust_version": "1.56.1",
+      "checksum": "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "either",
+      "version": "1.19.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.63.0",
+      "checksum": "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "equivalent",
+      "version": "1.0.3",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.6",
+      "checksum": "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "event-listener",
+      "version": "5.4.2",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.60",
+      "checksum": "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "fallible-iterator",
+      "version": "0.2.0",
+      "license": "MIT/Apache-2.0",
+      "rust_version": null,
+      "checksum": "4443176a9f2c162692bd3d352d745ef9413eec5782a80d8fd6f8a1ac692a07f7",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "form_urlencoded",
+      "version": "1.2.3",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.51",
+      "checksum": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "futures-channel",
+      "version": "0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71",
+      "checksum": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "futures-intrusive",
+      "version": "0.5.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "1d930c203dd0b6ff06e0201a4a2fe9149b43c684fd4420555b26d21b1a02956f",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "futures-io",
+      "version": "0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.36",
+      "checksum": "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "futures-sink",
+      "version": "0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.36",
+      "checksum": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "getrandom",
+      "version": "0.4.4",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "hashbrown",
+      "version": "0.17.2",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85.0",
+      "checksum": "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "heck",
+      "version": "0.5.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.56",
+      "checksum": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "hex",
+      "version": "0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "hkdf",
+      "version": "0.12.4",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "hmac",
+      "version": "0.12.1",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "hmac",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "home",
+      "version": "0.5.12",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.88",
+      "checksum": "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "hybrid-array",
+      "version": "0.4.16",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "icu_collections",
+      "version": "2.4.0",
+      "license": "Unicode-3.0",
+      "rust_version": "1.88",
+      "checksum": "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "icu_locale_core",
+      "version": "2.4.0",
+      "license": "Unicode-3.0",
+      "rust_version": "1.88",
+      "checksum": "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "icu_normalizer",
+      "version": "2.4.0",
+      "license": "Unicode-3.0",
+      "rust_version": "1.88",
+      "checksum": "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "icu_normalizer_data",
+      "version": "2.4.0",
+      "license": "Unicode-3.0",
+      "rust_version": "1.88",
+      "checksum": "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "icu_properties",
+      "version": "2.4.0",
+      "license": "Unicode-3.0",
+      "rust_version": "1.88",
+      "checksum": "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "icu_properties_data",
+      "version": "2.4.0",
+      "license": "Unicode-3.0",
+      "rust_version": "1.88",
+      "checksum": "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "icu_provider",
+      "version": "2.4.0",
+      "license": "Unicode-3.0",
+      "rust_version": "1.88",
+      "checksum": "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "idna",
+      "version": "1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.57",
+      "checksum": "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "idna_adapter",
+      "version": "1.2.2",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.86",
+      "checksum": "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "indexmap",
+      "version": "2.15.0",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.85",
+      "checksum": "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "litemap",
+      "version": "0.8.3",
+      "license": "Unicode-3.0",
+      "rust_version": "1.82",
+      "checksum": "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "lock_api",
+      "version": "0.4.14",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71.0",
+      "checksum": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "log",
+      "version": "0.4.35",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71.0",
+      "checksum": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "md-5",
+      "version": "0.10.6",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "md-5",
+      "version": "0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "num-traits",
+      "version": "0.2.19",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.60",
+      "checksum": "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "once_cell",
+      "version": "1.21.4",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.65",
+      "checksum": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "parking",
+      "version": "2.2.1",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.51",
+      "checksum": "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71",
+      "checksum": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.9.12",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71.0",
+      "checksum": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "phf",
+      "version": "0.13.1",
+      "license": "MIT",
+      "rust_version": "1.66",
+      "checksum": "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "phf_shared",
+      "version": "0.13.1",
+      "license": "MIT",
+      "rust_version": "1.66",
+      "checksum": "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "postgres",
+      "version": "0.19.15",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "e1a55372887678206509240ec3c7dccea84d15752ed5a08a5c39ab7c73726def",
+      "trials": [
+        "sync"
+      ]
+    },
+    {
+      "name": "postgres-protocol",
+      "version": "0.6.13",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "66fa7b6325c7a79f4910bff926c57c858fd5fcd64ce0d8e8da19ab0719466ce0",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "postgres-types",
+      "version": "0.2.15",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "potential_utf",
+      "version": "0.1.6",
+      "license": "Unicode-3.0",
+      "rust_version": "1.82",
+      "checksum": "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "ppv-lite86",
+      "version": "0.2.21",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.61",
+      "checksum": "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "rand",
+      "version": "0.10.5",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "rand",
+      "version": "0.8.8",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "rand_chacha",
+      "version": "0.3.1",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "rand_core",
+      "version": "0.6.4",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "sha2",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.88",
+      "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "siphasher",
+      "version": "1.0.5",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "sqlx",
+      "version": "0.8.6",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "1fefb893899429669dcdd979aff487bd78f4064e5e7907e4269081e0ef7d97dc",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "sqlx-core",
+      "version": "0.8.6",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "ee6798b1838b6a0f69c007c133b8df5866302197e404e8b6ee8ed3e3a5e68dc6",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "sqlx-macros",
+      "version": "0.8.6",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "a2d452988ccaacfbf5e0bdbc348fb91d7c8af5bee192173ac3636b5fb6e6715d",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "sqlx-macros-core",
+      "version": "0.8.6",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "19a9c1841124ac5a61741f96e1d9e2ec77424bf323962dd894bdb93f37d5219b",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "sqlx-postgres",
+      "version": "0.8.6",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "db58fcd5a53cf07c184b154801ff91347e4c30d17a3562a635ff028ad5deda46",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "stable_deref_trait",
+      "version": "1.2.1",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": null,
+      "checksum": "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "stringprep",
+      "version": "0.1.5",
+      "license": "MIT/Apache-2.0",
+      "rust_version": null,
+      "checksum": "7b4df3d392d81bd458a8a621b8bffbd2302a12ffe288a9d931670948749463b1",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "syn",
+      "version": "3.0.10",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.71",
+      "checksum": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "synstructure",
+      "version": "0.14.0",
+      "license": "MIT",
+      "rust_version": "1.71",
+      "checksum": "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "thiserror",
+      "version": "2.0.21",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.77",
+      "checksum": "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "thiserror-impl",
+      "version": "2.0.21",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.77",
+      "checksum": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "tinystr",
+      "version": "0.8.5",
+      "license": "Unicode-3.0",
+      "rust_version": "1.82",
+      "checksum": "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "tinyvec",
+      "version": "1.13.3",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "rust_version": null,
+      "checksum": "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "tokio-postgres",
+      "version": "0.7.19",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.85",
+      "checksum": "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "tokio-stream",
+      "version": "0.1.19",
+      "license": "MIT",
+      "rust_version": "1.71",
+      "checksum": "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "tokio-util",
+      "version": "0.7.19",
+      "license": "MIT",
+      "rust_version": "1.71",
+      "checksum": "494815d09bf52b5548659851081238f0ca39ff638363907596da739561c62c52",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "tracing",
+      "version": "0.1.45",
+      "license": "MIT",
+      "rust_version": "1.71.0",
+      "checksum": "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "tracing-attributes",
+      "version": "0.1.32",
+      "license": "MIT",
+      "rust_version": "1.71.0",
+      "checksum": "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "tracing-core",
+      "version": "0.1.37",
+      "license": "MIT",
+      "rust_version": "1.71.0",
+      "checksum": "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "unicode-bidi",
+      "version": "0.3.18",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.47.0",
+      "checksum": "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "unicode-normalization",
+      "version": "0.1.26",
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "rust_version": "1.36",
+      "checksum": "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "unicode-properties",
+      "version": "0.1.5",
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "rust_version": null,
+      "checksum": "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833",
+      "trials": [
+        "sync",
+        "async",
+        "sqlx"
+      ]
+    },
+    {
+      "name": "url",
+      "version": "2.5.9",
+      "license": "MIT OR Apache-2.0",
+      "rust_version": "1.63",
+      "checksum": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "utf8_iter",
+      "version": "1.1.0",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.83",
+      "checksum": "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "utf_types",
+      "version": "1.0.0",
+      "license": "Apache-2.0 OR MIT",
+      "rust_version": "1.83",
+      "checksum": "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "whoami",
+      "version": "1.6.1",
+      "license": "Apache-2.0 OR BSL-1.0 OR MIT",
+      "rust_version": "1.40",
+      "checksum": "5d4a4db5077702ca3015d3d02d74974948aba2ad9e12ab7df718ee64ccd7e97d",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "whoami",
+      "version": "2.1.3",
+      "license": "Apache-2.0 OR BSL-1.0 OR MIT",
+      "rust_version": "1.75",
+      "checksum": "626c4bac6755d76ffc12cb01b2eac751db1996b9e0041de9aa02c8c211ddc82c",
+      "trials": [
+        "sync",
+        "async"
+      ]
+    },
+    {
+      "name": "writeable",
+      "version": "0.6.4",
+      "license": "Unicode-3.0",
+      "rust_version": "1.82",
+      "checksum": "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "yoke",
+      "version": "0.8.4",
+      "license": "Unicode-3.0",
+      "rust_version": "1.82",
+      "checksum": "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "yoke-derive",
+      "version": "0.8.4",
+      "license": "Unicode-3.0",
+      "rust_version": "1.82",
+      "checksum": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "zerocopy",
+      "version": "0.8.66",
+      "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "rust_version": "1.56.0",
+      "checksum": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "zerofrom",
+      "version": "0.1.8",
+      "license": "Unicode-3.0",
+      "rust_version": "1.71.1",
+      "checksum": "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "zerofrom-derive",
+      "version": "0.1.8",
+      "license": "Unicode-3.0",
+      "rust_version": "1.71.1",
+      "checksum": "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "zerotrie",
+      "version": "0.2.5",
+      "license": "Unicode-3.0",
+      "rust_version": "1.82",
+      "checksum": "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "zerovec",
+      "version": "0.11.9",
+      "license": "Unicode-3.0",
+      "rust_version": "1.83",
+      "checksum": "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40",
+      "trials": [
+        "sqlx"
+      ]
+    },
+    {
+      "name": "zerovec-derive",
+      "version": "0.11.7",
+      "license": "Unicode-3.0",
+      "rust_version": "1.83",
+      "checksum": "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a",
+      "trials": [
+        "sqlx"
+      ]
+    }
+  ],
+  "reviewed_sources_and_notices": {
+    "source_checks": [
+      {
+        "name": "postgres",
+        "version": "0.19.15",
+        "path": "src/config.rs",
+        "sha256": "96a8aa95c1e40602524f17699e53931bd5895662889ffa3ed5a467dcd3559f37",
+        "observed_symbols": [
+          "new_current_thread",
+          "connect_timeout"
+        ]
+      },
+      {
+        "name": "postgres",
+        "version": "0.19.15",
+        "path": "src/cancel_token.rs",
+        "sha256": "b71298c23a4a1adb4c91d6d2d4c3ab492ee5c49674981a29b8e5e43ab8c6af1c",
+        "observed_symbols": [
+          "cancel_query"
+        ]
+      },
+      {
+        "name": "tokio-postgres",
+        "version": "0.7.19",
+        "path": "src/config.rs",
+        "sha256": "04ed96848d3ef0bb3fcfe39c9eaf8a918df9b845e032d1d444165f9e648a6b97",
+        "observed_symbols": [
+          "SslMode::Prefer",
+          "connect_timeout"
+        ]
+      },
+      {
+        "name": "tokio-postgres",
+        "version": "0.7.19",
+        "path": "src/cancel_token.rs",
+        "sha256": "ed5b966eaea244ddcd01583dd20164dacb63fcc9b781dbb2847ebeeea72f5400",
+        "observed_symbols": [
+          "cancel_query"
+        ]
+      },
+      {
+        "name": "sqlx-core",
+        "version": "0.8.6",
+        "path": "src/pool/options.rs",
+        "sha256": "924cd57a062328b2e7c6ac55242eabb1706893d80ce1e8cb02fe643a592f4f83",
+        "observed_symbols": [
+          "max_connections",
+          "acquire_timeout"
+        ]
+      },
+      {
+        "name": "sqlx-postgres",
+        "version": "0.8.6",
+        "path": "src/options/mod.rs",
+        "sha256": "6f8fc871f6c7e73169e6713a753be4c2557ab874d019d395488854437242c6f9",
+        "observed_symbols": [
+          "PgConnectOptions"
+        ]
+      }
+    ],
+    "package_notices": [
+      {
+        "name": "fallible-iterator",
+        "version": "0.2.0",
+        "license": "MIT/Apache-2.0",
+        "files": {
+          "LICENSE-APACHE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "LICENSE-MIT": "0816e154b159ba255c563f7c8c7df5bbb8cc5fc96f5ab8cf9f4743b4f41fe7eb"
+        }
+      },
+      {
+        "name": "icu_collections",
+        "version": "2.4.0",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "icu_locale_core",
+        "version": "2.4.0",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "icu_normalizer",
+        "version": "2.4.0",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "icu_normalizer_data",
+        "version": "2.4.0",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "icu_properties",
+        "version": "2.4.0",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "icu_properties_data",
+        "version": "2.4.0",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "icu_provider",
+        "version": "2.4.0",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "litemap",
+        "version": "0.8.3",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "potential_utf",
+        "version": "0.1.6",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "stringprep",
+        "version": "0.1.5",
+        "license": "MIT/Apache-2.0",
+        "files": {
+          "LICENSE-APACHE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "LICENSE-MIT": "a07450fd4496cb8b58466e6d529f1f502444eee4a235659337e9194d694739d6"
+        }
+      },
+      {
+        "name": "tinystr",
+        "version": "0.8.5",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "unicode-normalization",
+        "version": "0.1.26",
+        "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+        "files": {
+          "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "LICENSE-UNICODE": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1",
+          "COPYRIGHT": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d",
+          "LICENSE-MIT": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+        }
+      },
+      {
+        "name": "unicode-properties",
+        "version": "0.1.5",
+        "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+        "files": {
+          "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "LICENSE-UNICODE": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+          "COPYRIGHT": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d",
+          "LICENSE-MIT": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+        }
+      },
+      {
+        "name": "writeable",
+        "version": "0.6.4",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "yoke",
+        "version": "0.8.4",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "yoke-derive",
+        "version": "0.8.4",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "zerofrom",
+        "version": "0.1.8",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "zerofrom-derive",
+        "version": "0.1.8",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "zerotrie",
+        "version": "0.2.5",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "zerovec",
+        "version": "0.11.9",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      },
+      {
+        "name": "zerovec-derive",
+        "version": "0.11.7",
+        "license": "Unicode-3.0",
+        "files": {
+          "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      }
+    ]
+  },
+  "osv": {
+    "source": "https://api.osv.dev/v1/querybatch",
+    "queried_at_utc": "2026-12-16T05:38:01.445507+00:00",
+    "scope": "union of added Linux graph package/version pairs from disposable fixtures",
+    "queried_pairs": 111,
+    "results_with_advisories": []
+  },
+  "local_blocking_probe": {
+    "blocking_pool": true,
+    "listener_disabled": true,
+    "lock_observed_ms": 101.541195,
+    "lock_timeout_sqlstate": "55P03",
+    "session_reused_after_timeout": true,
+    "statement_observed_ms": 150.957237,
+    "statement_timeout_sqlstate": "57014",
+    "timed_out_write_preserved_value": true,
+    "unix_socket_peer": true
+  },
+  "probe_lock": "tests/fixtures/postgres_driver_probe.Cargo.lock",
+  "probe_source_sha256": "c381f736c5d3f0be5fb74ffec58b6615f21ec69f2d0f901322bebf272486ff90",
+  "postgresql_package_provenance": "https://github.com/gasparcsneto/Reddington/pull/145#issuecomment-7759570419",
+  "next_task": "F1-DISTRIBUTED-POSTGRES-PURE-ADMISSION"
+}
