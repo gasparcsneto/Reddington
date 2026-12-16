@@ -3,6 +3,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   const path = id => `/api/workflows/${encodeURIComponent(id)}`
   let draft = null
   let comparison = null
+  let comparisonRequest = null
   const comparisonRevision = el('draft-compare-revision')
   const comparisonStatus = el('draft-comparison-status')
   const comparisonResults = el('draft-comparison-results')
@@ -22,8 +23,12 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     const busy = Boolean(pending || view.switching || view.executing)
     if (!enabled && comparison) clearComparison()
     el('workflow-draft-panel').hidden = !enabled
-    comparisonRevision.disabled = busy || !draft?.saved
-    el('draft-compare').disabled = busy || !draft?.saved
+    const canCompare = enabled && draft?.saved && view.revision
+    comparisonRevision.disabled = !canCompare || (busy && comparisonRequest !== pending?.signal)
+    el('draft-compare').disabled = busy || !canCompare
+    el('draft-comparison-help').textContent = !draft ? '' : !draft.saved
+      ? 'Unsaved edits are outside the comparison. Save your draft to compare.'
+      : !view.revision ? 'Publish a revision before comparing.' : ''
     el('draft-comparison-more').hidden = !comparison?.cursor
     el('draft-comparison-more').disabled = busy || !draft?.saved
     el('open-workflow-draft').hidden = !view.operator
@@ -70,6 +75,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   function reset() {
     pending?.abort()
     pending = null
+    comparisonRequest = null
     draft = null
     clearComparison()
     setStatus('')
@@ -277,13 +283,21 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   async function readComparison(doc, selection, signal, active) {
     const source = `${path(doc.id)}/draft/${selection.generation}/comparison/${selection.revision}`
     const query = selection.cursor ? `?after=${selection.cursor}` : ''
+    comparisonRequest = signal
     comparisonStatus.textContent = 'Loading changes…'
+    render()
     try {
       const page = await read(source + query, signal)
       if (!active() || comparison !== selection) return
       if (page.workflow_id !== doc.id || String(page.generation?.rawJSON ?? page.generation) !== selection.generation ||
           String(page.revision?.rawJSON ?? page.revision) !== selection.revision) {
         throw new Error('The returned comparison does not match the selected revision and generation.')
+      }
+      const after = selection.cursor ?? 0
+      if (!Array.isArray(page.items) || page.items.length > 50 ||
+          (page.next_after !== null && (!Number.isSafeInteger(page.next_after) ||
+            page.next_after <= after || page.next_after !== after + page.items.length))) {
+        throw new Error('The comparison returned an invalid page.')
       }
       const items = page.items.map(change => {
         const item = document.createElement('li')
@@ -293,12 +307,16 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
       comparisonResults.append(...items)
       selection.cursor = page.next_after
       const shown = comparisonResults.childElementCount
-      comparisonStatus.textContent = shown ? `${shown} changes shown.` : 'No changes.'
+      comparisonStatus.textContent = shown
+        ? `${shown} changes shown.${selection.cursor ? ' More changes are available.' : ''}`
+        : 'No changes.'
     } catch (error) {
       if (!active() || comparison !== selection) return
       clearComparison(error.cause?.error === 'conflict'
         ? 'The saved draft generation changed. Reopen the saved draft and compare again.'
         : error.message)
+    } finally {
+      if (comparisonRequest === signal) comparisonRequest = null
     }
   }
 
@@ -309,7 +327,8 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
 
   el('draft-compare-form').onsubmit = event => {
     event.preventDefault()
-    return operate(async ({ doc }, signal, active) => {
+    return operate(async ({ doc, revision: published }, signal, active) => {
+      if (!published) return
       capture()
       if (!draft?.saved) {
         clearComparison('Save your draft before comparing revisions.')

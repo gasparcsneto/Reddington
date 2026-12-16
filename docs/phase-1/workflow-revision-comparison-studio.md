@@ -17,8 +17,23 @@ para reabrir o rascunho. Respostas atrasadas são descartadas quando
 já não correspondem à revisão, ao documento ou à sessão em tela.
 
 O Chromium validou o par explícito, a paginação, a comparação com uma
-revisão anterior, a invalidação por edição, o conflito de geração e
-o escopo de operador em desktop e smartphone.
+revisão anterior e a troca de revisão ou logout durante uma leitura.
+Um segundo operador alterou a geração entre páginas. A comparação
+descartou os itens anteriores no conflito. O teste também verificou
+rascunho inédito, texto literal sem interpretação como HTML e edição
+local fora do resumo.
+
+Na regressão de execução parcial relatada no PR #125, o teste enviava
+Enter assim que o nó estava no DOM, antes de a área de edição estar
+visível. Atrasar deliberadamente a leitura inicial do histórico
+reproduziu a assinatura `KeyError: selected`. O fluxo original
+confirmava o nó inicial porque o alvo pretendido ainda não havia sido
+selecionado. O teste agora aguarda a visibilidade, verifica a seleção
+e confere o alvo enviado. A reprovação reproduzida e a validação da
+correção ocorreram em dados sintéticos, com o mesmo cenário de
+recuperação de resposta perdida.
+
+[Orientação complementar de supervisão](https://github.com/gasparcsneto/Reddington/pull/137#issuecomment-7758123641)
 
 [Evidência](evidence/workflow-revision-comparison-studio.json) ·
 [Checkpoint](../rades/workflow-revision-comparison-studio-state.json)

@@ -20,7 +20,20 @@
     "read_only",
     "stale_generation",
     "late_response_discarded",
-    "operator_scope"
+    "operator_scope",
+    "literal_ids",
+    "unsaved_edits_excluded",
+    "revision_and_logout_races",
+    "two_operators",
+    "unpublished_draft"
   ],
-  "next_task": "F1-WORKFLOW-REVISION-RESTORE-CONTRACT"
+  "next_task": "F1-WORKFLOW-REVISION-RESTORE-CONTRACT",
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/137#issuecomment-7758123641",
+  "partial_execution_regression": {
+    "origin": "https://github.com/gasparcsneto/Reddington/pull/125#issuecomment-7756742476",
+    "controlled_reproduction": "Delay the initial run history response after graph attachment and before workspace visibility.",
+    "observed": "Keyboard selection did not change start to selected. Retried partial admission reproduced KeyError: selected.",
+    "resolution": "Wait for a visible workspace, verify aria-pressed and assert the requested target on the recovered admission.",
+    "command": "python3 tests/studio_workflow_partial_execution_smoke.py"
+  }
 }
