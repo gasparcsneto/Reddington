@@ -30,6 +30,7 @@ pub mod workflow_mcp;
 pub mod workflow_node_inspection;
 pub mod workflow_partial;
 pub mod workflow_portability;
+pub mod workflow_revision_comparison;
 pub mod workflow_run_retention;
 pub mod workflow_schedule;
 pub mod workflow_switch;

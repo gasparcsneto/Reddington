@@ -1345,3 +1345,12 @@ source documents. Next, qualify the comparison against production
 SQLite snapshots.
 [Contract and evidence](docs/phase-1/workflow-revision-comparison-contract.md) ·
 [Checkpoint](docs/rades/workflow-revision-comparison-contract-state.json)
+
+### Durable workflow revision comparison
+
+The Rust store compares a saved generation with a pinned publication from
+one SQLite query. It returns bounded metadata pages under operator scope
+and detects a stale generation before returning changes. Next, expose
+the read through the authenticated local API.
+[Store and evidence](docs/phase-1/workflow-revision-comparison-store.md) ·
+[Checkpoint](docs/rades/workflow-revision-comparison-store-state.json)

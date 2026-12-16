@@ -1,0 +1,15 @@
+{
+  "baseline": "fd77fc7e43ae30658bb62342e383b0af7cde5c1d",
+  "baseline_ci": 49707689810,
+  "command": "cargo test --locked --test durable workflow_revision_comparison",
+  "scope": "production store with temporary SQLite and synthetic graphs",
+  "checks_passed": 5,
+  "checks": [
+    "numeric_fields_and_stable_pages_after_reopen",
+    "route_and_port_identity_and_multiplicity",
+    "live_operator_scope_and_generation",
+    "ambiguous_node_identity_rejected",
+    "ambiguous_connector_rejected"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-COMPARISON-API"
+}
