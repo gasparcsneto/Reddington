@@ -9,12 +9,14 @@ use postgres::{Client, GenericClient, Transaction};
 use std::cell::RefCell;
 
 mod leases;
+mod queue;
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 const INITIAL_SCHEMA: &str = include_str!("postgres_admission/0001-publication.sql");
 
 const LEASE_SCHEMA: &str = include_str!("postgres_admission/0002-leases.sql");
+const QUEUE_SCHEMA: &str = include_str!("postgres_admission/0003-queue.sql");
 
 fn storage_error(error: postgres::Error) -> Error {
     match error.code() {
@@ -89,7 +91,9 @@ pub fn migrate(client: &mut Client) -> Result<()> {
         1 => {
             tx.batch_execute(INITIAL_SCHEMA).map_err(storage_error)?;
             tx.batch_execute(LEASE_SCHEMA).map_err(storage_error)?;
+            tx.batch_execute(QUEUE_SCHEMA).map_err(storage_error)?;
         }
+        2 => tx.batch_execute(QUEUE_SCHEMA).map_err(storage_error)?,
         SCHEMA_VERSION => {}
         _ => return Err(Error::Storage("unsupported PostgreSQL queue schema".into())),
     }
@@ -123,12 +127,7 @@ impl PostgresAdmissionStore {
             return Err(Error::Invalid("invalid idempotency key".into()));
         }
         let input = encode(&request.input)?;
-        let mut tx = self.client.get_mut().transaction().map_err(storage_error)?;
-        // Serializes capacity and idempotency checks across admission connections.
-        ensure_version(
-            &mut tx,
-            "SELECT version FROM reddington_pure.metadata WHERE singleton FOR UPDATE",
-        )?;
+        let mut tx = self.writer_transaction()?;
         if let Some(key) = request.idempotency_key.as_ref() {
             let row = tx.query_opt(
                 "SELECT id,revision,input FROM reddington_pure.runs WHERE workflow_id=$1 AND idempotency_key=$2",
@@ -156,17 +155,8 @@ impl PostgresAdmissionStore {
         }
         let selected = load_revision(&mut tx, &request.workflow_id, request.revision)?;
         ensure_pure(&selected.workflow)?;
-        let open: i64 = tx
-            .query_one(
-                "SELECT count(*) FROM reddington_pure.runs WHERE state IN ('queued','running')",
-                &[],
-            )
-            .map_err(storage_error)?
-            .get(0);
-        if open >= i64::from(MAX_OPEN_RUNS) {
-            return Err(Error::Capacity);
-        }
-        let run_id = enqueue(&mut tx, &request, &selected, &input, now)?;
+        check_capacity(&mut tx)?;
+        let run_id = enqueue(&mut tx, &request, &selected, &input, now, None)?;
         tx.commit().map_err(storage_error)?;
         Ok(Admission {
             run_id,
@@ -176,17 +166,32 @@ impl PostgresAdmissionStore {
     }
 }
 
+fn check_capacity(tx: &mut Transaction<'_>) -> Result<()> {
+    let open: i64 = tx
+        .query_one(
+            "SELECT count(*) FROM reddington_pure.runs WHERE state IN ('queued','running')",
+            &[],
+        )
+        .map_err(storage_error)?
+        .get(0);
+    if open >= i64::from(MAX_OPEN_RUNS) {
+        return Err(Error::Capacity);
+    }
+    Ok(())
+}
+
 fn enqueue(
     tx: &mut Transaction<'_>,
     request: &StartRun,
     selected: &Revision,
     input: &str,
     now: i64,
+    replay_of: Option<i64>,
 ) -> Result<i64> {
     let run: i64 = tx.query_one(
-        "INSERT INTO reddington_pure.runs(workflow_id,revision,idempotency_key,input,state,created_ms)
-         VALUES($1,$2,$3,$4,'queued',$5) RETURNING id",
-        &[&request.workflow_id,&selected.revision,&request.idempotency_key,&input,&now],
+        "INSERT INTO reddington_pure.runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
+         VALUES($1,$2,$3,$4,'queued',$5,$6) RETURNING id",
+        &[&request.workflow_id,&selected.revision,&request.idempotency_key,&input,&now,&replay_of],
     ).map_err(storage_error)?.get(0);
     for node in &selected.workflow.nodes {
         let parent = selected

@@ -148,7 +148,7 @@ impl PostgresAdmissionStore {
         tx.commit().map_err(storage_error)
     }
 
-    fn writer_transaction(&mut self) -> Result<Transaction<'_>> {
+    pub(super) fn writer_transaction(&mut self) -> Result<Transaction<'_>> {
         let mut tx = self.client.get_mut().transaction().map_err(storage_error)?;
         ensure_version(
             &mut tx,
@@ -191,7 +191,7 @@ fn database_time(tx: &mut Transaction<'_>) -> Result<i64> {
     .map(|row| row.get(0))
 }
 
-fn event(
+pub(super) fn event(
     tx: &mut Transaction<'_>,
     run: i64,
     node: Option<&str>,

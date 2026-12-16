@@ -3,7 +3,7 @@
 use postgres::config::SslMode;
 use postgres::{Client, Config, NoTls};
 use reddington::model::{Claim, Error, MAX_OPEN_RUNS, Publication, Result, StartRun, Workflow};
-use reddington::ports::{ExecutionEvents, Failure, WorkflowStore};
+use reddington::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use reddington::postgres_admission::{PostgresAdmissionStore, migrate};
 use serde_json::json;
 use std::env;
@@ -523,4 +523,71 @@ fn postgres_pure_leases_contract() {
             .kind,
         "run.dead_letter"
     );
+}
+
+#[path = "durable/queue_port_contract.rs"]
+#[allow(dead_code)] // PostgreSQL's deadline tests use the database clock and lock observation.
+mod queue_port_contract;
+
+fn migrate_fresh_port_fixture() {
+    let mut control = client();
+    control
+        .batch_execute("DROP SCHEMA IF EXISTS reddington_pure CASCADE")
+        .unwrap();
+    migrate(&mut control).unwrap();
+}
+
+fn open_port() -> PostgresAdmissionStore {
+    PostgresAdmissionStore::attach(client()).unwrap()
+}
+
+#[test]
+#[ignore = "requires the disposable PostgreSQL Unix-socket harness"]
+fn postgres_pure_queue_contract() {
+    use queue_port_contract as shared;
+    let mut control = client();
+    let legacy = legacy_run(&mut control);
+    control
+        .batch_execute(include_str!("../src/postgres_admission/0002-leases.sql"))
+        .unwrap();
+    assert!(matches!(
+        PostgresAdmissionStore::attach(client()),
+        Err(Error::Storage(_))
+    ));
+    migrate(&mut control).unwrap();
+    let migrated = open_port().run(legacy).unwrap();
+    assert_eq!(migrated.state, "queued");
+    assert_eq!(migrated.steps.len(), 2);
+    assert!(migrated.replay_of.is_none());
+
+    migrate_fresh_port_fixture();
+    shared::restart_after_checkpoint_uses_pinned_revision_and_ordered_events(open_port);
+    migrate_fresh_port_fixture();
+    shared::concurrent_connections_issue_one_claim(open_port);
+    migrate_fresh_port_fixture();
+    shared::admission_backpressure_keeps_known_idempotency_keys_retrievable(open_port);
+    migrate_fresh_port_fixture();
+    shared::cancel_fences_leased_work_and_replay_preserves_source_revision(open_port);
+    migrate_fresh_port_fixture();
+    shared::concurrent_cancel_and_finish_commit_one_terminal_outcome(open_port);
+
+    let mut store = open_port();
+    let first = store.runs("demo", i64::MAX).unwrap()[0].id;
+    let second = store
+        .submit(shared::admission(Some("history")), 4)
+        .unwrap()
+        .run_id;
+    let history = store.runs("demo", i64::MAX).unwrap();
+    assert_eq!(
+        history.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+        vec![second, first]
+    );
+    assert_eq!(store.runs("demo", second).unwrap()[0].id, first);
+    assert!(store.runs("other", i64::MAX).unwrap().is_empty());
+    let claim = store.claim("authority", i64::MAX).unwrap().unwrap();
+    assert_eq!(claim.run_id, second);
+    store
+        .heartbeat_with_clock(&claim, &|| panic!("lease authority must be PostgreSQL"))
+        .unwrap();
+    assert_eq!(store.stats().unwrap().running, 1);
 }
