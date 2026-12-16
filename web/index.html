@@ -79,6 +79,17 @@
           <button id="draft-confirm" type="button">Publish reviewed draft</button>
           <button id="draft-dismiss" type="button">Back to draft</button>
         </section>
+        <form id="draft-restore-form" class="draft-compare-form" aria-label="Restore workflow revision" hidden>
+          <label for="draft-restore-revision">Published revision to restore</label>
+          <input id="draft-restore-revision" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="19" required>
+          <button id="draft-restore-review" type="submit">Review restoration</button>
+        </form>
+        <section id="draft-restore-confirmation" aria-label="Review workflow restoration" hidden>
+          <p id="draft-restore-summary"></p>
+          <button id="draft-restore-confirm" type="button">Restore as draft</button>
+          <button id="draft-restore-cancel" type="button">Cancel restoration</button>
+        </section>
+        <p id="draft-restore-status" role="status"></p>
         <p id="draft-status" role="status"></p>
       </details>
       <header class="workbench-header">

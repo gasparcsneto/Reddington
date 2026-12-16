@@ -38,10 +38,11 @@ let inspection = null
 let requestingRun = false
 const drafts = workflowDraftEditor({
   request, read: readWorkflowApi,
+  restore: (path, body, signal) => request(path, body, 'POST', signal, workflowJson),
   context: () => ({
     doc: state.doc, revision: state.revision, authority: session,
     operator: session?.principal.role === 'operator' && !signingOut,
-    switching: Boolean(state.opening), executing: requestingRun,
+    switching: Boolean(state.opening), executing: requestingRun, dirty: state.dirty,
   }),
   capture() {
     storeInspector()

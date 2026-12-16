@@ -1401,3 +1401,13 @@ the active publication and run. Next, add an explicit Studio review
 with safe receipt recovery and no implicit publication.
 [API and evidence](docs/phase-1/workflow-revision-restore-api.md) ·
 [Checkpoint](docs/rades/workflow-revision-restore-api-state.json)
+
+### Workflow revision restoration in Studio
+
+Studio reviews the requested source, the active publication and the
+expected draft generation before restoring. A lost response can be
+retried with the same confirmation, and a newer draft stays untouched.
+A workflow change discards old responses in the editor. Next, qualify
+comparison, restoration, publication and pinned execution together.
+[Studio and evidence](docs/phase-1/workflow-revision-restore-studio.md) ·
+[Checkpoint](docs/rades/workflow-revision-restore-studio-state.json)

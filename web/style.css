@@ -438,7 +438,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .workflow-draft-panel { margin: 12px 15px 0; }
 #open-workflow-draft input { width: 100%; }
 #open-workflow-draft button, .workflow-draft-panel button { min-height: 44px; max-width: 100%; }
-#draft-open-status:empty, #draft-status:empty { display: none; }
+#draft-open-status:empty, #draft-status:empty, #draft-restore-status:empty { display: none; }
 
 
 #draft-catalog-results { list-style: none; padding: 0; display: grid; gap: 7px; }
