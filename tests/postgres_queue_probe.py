@@ -142,8 +142,10 @@ def server(bin_dir):
         def stop(mode):
             command(pg_ctl, '-D', data, '-m', mode, '-w', '-t', '10', 'stop')
 
-        def restart():
+        def restart(while_stopped=None):
             stop('immediate')
+            if while_stopped is not None:
+                while_stopped()
             start()
 
         try:

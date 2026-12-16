@@ -4,7 +4,9 @@ import argparse
 import os
 import re
 from pathlib import Path
+import signal
 import subprocess
+from time import monotonic, sleep
 
 from postgres_queue_probe import server
 
@@ -23,10 +25,41 @@ def configure_authority(connection, restart, socket, owner):
     restart()
 
 
+def run_authority_recovery(command, env, socket, restart):
+    root = Path(socket).parent
+    with subprocess.Popen(command, env=env, start_new_session=True) as probe:
+        def await_marker(name, timeout):
+            deadline = monotonic() + timeout
+            while not (root / name).exists():
+                if probe.poll() is not None:
+                    raise RuntimeError(f'recovery fixture exited before {name}')
+                if monotonic() >= deadline:
+                    raise TimeoutError(f'recovery fixture did not reach {name}')
+                sleep(0.02)
+
+        def inspect_outage():
+            (root / 'authority-db-offline').touch()
+            await_marker('authority-outage-observed', 10)
+
+        try:
+            await_marker('authority-lease-ready', 90)
+            restart(inspect_outage)
+            (root / 'authority-db-online').touch()
+            if probe.wait(timeout=20):
+                raise subprocess.CalledProcessError(probe.returncode, command)
+        finally:
+            if probe.poll() is None:
+                try:
+                    os.killpg(probe.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                probe.wait(timeout=10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bin-dir', type=Path, required=True)
-    parser.add_argument('--contract', choices=('admission', 'leases', 'queue', 'workers', 'authority', 'identity'), default='admission')
+    parser.add_argument('--contract', choices=('admission', 'leases', 'queue', 'workers', 'authority', 'identity', 'recovery'), default='admission')
     args = parser.parse_args()
     with server(args.bin_dir.resolve()) as (connection, restart):
         parameters = [connection[connection.index(flag) + 1] for flag in ('-h', '-p', '-U', '-d')]
@@ -38,17 +71,16 @@ def main():
         contract = f'postgres_pure_{args.contract}_contract'
         if args.contract == 'workers':
             contract = f'postgres_workers::{contract}'
-        if args.contract in ('authority', 'identity'):
+        if args.contract in ('authority', 'identity', 'recovery'):
             configure_authority(connection, restart, parameters[0], parameters[2])
             contract = f'postgres_authority::{contract}'
-        subprocess.run(
-            ['cargo', 'test', '--locked', '--offline', '--features', 'postgres-experimental',
-             '--test', 'postgres_pure_admission', '--', '--ignored', '--exact',
-             contract, '--nocapture'],
-            env=env,
-            check=True,
-            timeout=180,
-        )
+        command = ['cargo', 'test', '--locked', '--offline', '--features', 'postgres-experimental',
+                   '--test', 'postgres_pure_admission', '--', '--ignored', '--exact',
+                   contract, '--nocapture']
+        if args.contract == 'recovery':
+            run_authority_recovery(command, env, parameters[0], restart)
+        else:
+            subprocess.run(command, env=env, check=True, timeout=180)
 
 
 if __name__ == '__main__':

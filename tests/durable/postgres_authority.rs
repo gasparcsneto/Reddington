@@ -228,3 +228,137 @@ fn postgres_pure_identity_contract() {
         .unwrap();
     assert!(matches!(first.claim(), Err(Error::Forbidden)));
 }
+
+fn await_recovery_marker(root: &Path, marker: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    while !root.join(marker).exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "outage harness did not reach {marker}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+}
+
+fn connection_lost(error: Error) {
+    let Error::Storage(message) = error else {
+        panic!("unexpected failure class through outage")
+    };
+    assert!(message.starts_with("PostgreSQL queue operation failed"));
+    assert!(!message.contains("rdd_worker"));
+    assert!(!message.contains("postgresql://"));
+}
+
+#[test]
+#[ignore = "requires the recovery profile of the disposable PostgreSQL socket harness"]
+fn postgres_pure_recovery_contract() {
+    let mut admin = client();
+    migrate(&mut connect(MIGRATION)).unwrap();
+    grant_fixture_roles(&mut admin);
+    drop(admin);
+    let socket = env::var("REDDINGTON_TEST_PG_SOCKET").unwrap();
+    let socket = Path::new(&socket);
+    let root = socket.parent().unwrap();
+    let port = env::var("REDDINGTON_TEST_PG_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let open = || LocalWorkerSession::connect(socket, port, "postgres", COORDINATOR, WORKER);
+    let mut queue = PostgresAdmissionStore::attach(connect(COORDINATOR)).unwrap();
+    let mut first = open().unwrap();
+    queue
+        .publish(Publication {
+            workflow: fixture(25),
+            expected_revision: None,
+        })
+        .unwrap();
+    let accepted = queue
+        .submit(request("pure", Some("database-recovery")), 0)
+        .unwrap();
+    let original = first.claim().unwrap().unwrap();
+    let original_events = queue.events(accepted.run_id, 0, 30).unwrap();
+    assert_eq!(original.run_id, accepted.run_id);
+    assert_eq!(original.epoch, 1);
+
+    std::fs::write(root.join("authority-lease-ready"), []).unwrap();
+    await_recovery_marker(root, "authority-db-offline");
+    connection_lost(first.heartbeat(&original).unwrap_err());
+    let Err(error) = open() else {
+        panic!("explicit PostgreSQL startup succeeded during outage")
+    };
+    connection_lost(error);
+    std::fs::write(root.join("authority-outage-observed"), []).unwrap();
+
+    await_recovery_marker(root, "authority-db-online");
+    connection_lost(first.finish(&original, &original.input).unwrap_err());
+    drop(first);
+    drop(queue);
+    let mut admin = client();
+    let mut queue = PostgresAdmissionStore::attach(connect(COORDINATOR)).unwrap();
+    let mut recovered = open().unwrap();
+    let reused = queue
+        .submit(request("pure", Some("database-recovery")), 0)
+        .unwrap();
+    assert!(reused.reused);
+    assert_eq!(reused.run_id, accepted.run_id);
+    assert_eq!(queue.run(accepted.run_id).unwrap().state, "running");
+    let after = queue.events(accepted.run_id, 0, 30).unwrap();
+    assert_eq!(
+        serde_json::to_value(after).unwrap(),
+        serde_json::to_value(original_events).unwrap()
+    );
+    let row = admin
+        .query_one(
+            "SELECT worker_principal,epoch,deadline_ms,
+                floor(extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint
+         FROM reddington_pure.steps WHERE run_id=$1 AND node_id='start'",
+            &[&accepted.run_id],
+        )
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), WORKER);
+    assert_eq!(row.get::<_, i64>(1), original.epoch);
+    assert_eq!(row.get::<_, i64>(2), original.deadline_ms);
+    let remaining = (original.deadline_ms - row.get::<_, i64>(3)).max(0) as u64;
+    std::thread::sleep(std::time::Duration::from_millis(remaining + 5));
+
+    assert_eq!(
+        recovered.finish(&original, &original.input),
+        Err(Error::StaleLease)
+    );
+    let replacement = recovered.claim().unwrap().unwrap();
+    assert_eq!(replacement.run_id, original.run_id);
+    assert_eq!(replacement.epoch, original.epoch + 1);
+    assert_eq!(replacement.attempt, 2);
+    assert_eq!(replacement.worker, WORKER);
+    recovered.finish(&replacement, &replacement.input).unwrap();
+    let successor = recovered.claim().unwrap().unwrap();
+    let output = reddington::ports::NodeExecutor::execute(
+        &reddington::worker::PureExecutor,
+        &successor.node,
+        successor.input.clone(),
+    )
+    .unwrap();
+    recovered.finish(&successor, &output).unwrap();
+    assert_eq!(
+        queue.run(accepted.run_id).unwrap().output["result"]["result"],
+        25
+    );
+    let events = queue.events(accepted.run_id, 0, 30).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "step.lease_expired")
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| event.kind == "step.succeeded" && event.node_id.as_deref() == Some("start")
+            )
+            .count(),
+        1
+    );
+    assert_eq!(events.last().unwrap().kind, "run.succeeded");
+}

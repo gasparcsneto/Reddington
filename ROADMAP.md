@@ -1534,3 +1534,11 @@ fencing checks. The next increment tests authenticated recovery after
 database and connection loss.
 [Worker identity](docs/phase-1/distributed-postgres-authenticated-worker-identity.md) ·
 [Checkpoint](docs/rades/distributed-postgres-authenticated-worker-identity-state.json)
+
+### Optional PostgreSQL broker recovery
+
+The authenticated broker recovered pure work after an immediate database
+shutdown and explicit reconnection. The next task reconciles local
+qualification evidence and remaining production gates.
+[Recovery proof](docs/phase-1/distributed-postgres-local-authority-recovery.md) ·
+[Checkpoint](docs/rades/distributed-postgres-local-authority-recovery-state.json)
