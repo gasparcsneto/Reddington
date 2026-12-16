@@ -623,7 +623,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=7, _) => Ok(()),
+        (1 | 3..=crate::workflow_expressions::IR_VERSION, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }

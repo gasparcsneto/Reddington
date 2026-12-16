@@ -22,6 +22,7 @@ pub mod worker;
 mod workflow_batch;
 mod workflow_call;
 pub mod workflow_conditions;
+pub mod workflow_expressions;
 mod workflow_join;
 pub mod workflow_mcp;
 pub mod workflow_portability;

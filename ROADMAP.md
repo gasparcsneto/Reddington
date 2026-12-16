@@ -1118,3 +1118,13 @@ and replay. The next increment integrates Rust evaluation and
 the authenticated preview.
 [Contract and evidence](docs/phase-1/workflow-expressions-contract.md) ·
 [Checkpoint](docs/rades/workflow-expressions-contract-state.json)
+
+## F1-WORKFLOW-EXPRESSIONS-ENGINE
+
+Rust evaluates the pure IR v8 transform through the normal worker
+path and an authenticated preview. Tests cover typed output,
+bounded evaluation, lease fencing, pinned replay, subworkflows,
+bundle roundtrip and run retention. Studio expression authoring
+is the next increment.
+[Engine and evidence](docs/phase-1/workflow-expressions-engine.md) ·
+[Checkpoint](docs/rades/workflow-expressions-engine-state.json)

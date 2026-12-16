@@ -1,6 +1,7 @@
 use crate::model::{Error, NodeKind, Result, Workflow, valid_id};
 use crate::sqlite::SqliteStore;
 use crate::workflow_call;
+use crate::workflow_expressions::IR_VERSION as MAX_IR;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -173,7 +174,7 @@ fn inspect(reference: &PublicationRef, raw: String) -> Result<Document> {
     let value: &RawValue = serde_json::from_str(&raw).map_err(invalid_json)?;
     checked_json(value.get(), 1)?;
     let workflow: Workflow = serde_json::from_str(&raw).map_err(invalid_json)?;
-    if workflow.id != reference.id || !matches!(workflow.schema_version, 1 | 3..=7) {
+    if workflow.id != reference.id || !matches!(workflow.schema_version, 1 | 3..=MAX_IR) {
         return Err(Error::Invalid(
             "publication identity or IR is outside the pure bundle contract".into(),
         ));
@@ -198,6 +199,7 @@ fn collect(
     load: &mut impl FnMut(&PublicationRef) -> Result<String>,
     ancestry: &mut Vec<String>,
     documents: &mut Documents,
+    parent_ir: u32,
 ) -> Result<usize> {
     reference.validate()?;
     if ancestry.len() > 4 || ancestry.contains(&reference.id) {
@@ -214,16 +216,17 @@ fn collect(
         documents.insert(reference.clone(), inspect(reference, load(reference)?)?);
     }
     let workflow = &documents[reference].workflow;
-    if !ancestry.is_empty() && workflow.schema_version < 5 {
+    let version = workflow.schema_version;
+    if !ancestry.is_empty() && !(5..=parent_ir).contains(&version) {
         return Err(Error::Invalid(
-            "portable child requires pure IR v5, v6 or v7".into(),
+            "portable child requires a pure publication compatible with the parent IR".into(),
         ));
     }
     let children: Vec<_> = dependencies(workflow).collect();
     ancestry.push(reference.id.clone());
     let mut total = 1;
     for child in children {
-        total += collect(&child, load, ancestry, documents)?;
+        total += collect(&child, load, ancestry, documents, version)?;
         if total > MAX_DOCUMENTS {
             return Err(Error::Invalid(
                 "workflow tree exceeds the portable capacity limit".into(),
@@ -277,6 +280,7 @@ fn unpack(bytes: &[u8]) -> Result<(PublicationRef, Documents)> {
         },
         &mut Vec::new(),
         &mut all,
+        MAX_IR,
     )?;
     if !available.is_empty() {
         return Err(Error::Invalid(
@@ -297,7 +301,7 @@ fn rewrite(
         "id".into(),
         to_raw_value(destination).map_err(invalid_json)?,
     );
-    if document.workflow.schema_version == 7 {
+    if document.workflow.schema_version >= 7 {
         let mut nodes: Vec<Box<RawValue>> =
             serde_json::from_str(root["nodes"].get()).map_err(invalid_json)?;
         for (node, raw) in document.workflow.nodes.iter().zip(&mut nodes) {
@@ -426,6 +430,7 @@ impl SqliteStore {
             },
             &mut Vec::new(),
             &mut all,
+            MAX_IR,
         )?;
         tx.commit()?;
         let bundle = Bundle {

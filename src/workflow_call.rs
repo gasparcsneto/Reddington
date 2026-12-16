@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 pub(crate) const SCHEMA_VERSION: i64 = 26;
 pub(crate) const IR_VERSION: u32 = 7;
+const MAX_IR: u32 = crate::workflow_expressions::IR_VERSION;
 const MAX_DEPTH: u32 = 4;
 const MAX_TREE_RUNS: u32 = 16;
 const RESUME_BATCH: u32 = 32;
@@ -47,14 +48,19 @@ pub(crate) fn reservation(connection: &Connection, workflow: &Workflow) -> Resul
     tree_size(connection, workflow, &mut Vec::new())
 }
 
-fn target(connection: &Connection, workflow: &str, number: i64) -> Result<Revision> {
+fn target(
+    connection: &Connection,
+    workflow: &str,
+    number: i64,
+    parent_ir: u32,
+) -> Result<Revision> {
     let target = revision(connection, workflow, Some(number)).map_err(|err| match err {
         Error::NotFound => Error::Invalid("subworkflow revision does not exist".into()),
         other => other,
     })?;
-    if !(5..=IR_VERSION).contains(&target.workflow.schema_version) {
+    if !(5..=parent_ir).contains(&target.workflow.schema_version) {
         return Err(Error::Invalid(
-            "subworkflow requires a pure IR v5 to v7 publication".into(),
+            "subworkflow requires a pure publication compatible with the parent IR".into(),
         ));
     }
     Ok(target)
@@ -83,7 +89,7 @@ fn tree_size(
                 "pinned subworkflow configuration is incomplete".into(),
             ));
         };
-        let selected = target(connection, id, number)?;
+        let selected = target(connection, id, number, workflow.schema_version)?;
         total += tree_size(connection, &selected.workflow, ancestry)?;
         if total > MAX_TREE_RUNS {
             return Err(Error::Invalid(
@@ -136,8 +142,8 @@ pub(crate) fn dispatch_if_call(tx: &Transaction<'_>, claim: &Claim, now: i64) ->
         .query_row(
             "SELECT v.document FROM runs r JOIN revisions v
          ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-         WHERE r.id=?1 AND v.ir_version=?2",
-            params![claim.run_id, IR_VERSION],
+         WHERE r.id=?1 AND v.ir_version BETWEEN ?2 AND ?3",
+            params![claim.run_id, IR_VERSION, MAX_IR],
             |row| row.get(0),
         )
         .optional()?;
@@ -171,7 +177,7 @@ pub(crate) fn dispatch_if_call(tx: &Transaction<'_>, claim: &Claim, now: i64) ->
             "subworkflow exceeded its reserved capacity".into(),
         ));
     }
-    let selected = target(tx, id, revision)?;
+    let selected = target(tx, id, revision, workflow.schema_version)?;
     let input: String = tx.query_row(
         "SELECT predecessor.output FROM steps step JOIN steps predecessor
          ON predecessor.run_id=step.run_id AND predecessor.node_id=step.parent_id

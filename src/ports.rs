@@ -42,6 +42,7 @@ pub trait NodeExecutor {
 pub enum Failure {
     Transient,
     InvalidOutput,
+    Expression(crate::workflow_expressions::ExpressionFailure),
 }
 
 impl Failure {
@@ -49,6 +50,7 @@ impl Failure {
         match self {
             Self::Transient => "transient",
             Self::InvalidOutput => "invalid_output",
+            Self::Expression(error) => error.code(),
         }
     }
 

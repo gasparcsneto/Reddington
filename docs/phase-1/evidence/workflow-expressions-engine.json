@@ -1,0 +1,25 @@
+{
+  "baseline": "e6c634ba3c49b76b22599efcd28e1724ebb094e8",
+  "baseline_ci": 49677982817,
+  "matrix_id": "N8-005",
+  "ir_version": 8,
+  "sqlite_schema": 29,
+  "new_rust_cases": 7,
+  "rust_passed": 205,
+  "rust_ignored": 2,
+  "checks": [
+    "typed_values_and_input_snapshot",
+    "reject_old_ir_transform_and_invalid_ast",
+    "lazy_branch_and_sanitized_nonretryable_failure",
+    "bounded_ast_evaluation_and_output",
+    "checkpoint_rollback_lease_fencing_and_pinned_replay",
+    "wait_batch_condition_and_call_composition",
+    "pinned_v8_portable_bundle_and_legacy_parent_version_rejection",
+    "pure_v8_eligibility_for_run_retention",
+    "authenticated_http_preview_equals_worker_checkpoint",
+    "pinned_http_replay_after_source_update_and_process_restart",
+    "local_subworkflow_bundle_and_retention_regressions"
+  ],
+  "scope": "Rust and SQLite runtime, authenticated local HTTP preview and legacy Studio regressions. IR v8 visual authoring remains pending.",
+  "next_task": "F1-WORKFLOW-EXPRESSIONS-STUDIO"
+}

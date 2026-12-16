@@ -1,3 +1,4 @@
+use crate::workflow_expressions::IR_VERSION as EXPRESSION_IR;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +68,8 @@ pub struct Node {
     pub id: String,
     pub kind: NodeKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignments: Option<crate::workflow_expressions::Assignments>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<Payload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<crate::workflow_mcp::Preview>,
@@ -97,6 +100,7 @@ pub struct Node {
 pub enum NodeKind {
     Manual,
     Set,
+    Transform,
     McpPure,
     Condition,
     Wait,
@@ -164,7 +168,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=7 => self.schema_version,
+            3..=EXPRESSION_IR => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -195,6 +199,11 @@ impl Workflow {
         for node in &self.nodes {
             if !valid_id(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
+            }
+            if node.kind != NodeKind::Transform && node.assignments.is_some() {
+                return Err(Error::Invalid(
+                    "expression assignments require a transform node".into(),
+                ));
             }
             if node.kind != NodeKind::Batch
                 && (node.item_path.is_some() || node.batch_size.is_some())
@@ -251,7 +260,17 @@ impl Workflow {
                         ));
                     }
                 }
-                (NodeKind::Call, None, None, None, None, None) if expected_version == 7 => {
+                (NodeKind::Transform, None, None, None, None, None)
+                    if expected_version == EXPRESSION_IR =>
+                {
+                    node.assignments
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("transform requires expression assignments".into())
+                        })?
+                        .validate()?;
+                }
+                (NodeKind::Call, None, None, None, None, None) if expected_version >= 7 => {
                     if !node.call_workflow.as_deref().is_some_and(valid_id)
                         || !node
                             .call_revision
@@ -292,12 +311,19 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
-                (3..=7, NodeKind::Condition, Some(Port::True | Port::False))
-                    | (3..=7, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
-                    | (4..=7, NodeKind::Wait, Some(Port::Main))
-                    | (5..=7, NodeKind::Join, Some(Port::Main))
-                    | (6 | 7, NodeKind::Batch, Some(Port::Main))
-                    | (7, NodeKind::Call, Some(Port::Main))
+                (
+                    3..=EXPRESSION_IR,
+                    NodeKind::Condition,
+                    Some(Port::True | Port::False)
+                ) | (
+                    3..=EXPRESSION_IR,
+                    NodeKind::Manual | NodeKind::Set,
+                    Some(Port::Main)
+                ) | (4..=EXPRESSION_IR, NodeKind::Wait, Some(Port::Main))
+                    | (5..=EXPRESSION_IR, NodeKind::Join, Some(Port::Main))
+                    | (6..=EXPRESSION_IR, NodeKind::Batch, Some(Port::Main))
+                    | (7..=EXPRESSION_IR, NodeKind::Call, Some(Port::Main))
+                    | (EXPRESSION_IR, NodeKind::Transform, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -306,10 +332,12 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=7, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=EXPRESSION_IR, Some(port), Some(inputs))
+                    if inputs.iter().any(|input| input == port) =>
+                {
                     port
                 }
-                (5..=7, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=EXPRESSION_IR, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
