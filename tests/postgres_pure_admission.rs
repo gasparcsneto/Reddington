@@ -591,3 +591,6 @@ fn postgres_pure_queue_contract() {
         .unwrap();
     assert_eq!(store.stats().unwrap().running, 1);
 }
+
+#[path = "durable/postgres_workers.rs"]
+mod postgres_workers;
