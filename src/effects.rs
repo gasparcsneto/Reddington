@@ -198,7 +198,9 @@ impl SqliteStore {
         let target = policy.target()?;
         let tx = self.write()?;
         crate::workflow_run_retention::ensure_available(&tx, request.run_id)?;
-        if crate::workflow_partial::includes(&tx, request.run_id)? {
+        if crate::workflow_partial::includes(&tx, request.run_id)?
+            || crate::workflow_failure_handler::source_run(&tx, request.run_id)?.is_some()
+        {
             return Err(Error::Forbidden);
         }
         // Effects remain detached from workflow execution. The persisted revision and turn

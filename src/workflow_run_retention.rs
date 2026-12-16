@@ -69,6 +69,9 @@ SELECT r.id,r.revision,r.state,r.finished_ms,(
     OR EXISTS (SELECT 1 FROM workflow_mcp_steps m WHERE m.run_id=r.id)
     OR EXISTS (SELECT 1 FROM workflow_call_groups c WHERE c.root_id=r.id)
     OR EXISTS (SELECT 1 FROM workflow_call_members c WHERE c.run_id=r.id)
+    OR EXISTS (SELECT 1 FROM workflow_failure_deliveries f
+               WHERE f.source_run=r.id AND f.state IN ('armed','pending','admitted'))
+    OR EXISTS (SELECT 1 FROM workflow_failure_deliveries f WHERE f.handler_run=r.id)
     OR EXISTS (SELECT 1 FROM workflow_schedule_admissions s WHERE s.run=r.id)
     OR EXISTS (SELECT 1 FROM workflow_webhook_receipts w WHERE w.run=r.id)
     OR EXISTS (SELECT 1 FROM workflow_webhook_audit w WHERE w.run=r.id)
