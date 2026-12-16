@@ -1,0 +1,24 @@
+{
+  "baseline": "784495105b08b55016a385345ba4ff49dcd4a8e2",
+  "baseline_ci": 49715852989,
+  "scope": "Chromium on local HTTP, Rust, SQLite and two synthetic operators plus a restricted profile",
+  "browser": "Chromium 156.0.8078.79",
+  "viewports": [[1440, 900], [390, 844]],
+  "command": "python3 tests/studio_workflow_revision_lifecycle_smoke.py",
+  "checks": {
+    "comparison_before_and_after_restore": "passed",
+    "review_and_explicit_publication": "passed",
+    "restart_and_receipt_recovery": "passed",
+    "partial_replay_preserves_revision_plan_and_result": "passed",
+    "whole_runs_preserve_their_own_publications": "passed",
+    "another_operator_cannot_reuse_receipt": "passed",
+    "restricted_profile_cannot_restore": "passed"
+  },
+  "regressions": [
+    "tests/studio_workflow_partial_execution_smoke.py",
+    "tests/studio_mcp_workflow_smoke.py --require-sandbox",
+    "tests/workflow_revision_restore_api_smoke.py"
+  ],
+  "partial_startup_incident": "https://github.com/gasparcsneto/Reddington/pull/125#issuecomment-7758455331",
+  "next_task": "F1-LOCAL-PERFORMANCE-BASELINE"
+}
