@@ -427,3 +427,15 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
   border-left-color: #95887b;
   box-shadow: none;
 }
+
+
+#open-workflow-draft, .workflow-draft-panel {
+  padding: 8px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.workflow-draft-panel { margin: 12px 15px 0; }
+#open-workflow-draft input { width: 100%; }
+#open-workflow-draft button, .workflow-draft-panel button { min-height: 44px; max-width: 100%; }
+#draft-open-status:empty, #draft-status:empty { display: none; }

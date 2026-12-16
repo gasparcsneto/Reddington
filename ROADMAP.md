@@ -1299,3 +1299,12 @@ recovers the same publication receipt following a lost response.
 Next, surface separate save and publish actions in Studio.
 [API and evidence](docs/phase-1/workflow-publication-api.md) ·
 [Checkpoint](docs/rades/workflow-publication-api-state.json)
+
+### Workflow draft publication in Studio
+
+An operator can save a draft separately from publication, reopen it by ID,
+review a saved generation and recover a publication receipt after an
+ambiguous response. Draft-mode runs use the shown published revision.
+Next, specify an operator catalogue for discovering saved drafts.
+[Studio and evidence](docs/phase-1/workflow-publication-studio.md) ·
+[Checkpoint](docs/rades/workflow-publication-studio-state.json)
