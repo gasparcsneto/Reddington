@@ -1457,3 +1457,11 @@ load and local durability conditions. The next increment translates the
 contract and evidence into an optional adapter plan for the product.
 [Benchmark and evidence](docs/phase-1/distributed-queue-comparable-benchmark.md) ·
 [Checkpoint](docs/rades/distributed-queue-comparable-benchmark-state.json)
+
+### Optional PostgreSQL adapter implementation plan
+
+The plan starts from reusable workflow and queue contracts exercised by
+SQLite. It keeps the experimental PostgreSQL path explicit and bounds its
+first acceptance slice to pure workflows and local worker coordination.
+[ADR 0032](docs/decisions/0032-optional-postgres-queue-adapter.md) ·
+[Checkpoint](docs/rades/distributed-adapter-plan-state.json)

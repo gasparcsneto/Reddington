@@ -1,0 +1,85 @@
+# ADR 0032 · Recorte opcional do adaptador PostgreSQL
+
+**Estado.** Proposta de implementação incremental. SQLite continua o
+backend local de referência. O primeiro recorte PostgreSQL serve à
+qualificação controlada de workers concorrentes em workflows puros.
+O uso multi-host depende de teste próprio de rede, recuperação e
+operação. [Contrato da fila](../phase-1/distributed-queue-contract.md)
+
+## Dados de decisão
+
+A prova PostgreSQL 17.12 mostrou disputa com `SKIP LOCKED`, recusa de
+lease antigo, assinaturas de entrada distintas, cursor por run e
+recuperação após parada imediata. No ensaio SQL local com quatro
+workers, a mediana do p95 de claim até conclusão foi 0,829 ms em SQLite
+e 7,755 ms em PostgreSQL. A vazão mediana de conclusão foi 1.325,756 e
+743,103 jobs/s, respectivamente. O lease de 250 ms dominou a retomada
+observada. O percurso do cliente, incluindo socket e driver no
+PostgreSQL, está dentro dessas medições.
+[Prova de correção](../phase-1/distributed-postgres-probe.md) ·
+[Medições comparáveis](../phase-1/distributed-queue-comparable-benchmark.md)
+
+SQLite atende ao caso de um host com menor complexidade operacional e
+melhor desempenho observado nesse recorte. PostgreSQL é candidato quando
+a topologia exigir coordenação por uma autoridade transacional
+compartilhada. A opção pressupõe medir a rede e os objetivos reais de
+recuperação antes da adoção fora do laboratório. A decisão histórica de
+filas permanece registrada junto às alternativas Redis e JetStream.
+[ADR 0003](0003-execution-queue-comparison.md)
+
+## Sequência proposta
+
+1. Criar a costura do workflow puro no caminho atual. O worker `tick`
+   já usa `ExecutionQueue`. O caminho HTTP usa `Arc<Mutex<SqliteStore>>`
+   e `spawn_blocking`. Extrair o conjunto mínimo de testes reutilizáveis
+   para `WorkflowStore`, `ExecutionQueue` e `ExecutionEvents`; executar
+   a suíte contra SQLite e preservar os contratos HTTP e do Studio.
+   Manter os recursos de perfis e ferramentas em seus módulos atuais.
+2. No recorte experimental, fixar a seleção de backend na inicialização.
+   Revisões, runs, etapas e eventos do mesmo workflow pertencem a uma
+   autoridade transacional. A configuração PostgreSQL aponta a um banco
+   descartável e explícito. Uma falha de configuração encerra o startup
+   do modo escolhido para evitar filas divergentes. O build padrão e a
+   configuração ausente continuam a usar SQLite.
+3. Implementar em PostgreSQL apenas as operações do recorte puro, com
+   migração de schema versionada. Os contratos atuais são síncronos;
+   comparar drivers no pool bloqueante antes de alterar as interfaces
+   do Tokio. Cada operação tem limite de espera e acesso restrito ao
+   schema de execução. A autoridade PostgreSQL valida o lease após o lock.
+   Revisão, recibo e evento são confirmados com a transição correspondente.
+   A avaliação de driver inclui licenças transitivas, portabilidade e
+   comportamento do pool sob saturação, antes da dependência opcional.
+4. Qualificar duas instâncias de worker no mesmo executor em canal local
+   privado. Reusar os testes de concorrência, expiração, deduplicação,
+   checkpoints, eventos, replay, cancelamento e saturação. Verificar que o
+   build padrão funciona sem serviço PostgreSQL e que a ativação
+   explícita mantém a autorização do coordenador. Perfis, ICM, MCP,
+   ferramentas com efeitos e Hermes preservam as fronteiras atuais.
+5. Propor separadamente o experimento multi-host: canal autenticado,
+   credenciais próprias por worker, limite de capacidade, latência de
+   rede e falhas do coordenador ou do banco. Testar o comportamento antes
+   de qualquer ativação externa. Migração de bancos existentes fica em
+   etapa própria com exportação, restauração e validação de integridade.
+
+## Critérios e lacunas
+
+- O teste comum compara o contrato de entrada, saída, revisão fixada,
+  estados terminais e cursor por run nos dois adaptadores para workflows
+  puros. O editor e os clientes HTTP mantêm o mesmo significado.
+- Configuração ausente ou modo padrão continua usando SQLite. O modo
+  experimental recusa schemas e capacidades fora do recorte antes da
+  admissão. Credenciais de banco ficam no serviço autorizado; logs
+  preservam informações sanitizadas para correlação.
+- Recuperação valida epoch, orçamento, resultado durável e eventos.
+  Reenvio de efeitos externos segue exclusivamente as regras de
+  reconciliação e idempotência do receptor.
+- A adoção multi-host exige métricas de rede e fila, capacidade sob perda
+  de worker, integridade após interrupção e um caso operacional que
+  justifique a complexidade adicional. O ensaio local mede uma parcela
+  desse custo.
+
+Referências no código: [ports](../../src/ports.rs),
+[worker](../../src/worker.rs), [composição HTTP](../../src/main.rs) e
+[SQLite](../../src/sqlite.rs).
+
+[Evidência do plano](../phase-1/evidence/distributed-adapter-plan.json) · [Checkpoint](../rades/distributed-adapter-plan-state.json)
