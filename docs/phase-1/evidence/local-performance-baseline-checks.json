@@ -1,0 +1,52 @@
+{
+  "product_sha": "e27875007576c4a0c05646ff388e041ecb53c108",
+  "original_samples_sha256": "3daad1a67730f856c2e95744ca805c4814861b257fee6ccb5a6489e64764ede2",
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/143#issuecomment-7759221946",
+  "purpose": "Bounded correctness check of distinct runs and restart verification, separate from baseline percentiles",
+  "executor_limits_rechecked": {
+    "cpus_visible": 5,
+    "cpu_quota_us": 400000,
+    "cpu_period_us": 100000,
+    "memory_limit_bytes": 17179869184
+  },
+  "sqlite": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": true,
+    "busy_timeout_ms": 3000
+  },
+  "checks": [
+    {
+      "command": "python3 tests/runtime_benchmark.py --build debug --runs 4 --nodes 20 --concurrency 1",
+      "binary_sha256": "33c05b359b7f0fb6b84b3bcd181d372bcd264ee640fe6f6053057416231b8214",
+      "unique_completed_runs": 4,
+      "errors": 0,
+      "timeouts": 0,
+      "persisted_run_rechecked_after_restart": true
+    },
+    {
+      "command": "python3 tests/runtime_benchmark.py --build debug --runs 4 --nodes 100 --concurrency 4",
+      "binary_sha256": "33c05b359b7f0fb6b84b3bcd181d372bcd264ee640fe6f6053057416231b8214",
+      "unique_completed_runs": 4,
+      "errors": 0,
+      "timeouts": 0,
+      "persisted_run_rechecked_after_restart": true
+    },
+    {
+      "command": "python3 tests/runtime_benchmark.py --build release --runs 4 --nodes 20 --concurrency 1",
+      "binary_sha256": "53d7f0151507b637529eeb45cc2a6aabb6df80e609396d3f30a58a25cb3a5906",
+      "unique_completed_runs": 4,
+      "errors": 0,
+      "timeouts": 0,
+      "persisted_run_rechecked_after_restart": true
+    },
+    {
+      "command": "python3 tests/runtime_benchmark.py --build release --runs 4 --nodes 100 --concurrency 4",
+      "binary_sha256": "53d7f0151507b637529eeb45cc2a6aabb6df80e609396d3f30a58a25cb3a5906",
+      "unique_completed_runs": 4,
+      "errors": 0,
+      "timeouts": 0,
+      "persisted_run_rechecked_after_restart": true
+    }
+  ]
+}
