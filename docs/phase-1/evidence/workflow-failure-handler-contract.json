@@ -1,0 +1,23 @@
+{
+  "baseline": "09a2b18bc921b74b9a53d8c8d15a6bd35132c3d4",
+  "baseline_ci": 49689663175,
+  "matrix_id": "N8-021",
+  "upstream_sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+  "new_python_cases": 11,
+  "python_passed": 324,
+  "checks": [
+    "operator_binding_generation_and_eligible_pinned_publications",
+    "transient_attempts_preserve_reservation_and_only_terminal_failure_delivers",
+    "handler_input_contains_only_the_stable_failure_envelope",
+    "bounded_reservation_admission_and_release_on_success_or_cancel",
+    "queue_backpressure_survives_restart_and_expires_without_running",
+    "dispatch_is_bounded_and_fair_within_the_eligible_order",
+    "revocation_and_dispatch_follow_sqlite_commit_order",
+    "competing_dispatchers_and_lost_response_create_one_handler",
+    "transaction_failures_roll_back_each_transition",
+    "expired_worker_cannot_emit_a_duplicate_failure",
+    "replay_and_excluded_origins_do_not_cascade"
+  ],
+  "scope": "Independent SQLite reference model with controlled timestamps and separate local connections. The upstream Stop and Error display and HTTP retry were tested in C2. Error Trigger delivery has static evidence only.",
+  "next_task": "F1-WORKFLOW-FAILURE-HANDLER-ENGINE"
+}

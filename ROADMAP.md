@@ -1202,3 +1202,13 @@ durable delivery of terminal failures to an explicitly configured
 handler workflow.
 [Studio and evidence](docs/phase-1/studio-workflow-switch.md) ·
 [Checkpoint](docs/rades/workflow-switch-studio-state.json)
+
+## F1-WORKFLOW-FAILURE-HANDLER-CONTRACT
+
+The contract reserves capacity at admission and records a sanitized
+delivery when a bound source reaches dead letter. A versioned binding,
+the source-run key and a bounded SQLite outbox govern recovery,
+revocation and admission of a single pure handler. The Rust store
+and workflow scheduler are the next increment.
+[Contract and evidence](docs/phase-1/workflow-failure-handler-contract.md) ·
+[Checkpoint](docs/rades/workflow-failure-handler-contract-state.json)
