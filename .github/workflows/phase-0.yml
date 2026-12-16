@@ -32,6 +32,7 @@ jobs:
           node --input-type=module --check < web/workflow-run-retention.js
           node --input-type=module --check < web/workflow-transform.js
           node --input-type=module --check < web/workflow-switch.js
+          node --input-type=module --check < web/workflow-failure-handlers.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust

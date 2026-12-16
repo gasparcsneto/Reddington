@@ -100,6 +100,42 @@
         <p id="bundle-import-status" role="status"></p>
         <button id="bundle-open" type="button" hidden>Open imported workflow</button>
       </details>
+      <details id="failure-handler-panel" class="workflow-portability" hidden>
+        <summary>Failure handling</summary>
+        <p id="failure-handler-state"></p>
+        <section id="failure-handler-settings" aria-label="Failure handler settings" hidden>
+          <p id="failure-handler-binding"></p>
+          <div class="bundle-fields">
+            <label for="failure-handler-target">Handler workflow ID
+              <input id="failure-handler-target" list="failure-handler-targets" maxlength="64" autocomplete="off" spellcheck="false">
+              <datalist id="failure-handler-targets"></datalist>
+            </label>
+            <label for="failure-handler-target-revision">Handler revision
+              <input id="failure-handler-target-revision" type="number" min="1" max="9007199254740991" step="1">
+            </label>
+            <button id="failure-handler-prepare" type="button">Review binding</button>
+          </div>
+          <div class="bundle-actions">
+            <button id="failure-handler-refresh" type="button">Refresh binding</button>
+            <button id="failure-handler-revoke" type="button" hidden>Review revocation</button>
+          </div>
+          <section id="failure-handler-review" aria-labelledby="failure-handler-review-heading" hidden>
+            <h2 id="failure-handler-review-heading">Confirm failure handler change</h2>
+            <p id="failure-handler-review-scope"></p>
+            <p id="failure-handler-revoke-warning" hidden>Handlers already admitted continue after revocation.</p>
+            <div class="bundle-actions">
+              <button id="failure-handler-apply" type="button">Bind handler</button>
+              <button id="failure-handler-dismiss" type="button">Cancel review</button>
+            </div>
+          </section>
+          <details>
+            <summary>Binding audit</summary>
+            <ol id="failure-handler-audit" aria-label="Binding audit events"></ol>
+            <button id="failure-handler-more" type="button" hidden>More binding changes</button>
+          </details>
+        </section>
+        <p id="failure-handler-status" role="status"></p>
+      </details>
       <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
         <div id="canvas">
           <svg id="wires" aria-hidden="true"></svg>

@@ -1,6 +1,6 @@
 # ADR 0030 · Entrega persistente de falhas a workflows de tratamento
 
-**Estado** · Validada no modelo, no motor Rust com SQLite v32 e na API local de operador.
+**Estado** · Validada no modelo, no motor Rust com SQLite v32, na API local de operador e no Studio.
 
 Um vínculo de geração explícita fixa duas publicações puras. A
 admissão reserva capacidade para eventual tratamento. A transição
@@ -22,4 +22,5 @@ usa campos sanitizados e não inicia cascatas. O contrato inicial
 exclui efeitos externos.
 [Contrato e testes](../phase-1/workflow-failure-handler-contract.md) ·
 [Motor e evidência](../phase-1/workflow-failure-handler-engine.md) ·
-[API de operador](../phase-1/workflow-failure-handler-api.md)
+[API de operador](../phase-1/workflow-failure-handler-api.md) ·
+[Studio](../phase-1/studio-workflow-failure-handler.md)
