@@ -1,0 +1,44 @@
+{
+  "baseline": "fce5a24155c73d3f262725f02c7291749c1a247b",
+  "baseline_ci": 49728847580,
+  "feature": "postgres-experimental",
+  "driver": "postgres 0.19.15",
+  "driver_license_and_linux_dependencies": "docs/phase-1/evidence/distributed-postgres-driver-review.json",
+  "reviewed_lock_sha256": "fcddb31869dabfba9dbc406828a10b367005474ff0790e8b6b43a9a84d50a966",
+  "existing_lock_records_retained": 70,
+  "additional_lock_records": 58,
+  "verified_additional_archive_checksums": 58,
+  "active_linux_package_versions": 41,
+  "other_platform_lock_entries": 17,
+  "lock_license_inventory": "audit/licensing/postgres-experimental-dependencies.csv",
+  "lock_license_terms": "audit/licensing/postgres-experimental-third-party.txt",
+  "default_backend": "SQLite",
+  "direct_postgres_dependency_in_default_tree": false,
+  "opt_in_all_targets_clippy": "passed",
+  "local_lab": {
+    "engine": "PostgreSQL 17.12",
+    "network": "isolated namespace, socket only, peer authentication",
+    "workflow_scope": "synthetic IR 1 manual/set workflows",
+    "acceptance_test": "tests/postgres_pure_admission.rs::postgres_pure_admission_contract",
+    "harness": "tests/postgres_pure_admission_smoke.py",
+    "tests_passed": 1,
+    "observations": [
+      "explicit versioned schema and repeatable migration",
+      "one winning publication with two clients racing on the expected revision",
+      "one admission and one reuse with the same key across two connections",
+      "immutable revisions and pinned run admission receipt on retry",
+      "JSON integer and float remain distinct for idempotency",
+      "run-scoped sequence and initial step state",
+      "protected workflow admission rejected before the run insert",
+      "injected event failure rolled back the run and all initial steps",
+      "bounded queue and idempotent reuse at saturation"
+    ]
+  },
+  "limitations": [
+    "serialized admission",
+    "no PostgreSQL backend selection in the application",
+    "lease execution and recovery pending",
+    "no remote qualification or throughput claim"
+  ],
+  "next_task": "F1-DISTRIBUTED-POSTGRES-LEASE-STORE"
+}

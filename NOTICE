@@ -9,3 +9,7 @@ Apache License, Version 2.0.
 
 Additional local identity dependencies and their notices are recorded in
 audit/licensing/identity-dependencies.csv and audit/licensing/identity-third-party.txt.
+
+The experimental PostgreSQL feature's lockfile additions and license terms
+are recorded in audit/licensing/postgres-experimental-dependencies.csv and
+audit/licensing/postgres-experimental-third-party.txt.

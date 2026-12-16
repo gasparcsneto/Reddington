@@ -5,9 +5,13 @@ edition = "2024"
 rust-version = "1.92"
 license = "Apache-2.0"
 
+[features]
+postgres-experimental = ["dep:postgres"]
+
 [dependencies]
 axum = { version = "=0.8.6", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["alloc"] }
+postgres = { version = "=0.19.15", default-features = false, optional = true }
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.145", features = ["float_roundtrip", "raw_value"] }

@@ -10,6 +10,8 @@ pub mod memory_sharing;
 pub mod model;
 pub mod model_turns;
 pub mod ports;
+#[cfg(feature = "postgres-experimental")]
+pub mod postgres_admission;
 pub mod profile_goals;
 pub mod profile_kanban;
 pub mod profile_routine_delivery;
