@@ -1,0 +1,43 @@
+{
+  "baseline": "7614cb8e7c21a7b50fbcaefc30c76063fb921254",
+  "baseline_ci": 49720104899,
+  "scope": "PostgreSQL isolated synthetic fixture",
+  "command": "python3 tests/postgres_queue_probe.py --bin-dir <binários verificados>",
+  "source_sha256": "5883ef26e4839593709d22ff28aaa5dccc7930ad3559dfb0694a1015e28fdf55",
+  "package_provenance": {
+    "signed_index_sha256": "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412",
+    "packages": {
+      "postgresql-17": {
+        "Package": "postgresql-17",
+        "Version": "17.12-0+deb13u1",
+        "Architecture": "amd64",
+        "Filename": "pool/main/p/postgresql-17/postgresql-17_17.12-0+deb13u1_amd64.deb",
+        "Size": "16760112",
+        "SHA256": "72443dcedfa0bdfa79dafdf414c18498b89929eeee1555e987c87154f3082fea",
+        "Depends": "locales | locales-all, postgresql-client-17, postgresql-common (>= 252~), ssl-cert, tzdata, debconf (>= 0.5) | debconf-2.0, libc6 (>= 2.38), libgcc-s1 (>= 3.0), libgssapi-krb5-2 (>= 1.14+dfsg), libicu76 (>= 76.1-1~), libldap2 (>= 2.6.2), libllvm19 (>= 1:19.1.0), liblz4-1 (>= 0.0~r130), libpam0g (>= 0.99.7.1), libpq5 (>= 17~~), libselinux1 (>= 3.1~), libssl3t64 (>= 3.4.0), libstdc++6 (>= 5.2), libsystemd0, libuuid1 (>= 2.16), libxml2 (>= 2.7.4), libxslt1.1 (>= 1.1.25), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.1.4)",
+        "snapshot_url": "https://snapshot.debian.org/file/8744cb6017cc35604d3015c5d4d52437b393d730"
+      },
+      "postgresql-client-17": {
+        "Package": "postgresql-client-17",
+        "Version": "17.12-0+deb13u1",
+        "Architecture": "amd64",
+        "Filename": "pool/main/p/postgresql-17/postgresql-client-17_17.12-0+deb13u1_amd64.deb",
+        "Size": "2066524",
+        "SHA256": "53466b127f3f6e95c7a30352db7fcdd7b83d2143a03efbdcd005032b5047aa83",
+        "Depends": "libpq5 (>= 17.12), postgresql-client-common (>= 182~), sensible-utils, libc6 (>= 2.38), liblz4-1 (>= 0.0~r127), libreadline8t64 (>= 6.0), libssl3t64 (>= 3.0.0), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.1.4)",
+        "snapshot_url": "https://snapshot.debian.org/file/7602322b177700f6ee9db6a724b7eadd64cab1ec"
+      }
+    }
+  },
+  "result": {
+    "server": "postgres (PostgreSQL) 17.12 (Debian 17.12-0+deb13u1)",
+    "transport": "private Unix socket with peer authentication",
+    "separate_worker_claims": true,
+    "expired_and_stale_epochs_rejected": true,
+    "idempotent_input_signature": true,
+    "cursor_per_run": true,
+    "same_run_event_writer_lock_verified": true,
+    "checkpoint_and_events_recovered_after_immediate_shutdown": true
+  },
+  "next_task": "F1-DISTRIBUTED-QUEUE-COMPARABLE-BENCHMARK"
+}

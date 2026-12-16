@@ -1439,3 +1439,12 @@ SQLite/PostgreSQL acceptance workload. SQLite remains the local default.
 Next, validate the contract with a bounded PostgreSQL probe.
 [Contract and acceptance](docs/phase-1/distributed-queue-contract.md) ·
 [Checkpoint](docs/rades/distributed-queue-contract-state.json)
+
+### PostgreSQL queue correctness probe
+
+The isolated local experiment verifies independent claims, fencing,
+input signatures, run-scoped cursors and checkpoint recovery after a
+PostgreSQL restart. The next increment measures equivalent durability
+and workload conditions across the SQLite and PostgreSQL substrates.
+[Probe and evidence](docs/phase-1/distributed-postgres-probe.md) ·
+[Checkpoint](docs/rades/distributed-postgres-probe-state.json)
