@@ -22,8 +22,18 @@ VIEWPORTS = [(1440, 900), (390, 844)]
 PARTIAL = "/api/workflows/partial-fixture/partial-runs"
 
 
+def select_target(page, key):
+    expect(page.locator("#workspace")).to_be_visible()
+    target = node(page, key)
+    expect(target).to_be_visible()
+    target.press("Enter")
+    expect(target).to_have_attribute("aria-pressed", "true")
+
+
 def review(page):
-    page.get_by_role("button", name="Run to selected node", exact=True).press("Enter")
+    action = page.get_by_role("button", name="Run to selected node", exact=True)
+    expect(action).to_be_enabled()
+    action.press("Enter")
     confirm = page.get_by_role("button", name="Confirm partial run", exact=True)
     expect(confirm).to_be_focused()
     return confirm
@@ -41,8 +51,7 @@ def exercise(page, base, tokens):
     call(base, "/api/workflows", token=initial, method="POST", status=201, payload={"workflow": document(314)})
     operator = sign_in(page, base, tokens, "operator")
     expect(page.locator("#status")).to_have_text("Opened revision 1.")
-    target = node(page, "selected")
-    target.press("Enter")
+    select_target(page, "selected")
     scope = page.get_by_role("heading", name="Partial run", exact=True)
     partial = page.get_by_role("button", name="Run to selected node", exact=True)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
@@ -123,6 +132,7 @@ def acknowledge_lost_response(page, base, operator):
     reused = response.value
     assert reused.status == 200
     assert reused.request.post_data == seen[0][1]
+    assert reused.request.post_data_json["target"] == "selected"
     assert reused.json()["run_id"] == seen[0][0]
     expect(page.locator("#run-state")).to_have_text(f"#{seen[0][0]} · succeeded")
     result = call(base, f"/api/runs/{seen[0][0]}", token=operator)
@@ -137,8 +147,15 @@ def acknowledge_lost_response(page, base, operator):
 
 
 def discard_stale_admissions(page, base, tokens):
-    operator = sign_in(page, base, tokens, "operator")
-    node(page, "selected").press("Enter")
+    history = []
+    # Delay startup after the graph exists, while the workspace is still hidden.
+    page.route("**/api/workflows/partial-fixture/runs", lambda route: history.append(route), times=1)
+    with page.expect_request("**/api/workflows/partial-fixture/runs"):
+        operator = sign_in(page, base, tokens, "operator")
+    expect(node(page, "selected")).to_be_attached()
+    expect(page.locator("#workspace")).to_be_hidden()
+    history[0].continue_()
+    select_target(page, "selected")
     acknowledge_lost_response(page, base, operator)
 
     for swap in ("publication", "session"):
@@ -161,7 +178,7 @@ def discard_stale_admissions(page, base, tokens):
                  payload={"workflow": document(123), "expected_revision": 1})
             page.locator("#workflows").get_by_role("button", name="Partial fixture").press("Enter")
             expect(page.locator("#status")).to_have_text("Opened revision 2.")
-            node(page, "selected").press("Enter")
+            select_target(page, "selected")
         else:
             page.get_by_role("button", name="Sign out", exact=True).press("Enter")
             expect(page.locator("#signin")).to_be_visible()
@@ -194,11 +211,13 @@ def check_targets(page, base, tokens, operator):
     sign_in(page, base, tokens, "operator")
     catalog = page.locator("#workflows")
     catalog.get_by_role("button", name="Call pinned workflow").press("Enter")
-    node(page, "call").press("Enter")
+    expect(page.get_by_label("Workflow name", exact=True)).to_have_value("Call pinned workflow")
+    select_target(page, "call")
     expect(page.get_by_text("This target depends on a subworkflow. Use a full run.")).to_be_visible()
     expect(page.locator("#run-partial-start")).to_be_disabled()
     catalog.get_by_role("button", name="Waiting fixture").press("Enter")
-    node(page, "selected").press("Enter")
+    expect(page.get_by_label("Workflow name", exact=True)).to_have_value("Waiting fixture")
+    select_target(page, "selected")
     page.get_by_label("JSON object").fill('{"enabled":true}')
     queued, _ = submit(page, "/api/workflows/waiting/partial-runs")
     expect(page.locator("#run-partial-outcome")).to_have_text("Target waiting.")

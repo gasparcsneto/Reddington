@@ -446,3 +446,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #draft-catalog-results button { width: 100%; text-align: start; }
 #draft-catalog-results button[aria-current="true"] { background: #efdcd3; border-color: #d7b4a6; }
 #draft-catalog-results small { display: block; color: var(--muted); font-size: .75rem; }
+
+.draft-compare-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.draft-compare-form input { width: 10em; max-width: 100%; }
+#draft-comparison-help:empty, #draft-comparison-pair:empty, #draft-comparison-results:empty, #draft-comparison-status:empty { display: none; }
+#draft-comparison-results { max-height: 14em; overflow: auto; padding-inline-start: 24px; }

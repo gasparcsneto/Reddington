@@ -63,6 +63,16 @@
           <p id="draft-base"></p>
           <button id="draft-rebase" type="button" hidden>Rebase draft</button>
           <button id="draft-review" type="button">Review publication</button>
+          <form id="draft-compare-form" class="draft-compare-form" aria-label="Compare workflow revisions">
+            <label for="draft-compare-revision">Published revision to compare</label>
+            <input id="draft-compare-revision" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="19" required>
+            <button id="draft-compare" type="submit">Compare revisions</button>
+          </form>
+          <p id="draft-comparison-help"></p>
+          <p id="draft-comparison-pair"></p>
+          <ul id="draft-comparison-results" aria-label="Workflow changes" tabindex="0"></ul>
+          <button id="draft-comparison-more" type="button" hidden>More changes</button>
+          <p id="draft-comparison-status" role="status"></p>
         </div>
         <section id="draft-confirmation" aria-label="Review draft publication" hidden>
           <p id="draft-summary"></p>
