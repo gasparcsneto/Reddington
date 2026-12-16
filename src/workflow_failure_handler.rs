@@ -71,6 +71,22 @@ pub struct Binding {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingEvent {
+    pub sequence: i64,
+    pub generation: i64,
+    pub target: PublicationRef,
+    pub enabled: bool,
+    pub actor: String,
+    pub time_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingEvents {
+    pub items: Vec<BindingEvent>,
+    pub next_after: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Delivery {
     pub target: PublicationRef,
     pub generation: i64,
@@ -123,6 +139,52 @@ impl SqliteStore {
         binding(&self.connection, source)
     }
 
+    pub fn failure_handler_binding_events(
+        &self,
+        access: SkillAccess<'_>,
+        source: &PublicationRef,
+        after: i64,
+        limit: u32,
+    ) -> Result<BindingEvents> {
+        access.operator()?;
+        pin(&self.connection, source)?;
+        if after < 0 || !(1..=50).contains(&limit) {
+            return Err(Error::Invalid(
+                "invalid failure handler event pagination".into(),
+            ));
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT sequence,generation,target_workflow,target_revision,enabled,actor,time_ms
+             FROM workflow_failure_binding_events WHERE source_workflow=?1 AND source_revision=?2
+             AND sequence>?3 ORDER BY sequence LIMIT ?4",
+        )?;
+        let rows = statement.query_map(
+            params![source.id, source.revision, after, limit + 1],
+            |row| {
+                Ok(BindingEvent {
+                    sequence: row.get(0)?,
+                    generation: row.get(1)?,
+                    target: PublicationRef {
+                        id: row.get(2)?,
+                        revision: row.get(3)?,
+                    },
+                    enabled: row.get(4)?,
+                    actor: row.get(5)?,
+                    time_ms: row.get(6)?,
+                })
+            },
+        )?;
+        let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = items.len() > limit as usize;
+        items.truncate(limit as usize);
+        let next_after = if more {
+            items.last().map(|item| item.sequence)
+        } else {
+            None
+        };
+        Ok(BindingEvents { items, next_after })
+    }
+
     pub fn configure_failure_handler(
         &mut self,
         access: SkillAccess<'_>,
@@ -132,14 +194,38 @@ impl SqliteStore {
         enabled: bool,
         now: i64,
     ) -> Result<Binding> {
+        self.configure_failure_handler_with_clock(
+            access,
+            source,
+            target,
+            expected_generation,
+            enabled,
+            || Ok(now),
+        )
+    }
+
+    pub fn configure_failure_handler_with_clock(
+        &mut self,
+        access: SkillAccess<'_>,
+        source: PublicationRef,
+        target: PublicationRef,
+        expected_generation: i64,
+        enabled: bool,
+        clock: impl Fn() -> Result<i64>,
+    ) -> Result<Binding> {
         let actor = access.operator()?;
-        crate::profile_routines::validate_ms(now)?;
+        if !(0..=MAX_JSON_REVISION).contains(&expected_generation) {
+            return Err(Error::Invalid(
+                "invalid expected failure handler generation".into(),
+            ));
+        }
         if source.id == target.id {
             return Err(Error::Invalid(
                 "failure handler and source workflows must be distinct".into(),
             ));
         }
         let tx = self.write()?;
+        let now = crate::profile_routines::validate_ms(clock()?)?;
         pin(&tx, &source)?;
         pin(&tx, &target)?;
         let prior = binding(&tx, &source)?.map_or(0, |item| item.generation);
@@ -176,6 +262,7 @@ impl SqliteStore {
         for source_run in invalidated {
             event(&tx, source_run, None, "handler.disarmed", now)?;
         }
+        clock()?;
         tx.commit()?;
         Ok(Binding {
             source,

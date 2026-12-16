@@ -28,7 +28,7 @@ de efeito externo a runs de tratamento. Os dois runs vinculados têm
 proteção contra compactação.
 
 A configuração foi validada pela interface Rust do armazenamento.
-A gestão via API de operador e a apresentação da relação no Studio
-seguem em incrementos próprios.
+A API de operador expõe a configuração e a auditoria do vínculo.
+[API de operador](workflow-failure-handler-api.md) ·
 [Evidência](evidence/workflow-failure-handler-engine.json) ·
 [Matriz](../../audit/feature-parity/matrix.csv)

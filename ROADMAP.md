@@ -1222,3 +1222,13 @@ and a sanitized input. The next increment exposes binding management
 and relationship inspection through the local operator API.
 [Engine and evidence](docs/phase-1/workflow-failure-handler-engine.md) ·
 [Checkpoint](docs/rades/workflow-failure-handler-engine-state.json)
+
+## F1-WORKFLOW-FAILURE-HANDLER-API
+
+An authenticated operator can bind or revoke a handler on a fixed
+source revision, compare the binding generation and inspect the audit
+history. Run details expose source and handler relationships. The next
+increment makes these controls and related-run navigation available in
+Studio.
+[Operator API and evidence](docs/phase-1/workflow-failure-handler-api.md) ·
+[Checkpoint](docs/rades/workflow-failure-handler-api-state.json)

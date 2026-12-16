@@ -1,0 +1,21 @@
+{
+  "baseline": "164a13a6f909c348b395be6ef0bd600c6fbb4515",
+  "baseline_ci": 49691837319,
+  "matrix_id": "N8-021",
+  "new_rust_cases": 1,
+  "rust_passed": 227,
+  "rust_ignored": 2,
+  "checks": [
+    "signed_in_operator_only_binding_configuration_and_audit",
+    "strict_revision_generation_request_and_cursor_validation",
+    "competing_updates_accept_one_generation",
+    "session_expiry_before_commit_rolls_back_binding_audit_and_disarm",
+    "worker_failure_dispatches_with_a_sanitized_envelope_and_pinned_revision",
+    "revocation_after_terminal_failure_disarms_pending_delivery",
+    "handler_revision_and_origin_survive_process_restart",
+    "operator_audit_is_ordered_and_paginated",
+    "handler_replay_and_effect_reservation_denied"
+  ],
+  "scope": "Real Rust processes in isolated localhost with temporary SQLite, an independent worker and a controlled effect sink. Chromium regressions cover existing partial and related run controls.",
+  "next_task": "F1-WORKFLOW-FAILURE-HANDLER-STUDIO"
+}
