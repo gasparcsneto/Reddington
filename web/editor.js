@@ -13,7 +13,7 @@ const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
 const editorIr = 9
-const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [], partialRun: null, namedRun: null, opening: null }
+const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [], partialRun: null, namedRun: null, handlerRun: false, opening: null }
 const partial = { review: null, pending: null }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
@@ -502,6 +502,7 @@ function resetRun() {
   renderWaits([])
   renderBatches([])
   renderRunRelations({ steps: [] })
+  state.handlerRun = false
   renderPartialRun(null)
   renderRoutes(null)
 }
@@ -781,14 +782,15 @@ async function save() {
 }
 
 function drawRun(run) {
+  state.handlerRun = Boolean(run.failure_source)
   renderPartialRun(run)
   renderRoutes(run)
   const pill = byId('run-state')
   pill.dataset.state = run.state
   byId('cancel-run').hidden = Boolean(run.parent_run) || terminal.has(run.state)
-  byId('replay-run').hidden = Boolean(run.parent_run) || !terminal.has(run.state)
+  byId('replay-run').hidden = Boolean(run.parent_run) || state.handlerRun || !terminal.has(run.state)
   pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
-  if (run.partial) byId('effect-run').value = ''
+  if (run.partial || state.handlerRun) byId('effect-run').value = ''
   else if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
@@ -919,7 +921,10 @@ function appendEvent(event) {
   if (event.route) line.textContent += ` · ${event.route}`
   if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : 'False'}`
   if (event.decision) line.textContent += ` · Branch of ${event.decision}`
-  if (event.related_run) line.textContent += ` · Child run #${event.related_run}`
+  if (event.related_run) {
+    const label = event.kind === 'handler.admitted' ? 'Handler run' : 'Child run'
+    line.textContent += ` · ${label} #${event.related_run}`
+  }
   if (event.kind === 'step.batch_checkpoint') {
     const first = event.batch_first + 1
     const last = event.batch_next
@@ -1388,7 +1393,7 @@ function renderPartialRun(run) {
   const scope = run?.partial
   state.partialRun = scope ? { ...scope, workflow_id: run.workflow_id, revision: run.revision } : null
   byId('run-partial-scope').hidden = !scope
-  byId('effect-request').disabled = Boolean(scope || effectPending)
+  byId('effect-request').disabled = Boolean(scope || state.handlerRun || effectPending)
   byId('replay-run').textContent = scope ? 'Replay partial run' : 'Replay pinned revision'
   const nodes = byId('run-partial-nodes')
   const edges = byId('run-partial-edges')
@@ -2783,7 +2788,7 @@ function showEffect(record) {
 }
 
 byId('effect-request').onclick = action(async () => {
-  if (state.partialRun || effectPending) return
+  if (state.partialRun || state.handlerRun || effectPending) return
   const button = byId('effect-request')
   const run_id = byId('effect-run').valueAsNumber
   const turn_id = byId('effect-turn').valueAsNumber
@@ -2802,7 +2807,7 @@ byId('effect-request').onclick = action(async () => {
     effectRequest = undefined
   } finally {
     effectPending = false
-    button.disabled = Boolean(state.partialRun)
+    button.disabled = Boolean(state.partialRun || state.handlerRun)
   }
 })
 byId('effect-approve').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}/approve`, {})))

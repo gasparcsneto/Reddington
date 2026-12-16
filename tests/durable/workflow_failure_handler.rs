@@ -8,6 +8,7 @@ use reddington::worker::{PureExecutor, tick};
 use reddington::workflow_portability::PublicationRef;
 use rusqlite::Connection;
 use serde_json::json;
+use std::cell::Cell;
 use std::sync::Barrier;
 
 const OPERATOR: SkillAccess<'static> = SkillAccess::Operator("operator");
@@ -270,6 +271,47 @@ fn overdue_failure_delivery_expires_before_claiming_a_handler() {
             .iter()
             .any(|event| event.kind == "handler.expired")
     );
+}
+
+#[test]
+fn failure_binding_update_rolls_back_if_authority_expires_before_commit() {
+    let database = Database::new();
+    let mut store = database.open();
+    initialize(&mut store);
+    let source = fail(&mut store, 1);
+    let checks = Cell::new(0);
+    let rejected = store.configure_failure_handler_with_clock(
+        OPERATOR,
+        pin("source", 1),
+        pin("handler", 1),
+        1,
+        false,
+        || {
+            let checked = checks.get();
+            checks.set(checked + 1);
+            if checked == 0 {
+                Ok(3)
+            } else {
+                Err(Error::Forbidden)
+            }
+        },
+    );
+    assert_eq!(rejected, Err(Error::Forbidden));
+    assert_eq!(checks.get(), 2);
+    assert_eq!(
+        store.run(source).unwrap().failure_delivery.unwrap().state,
+        "pending"
+    );
+    let binding = store
+        .failure_handler_binding(OPERATOR, &pin("source", 1))
+        .unwrap()
+        .unwrap();
+    assert!(binding.enabled);
+    assert_eq!(binding.generation, 1);
+    let audit = store
+        .failure_handler_binding_events(OPERATOR, &pin("source", 1), 0, 50)
+        .unwrap();
+    assert_eq!(audit.items.len(), 1);
 }
 
 #[test]
