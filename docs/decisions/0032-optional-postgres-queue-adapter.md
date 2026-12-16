@@ -126,3 +126,24 @@ recusa ao usar o identificador ou a referência do lease alheio.
 
 [Prova de autoridade local](../phase-1/distributed-postgres-local-authority-contract.md) ·
 [Diretriz de supervisão](https://github.com/gasparcsneto/Reddington/pull/154#issuecomment-7761509097)
+
+### Sessão autenticada de worker no laboratório
+
+O intermediário local qualifica uma fronteira mais estreita. O serviço
+confiável escolhe socket, banco e papel coordenador. A sessão do worker
+abre outra conexão no mesmo endpoint e usa `session_user`, associado
+ao grupo de autorização do laboratório. A tabela de etapas registra o
+principal da concessão em campo distinto do rótulo apresentado pelo
+chamador. Heartbeat, conclusão e falha validam esse principal, o epoch
+e o tempo do banco dentro dos locks existentes. O papel SQL de worker
+continua somente leitura. As escritas passam pelo intermediário com a
+conexão do coordenador.
+
+O port geral continua disponível ao coordenador para execuções legadas
+do laboratório. A regra de lease distingue as concessões legadas
+das vinculadas ao principal. O experimento qualifica a fronteira
+lógica com papéis PostgreSQL reais no socket de teste. Autenticação de
+processos independentes, provimento do intermediário e ativação fora do
+laboratório seguem sujeitos aos gates do ADR.
+
+[Prova de vínculo do principal](../phase-1/distributed-postgres-authenticated-worker-identity.md)

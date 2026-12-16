@@ -1,0 +1,42 @@
+{
+  "baseline": "57be152fb4f8a40a0114869f66534070b194b4fd",
+  "baseline_ci": 49736172914,
+  "feature": "postgres-experimental",
+  "schema_migration_to": 4,
+  "default_backend": "SQLite",
+  "adr": "docs/decisions/0032-optional-postgres-queue-adapter.md",
+  "local_lab": {
+    "engine": "PostgreSQL 17.12",
+    "network": "isolated namespace, Unix socket",
+    "test": "tests/durable/postgres_authority.rs::postgres_pure_identity_contract",
+    "contracts_passed": [
+      "identity",
+      "authority",
+      "workers",
+      "queue",
+      "leases",
+      "admission"
+    ],
+    "peer_identities": [
+      "rdd_worker",
+      "rdd_worker_second"
+    ],
+    "peer_mapping": "different PostgreSQL identities mapped to the fixture UID",
+    "observations": [
+      "broker uses authenticated PostgreSQL session identity as durable lease principal",
+      "different principals acquire independent pure leases",
+      "caller label cannot confer another principal’s authority",
+      "three cross-principal mutations refused without changing stored state or events",
+      "unbound coordinator port cannot mutate a bound lease",
+      "rightful heartbeat, finish and fail retain expected semantics",
+      "role membership revocation rejects operations on an existing session"
+    ]
+  },
+  "opt_in_all_targets_clippy": "passed",
+  "promotion_gates": [
+    "operational process authentication and broker provisioning",
+    "connection and database recovery through the authenticated broker",
+    "multi-host transport and operational qualification"
+  ],
+  "next_task": "F1-DISTRIBUTED-POSTGRES-LOCAL-AUTHORITY-RECOVERY"
+}

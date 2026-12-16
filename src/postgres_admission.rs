@@ -14,13 +14,18 @@ use std::{path::Path, time::Duration};
 
 mod leases;
 mod queue;
+#[cfg(unix)]
+mod worker_identity;
+#[cfg(unix)]
+pub use worker_identity::LocalWorkerSession;
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 const INITIAL_SCHEMA: &str = include_str!("postgres_admission/0001-publication.sql");
 
 const LEASE_SCHEMA: &str = include_str!("postgres_admission/0002-leases.sql");
 const QUEUE_SCHEMA: &str = include_str!("postgres_admission/0003-queue.sql");
+const WORKER_SCHEMA: &str = include_str!("postgres_admission/0004-worker-principal.sql");
 
 fn storage_error(error: postgres::Error) -> Error {
     match error.code() {
@@ -96,8 +101,13 @@ pub fn migrate(client: &mut Client) -> Result<()> {
             tx.batch_execute(INITIAL_SCHEMA).map_err(storage_error)?;
             tx.batch_execute(LEASE_SCHEMA).map_err(storage_error)?;
             tx.batch_execute(QUEUE_SCHEMA).map_err(storage_error)?;
+            tx.batch_execute(WORKER_SCHEMA).map_err(storage_error)?;
         }
-        2 => tx.batch_execute(QUEUE_SCHEMA).map_err(storage_error)?,
+        2 => {
+            tx.batch_execute(QUEUE_SCHEMA).map_err(storage_error)?;
+            tx.batch_execute(WORKER_SCHEMA).map_err(storage_error)?;
+        }
+        3 => tx.batch_execute(WORKER_SCHEMA).map_err(storage_error)?,
         SCHEMA_VERSION => {}
         _ => return Err(Error::Storage("unsupported PostgreSQL queue schema".into())),
     }
@@ -106,27 +116,14 @@ pub fn migrate(client: &mut Client) -> Result<()> {
 
 pub struct PostgresAdmissionStore {
     client: RefCell<Client>,
+    lease_principal: Option<String>,
 }
 
 impl PostgresAdmissionStore {
     /// Open the experimental store on a caller-selected local PostgreSQL Unix socket.
     #[cfg(unix)]
     pub fn connect_unix(socket: &Path, port: u16, database: &str, role: &str) -> Result<Self> {
-        if !socket.is_absolute() || port == 0 || database.is_empty() || role.is_empty() {
-            return Err(Error::Invalid(
-                "invalid local PostgreSQL configuration".into(),
-            ));
-        }
-        let client = Config::new()
-            .host_path(socket)
-            .port(port)
-            .dbname(database)
-            .user(role)
-            .connect_timeout(Duration::from_secs(3))
-            .options("-c search_path=pg_catalog,reddington_pure -c statement_timeout=5000 -c lock_timeout=2500")
-            .connect(NoTls)
-            .map_err(storage_error)?;
-        Self::attach(client)
+        Self::attach(connect_unix(socket, port, database, role)?)
     }
 
     /// Attach to an initialized cluster using a connection supplied by the caller.
@@ -137,6 +134,7 @@ impl PostgresAdmissionStore {
         )?;
         Ok(Self {
             client: RefCell::new(client),
+            lease_principal: None,
         })
     }
 
@@ -188,6 +186,24 @@ impl PostgresAdmissionStore {
             reused: false,
         })
     }
+}
+
+#[cfg(unix)]
+fn connect_unix(socket: &Path, port: u16, database: &str, role: &str) -> Result<Client> {
+    if !socket.is_absolute() || port == 0 || database.is_empty() || role.is_empty() {
+        return Err(Error::Invalid(
+            "invalid local PostgreSQL configuration".into(),
+        ));
+    }
+    Config::new()
+            .host_path(socket)
+            .port(port)
+            .dbname(database)
+            .user(role)
+            .connect_timeout(Duration::from_secs(3))
+            .options("-c search_path=pg_catalog,reddington_pure -c statement_timeout=5000 -c lock_timeout=2500")
+            .connect(NoTls)
+            .map_err(storage_error)
 }
 
 fn check_capacity(tx: &mut Transaction<'_>) -> Result<()> {

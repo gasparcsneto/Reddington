@@ -3,8 +3,8 @@
 use super::{client, client_as, fixture, request};
 use postgres::Client;
 use reddington::model::{Error, Publication};
-use reddington::ports::{ExecutionQueue, WorkflowStore};
-use reddington::postgres_admission::{PostgresAdmissionStore, migrate};
+use reddington::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
+use reddington::postgres_admission::{LocalWorkerSession, PostgresAdmissionStore, migrate};
 use std::env;
 use std::path::Path;
 
@@ -44,6 +44,17 @@ fn adapter_access_denied(error: Error) {
     );
 }
 
+fn grant_fixture_roles(admin: &mut Client) {
+    admin.batch_execute(
+        "GRANT USAGE ON SCHEMA reddington_pure TO rdd_coordinator,rdd_worker,rdd_worker_second;
+         GRANT SELECT ON ALL TABLES IN SCHEMA reddington_pure TO rdd_coordinator,rdd_worker,rdd_worker_second;
+         GRANT UPDATE(singleton) ON reddington_pure.metadata TO rdd_coordinator;
+         GRANT INSERT,UPDATE ON reddington_pure.workflows,reddington_pure.runs,reddington_pure.steps TO rdd_coordinator;
+         GRANT INSERT ON reddington_pure.revisions,reddington_pure.events TO rdd_coordinator;
+         GRANT USAGE ON ALL SEQUENCES IN SCHEMA reddington_pure TO rdd_coordinator;",
+    ).unwrap();
+}
+
 #[test]
 #[ignore = "requires the authorization profile of the disposable PostgreSQL socket harness"]
 fn postgres_pure_authority_contract() {
@@ -62,14 +73,7 @@ fn postgres_pure_authority_contract() {
         &[],
     ).unwrap().get(0);
     assert_eq!(owner, MIGRATION);
-    admin.batch_execute(
-        "GRANT USAGE ON SCHEMA reddington_pure TO rdd_coordinator,rdd_worker;
-         GRANT SELECT ON ALL TABLES IN SCHEMA reddington_pure TO rdd_coordinator,rdd_worker;
-         GRANT UPDATE(singleton) ON reddington_pure.metadata TO rdd_coordinator;
-         GRANT INSERT,UPDATE ON reddington_pure.workflows,reddington_pure.runs,reddington_pure.steps TO rdd_coordinator;
-         GRANT INSERT ON reddington_pure.revisions,reddington_pure.events TO rdd_coordinator;
-         GRANT USAGE ON ALL SEQUENCES IN SCHEMA reddington_pure TO rdd_coordinator;",
-    ).unwrap();
+    grant_fixture_roles(&mut admin);
 
     let count: i64 = admin
         .query_one(
@@ -150,4 +154,77 @@ fn postgres_pure_authority_contract() {
         Error::Storage("PostgreSQL queue operation failed".into())
     );
     assert!(!error.to_string().contains("synthetic-startup-secret"));
+}
+
+#[test]
+#[ignore = "requires the authorization profile of the disposable PostgreSQL socket harness"]
+fn postgres_pure_identity_contract() {
+    let mut admin = client();
+    migrate(&mut connect(MIGRATION)).unwrap();
+    grant_fixture_roles(&mut admin);
+    drop(admin);
+    let host = env::var("REDDINGTON_TEST_PG_SOCKET").unwrap();
+    let host = Path::new(&host);
+    let port = env::var("REDDINGTON_TEST_PG_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let open = |worker| LocalWorkerSession::connect(host, port, "postgres", COORDINATOR, worker);
+    assert!(matches!(open(COORDINATOR), Err(Error::Forbidden)));
+    let mut first = open(WORKER).unwrap();
+    let mut second = open("rdd_worker_second").unwrap();
+    let mut queue = PostgresAdmissionStore::attach(connect(COORDINATOR)).unwrap();
+    let mut admin = client();
+    queue
+        .publish(Publication {
+            workflow: fixture(10),
+            expected_revision: None,
+        })
+        .unwrap();
+    let left = queue
+        .submit(request("pure", Some("first-principal")), 0)
+        .unwrap();
+    let right = queue
+        .submit(request("pure", Some("second-principal")), 1)
+        .unwrap();
+
+    let claimed = first.claim().unwrap().unwrap();
+    let second_claim = second.claim().unwrap().unwrap();
+    assert_eq!(claimed.run_id, left.run_id);
+    assert_eq!(second_claim.run_id, right.run_id);
+    let before = queue.events(left.run_id, 0, 20).unwrap().len();
+    let mut label = claimed.clone();
+    label.worker = second_claim.worker.clone();
+    assert_eq!(second.heartbeat(&label), Err(Error::StaleLease));
+    assert_eq!(second.finish(&label, &label.input), Err(Error::StaleLease));
+    assert_eq!(
+        second.fail(&label, Failure::Transient),
+        Err(Error::StaleLease)
+    );
+    assert_eq!(queue.heartbeat(&claimed, 0), Err(Error::StaleLease));
+    assert_eq!(queue.events(left.run_id, 0, 20).unwrap().len(), before);
+    let slot = admin.query_one(
+        "SELECT worker_principal,deadline_ms,output FROM reddington_pure.steps WHERE run_id=$1 AND node_id='start'",
+        &[&left.run_id],
+    ).unwrap();
+    assert_eq!(slot.get::<_, String>(0), WORKER);
+    assert_eq!(slot.get::<_, i64>(1), claimed.deadline_ms);
+    assert_eq!(slot.get::<_, Option<String>>(2), None);
+
+    assert!(first.heartbeat(&label).unwrap() >= claimed.deadline_ms);
+    first.finish(&label, &label.input).unwrap();
+    let successor = first.claim().unwrap().unwrap();
+    first.finish(&successor, &successor.input).unwrap();
+    assert_eq!(queue.run(left.run_id).unwrap().state, "succeeded");
+    second.fail(&second_claim, Failure::InvalidOutput).unwrap();
+    assert_eq!(queue.run(right.run_id).unwrap().state, "dead_letter");
+    assert_eq!(
+        first.finish(&claimed, &claimed.input),
+        Err(Error::StaleLease)
+    );
+
+    admin
+        .batch_execute("REVOKE rdd_worker_lease FROM rdd_worker")
+        .unwrap();
+    assert!(matches!(first.claim(), Err(Error::Forbidden)));
 }
