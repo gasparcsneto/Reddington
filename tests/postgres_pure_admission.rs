@@ -603,3 +603,6 @@ mod postgres_workers;
 
 #[path = "durable/postgres_authority.rs"]
 mod postgres_authority;
+
+#[path = "durable/pure_queue_port_benchmark.rs"]
+mod pure_queue_port_benchmark;

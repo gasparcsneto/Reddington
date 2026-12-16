@@ -1,0 +1,656 @@
+{
+  "baseline": "74d514b31d00e2d6372fc522da00dc9fc4691865",
+  "source_sha256": {
+    "tests/durable/pure_queue_port_benchmark.rs": "144efcbd8b09da4f4584b2f9f714641de70224eff9f052b223527d4d5bac742e",
+    "tests/pure_queue_runtime_benchmark.py": "7ca1ed68e3de8ade5cfa5c3a8ecc62f9631626d498dee51797919c3f595aac02"
+  },
+  "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "postgresql": "postgres (PostgreSQL) 17.12 (Debian 17.12-0+deb13u1)",
+  "clock_ticks_per_second": 100,
+  "cpu_limit": "400000 100000",
+  "memory_limit_bytes": "17179869184",
+  "jobs_per_round": 128,
+  "rounds": 3,
+  "measurements": [
+    {
+      "client_resources": {
+        "cpu_ticks": 39,
+        "processes": 1,
+        "rss_after_kib": 10468,
+        "rss_before_kib": 9432
+      },
+      "jobs": 128,
+      "jobs_per_second": 266.0316292153574,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 0.602,
+        "p95": 0.723
+      },
+      "submission_to_terminal_ms": {
+        "p50": 407.471,
+        "p95": 472.877
+      },
+      "backend": "sqlite",
+      "profile": "debug",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 55,
+        "processes": 1,
+        "rss_after_kib": 7884,
+        "rss_before_kib": 7604
+      },
+      "jobs": 128,
+      "jobs_per_second": 123.53664545979346,
+      "postgresql_resources": {
+        "cpu_ticks": 59,
+        "processes": 9,
+        "rss_after_kib": 85500,
+        "rss_before_kib": 80976
+      },
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 1.725,
+        "p95": 2.106
+      },
+      "submission_to_terminal_ms": {
+        "p50": 889.182,
+        "p95": 1021.482
+      },
+      "backend": "postgres",
+      "profile": "debug",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 58,
+        "processes": 1,
+        "rss_after_kib": 7920,
+        "rss_before_kib": 7736
+      },
+      "jobs": 128,
+      "jobs_per_second": 117.7178205418478,
+      "postgresql_resources": {
+        "cpu_ticks": 62,
+        "processes": 9,
+        "rss_after_kib": 85180,
+        "rss_before_kib": 79788
+      },
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 1.79,
+        "p95": 2.162
+      },
+      "submission_to_terminal_ms": {
+        "p50": 948.582,
+        "p95": 1074.335
+      },
+      "backend": "postgres",
+      "profile": "debug",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 37,
+        "processes": 1,
+        "rss_after_kib": 10460,
+        "rss_before_kib": 9368
+      },
+      "jobs": 128,
+      "jobs_per_second": 287.161734693786,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 0.502,
+        "p95": 0.618
+      },
+      "submission_to_terminal_ms": {
+        "p50": 371.666,
+        "p95": 438.119
+      },
+      "backend": "sqlite",
+      "profile": "debug",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 38,
+        "processes": 1,
+        "rss_after_kib": 10412,
+        "rss_before_kib": 9304
+      },
+      "jobs": 128,
+      "jobs_per_second": 290.6712702819115,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 0.524,
+        "p95": 0.662
+      },
+      "submission_to_terminal_ms": {
+        "p50": 363.15,
+        "p95": 432.245
+      },
+      "backend": "sqlite",
+      "profile": "debug",
+      "round": 3
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 62,
+        "processes": 1,
+        "rss_after_kib": 7888,
+        "rss_before_kib": 7676
+      },
+      "jobs": 128,
+      "jobs_per_second": 116.26258673637443,
+      "postgresql_resources": {
+        "cpu_ticks": 64,
+        "processes": 9,
+        "rss_after_kib": 85192,
+        "rss_before_kib": 80096
+      },
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 1.868,
+        "p95": 2.696
+      },
+      "submission_to_terminal_ms": {
+        "p50": 923.081,
+        "p95": 1088.517
+      },
+      "backend": "postgres",
+      "profile": "debug",
+      "round": 3
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 42,
+        "processes": 1,
+        "rss_after_kib": 11876,
+        "rss_before_kib": 10412
+      },
+      "jobs": 128,
+      "jobs_per_second": 174.92084589157392,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 0.559,
+        "p95": 0.676
+      },
+      "submission_to_terminal_ms": {
+        "p50": 415.401,
+        "p95": 480.559
+      },
+      "backend": "sqlite",
+      "profile": "debug",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 68,
+        "processes": 1,
+        "rss_after_kib": 8100,
+        "rss_before_kib": 7616
+      },
+      "jobs": 128,
+      "jobs_per_second": 107.7300649306439,
+      "postgresql_resources": {
+        "cpu_ticks": 71,
+        "processes": 12,
+        "rss_after_kib": 130868,
+        "rss_before_kib": 115824
+      },
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 1.912,
+        "p95": 2.301
+      },
+      "submission_to_terminal_ms": {
+        "p50": 1020.565,
+        "p95": 1173.848
+      },
+      "backend": "postgres",
+      "profile": "debug",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 67,
+        "processes": 1,
+        "rss_after_kib": 8196,
+        "rss_before_kib": 7808
+      },
+      "jobs": 128,
+      "jobs_per_second": 111.62162102462509,
+      "postgresql_resources": {
+        "cpu_ticks": 70,
+        "processes": 12,
+        "rss_after_kib": 129840,
+        "rss_before_kib": 115756
+      },
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 2.207,
+        "p95": 2.641
+      },
+      "submission_to_terminal_ms": {
+        "p50": 990.185,
+        "p95": 1129.909
+      },
+      "backend": "postgres",
+      "profile": "debug",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 41,
+        "processes": 1,
+        "rss_after_kib": 11752,
+        "rss_before_kib": 10352
+      },
+      "jobs": 128,
+      "jobs_per_second": 202.5106075372651,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 0.694,
+        "p95": 1.366
+      },
+      "submission_to_terminal_ms": {
+        "p50": 390.834,
+        "p95": 446.928
+      },
+      "backend": "sqlite",
+      "profile": "debug",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 39,
+        "processes": 1,
+        "rss_after_kib": 11816,
+        "rss_before_kib": 10608
+      },
+      "jobs": 128,
+      "jobs_per_second": 202.87956669185024,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 0.625,
+        "p95": 0.802
+      },
+      "submission_to_terminal_ms": {
+        "p50": 395.125,
+        "p95": 460.761
+      },
+      "backend": "sqlite",
+      "profile": "debug",
+      "round": 3
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 65,
+        "processes": 1,
+        "rss_after_kib": 8216,
+        "rss_before_kib": 7740
+      },
+      "jobs": 128,
+      "jobs_per_second": 113.82208208735983,
+      "postgresql_resources": {
+        "cpu_ticks": 66,
+        "processes": 12,
+        "rss_after_kib": 128772,
+        "rss_before_kib": 115200
+      },
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 1.819,
+        "p95": 2.117
+      },
+      "submission_to_terminal_ms": {
+        "p50": 960.908,
+        "p95": 1110.477
+      },
+      "backend": "postgres",
+      "profile": "debug",
+      "round": 3
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 19,
+        "processes": 1,
+        "rss_after_kib": 7840,
+        "rss_before_kib": 7128
+      },
+      "jobs": 128,
+      "jobs_per_second": 486.74123159533013,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 0.416,
+        "p95": 0.544
+      },
+      "submission_to_terminal_ms": {
+        "p50": 225.968,
+        "p95": 259.371
+      },
+      "backend": "sqlite",
+      "profile": "release",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 18,
+        "processes": 1,
+        "rss_after_kib": 5172,
+        "rss_before_kib": 4836
+      },
+      "jobs": 128,
+      "jobs_per_second": 133.36939294402413,
+      "postgresql_resources": {
+        "cpu_ticks": 76,
+        "processes": 9,
+        "rss_after_kib": 85304,
+        "rss_before_kib": 80884
+      },
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 0.942,
+        "p95": 1.226
+      },
+      "submission_to_terminal_ms": {
+        "p50": 827.146,
+        "p95": 947.173
+      },
+      "backend": "postgres",
+      "profile": "release",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 19,
+        "processes": 1,
+        "rss_after_kib": 5060,
+        "rss_before_kib": 4724
+      },
+      "jobs": 128,
+      "jobs_per_second": 132.62794896185156,
+      "postgresql_resources": {
+        "cpu_ticks": 77,
+        "processes": 9,
+        "rss_after_kib": 85328,
+        "rss_before_kib": 80636
+      },
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 1.293,
+        "p95": 1.524
+      },
+      "submission_to_terminal_ms": {
+        "p50": 833.625,
+        "p95": 953.311
+      },
+      "backend": "postgres",
+      "profile": "release",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 19,
+        "processes": 1,
+        "rss_after_kib": 7804,
+        "rss_before_kib": 7028
+      },
+      "jobs": 128,
+      "jobs_per_second": 514.3846667396182,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 0.442,
+        "p95": 0.574
+      },
+      "submission_to_terminal_ms": {
+        "p50": 215.591,
+        "p95": 245.231
+      },
+      "backend": "sqlite",
+      "profile": "release",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 20,
+        "processes": 1,
+        "rss_after_kib": 7748,
+        "rss_before_kib": 7036
+      },
+      "jobs": 128,
+      "jobs_per_second": 457.5443441344004,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 0.386,
+        "p95": 0.546
+      },
+      "submission_to_terminal_ms": {
+        "p50": 239.182,
+        "p95": 275.628
+      },
+      "backend": "sqlite",
+      "profile": "release",
+      "round": 3
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 19,
+        "processes": 1,
+        "rss_after_kib": 4936,
+        "rss_before_kib": 4664
+      },
+      "jobs": 128,
+      "jobs_per_second": 149.40965641753075,
+      "postgresql_resources": {
+        "cpu_ticks": 62,
+        "processes": 9,
+        "rss_after_kib": 85788,
+        "rss_before_kib": 80648
+      },
+      "verified_events": 896,
+      "workers": 1,
+      "admission_ms": {
+        "p50": 1.126,
+        "p95": 1.37
+      },
+      "submission_to_terminal_ms": {
+        "p50": 715.528,
+        "p95": 841.077
+      },
+      "backend": "postgres",
+      "profile": "release",
+      "round": 3
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 28,
+        "processes": 1,
+        "rss_after_kib": 9172,
+        "rss_before_kib": 8180
+      },
+      "jobs": 128,
+      "jobs_per_second": 202.02677203541316,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 0.368,
+        "p95": 0.51
+      },
+      "submission_to_terminal_ms": {
+        "p50": 245.269,
+        "p95": 374.344
+      },
+      "backend": "sqlite",
+      "profile": "release",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 18,
+        "processes": 1,
+        "rss_after_kib": 5456,
+        "rss_before_kib": 4968
+      },
+      "jobs": 128,
+      "jobs_per_second": 131.7578373462921,
+      "postgresql_resources": {
+        "cpu_ticks": 79,
+        "processes": 12,
+        "rss_after_kib": 130804,
+        "rss_before_kib": 116624
+      },
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 1.037,
+        "p95": 1.213
+      },
+      "submission_to_terminal_ms": {
+        "p50": 644.158,
+        "p95": 960.45
+      },
+      "backend": "postgres",
+      "profile": "release",
+      "round": 1
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 17,
+        "processes": 1,
+        "rss_after_kib": 5440,
+        "rss_before_kib": 5016
+      },
+      "jobs": 128,
+      "jobs_per_second": 170.65210913161317,
+      "postgresql_resources": {
+        "cpu_ticks": 60,
+        "processes": 12,
+        "rss_after_kib": 128516,
+        "rss_before_kib": 115260
+      },
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 1.128,
+        "p95": 1.333
+      },
+      "submission_to_terminal_ms": {
+        "p50": 632.109,
+        "p95": 740.168
+      },
+      "backend": "postgres",
+      "profile": "release",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 20,
+        "processes": 1,
+        "rss_after_kib": 9168,
+        "rss_before_kib": 8176
+      },
+      "jobs": 128,
+      "jobs_per_second": 241.31776527826744,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 0.366,
+        "p95": 0.451
+      },
+      "submission_to_terminal_ms": {
+        "p50": 231.05,
+        "p95": 268.572
+      },
+      "backend": "sqlite",
+      "profile": "release",
+      "round": 2
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 20,
+        "processes": 1,
+        "rss_after_kib": 9476,
+        "rss_before_kib": 8228
+      },
+      "jobs": 128,
+      "jobs_per_second": 297.54303259694336,
+      "postgresql_resources": null,
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 0.372,
+        "p95": 0.483
+      },
+      "submission_to_terminal_ms": {
+        "p50": 220.043,
+        "p95": 257.256
+      },
+      "backend": "sqlite",
+      "profile": "release",
+      "round": 3
+    },
+    {
+      "client_resources": {
+        "cpu_ticks": 18,
+        "processes": 1,
+        "rss_after_kib": 5232,
+        "rss_before_kib": 4744
+      },
+      "jobs": 128,
+      "jobs_per_second": 163.03613346644318,
+      "postgresql_resources": {
+        "cpu_ticks": 64,
+        "processes": 12,
+        "rss_after_kib": 129680,
+        "rss_before_kib": 116540
+      },
+      "verified_events": 896,
+      "workers": 4,
+      "admission_ms": {
+        "p50": 1.182,
+        "p95": 1.613
+      },
+      "submission_to_terminal_ms": {
+        "p50": 668.093,
+        "p95": 778.514
+      },
+      "backend": "postgres",
+      "profile": "release",
+      "round": 3
+    }
+  ],
+  "baseline_ci": 49739719505,
+  "next_task": "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT-SPEC",
+  "default_backend": "SQLite",
+  "scope": "end-to-end pure port in one Linux host; local Unix socket; application runtime and remote topology outside this sample"
+}

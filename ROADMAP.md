@@ -1551,3 +1551,12 @@ remains the product default. Production promotion retains its gates.
 The next experiment measures both pure Rust ports at the same durability.
 [Qualification review](docs/phase-1/distributed-postgres-lab-qualification-review.md) ·
 [Checkpoint](docs/rades/distributed-postgres-lab-qualification-review-state.json)
+
+### Comparable runtime measurements of the pure queue port
+
+The Rust ports were measured with the same synthetic workflow and durable
+local settings. Debug and release samples record latency, throughput,
+client and server resources separately. The next task specifies the
+multi-host experiment while preserving deployment gates.
+[Runtime benchmark](docs/phase-1/distributed-postgres-pure-port-benchmark.md) ·
+[Checkpoint](docs/rades/distributed-postgres-pure-port-benchmark-state.json)
