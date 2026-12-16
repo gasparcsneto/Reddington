@@ -1308,3 +1308,12 @@ ambiguous response. Draft-mode runs use the shown published revision.
 Next, specify an operator catalogue for discovering saved drafts.
 [Studio and evidence](docs/phase-1/workflow-publication-studio.md) ·
 [Checkpoint](docs/rades/workflow-publication-studio-state.json)
+
+### Workflow draft catalogue contract
+
+The operator catalogue specification uses bounded keyset pagination and
+separates current public revision from the receipt of the current draft
+generation. The SQLite reference model covers unpublished drafts and
+inserts between pages. Next, implement the authenticated metadata listing.
+[Contract and evidence](docs/phase-1/workflow-draft-catalog-contract.md) ·
+[Checkpoint](docs/rades/workflow-draft-catalog-contract-state.json)
