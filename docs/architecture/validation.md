@@ -18,6 +18,6 @@
 - **Métricas.** Vazão por segundo, latências p50/p95/p99, CPU, RSS, I/O e tamanho do estado. Medir tempo de recuperação e contagem de efeitos por chave de idempotência. Para modelos, medir TTFT, tokens físicos reportados, tempo de ferramenta e preço conforme configuração. Registrar campo ausente separadamente.
 - **Reprodução.** Registrar commit e lock, sistema, CPU, RAM, storage, versões, configuração de concorrência e perfil de modelo. Informar aquecimento, duração, repetições, dispersão, comando e dados brutos.
 - **Comparações.** Fixar escopo e condições entre stacks. Avaliar local primeiro. No distribuído medir saturação, backpressure e perda de workers. Para modelos locais, fixar pesos, quantização, contexto, aceleradores e orçamento de amostragem.
-- **Status.** Benchmarks do produto são planejados. Medições locais de ferramenta e testes do ledger não sustentam afirmações de desempenho do runtime de Reddington.
+- **Status.** A [linha de base local](../phase-1/local-performance-baseline.md) mede o motor SQLite e o Studio em Linux com workloads sintéticos de até 100 nós. O plano reserva fan-out amplo, falhas sob carga, escalabilidade distribuída e outros sistemas operacionais para ensaios específicos.
 
 [Modelo de ameaças](../../audit/security/threat-model.md)

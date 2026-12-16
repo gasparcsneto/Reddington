@@ -70,6 +70,9 @@ def measure(args):
             with ThreadPoolExecutor(max_workers=args.concurrency) as callers:
                 results = list(callers.map(execute, range(args.runs)))
             elapsed = time.perf_counter() - start
+            unique_runs = len({run for _, run in results})
+            if unique_runs != args.runs:
+                raise AssertionError("benchmark submissions did not yield distinct completed runs")
             final_rss, final_cpu = process_sample(pid)
             growth = file_bytes(database) - initial_size
 
@@ -81,6 +84,8 @@ def measure(args):
     times = sorted(ms for ms, _ in results)
     return {
         "build": args.build, "runs": args.runs, "nodes": args.nodes,
+        "unique_completed_runs": unique_runs, "errors": 0, "timeouts": 0,
+        "persisted_run_rechecked_after_restart": True,
         "concurrent_clients": args.concurrency, "server_bind_ready_ms": round(startup * 1000, 2),
         "latency_ms": {"median": round(statistics.median(times), 2),
                        "p95": round(statistics.quantiles(times, n=20, method="inclusive")[18], 2)},

@@ -1421,3 +1421,12 @@ to their own publications. The next increment refreshes the local
 runtime and graph performance measurements against the qualified SHA.
 [Qualification and evidence](docs/phase-1/workflow-revision-lifecycle-qualification.md) ·
 [Checkpoint](docs/rades/workflow-revision-lifecycle-qualification-state.json)
+
+### Local runtime and Studio performance baseline
+
+The integrated SQLite candidate has reproducible debug and release
+measurements for startup, latency, throughput, CPU, RSS, state growth,
+and Studio graph loading. The next increment specifies distributed queue
+semantics and a comparable workload while retaining SQLite locally.
+[Benchmark and samples](docs/phase-1/local-performance-baseline.md) ·
+[Checkpoint](docs/rades/local-performance-baseline-state.json)
