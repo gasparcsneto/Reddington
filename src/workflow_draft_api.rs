@@ -1,12 +1,15 @@
 //! Authenticated draft editing and publication of explicitly reviewed generations.
 
 use crate::Store;
-use crate::profile_resource_api::{HttpResult, Operator, body, clock, invalid_page, pagination};
+use crate::profile_resource_api::{
+    HttpResult, Operator, body, clock, integer, invalid_page, pagination,
+};
 use axum::extract::{Path, RawQuery, Request, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use reddington::model::Revision;
 use reddington::workflow_draft::{SaveWorkflowDraft, WorkflowDraft, WorkflowDraftPage};
+use reddington::workflow_revision_comparison::{Comparison, Selector};
 use serde::Deserialize;
 
 pub fn routes() -> Router<Store> {
@@ -14,6 +17,10 @@ pub fn routes() -> Router<Store> {
         .route("/api/workflow-drafts", get(list))
         .route("/api/workflows/{id}/draft", get(read).put(save))
         .route("/api/workflows/{id}/draft/publish", post(publish))
+        .route(
+            "/api/workflows/{id}/draft/{generation}/comparison/{revision}",
+            get(compare),
+        )
 }
 
 #[derive(Deserialize)]
@@ -89,6 +96,35 @@ async fn publish(
     operator
         .run(store, move |store, scope, _| {
             store.publish_workflow_draft(scope, &id, input.generation, input.expected_revision)
+        })
+        .await
+        .map(Json)
+}
+
+async fn compare(
+    operator: Operator,
+    State(store): State<Store>,
+    Path((id, generation, revision)): Path<(String, i64, i64)>,
+    RawQuery(query): RawQuery,
+) -> HttpResult<Json<Comparison>> {
+    const INVALID: &str = "Invalid workflow comparison page";
+    let (after, limit) = pagination(query.as_deref(), INVALID)?;
+    let after = after
+        .map(|after| integer::<usize>(after, INVALID))
+        .transpose()?
+        .unwrap_or_default();
+    operator
+        .run(store, move |store, scope, _| {
+            store.compare_workflow_draft(
+                scope,
+                Selector {
+                    workflow: &id,
+                    generation,
+                    revision,
+                    after,
+                    limit: limit as usize,
+                },
+            )
         })
         .await
         .map(Json)

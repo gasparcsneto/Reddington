@@ -1354,3 +1354,12 @@ and detects a stale generation before returning changes. Next, expose
 the read through the authenticated local API.
 [Store and evidence](docs/phase-1/workflow-revision-comparison-store.md) ·
 [Checkpoint](docs/rades/workflow-revision-comparison-store-state.json)
+
+### Workflow comparison API
+
+The authenticated operator route compares one draft generation with an
+explicit public revision and returns bounded pages of changes. An older
+revision remains comparable after a new publication. A changed draft
+generation returns a conflict. Next, display the comparison in Studio.
+[API and evidence](docs/phase-1/workflow-revision-comparison-api.md) ·
+[Checkpoint](docs/rades/workflow-revision-comparison-api-state.json)
