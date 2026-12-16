@@ -1,4 +1,6 @@
+use crate::workflow_conditions::Port;
 use crate::workflow_expressions::IR_VERSION as EXPRESSION_IR;
+use crate::workflow_switch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +9,7 @@ use std::fmt;
 pub type Payload = Map<String, Value>;
 
 pub const MAX_NODES: usize = 100;
+pub(crate) const LATEST_WORKFLOW_IR: u32 = workflow_switch::IR_VERSION;
 pub const MAX_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_OPEN_RUNS: u32 = 128;
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -76,6 +79,10 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predicate: Option<crate::workflow_conditions::Predicate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routes: Option<Vec<workflow_switch::Rule>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<String>>,
@@ -103,6 +110,7 @@ pub enum NodeKind {
     Transform,
     McpPure,
     Condition,
+    Switch,
     Wait,
     Join,
     Batch,
@@ -122,9 +130,19 @@ pub struct Edge {
     pub from: String,
     pub to: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_port: Option<crate::workflow_conditions::Port>,
+    pub from_port: Option<Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_port: Option<String>,
+}
+
+impl Edge {
+    pub(crate) fn source_port(&self) -> Option<&str> {
+        self.from_route
+            .as_deref()
+            .or_else(|| self.from_port.map(Port::as_str))
+    }
 }
 
 pub fn valid_id(value: &str) -> bool {
@@ -168,15 +186,13 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=EXPRESSION_IR => self.schema_version,
+            3..=LATEST_WORKFLOW_IR => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
     }
 
     fn validate_version(&self, expected_version: u32, fixture: Option<&str>) -> Result<()> {
-        use crate::workflow_conditions::Port;
-
         if self.schema_version != expected_version || !valid_id(&self.id) {
             return Err(Error::Invalid(format!(
                 "expected schema_version {expected_version} and a valid workflow id"
@@ -204,6 +220,11 @@ impl Workflow {
                 return Err(Error::Invalid(
                     "expression assignments require a transform node".into(),
                 ));
+            }
+            if node.kind != NodeKind::Switch
+                && (node.routes.is_some() || node.fallback_port.is_some())
+            {
+                return Err(Error::Invalid("named rules require a switch node".into()));
             }
             if node.kind != NodeKind::Batch
                 && (node.item_path.is_some() || node.batch_size.is_some())
@@ -236,6 +257,18 @@ impl Workflow {
                 {
                     predicate.validate()?;
                 }
+                (NodeKind::Switch, None, None, None, None, None)
+                    if expected_version >= workflow_switch::IR_VERSION =>
+                {
+                    let (Some(routes), Some(fallback)) =
+                        (node.routes.as_deref(), node.fallback_port.as_deref())
+                    else {
+                        return Err(Error::Invalid(
+                            "switch requires ordered routes and a fallback".into(),
+                        ));
+                    };
+                    workflow_switch::validate(routes, fallback)?;
+                }
                 (NodeKind::Wait, None, None, None, Some(duration), None)
                     if expected_version >= 4
                         && (1..=crate::workflow_wait::MAX_DURATION_MS).contains(&duration) => {}
@@ -261,7 +294,7 @@ impl Workflow {
                     }
                 }
                 (NodeKind::Transform, None, None, None, None, None)
-                    if expected_version == EXPRESSION_IR =>
+                    if expected_version >= EXPRESSION_IR =>
                 {
                     node.assignments
                         .as_ref()
@@ -312,32 +345,48 @@ impl Workflow {
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
                 (
-                    3..=EXPRESSION_IR,
+                    3..=LATEST_WORKFLOW_IR,
                     NodeKind::Condition,
                     Some(Port::True | Port::False)
                 ) | (
-                    3..=EXPRESSION_IR,
+                    3..=LATEST_WORKFLOW_IR,
                     NodeKind::Manual | NodeKind::Set,
                     Some(Port::Main)
-                ) | (4..=EXPRESSION_IR, NodeKind::Wait, Some(Port::Main))
-                    | (5..=EXPRESSION_IR, NodeKind::Join, Some(Port::Main))
-                    | (6..=EXPRESSION_IR, NodeKind::Batch, Some(Port::Main))
-                    | (7..=EXPRESSION_IR, NodeKind::Call, Some(Port::Main))
-                    | (EXPRESSION_IR, NodeKind::Transform, Some(Port::Main))
+                ) | (4..=LATEST_WORKFLOW_IR, NodeKind::Wait, Some(Port::Main))
+                    | (5..=LATEST_WORKFLOW_IR, NodeKind::Join, Some(Port::Main))
+                    | (6..=LATEST_WORKFLOW_IR, NodeKind::Batch, Some(Port::Main))
+                    | (7..=LATEST_WORKFLOW_IR, NodeKind::Call, Some(Port::Main))
+                    | (
+                        EXPRESSION_IR..=LATEST_WORKFLOW_IR,
+                        NodeKind::Transform,
+                        Some(Port::Main)
+                    )
                     | (1 | 2, _, None)
             );
+            let valid_port = match (from.kind, edge.from_route.as_deref()) {
+                (NodeKind::Switch, Some(route)) => {
+                    edge.from_port.is_none()
+                        && (from.fallback_port.as_deref() == Some(route)
+                            || from
+                                .routes
+                                .as_ref()
+                                .is_some_and(|rules| rules.iter().any(|rule| rule.port == route)))
+                }
+                (_, None) => valid_port,
+                _ => false,
+            };
             if !valid_port {
                 return Err(Error::Invalid(
                     "invalid source port for workflow version and node".into(),
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=EXPRESSION_IR, Some(port), Some(inputs))
+                (5..=LATEST_WORKFLOW_IR, Some(port), Some(inputs))
                     if inputs.iter().any(|input| input == port) =>
                 {
                     port
                 }
-                (5..=EXPRESSION_IR, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=LATEST_WORKFLOW_IR, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -435,7 +484,9 @@ pub struct StepView {
     pub output: Option<Payload>,
     pub failure: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chosen_port: Option<crate::workflow_conditions::Port>,
+    pub chosen_port: Option<Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -519,7 +570,9 @@ pub struct Event {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operator: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<crate::workflow_conditions::Port>,
+    pub branch: Option<Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -559,6 +612,7 @@ mod tests {
             from: "set".into(),
             to: "start".into(),
             from_port: None,
+            from_route: None,
             to_port: None,
         });
         assert!(workflow.validate().is_err());

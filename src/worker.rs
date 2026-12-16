@@ -8,6 +8,7 @@ impl NodeExecutor for PureExecutor {
         match node.kind {
             NodeKind::Manual
             | NodeKind::Condition
+            | NodeKind::Switch
             | NodeKind::Wait
             | NodeKind::Join
             | NodeKind::Batch

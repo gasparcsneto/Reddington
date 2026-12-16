@@ -45,8 +45,8 @@ pub(crate) fn advance_if_batch(tx: &Transaction<'_>, claim: &Claim, now: i64) ->
         .query_row(
             "SELECT v.document FROM runs r JOIN revisions v
          ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-         WHERE r.id=?1 AND v.ir_version IN (6,7,8)",
-            [claim.run_id],
+         WHERE r.id=?1 AND v.ir_version BETWEEN 6 AND ?2",
+            params![claim.run_id, crate::model::LATEST_WORKFLOW_IR],
             |row| row.get(0),
         )
         .optional()?;

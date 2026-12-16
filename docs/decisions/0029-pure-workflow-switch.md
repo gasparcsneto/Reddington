@@ -1,6 +1,6 @@
 # ADR 0029 · Seleção pura ordenada com portas nomeadas
 
-**Estado** · Proposta validada no modelo SQLite.
+**Estado** · Validada no modelo, no motor Rust com SQLite v31 e na API local.
 
 O IR v9 representa as regras do Switch em uma lista publicada. Aplica
 os predicados tipados da condição binária e escolhe a primeira
@@ -20,4 +20,5 @@ entradas, o step e o evento da rota. A fila conserva a transação de
 fencing que grava a decisão, libera os destinos selecionados e
 descarta as demais entradas. A projeção parcial transporta o nome
 original da porta e o replay mantém o plano fixado.
-[Contrato e aceitação](../phase-1/workflow-switch-contract.md)
+[Contrato e aceitação](../phase-1/workflow-switch-contract.md) ·
+[Motor e validação HTTP](../phase-1/workflow-switch-engine.md)

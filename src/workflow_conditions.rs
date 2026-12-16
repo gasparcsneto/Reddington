@@ -1,5 +1,5 @@
 //! Typed, pure routing and the durable effects of selecting one branch.
-use crate::model::{Error, Payload, Result, Workflow};
+use crate::model::{Error, LATEST_WORKFLOW_IR, NodeKind, Payload, Result, Workflow};
 use crate::sqlite::{decode, revision};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,7 @@ impl Predicate {
         Ok(())
     }
 
-    fn select(&self, input: &Payload) -> Port {
+    pub(crate) fn select(&self, input: &Payload) -> Port {
         let found = crate::model::payload_at_path(input, self.path());
         let matches = match (self, found) {
             (Self::Exists { .. }, Some(_)) => true,
@@ -108,9 +108,14 @@ impl Predicate {
     }
 }
 
+enum Selection {
+    Fixed(Port),
+    Named(String),
+}
+
 pub(crate) struct Decision {
     workflow: Workflow,
-    pub(crate) port: Port,
+    selection: Selection,
     pub(crate) input: Payload,
 }
 
@@ -121,8 +126,8 @@ impl Decision {
             .query_row(
                 "SELECT r.workflow_id,r.revision FROM runs r JOIN revisions v
              ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-             WHERE r.id=?1 AND v.ir_version IN (3,4,5,6,7,8)",
-                [run],
+             WHERE r.id=?1 AND v.ir_version BETWEEN 3 AND ?2",
+                params![run, LATEST_WORKFLOW_IR],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
@@ -133,9 +138,9 @@ impl Decision {
         let step = workflow
             .node(node)
             .ok_or_else(|| Error::Storage("node absent from pinned workflow".into()))?;
-        let Some(predicate) = &step.predicate else {
+        if !matches!(step.kind, NodeKind::Condition | NodeKind::Switch) {
             return Ok(None);
-        };
+        }
         let input: String = tx.query_row(
             "SELECT parent.output FROM steps step JOIN steps parent
              ON parent.run_id=step.run_id AND parent.node_id=step.parent_id
@@ -144,12 +149,29 @@ impl Decision {
             |row| row.get(0),
         )?;
         let input = decode(&input)?;
-        let port = predicate.select(&input);
+        let selection = if let Some(predicate) = &step.predicate {
+            Selection::Fixed(predicate.select(&input))
+        } else if let (Some(routes), Some(fallback)) =
+            (step.routes.as_deref(), step.fallback_port.as_deref())
+        {
+            Selection::Named(crate::workflow_switch::select(routes, fallback, &input).to_owned())
+        } else {
+            return Err(Error::Storage(
+                "pinned routing configuration is incomplete".into(),
+            ));
+        };
         Ok(Some(Self {
             workflow,
-            port,
+            selection,
             input,
         }))
+    }
+
+    pub(crate) fn selected_port(&self) -> &str {
+        match &self.selection {
+            Selection::Fixed(port) => port.as_str(),
+            Selection::Named(route) => route,
+        }
     }
 
     pub(crate) fn record_selection(
@@ -159,22 +181,31 @@ impl Decision {
         node: &str,
         now: i64,
     ) -> Result<()> {
-        tx.execute(
-            "UPDATE steps SET chosen_port=?3 WHERE run_id=?1 AND node_id=?2",
-            params![run, node, self.port.as_str()],
-        )?;
-        tx.execute(
-            "INSERT INTO events(run_id,node_id,kind,time_ms,branch) VALUES (?1,?2,'step.branch_selected',?3,?4)",
-            params![run,node,now,self.port.as_str()],
-        )?;
+        let (checkpoint, event) = match self.selection {
+            Selection::Fixed(_) => (
+                "UPDATE steps SET chosen_port=?3 WHERE run_id=?1 AND node_id=?2",
+                "INSERT INTO events(run_id,node_id,kind,time_ms,branch) VALUES (?1,?2,'step.branch_selected',?3,?4)",
+            ),
+            Selection::Named(_) => (
+                "UPDATE steps SET chosen_route=?3 WHERE run_id=?1 AND node_id=?2",
+                "INSERT INTO events(run_id,node_id,kind,time_ms,route) VALUES (?1,?2,'step.route_selected',?3,?4)",
+            ),
+        };
+        tx.execute(checkpoint, params![run, node, self.selected_port()])?;
+        tx.execute(event, params![run, node, now, self.selected_port()])?;
         Ok(())
     }
 
     pub(crate) fn record(self, tx: &Connection, run: i64, node: &str, now: i64) -> Result<()> {
+        let Selection::Fixed(port) = self.selection else {
+            return Err(Error::Storage(
+                "named routes require materialized workflow inputs".into(),
+            ));
+        };
         self.record_selection(tx, run, node, now)?;
         let mut to_skip = Vec::new();
         for edge in self.workflow.edges.iter().filter(|edge| edge.from == node) {
-            if edge.from_port == Some(self.port) {
+            if edge.from_port == Some(port) {
                 tx.execute(
                     "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND node_id=?2 AND state='waiting'",
                     params![run,edge.to,now],

@@ -61,7 +61,7 @@ fn login_digest(scope: &Scope) -> [u8; 32] {
 
 const CANDIDATES: &str = "
 SELECT r.id,r.revision,r.state,r.finished_ms,(
-    r.idempotency_key IS NOT NULL OR r.replay_of IS NOT NULL OR v.ir_version NOT IN (1,3,4,5,6,7,8)
+    r.idempotency_key IS NOT NULL OR r.replay_of IS NOT NULL OR (v.ir_version<>1 AND v.ir_version NOT BETWEEN 3 AND 9)
     OR EXISTS (SELECT 1 FROM runs p WHERE p.replay_of=r.id)
     OR EXISTS (SELECT 1 FROM events e WHERE e.related_run=r.id AND e.run_id<>r.id)
     OR EXISTS (SELECT 1 FROM events e WHERE e.run_id=r.id AND e.related_run IS NOT NULL)
