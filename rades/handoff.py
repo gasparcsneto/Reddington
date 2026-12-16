@@ -320,9 +320,9 @@ def main():
         parser.error("--wait-ci must be between 0 and 600 seconds")
     checkpoint, plan_path, ledger_path = CHECKPOINT, PLAN, LEDGER
     if args.lane == "icm":
-        checkpoint = Path("docs/rades/icm-context-routing-state.json")
-        plan_path = Path("docs/rades/icm-context-routing-plan.json")
-        ledger_path = Path(".rades/icm-context-routing.sqlite")
+        checkpoint = Path("docs/rades/icm-route-discovery-state.json")
+        plan_path = Path("docs/rades/icm-route-discovery-plan.json")
+        ledger_path = Path(".rades/icm-route-discovery.sqlite")
     state = json.loads(checkpoint.read_text())
     plan = json.loads(plan_path.read_text())
     try:

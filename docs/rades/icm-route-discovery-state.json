@@ -1,0 +1,13 @@
+{
+  "branch": "feat/f1-icm-route-discovery",
+  "predecessor": "docs/rades/icm-context-routing-state.json",
+  "baseline": "bca361d5ada0731c5d45f378b1e9371d7e2040fa",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "plan_digest": "20c7223e8ecdf3bd0070b3b439dfc946f1a2c2ffedb08583078a6ef915efbde2",
+  "completed": {
+    "F1-ICM-PILOT": "docs/phase-1/evidence/icm-context-routing.json",
+    "F1-ICM-CONTEXT-ROUTING": "docs/phase-1/icm-context-routing.md",
+    "F1-ICM-ROUTE-DISCOVERY": "docs/phase-1/icm-route-discovery.md"
+  },
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-icm-route-discovery"
+}

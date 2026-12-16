@@ -1,0 +1,14 @@
+{
+  "baseline": "bca361d5ada0731c5d45f378b1e9371d7e2040fa",
+  "baseline_ci": 49696849809,
+  "commands": [
+    "python3 tests/icm_context_routing_smoke.py",
+    "python3 tests/studio_icm_route_smoke.py"
+  ],
+  "peer": "simulated guarded provider on isolated loopback",
+  "viewports": [[1440, 900], [390, 844]],
+  "attachment_bytes_each": 57,
+  "checks": ["profile_only_catalog", "source_metadata_only", "manual_selection_preserved",
+             "reviewed_route_submission", "revocation_blocks_peer_contact", "receipt_recovery"],
+  "next_task": "F1-ICM-LOCAL-MODEL-QUALIFICATION"
+}

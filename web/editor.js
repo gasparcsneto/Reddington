@@ -33,6 +33,7 @@ let effectRequest
 let effectPending = false
 let session
 let signingOut = false
+let contextRoutes = new Map()
 let agentSending = false
 let delegation
 const memoryEditor = { profile: '', target: '', busy: false }
@@ -1802,7 +1803,7 @@ function shareAction(operation) {
 
 function shareTime(expires) {
   const time = document.createElement('time')
-  displayMemoryExpiry(time, expires)
+  displayUtcTime(time, expires)
   return time
 }
 
@@ -1858,6 +1859,7 @@ function shareEntry(direction, entry) {
         return
       }
       memorySharing.turn = share
+      byId('agent-context-route').value = ''
       const details = byId('agent-shared-selection-details')
       details.replaceChildren(`${share.owner} / ${share.key} · Expires `, shareTime(share.expires_ms))
       renderAgentSkills()
@@ -1982,6 +1984,13 @@ function allowsProfileModelContext() {
   return usesProfileInference() && byId('agent-model').selectedOptions[0].dataset.attachments === 'true'
 }
 
+function selectedContextRoute() {
+  return allowsProfileModelContext() && !signingOut
+    ? contextRoutes.get(byId('agent-context-route').value) : undefined
+}
+
+byId('agent-context-route').onchange = renderAgentSkills
+
 function canUseSharedNote() {
   return Boolean(session?.memory_sharing && allowsProfileModelContext())
 }
@@ -2013,7 +2022,8 @@ function skillCandidate() {
 
 function renderAgentSkills() {
   const shared = Boolean(memorySharing.turn && canUseSharedNote())
-  const enabled = hasAgentSkillPanel() && !shared
+  const route = selectedContextRoute()
+  const enabled = hasAgentSkillPanel() && !shared && !route
   const busy = agentSending || agentSkill.busy
   const picked = byId('agent-skill-choice').value
   byId('agent-skill-panel').hidden = !enabled
@@ -2027,8 +2037,14 @@ function renderAgentSkills() {
   const profileContext = allowsProfileModelContext()
   renderMemoryEditor()
   renderShareControls()
-  byId('agent-context-memory-control').hidden = !profileContext || shared
-  byId('agent-context-memory-key').disabled = busy || !profileContext || shared
+  const showRoutes = profileContext && !shared && !signingOut && contextRoutes.size > 0
+  byId('agent-context-route-control').hidden = !showRoutes
+  byId('agent-context-route').disabled = !showRoutes || busy
+  const attachments = route && [route.uses_skill ? 'Pinned skill' : '', route.uses_memory ? 'Profile memory' : ''].filter(Boolean)
+  byId('agent-context-route-summary').textContent = route
+    ? `${attachments.join(' + ')} · Up to ${route.content_budget_bytes} attachment bytes` : ''
+  byId('agent-context-memory-control').hidden = !profileContext || shared || Boolean(route)
+  byId('agent-context-memory-key').disabled = busy || !profileContext || shared || Boolean(route)
   byId('agent-shared-selection').hidden = !shared
   byId('agent-shared-selection-clear').disabled = busy
   byId('agent-session').disabled = (profileModel && busy) ||
@@ -2563,6 +2579,7 @@ function showModelTurn(turn) {
   byId('agent-result').textContent = turn.result ? formatInferenceResult(turn.result.text, turn.result.usage) : ''
   showRecordedSkill(turn.context?.skill)
   showRecordedMemory(turn.context?.memory)
+  showRecordedRoute(turn.context?.context_route)
   byId('agent-shared-receipt').hidden = true
   if (turn.state === 'succeeded') openDelegation(profileModelPath(), turn.request_key)
   message(turn.state === 'succeeded' ? 'Local inference completed.' : `Model turn: ${label.toLowerCase()}.`)
@@ -2576,10 +2593,11 @@ function showSharedModelTurn(turn, keepLiveText = false) {
   if (!keepLiveText) byId('agent-result').textContent = ''
   showRecordedSkill(null)
   showRecordedMemory(null)
+  showRecordedRoute(null)
   byId('agent-shared-recorded').textContent = `${source.owner} / ${source.key}`
   byId('agent-shared-recorded-revision').textContent = source.revision
   byId('agent-shared-recorded-grant').textContent = source.grant_id
-  displayMemoryExpiry(byId('agent-shared-recorded-deadline'), turn.deadline_ms)
+  displayUtcTime(byId('agent-shared-recorded-deadline'), turn.deadline_ms)
   byId('agent-shared-recorded-outcome').textContent = turn.completion?.finish ?? turn.reason ?? label
   const usage = turn.completion?.usage
   byId('agent-shared-recorded-usage').textContent = usage
@@ -2589,9 +2607,16 @@ function showSharedModelTurn(turn, keepLiveText = false) {
   message(keepLiveText ? 'Local inference completed.' : 'Shared turn receipt loaded.')
 }
 
+function showRecordedRoute(route) {
+  byId('agent-context-route-receipt').hidden = !route
+  byId('agent-context-route-recorded').textContent = route?.task ?? ''
+  byId('agent-context-route-bytes').textContent = route
+    ? `${route.content_bytes} / ${route.content_budget_bytes}` : ''
+}
+
 function showRecordedMemory(memory) {
   const time = byId('agent-memory-recorded-time')
-  const expires = displayMemoryExpiry(byId('agent-memory-recorded-expiry'), memory?.expires_ms)
+  const expires = displayUtcTime(byId('agent-memory-recorded-expiry'), memory?.expires_ms)
   byId('agent-memory-receipt').hidden = !memory
   byId('agent-memory-recorded').textContent = memory?.key ?? ''
   byId('agent-memory-expiry-label').hidden = !expires
@@ -2612,6 +2637,7 @@ function clearModelTurnOutput() {
   byId('agent-result').textContent = ''
   showRecordedSkill(null)
   showRecordedMemory(null)
+  showRecordedRoute(null)
   byId('agent-shared-receipt').hidden = true
 }
 
@@ -2628,6 +2654,7 @@ byId('agent-session').oninput = () => {
 }
 byId('agent-model-turn-check').onclick = action(async () => {
   if (!usesProfileInference() || agentSending) return
+  const authority = session
   const key = scope('agent-model-turn-key')
   const shared = Boolean(session?.memory_sharing && byId('agent-receipt-kind').value === 'shared')
   clearDelegation()
@@ -2635,6 +2662,7 @@ byId('agent-model-turn-check').onclick = action(async () => {
   renderAgentSkills()
   try {
     const turn = await request(`${profileModelPath(shared)}/${key}`, undefined, 'GET')
+    if (signingOut || session !== authority) return
     if (shared) showSharedModelTurn(turn)
     else showModelTurn(turn)
   } finally {
@@ -2650,14 +2678,17 @@ async function infer(prompt, focusCancel, skill, sharedNote) {
   if (shared && (!canUseSharedNote() || sharedNote.expires_ms <= Date.now())) {
     throw new Error('The selected grant is unavailable. Refresh shares before trying again.')
   }
+  const authority = session
   const path = profile ? profileModelPath(shared) : '/api/inference'
   const turnState = byId('agent-model-turn-state')
-  const memory = !shared && allowsProfileModelContext() ? scope('agent-context-memory-key', true) : null
+  const route = !shared && selectedContextRoute()
+  const memory = !shared && !route && allowsProfileModelContext() ? scope('agent-context-memory-key', true) : null
+  const attachments = route ? { context_route: route.task } : {
+    ...(memory ? { recall_key: memory } : {}), ...(skill ? { skill } : {}),
+  }
   const payload = profile ? {
     request_key: crypto.randomUUID(), input: prompt,
-    ...(shared ? { grant_id: sharedNote.id } : {
-      ...(memory ? { recall_key: memory } : {}), ...(skill ? { skill } : {}),
-    }),
+    ...(shared ? { grant_id: sharedNote.id } : attachments),
   } : { prompt }
   if (profile) {
     byId('agent-receipt-kind').value = shared ? 'shared' : 'private'
@@ -2677,8 +2708,10 @@ async function infer(prompt, focusCancel, skill, sharedNote) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload), signal: controller.signal,
     })
+    if (controller.signal.aborted || signingOut || session !== authority) return
     if (!response.ok) {
       const detail = await response.json().catch(() => null)
+      if (controller.signal.aborted || signingOut || session !== authority) return
       if (profile && response.status >= 400 && response.status < 500) {
         byId('agent-model-turn-key').value = ''
       }
@@ -2686,6 +2719,7 @@ async function infer(prompt, focusCancel, skill, sharedNote) {
     }
     if (profile && response.status === 200) {
       const { turn } = await response.json()
+      if (controller.signal.aborted || signingOut || session !== authority) return
       if (shared) showSharedModelTurn(turn)
       else showModelTurn(turn)
       return
@@ -2696,6 +2730,7 @@ async function infer(prompt, focusCancel, skill, sharedNote) {
     try {
       for (;;) {
         const { value, done } = await reader.read()
+        if (controller.signal.aborted || signingOut || session !== authority) return
         if (done) break
         buffer += value
         const lines = buffer.split('\n')
@@ -2718,11 +2753,12 @@ async function infer(prompt, focusCancel, skill, sharedNote) {
         openDelegation(path, payload.request_key)
       }
       message('Local inference completed.')
-      if (profile && (shared || skill || memory)) {
+      if (profile && (shared || skill || memory || route)) {
         try {
           const receipt = await apiFetch(`${path}/${payload.request_key}`, { signal: controller.signal })
           if (!receipt.ok) throw new Error('Receipt unavailable')
           const turn = await receipt.json()
+          if (controller.signal.aborted || session !== authority || signingOut) return
           if (shared) showSharedModelTurn(turn, true)
           else showModelTurn(turn)
         } catch {
@@ -2752,6 +2788,7 @@ async function infer(prompt, focusCancel, skill, sharedNote) {
 
 byId('agent-model').onchange = () => {
   memorySharing.turn = null
+  byId('agent-context-route').value = ''
   byId('agent-memory-editor').open = byId('agent-model').value !== 'llama-local'
   byId('agent-skill-choice').value = ''
   byId('agent-context-memory-key').value = ''
@@ -2842,9 +2879,15 @@ byId('effect-deny').onclick = action(async () => showEffect(await request(`/api/
 byId('effect-refresh').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}`)))
 
 async function loadAgentCatalog(profileOnly) {
+  const authority = session
   const [models, tools, effects] = await Promise.all([
     request('/api/models'), request('/api/tools'), profileOnly ? { enabled: false } : request('/api/effects'),
   ])
+  if (signingOut || session !== authority) return
+  const routes = profileOnly ? models.find(model => model.id === 'llama-local')?.context_routes ?? [] : []
+  contextRoutes = new Map(routes.map(route => [route.task, route]))
+  byId('agent-context-route').replaceChildren(new Option('Manual context', ''),
+    ...routes.map(route => new Option(route.task, route.task)))
   for (const model of models) {
     const option = new Option(model.id, model.id)
     if (model.turn_transport) option.dataset.transport = model.turn_transport
@@ -3079,6 +3122,9 @@ byId('sign-out').onclick = action(async () => {
   inference?.abort()
   clearMemorySearch()
   clearDelegation()
+  byId('agent-context-route').value = ''
+  clearModelTurnOutput()
+  renderAgentSkills()
   memorySharing.pending?.abort()
   clearSharedReading()
   try {
@@ -3086,6 +3132,7 @@ byId('sign-out').onclick = action(async () => {
     location.reload()
   } catch (error) {
     signingOut = false
+    renderAgentSkills()
     renderPartialLaunch()
     if (session?.principal.role === 'profile') {
       goals.attach(session.principal.profile)

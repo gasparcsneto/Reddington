@@ -560,10 +560,10 @@ async fn models(
         "usage": false
     })];
     if let Some(model) = model {
-        let profile_stream = access
+        let profile = access
             .profile()
-            .is_some_and(|profile| model.allows_profile(profile));
-        if access.operator() || profile_stream {
+            .filter(|profile| model.allows_profile(profile));
+        if access.operator() || profile.is_some() {
             let mut capability = json!({
                 "id": reddington::model_turns::PROVIDER,
                 "streaming": true,
@@ -572,9 +572,23 @@ async fn models(
                 "context_tokens": null,
                 "usage": true
             });
-            if profile_stream {
+            if let Some(profile) = profile {
                 capability["turn_transport"] = json!("profile");
                 capability["context_attachments"] = json!(model.checks_context());
+                let routes: Vec<_> = model
+                    .context_routes(profile)
+                    .map(|route| {
+                        json!({
+                            "task": route.task,
+                            "content_budget_bytes": route.content_budget_bytes,
+                            "uses_skill": route.skill.is_some(),
+                            "uses_memory": route.recall_key.is_some()
+                        })
+                    })
+                    .collect();
+                if !routes.is_empty() {
+                    capability["context_routes"] = json!(routes);
+                }
             }
             if model.checks_context() {
                 capability["context_preflight"] = json!(true);
