@@ -28,6 +28,6 @@ qualifica um banco v30 com um run parcial legado. Um evento
 artificialmente rejeitado força rollback do checkpoint e das
 entradas. Um segundo worker recupera o step depois de expirar
 o lease. Os testes de aceitação não executam efeitos externos.
-A edição de Switch no Studio é o próximo incremento.
+[Guia do Studio](studio-workflow-switch.md) ·
 [Evidência](evidence/workflow-switch-engine.json) ·
 [Matriz](../../audit/feature-parity/matrix.csv)

@@ -50,6 +50,7 @@
           <button id="add-node" type="button">＋ Set node</button>
           <button id="add-transform" type="button">＋ Transform</button>
           <button id="add-condition" type="button">＋ Condition</button>
+          <button id="add-switch" type="button">＋ Switch</button>
           <button id="add-wait-node" type="button">＋ Timed wait</button>
           <button id="add-join-node" type="button">＋ Join branches</button>
           <button id="add-batch-node" type="button">＋ Batch items</button>
@@ -130,6 +131,10 @@
           <p id="run-partial-no-edges" hidden>This run has no connections.</p>
         </details>
         <p>Tool reservations require a full run.</p>
+      </section>
+      <section id="run-switches" aria-labelledby="run-switch-title" hidden>
+        <h3 id="run-switch-title">Selected routes</h3>
+        <ul id="run-switch-routes" aria-label="Selected named routes"></ul>
       </section>
       <section id="run-waits" aria-labelledby="run-waits-title" role="status" hidden>
         <h3 id="run-waits-title">Sleeping steps</h3>
@@ -687,6 +692,16 @@
           <input id="condition-literal" spellcheck="false" autocomplete="off">
         </label>
       </div>
+      <section id="switch-fields" aria-labelledby="switch-title" hidden>
+        <h3 id="switch-title">Switch routes</h3>
+        <p>Rules are checked from top to bottom. The first match selects the route.</p>
+        <div id="switch-rules"></div>
+        <button id="switch-add-rule" type="button">Add rule</button>
+        <label for="switch-fallback">Fallback route
+          <input id="switch-fallback" maxlength="64" autocomplete="off" spellcheck="false">
+        </label>
+        <p id="switch-validation" role="status"></p>
+      </section>
       <label id="wait-control" for="wait-duration" hidden>Wait duration (milliseconds)
         <input id="wait-duration" type="number" min="1" max="86400000" step="1" inputmode="numeric" required>
       </label>

@@ -1191,3 +1191,14 @@ that include a Switch child. The next increment adds Studio editing
 and inspection of named routes.
 [Engine and evidence](docs/phase-1/workflow-switch-engine.md) ·
 [Checkpoint](docs/rades/workflow-switch-engine-state.json)
+
+## F1-WORKFLOW-SWITCH-STUDIO
+
+Operators can edit named rules and fallback, change priority, and wire
+a Switch to ordinary nodes and join inputs. The result and history
+show the named route from the pinned run. Partial execution marks
+connections outside the projection. The next increment specifies
+durable delivery of terminal failures to an explicitly configured
+handler workflow.
+[Studio and evidence](docs/phase-1/studio-workflow-switch.md) ·
+[Checkpoint](docs/rades/workflow-switch-studio-state.json)
