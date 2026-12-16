@@ -52,6 +52,13 @@ A coleta passou a usar `pg_stat_activity` e o PID do postmaster. A
 checagem de oito jobs por combinação passou após a correção. Os dados
 abaixo vêm somente das rodadas completas posteriores.
 
+O primeiro candidato da CI acrescentou um apontamento ao ADR 0003 e
+acionou a verificação do SHA-256 da evidência histórica. A correção
+restaurou o ADR ao arquivo atestado pela Continuidade 002. Este relatório
+registra o novo ensaio em separado.
+[CI inicial](https://github.com/gasparcsneto/Reddington/actions/runs/49724062022) ·
+[ADR 0003](../decisions/0003-execution-queue-comparison.md)
+
 | Banco | Workers | Admissão p95 (ms) | Claim à conclusão p95 (ms) | Conclusões/s | CPU cliente (s) | CPU servidor (s) | RSS cliente (KiB) | RSS agregado PostgreSQL (KiB) | Retomada (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sqlite | 1 | 0.364 | 0.690 | 2141.720 | 0.028 | — | 30184 | — | 251.061 |

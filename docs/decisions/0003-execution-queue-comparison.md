@@ -34,11 +34,3 @@ Os tempos de recuperação usam condições distintas e não comparam disponibil
 A arquitetura local A é a referência de menor superfície operacional. Para implantação distribuída, comparar primeiro PostgreSQL sozinho com fila transacional e `FOR UPDATE SKIP LOCKED`. Esse caso pode atender múltiplos workers sem um segundo serviço e ainda não foi medido. Redis Streams fica como transporte opcional se o teste distribuído mostrar benefício operacional concreto. JetStream é candidato quando houver consumidores independentes, retenção e replay. RabbitMQ com quorum queues é uma alternativa para roteamento e ACK por fila. Kafka é pertinente para log particionado e replay de feeds, com custo adicional para coordenar efeitos e progressão de offsets. [SQLite WAL](https://sqlite.org/wal.html) · [PostgreSQL](https://www.postgresql.org/docs/17/sql-select.html) · [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) · [JetStream](https://docs.nats.io/nats-concepts/jetstream) · [RabbitMQ quorum](https://www.rabbitmq.com/docs/quorum-queues) · [Kafka](https://kafka.apache.org/documentation/)
 
 A visão proposta preserva interfaces para leases, políticas de fila, confirmação e receipts idempotentes. A validação seguinte deve usar as mesmas garantias de fsync e recuperação para os candidatos, aumentar paralelismo de workers e introduzir falhas de rede, reinício e disputa de leases. [Plano de validação](../architecture/validation.md)
-
-## Medição do substrato transacional local
-
-O ensaio posterior usou SQLite e PostgreSQL com as mesmas etapas de
-admissão, lease e conclusão, commits duráveis e payloads sintéticos. O
-resultado informa a próxima decisão de adaptador opcional. A linha de
-base anterior do motor e o ensaio de brokers exercitam fronteiras
-operacionais diferentes. [Método e amostras](../phase-1/distributed-queue-comparable-benchmark.md)
