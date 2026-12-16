@@ -63,6 +63,7 @@ const drafts = workflowDraftEditor({
     state.dirty = true
     invalidatePartialLaunch()
     showRevision()
+    byId('add-mcp-node').hidden = true
     const doc = state.doc
     refreshHistory().catch(() => {
       if (state.doc === doc && !signingOut) message('Run history could not be loaded.', true)
@@ -407,7 +408,7 @@ function renderInspector() {
   byId('mcp-node-limit').max = workflowMcp.capability?.max_limit ?? ''
   byId('mcp-node-text').disabled = !workflowMcp.capability
   byId('mcp-node-limit').disabled = !workflowMcp.capability
-  byId('add-mcp-node').hidden = !workflowMcp.capability || state.doc.schema_version >= 3
+  byId('add-mcp-node').hidden = drafts.active() || !workflowMcp.capability || state.doc.schema_version >= 3
   byId('add-mcp-node').disabled = state.doc.nodes.some((node) => node.kind === 'mcp_pure')
   byId('add-condition').hidden = state.doc.schema_version === 2
   byId('add-switch').hidden = state.doc.schema_version === 2
@@ -1443,6 +1444,8 @@ byId('source-port').onchange = action(({ target }) => {
 })
 function addNode(config) {
   storeInspector()
+  const parent = selectedNode() ?? state.doc.nodes[0]
+  if (!parent) throw new Error('Add a manual trigger before connecting a node.')
   const previousVersion = state.doc.schema_version
   if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
   if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
@@ -1457,7 +1460,6 @@ function addNode(config) {
   if (previousVersion < 5 && state.doc.schema_version >= 5) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: 'main' }))
   }
-  const parent = selectedNode() ?? state.doc.nodes[0]
   let count = state.doc.nodes.length
   while (state.doc.nodes.some((node) => node.id === `step-${count}`)) count++
   const previous = point(parent)
@@ -1469,6 +1471,17 @@ function addNode(config) {
   markDirty()
   draw()
 }
+byId('add-draft-trigger').onclick = action(() => {
+  if (!drafts.active() || state.doc.nodes.some(node => node.kind === 'manual')) return
+  storeInspector()
+  let id = 'trigger'
+  for (let number = 2; state.doc.nodes.some(node => node.id === id); number++) id = `trigger-${number}`
+  state.doc.nodes.push({ id, kind: 'manual', position: { x: 60, y: 105 } })
+  state.selected = id
+  markDirty()
+  draw()
+  graph.querySelector(`[data-node="${id}"]`).focus()
+})
 byId('add-node').onclick = action(() => addNode({ kind: 'set', fields: {} }))
 byId('add-transform').onclick = action(() => {
   if (!exactNumbers) throw new Error('Use the workflow API for transform expressions in browsers without exact JSON number support.')
@@ -1527,6 +1540,7 @@ byId('join-add-input').onclick = action(() => {
   redrawJoin(node.inputs.length - 1)
 })
 byId('add-mcp-node').onclick = action(() => {
+  if (drafts.active()) return
   if (!workflowMcp.capability || state.doc.schema_version >= 3 || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
   const { tool, protocol, schema_sha256, fixture_sha256 } = workflowMcp.capability
   addNode({ kind: 'mcp_pure', mcp: { tool, protocol, schema_sha256, fixture_sha256, arguments: { text: '', limit: 16 } } })

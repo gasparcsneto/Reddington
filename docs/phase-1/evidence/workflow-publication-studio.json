@@ -21,7 +21,8 @@
     "pinned_run",
     "newer_publication_conflict",
     "explicit_rebase",
-    "operator_scope"
+    "operator_scope",
+    "empty_draft_recovery"
   ],
   "next_task": "F1-WORKFLOW-DRAFT-CATALOG-CONTRACT"
 }

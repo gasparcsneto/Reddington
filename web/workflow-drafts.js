@@ -18,6 +18,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     el('draft-enter').hidden = Boolean(draft)
     el('draft-enter').disabled = busy
     el('draft-actions').hidden = !draft
+    el('add-draft-trigger').hidden = !draft || view.doc.nodes.some(node => node.kind === 'manual')
     el('draft-review').disabled = busy || !draft?.saved || draft.conflict || Boolean(draft.review) ||
       draft.generation === draft.published
     el('draft-rebase').hidden = !draft?.conflict

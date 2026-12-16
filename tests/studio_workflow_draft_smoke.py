@@ -23,7 +23,9 @@ def exercise(page, base, tokens):
     status = page.locator("#draft-status")
     revision = page.locator("#revision-label")
     name = page.get_by_label("Workflow name")
-    page.get_by_text("Workflow draft", exact=True).press("Enter")
+    overview = page.get_by_text("Workflow draft", exact=True)
+    expect(overview).to_be_visible()
+    overview.press("Enter")
     page.get_by_role("button", name="Edit as draft", exact=True).press("Enter")
     expect(revision).to_have_text("Unsaved draft · No published revision")
     expect(page.get_by_role("button", name="Run published revision")).to_be_disabled()
@@ -39,7 +41,9 @@ def exercise(page, base, tokens):
     page.get_by_role("button", name="Sign out").press("Enter")
     expect(page.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
     operator = sign_in(page, base, tokens, "operator")
-    page.get_by_text("Open saved draft", exact=True).press("Enter")
+    recovery = page.get_by_text("Open saved draft", exact=True)
+    expect(recovery).to_be_visible()
+    recovery.press("Enter")
     page.locator("#draft-workflow-id").fill(workflow)
     page.get_by_role("button", name="Open draft", exact=True).press("Enter")
     expect(name).to_have_value("Saved without publication")
@@ -91,6 +95,19 @@ def exercise(page, base, tokens):
     expect(status).to_have_text("Published revision 3.")
     assert call(base, path, token=operator)["workflow"]["name"] == "A local edit"
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+
+    empty = {"id": "empty-draft", "name": "Empty draft", "schema_version": 1, "nodes": [], "edges": []}
+    call(base, "/api/workflows/empty-draft/draft", method="PUT", token=operator,
+         payload={"workflow": empty, "expected_generation": None, "base_revision": None})
+    page.locator("#draft-workflow-id").fill("empty-draft")
+    page.get_by_role("button", name="Open draft", exact=True).press("Enter")
+    expect(name).to_have_value("Empty draft")
+    page.get_by_role("button", name="＋ Manual trigger", exact=True).press("Enter")
+    expect(page.get_by_role("button", name="trigger Manual trigger")).to_be_focused()
+    page.get_by_role("button", name="Save draft", exact=True).press("Enter")
+    expect(revision).to_have_text("Draft generation 2 · No published revision")
+    assert call(base, "/api/workflows/empty-draft/draft", token=operator)["workflow"]["nodes"][0]["kind"] == "manual"
+
     page.get_by_role("button", name="Sign out").press("Enter")
     expect(page.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
     sign_in(page, base, tokens, "alpha")
@@ -116,7 +133,7 @@ def main():
                     page.close()
             browser.close()
     print(json.dumps({"viewports": VIEWPORTS, "durable_draft": True, "pinned_run": True,
-                      "publication_receipt_retry": True, "base_conflict": True}))
+                      "publication_receipt_retry": True, "base_conflict": True, "empty_draft_recovery": True}))
 
 
 if __name__ == "__main__":
