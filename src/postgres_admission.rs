@@ -6,7 +6,11 @@ use crate::model::{
 };
 use crate::ports::{ExecutionEvents, WorkflowStore};
 use postgres::{Client, GenericClient, Transaction};
+#[cfg(unix)]
+use postgres::{Config, NoTls};
 use std::cell::RefCell;
+#[cfg(unix)]
+use std::{path::Path, time::Duration};
 
 mod leases;
 mod queue;
@@ -105,6 +109,26 @@ pub struct PostgresAdmissionStore {
 }
 
 impl PostgresAdmissionStore {
+    /// Open the experimental store on a caller-selected local PostgreSQL Unix socket.
+    #[cfg(unix)]
+    pub fn connect_unix(socket: &Path, port: u16, database: &str, role: &str) -> Result<Self> {
+        if !socket.is_absolute() || port == 0 || database.is_empty() || role.is_empty() {
+            return Err(Error::Invalid(
+                "invalid local PostgreSQL configuration".into(),
+            ));
+        }
+        let client = Config::new()
+            .host_path(socket)
+            .port(port)
+            .dbname(database)
+            .user(role)
+            .connect_timeout(Duration::from_secs(3))
+            .options("-c search_path=pg_catalog,reddington_pure -c statement_timeout=5000 -c lock_timeout=2500")
+            .connect(NoTls)
+            .map_err(storage_error)?;
+        Self::attach(client)
+    }
+
     /// Attach to an initialized cluster using a connection supplied by the caller.
     pub fn attach(mut client: Client) -> Result<Self> {
         ensure_version(

@@ -83,3 +83,46 @@ Referências no código: [ports](../../src/ports.rs),
 [SQLite](../../src/sqlite.rs).
 
 [Evidência do plano](../phase-1/evidence/distributed-adapter-plan.json) · [Checkpoint](../rades/distributed-adapter-plan-state.json)
+
+## Autoridade do laboratório local
+
+A configuração explícita usa socket Unix, banco, porta e papel. O método
+`connect_unix` valida a configuração, limita conexão e consultas, fixa
+`search_path=pg_catalog,reddington_pure` e retorna erro sanitizado na falha
+de conexão. A composição padrão do aplicativo continua SQLite. Ativar outro
+backend na inicialização do produto exige qualificação própria.
+
+| Operação | Migração | Coordenador | Worker restrito |
+| --- | --- | --- | --- |
+| Criar e migrar schema de execução | Permitida e proprietária | Negada | Negada |
+| Alterar versão do schema | Permitida | Negada | Negada |
+| Publicar, admitir ou cancelar | Papel proprietário dispõe dos privilégios técnicos para manutenção | Permitida | Negada |
+| Observar histórico e etapas | Permitida | Permitida | Permitida |
+| Adquirir ou concluir lease via SQL | Autoridade administrativa do schema | Permitida | Negada |
+| Assumir o papel de migração | Identidade própria | Negada | Negada |
+| Assumir o papel de coordenador | Papel separado | Identidade própria | Negada |
+| Criar tabelas temporárias ou ler schema privado | Fora do contrato de migração | Negada | Negada |
+
+O laboratório abre conexões peer distintas com `session_user` e
+`current_user` por papel. As identidades são mapeadas ao UID do próprio
+teste. Isso qualifica os grants do banco entre papéis. Identidades de
+processo independentes e credenciais operacionais exigem prova separada.
+A fixture revoga os privilégios de `PUBLIC` no banco e em `public` e
+verifica schema proprietário, grants efetivos e acesso negado fora do
+schema. Uma tabela `runs` homônima no schema gravável do coordenador não
+redireciona as consultas qualificadas do adaptador.
+
+### Gate de identidade do lease
+
+A coluna `worker` ainda representa o identificador que o chamador
+autorizado envia ao port. O PostgreSQL limita a identidade da conexão
+pelos grants. A comparação de lease ainda usa um identificador do
+payload, sem vinculá-lo à conexão que recebeu a etapa. Por isso o papel
+restrito fica somente leitura. O ensaio de processos anterior usa um
+coordenador de laboratório confiável para demonstrar recuperação. Qualificar
+workers com autoridade de escrita requer vincular a identidade autenticada
+ao lease e testar que outro worker devidamente autenticado recebe uma
+recusa ao usar o identificador ou a referência do lease alheio.
+
+[Prova de autoridade local](../phase-1/distributed-postgres-local-authority-contract.md) ·
+[Diretriz de supervisão](https://github.com/gasparcsneto/Reddington/pull/154#issuecomment-7761509097)
