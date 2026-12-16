@@ -3,6 +3,10 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   const path = id => `/api/workflows/${encodeURIComponent(id)}`
   let draft = null
   let pending = null
+  let catalogAuthority = null
+  let catalogCursor = null
+  const catalogIds = new Set()
+  const catalog = el('draft-catalog-results')
 
   function available({ doc, operator }) {
     return operator && doc && doc.schema_version !== 2
@@ -14,6 +18,20 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     const busy = Boolean(pending || view.switching || view.executing)
     el('workflow-draft-panel').hidden = !enabled
     el('open-workflow-draft').hidden = !view.operator
+    if (!view.operator || catalogAuthority !== view.authority) {
+      catalogAuthority = view.operator ? view.authority : null
+      catalogCursor = null
+      catalogIds.clear()
+      catalog.replaceChildren()
+      el('draft-catalog-status').textContent = ''
+    }
+    el('draft-catalog-refresh').disabled = busy
+    el('draft-catalog-more').hidden = !catalogCursor
+    el('draft-catalog-more').disabled = busy
+    for (const button of catalog.querySelectorAll('button')) {
+      button.disabled = busy
+      button.setAttribute('aria-current', String(Boolean(draft && button.dataset.workflowId === view.doc?.id)))
+    }
     el('draft-open-button').disabled = busy
     el('draft-enter').hidden = Boolean(draft)
     el('draft-enter').disabled = busy
@@ -119,11 +137,9 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     setStatus('Draft editing enabled.')
   })
 
-  el('draft-open-form').onsubmit = event => {
-    event.preventDefault()
+  function openSaved(id) {
     el('draft-open-status').textContent = ''
     return operate(async (_, signal, active) => {
-      const id = el('draft-workflow-id').value.trim()
       const saved = await read(`${path(id)}/draft`, signal)
       const latest = await optionalRead(path(id), signal)
       if (!active()) return
@@ -133,6 +149,51 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
       start(saved.base_revision, saved.generation, true, saved.base_revision !== revision)
       setStatus(draft.conflict ? 'Review the current publication before rebasing the draft.' : 'Saved draft opened.')
     }, text => { el('draft-open-status').textContent = text })
+  }
+
+  el('draft-open-form').onsubmit = event => {
+    event.preventDefault()
+    return openSaved(el('draft-workflow-id').value.trim())
+  }
+
+  function loadCatalog(after) {
+    return operate(async (_, signal, active) => {
+      const query = after ? `?after=${encodeURIComponent(after)}` : ''
+      const page = await read(`/api/workflow-drafts${query}`, signal)
+      if (!active()) return
+      if (!after) {
+        catalog.replaceChildren()
+        catalogIds.clear()
+      }
+      for (const entry of page.items) {
+        if (catalogIds.has(entry.workflow_id)) continue
+        catalogIds.add(entry.workflow_id)
+        const item = document.createElement('li')
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.dataset.workflowId = entry.workflow_id
+        button.textContent = entry.name || entry.workflow_id
+        button.onclick = () => openSaved(entry.workflow_id)
+        const metadata = document.createElement('small')
+        const details = [entry.workflow_id, `Generation ${entry.generation}`]
+        details.push(entry.base_revision ? `Base revision ${entry.base_revision}` : 'No base revision')
+        details.push(entry.published_revision ? `Published revision ${entry.published_revision}` : 'Unpublished')
+        if (entry.generation_publication) details.push(`Generation published as revision ${entry.generation_publication}`)
+        metadata.textContent = details.join(' · ')
+        item.append(button, metadata)
+        catalog.append(item)
+      }
+      catalogCursor = page.next_after
+      el('draft-catalog-status').textContent = catalogIds.size ? `${catalogIds.size} drafts shown.` : 'No saved drafts.'
+    }, text => { el('draft-catalog-status').textContent = text })
+  }
+
+  el('open-workflow-draft').ontoggle = event => {
+    if (event.currentTarget.open && !catalogIds.size) loadCatalog(null)
+  }
+  el('draft-catalog-refresh').onclick = () => loadCatalog(null)
+  el('draft-catalog-more').onclick = () => {
+    if (catalogCursor) return loadCatalog(catalogCursor)
   }
 
   function save() {

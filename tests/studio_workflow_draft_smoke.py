@@ -41,7 +41,7 @@ def exercise(page, base, tokens):
     page.get_by_role("button", name="Sign out").press("Enter")
     expect(page.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
     operator = sign_in(page, base, tokens, "operator")
-    recovery = page.get_by_text("Open saved draft", exact=True)
+    recovery = page.get_by_text("Saved drafts", exact=True)
     expect(recovery).to_be_visible()
     recovery.press("Enter")
     page.locator("#draft-workflow-id").fill(workflow)

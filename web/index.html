@@ -37,9 +37,13 @@
       </div>
       <nav id="workflows" aria-label="Saved workflows"></nav>
       <details id="open-workflow-draft" hidden>
-        <summary>Open saved draft</summary>
+        <summary>Saved drafts</summary>
+        <button id="draft-catalog-refresh" type="button">Refresh saved drafts</button>
+        <ul id="draft-catalog-results" aria-label="Saved workflow drafts"></ul>
+        <button id="draft-catalog-more" type="button" hidden>More drafts</button>
+        <p id="draft-catalog-status" role="status"></p>
         <form id="draft-open-form">
-          <label for="draft-workflow-id">Workflow ID</label>
+          <label for="draft-workflow-id">Open draft by workflow ID</label>
           <input id="draft-workflow-id" required maxlength="64" pattern="[a-zA-Z0-9_\-]+" spellcheck="false">
           <button id="draft-open-button" type="submit">Open draft</button>
         </form>

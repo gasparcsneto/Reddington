@@ -1326,3 +1326,12 @@ current public revision and the receipt for the saved generation in
 the same query. Next, add catalogue navigation to the Studio library.
 [API and evidence](docs/phase-1/workflow-draft-catalog-api.md) ·
 [Checkpoint](docs/rades/workflow-draft-catalog-api-state.json)
+
+### Workflow draft catalogue in Studio
+
+The Studio library opens and pages through operator-only draft metadata.
+Choosing an entry fetches the current generation while the publication
+library remains separate. The next increment specifies read-only
+comparison of a saved generation with a pinned publication.
+[Studio and evidence](docs/phase-1/workflow-draft-catalog-studio.md) ·
+[Checkpoint](docs/rades/workflow-draft-catalog-studio-state.json)
