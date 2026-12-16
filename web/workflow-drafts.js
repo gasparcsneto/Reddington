@@ -2,6 +2,10 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   const el = id => document.getElementById(id)
   const path = id => `/api/workflows/${encodeURIComponent(id)}`
   let draft = null
+  let comparison = null
+  const comparisonRevision = el('draft-compare-revision')
+  const comparisonStatus = el('draft-comparison-status')
+  const comparisonResults = el('draft-comparison-results')
   let pending = null
   let catalogAuthority = null
   let catalogCursor = null
@@ -16,7 +20,12 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     const view = context()
     const enabled = available(view)
     const busy = Boolean(pending || view.switching || view.executing)
+    if (!enabled && comparison) clearComparison()
     el('workflow-draft-panel').hidden = !enabled
+    comparisonRevision.disabled = busy || !draft?.saved
+    el('draft-compare').disabled = busy || !draft?.saved
+    el('draft-comparison-more').hidden = !comparison?.cursor
+    el('draft-comparison-more').disabled = busy || !draft?.saved
     el('open-workflow-draft').hidden = !view.operator
     if (!view.operator || catalogAuthority !== view.authority) {
       catalogAuthority = view.operator ? view.authority : null
@@ -62,6 +71,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     pending?.abort()
     pending = null
     draft = null
+    clearComparison()
     setStatus('')
     el('draft-open-status').textContent = ''
     el('draft-summary').textContent = ''
@@ -79,6 +89,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   function edited() {
     if (!draft) return
     draft.saved = false
+    clearComparison()
     if (!draft.review?.sent) draft.review = null
     render()
   }
@@ -116,6 +127,8 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
 
   function start(base, generation = null, saved = false, conflict = false) {
     draft = { base, generation, saved, conflict, review: null, published: null }
+    const revision = context().revision
+    comparisonRevision.value = String(revision?.rawJSON ?? revision ?? '')
     el('draft-workflow-id').value = context().doc.id
     el('workflow-draft-panel').open = true
     started()
@@ -205,6 +218,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
       try {
         const saved = await request(`${path(doc.id)}/draft`, body, 'PUT', signal)
         if (!active()) return
+        clearComparison()
         draft.generation = saved.generation
         draft.saved = snapshot === JSON.stringify(doc)
         setStatus(draft.saved ? 'Draft saved.' : 'Draft saved. New edits still need saving.')
@@ -226,11 +240,92 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
       setStatus('A different draft generation is saved. Open it by workflow ID before making changes.')
       return
     }
+    clearComparison()
     draft.base = latest?.revision ?? null
     draft.conflict = false
     draft.saved = false
     rebased(draft.base)
     setStatus('Base updated. Save your draft to create a generation for this revision.')
+  })
+
+  function clearComparison(status = '') {
+    comparison = null
+    el('draft-comparison-pair').textContent = ''
+    comparisonResults.replaceChildren()
+    comparisonStatus.textContent = status
+  }
+
+  function changeLabel(change) {
+    switch (change.kind) {
+      case 'workflow_field':
+        return `Workflow field changed · ${change.field}`
+      case 'node_added':
+        return `Node added · ${change.node}`
+      case 'node_removed':
+        return `Node removed · ${change.node}`
+      case 'node_changed':
+        return `Node changed · ${change.node} · ${change.fields.join(', ')}`
+      case 'edge_changed': {
+        const { from, to, output_kind, output, input } = change.edge
+        return `Connection changed · ${from} ${output_kind} ${output} → ${to} port ${input} · ${change.before_count} → ${change.after_count}`
+      }
+      default:
+        throw new Error('Unsupported workflow change.')
+    }
+  }
+
+  async function readComparison(doc, selection, signal, active) {
+    const source = `${path(doc.id)}/draft/${selection.generation}/comparison/${selection.revision}`
+    const query = selection.cursor ? `?after=${selection.cursor}` : ''
+    comparisonStatus.textContent = 'Loading changes…'
+    try {
+      const page = await read(source + query, signal)
+      if (!active() || comparison !== selection) return
+      if (page.workflow_id !== doc.id || String(page.generation?.rawJSON ?? page.generation) !== selection.generation ||
+          String(page.revision?.rawJSON ?? page.revision) !== selection.revision) {
+        throw new Error('The returned comparison does not match the selected revision and generation.')
+      }
+      const items = page.items.map(change => {
+        const item = document.createElement('li')
+        item.textContent = changeLabel(change)
+        return item
+      })
+      comparisonResults.append(...items)
+      selection.cursor = page.next_after
+      const shown = comparisonResults.childElementCount
+      comparisonStatus.textContent = shown ? `${shown} changes shown.` : 'No changes.'
+    } catch (error) {
+      if (!active() || comparison !== selection) return
+      clearComparison(error.cause?.error === 'conflict'
+        ? 'The saved draft generation changed. Reopen the saved draft and compare again.'
+        : error.message)
+    }
+  }
+
+  comparisonRevision.oninput = () => {
+    clearComparison()
+    render()
+  }
+
+  el('draft-compare-form').onsubmit = event => {
+    event.preventDefault()
+    return operate(async ({ doc }, signal, active) => {
+      capture()
+      if (!draft?.saved) {
+        clearComparison('Save your draft before comparing revisions.')
+        return
+      }
+      const revision = comparisonRevision.value
+      const generation = String(draft.generation?.rawJSON ?? draft.generation)
+      clearComparison()
+      comparison = { generation, revision, cursor: null }
+      el('draft-comparison-pair').textContent = `Draft generation ${generation} · Published revision ${revision}`
+      await readComparison(doc, comparison, signal, active)
+    }, clearComparison)
+  }
+
+  el('draft-comparison-more').onclick = () => operate(async ({ doc }, signal, active) => {
+    if (draft?.saved && comparison?.cursor) await readComparison(doc, comparison, signal, active)
   })
 
   el('draft-review').onclick = () => operate(() => {

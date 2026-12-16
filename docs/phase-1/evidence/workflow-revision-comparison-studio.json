@@ -1,0 +1,26 @@
+{
+  "baseline": "fb7125608df6099e8de887d6952f6116359b1750",
+  "baseline_ci": 49709418064,
+  "command": "python3 tests/studio_workflow_revision_comparison_smoke.py",
+  "network": "isolated loopback",
+  "browser": "Chromium",
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "checks": [
+    "explicit_published_revision",
+    "stable_comparison_pages",
+    "read_only",
+    "stale_generation",
+    "late_response_discarded",
+    "operator_scope"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-RESTORE-CONTRACT"
+}

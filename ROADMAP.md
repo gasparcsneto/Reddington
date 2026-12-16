@@ -1363,3 +1363,12 @@ revision remains comparable after a new publication. A changed draft
 generation returns a conflict. Next, display the comparison in Studio.
 [API and evidence](docs/phase-1/workflow-revision-comparison-api.md) ·
 [Checkpoint](docs/rades/workflow-revision-comparison-api-state.json)
+
+### Workflow comparison in Studio
+
+Studio compares a saved generation against a selected public revision
+and displays change metadata in pages. Editing or switching context
+clears the comparison. Next, specify restoring a historical revision
+as a new draft generation while preserving the active publication.
+[Studio and evidence](docs/phase-1/workflow-revision-comparison-studio.md) ·
+[Checkpoint](docs/rades/workflow-revision-comparison-studio-state.json)
