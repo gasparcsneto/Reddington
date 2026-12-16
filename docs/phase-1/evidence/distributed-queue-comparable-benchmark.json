@@ -1,0 +1,483 @@
+{
+  "baseline": "595798992af62473ef0a7ceeac93a5cbd73d6138",
+  "baseline_ci": 49722486568,
+  "scope": "local direct SQL synthetic queue with matched transaction boundaries",
+  "source_sha256": "dedb1037405cc2dffb5d62b3d5911897116f1a5092c52c185c6d801c53425c9b",
+  "drivers": {
+    "signed_index_sha256": "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412",
+    "packages": {
+      "python3-psycopg": {
+        "Package": "python3-psycopg",
+        "Version": "3.2.6-1",
+        "Architecture": "all",
+        "Filename": "pool/main/p/psycopg3/python3-psycopg_3.2.6-1_all.deb",
+        "Size": "124368",
+        "SHA256": "7c8365166a7142256ff6cd2405232b1270dacbf822b32ce7980fac9e33d6d158"
+      },
+      "python3-typing-extensions": {
+        "Package": "python3-typing-extensions",
+        "Version": "4.13.2-1",
+        "Architecture": "all",
+        "Filename": "pool/main/p/python-typing-extensions/python3-typing-extensions_4.13.2-1_all.deb",
+        "Size": "90500",
+        "SHA256": "b67662f211c35c17c74a0725bc7c8ffc3b126c650e2a2525593adee06f2bbf69"
+      }
+    }
+  },
+  "environment": {
+    "kernel": "Linux",
+    "machine": "x86_64",
+    "visible_cpus": 5,
+    "cpu_quota_us": 400000,
+    "cpu_period_us": 100000,
+    "memory_limit_bytes": 17179869184,
+    "python": "Python 3.13.5",
+    "postgresql": "postgres (PostgreSQL) 17.12 (Debian 17.12-0+deb13u1)",
+    "sqlite_durability": {
+      "journal_mode": "WAL",
+      "synchronous": "FULL",
+      "foreign_keys": true
+    },
+    "postgresql_durability": {
+      "fsync": "on",
+      "synchronous_commit": "on",
+      "full_page_writes": "on",
+      "listen_addresses": ""
+    }
+  },
+  "measurements": {
+    "fixture_payload_bytes": 128,
+    "sqlite_version": "3.46.1",
+    "psycopg_version": "3.2.6",
+    "libpq_version": 170012,
+    "samples": [
+      {
+        "round": 1,
+        "backend": "sqlite",
+        "workers": 1,
+        "jobs": 128,
+        "connections_during_measurement": 2,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.252,
+          "p95": 0.364,
+          "p99": 0.491
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 0.461,
+          "p95": 0.69,
+          "p99": 0.855
+        },
+        "completion_jobs_per_second": 2198.63,
+        "admission_and_execution_jobs_per_second": 1369.418,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0279,
+        "client_rss_kib_after": 28752,
+        "separate_server_usage": null,
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 251.755,
+          "reopen_poll_to_claim_ms": 251.156,
+          "empty_claim_attempts": 227,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 1,
+        "backend": "postgresql",
+        "workers": 1,
+        "jobs": 128,
+        "connections_during_measurement": 2,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.445,
+          "p95": 0.643,
+          "p99": 0.789
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 1.069,
+          "p95": 1.446,
+          "p99": 1.58
+        },
+        "completion_jobs_per_second": 894.032,
+        "admission_and_execution_jobs_per_second": 629.713,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0761,
+        "client_rss_kib_after": 29304,
+        "separate_server_usage": {
+          "comparable_process_set": true,
+          "cpu_seconds": 0.05,
+          "summed_process_rss_kib_after": 70052,
+          "process_count": 8
+        },
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 250.739,
+          "reopen_poll_to_claim_ms": 249.214,
+          "empty_claim_attempts": 192,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 1,
+        "backend": "sqlite",
+        "workers": 4,
+        "jobs": 128,
+        "connections_during_measurement": 5,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.428,
+          "p95": 2.95,
+          "p99": 45.831
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 0.646,
+          "p95": 1.019,
+          "p99": 68.022
+        },
+        "completion_jobs_per_second": 1105.398,
+        "admission_and_execution_jobs_per_second": 592.985,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0641,
+        "client_rss_kib_after": 29964,
+        "separate_server_usage": null,
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 251.467,
+          "reopen_poll_to_claim_ms": 250.8,
+          "empty_claim_attempts": 225,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 1,
+        "backend": "postgresql",
+        "workers": 4,
+        "jobs": 128,
+        "connections_during_measurement": 5,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 2.061,
+          "p95": 3.582,
+          "p99": 4.717
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 4.713,
+          "p95": 7.755,
+          "p99": 9.088
+        },
+        "completion_jobs_per_second": 743.103,
+        "admission_and_execution_jobs_per_second": 528.491,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.2916,
+        "client_rss_kib_after": 30072,
+        "separate_server_usage": {
+          "comparable_process_set": true,
+          "cpu_seconds": 0.08,
+          "summed_process_rss_kib_after": 110456,
+          "process_count": 11
+        },
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 251.321,
+          "reopen_poll_to_claim_ms": 249.851,
+          "empty_claim_attempts": 200,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 2,
+        "backend": "postgresql",
+        "workers": 1,
+        "jobs": 128,
+        "connections_during_measurement": 2,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.425,
+          "p95": 0.58,
+          "p99": 0.846
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 1.168,
+          "p95": 1.527,
+          "p99": 1.732
+        },
+        "completion_jobs_per_second": 834.292,
+        "admission_and_execution_jobs_per_second": 604.806,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0727,
+        "client_rss_kib_after": 30144,
+        "separate_server_usage": {
+          "comparable_process_set": true,
+          "cpu_seconds": 0.05,
+          "summed_process_rss_kib_after": 69008,
+          "process_count": 8
+        },
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 251.169,
+          "reopen_poll_to_claim_ms": 249.471,
+          "empty_claim_attempts": 191,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 2,
+        "backend": "sqlite",
+        "workers": 1,
+        "jobs": 128,
+        "connections_during_measurement": 2,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.291,
+          "p95": 0.406,
+          "p99": 0.483
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 0.602,
+          "p95": 0.812,
+          "p99": 1.025
+        },
+        "completion_jobs_per_second": 1880.06,
+        "admission_and_execution_jobs_per_second": 1198.273,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0276,
+        "client_rss_kib_after": 30184,
+        "separate_server_usage": null,
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 250.217,
+          "reopen_poll_to_claim_ms": 249.716,
+          "empty_claim_attempts": 227,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 2,
+        "backend": "postgresql",
+        "workers": 4,
+        "jobs": 128,
+        "connections_during_measurement": 5,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 1.698,
+          "p95": 3.177,
+          "p99": 3.753
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 4.161,
+          "p95": 6.424,
+          "p99": 7.025
+        },
+        "completion_jobs_per_second": 910.976,
+        "admission_and_execution_jobs_per_second": 642.024,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.2458,
+        "client_rss_kib_after": 30248,
+        "separate_server_usage": {
+          "comparable_process_set": true,
+          "cpu_seconds": 0.04,
+          "summed_process_rss_kib_after": 110644,
+          "process_count": 11
+        },
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 251.695,
+          "reopen_poll_to_claim_ms": 250.239,
+          "empty_claim_attempts": 200,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 2,
+        "backend": "sqlite",
+        "workers": 4,
+        "jobs": 128,
+        "connections_during_measurement": 5,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.273,
+          "p95": 0.402,
+          "p99": 30.174
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 0.538,
+          "p95": 0.829,
+          "p99": 49.248
+        },
+        "completion_jobs_per_second": 1406.166,
+        "admission_and_execution_jobs_per_second": 829.65,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0341,
+        "client_rss_kib_after": 30300,
+        "separate_server_usage": null,
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 250.885,
+          "reopen_poll_to_claim_ms": 250.39,
+          "empty_claim_attempts": 225,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 3,
+        "backend": "sqlite",
+        "workers": 1,
+        "jobs": 128,
+        "connections_during_measurement": 2,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.239,
+          "p95": 0.362,
+          "p99": 0.469
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 0.47,
+          "p95": 0.645,
+          "p99": 0.877
+        },
+        "completion_jobs_per_second": 2141.72,
+        "admission_and_execution_jobs_per_second": 1370.519,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0266,
+        "client_rss_kib_after": 30300,
+        "separate_server_usage": null,
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 251.061,
+          "reopen_poll_to_claim_ms": 250.588,
+          "empty_claim_attempts": 227,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 3,
+        "backend": "postgresql",
+        "workers": 1,
+        "jobs": 128,
+        "connections_during_measurement": 2,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.442,
+          "p95": 0.709,
+          "p99": 1.662
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 1.06,
+          "p95": 1.364,
+          "p99": 1.768
+        },
+        "completion_jobs_per_second": 909.876,
+        "admission_and_execution_jobs_per_second": 628.716,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0795,
+        "client_rss_kib_after": 30308,
+        "separate_server_usage": {
+          "comparable_process_set": true,
+          "cpu_seconds": 0.05,
+          "summed_process_rss_kib_after": 69404,
+          "process_count": 8
+        },
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 250.804,
+          "reopen_poll_to_claim_ms": 248.847,
+          "empty_claim_attempts": 195,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 3,
+        "backend": "sqlite",
+        "workers": 4,
+        "jobs": 128,
+        "connections_during_measurement": 5,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 0.314,
+          "p95": 0.462,
+          "p99": 30.008
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 0.504,
+          "p95": 0.646,
+          "p99": 44.959
+        },
+        "completion_jobs_per_second": 1325.756,
+        "admission_and_execution_jobs_per_second": 802.994,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.0334,
+        "client_rss_kib_after": 30328,
+        "separate_server_usage": null,
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 252.763,
+          "reopen_poll_to_claim_ms": 252.24,
+          "empty_claim_attempts": 226,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      },
+      {
+        "round": 3,
+        "backend": "postgresql",
+        "workers": 4,
+        "jobs": 128,
+        "connections_during_measurement": 5,
+        "unique_completed_jobs": 128,
+        "committed_events": 384,
+        "admission_latency_ms": {
+          "p50": 2.199,
+          "p95": 3.426,
+          "p99": 4.074
+        },
+        "claim_to_completion_client_latency_ms": {
+          "p50": 7.53,
+          "p95": 12.42,
+          "p99": 14.966
+        },
+        "completion_jobs_per_second": 492.505,
+        "admission_and_execution_jobs_per_second": 386.311,
+        "empty_claim_attempts": 0,
+        "client_cpu_seconds": 0.4191,
+        "client_rss_kib_after": 30340,
+        "separate_server_usage": {
+          "comparable_process_set": true,
+          "cpu_seconds": 0.09,
+          "summed_process_rss_kib_after": 112404,
+          "process_count": 11
+        },
+        "recovery_after_worker_disconnect": {
+          "lease_ms": 250,
+          "abandon_to_claim_ms": 251.843,
+          "reopen_poll_to_claim_ms": 249.546,
+          "empty_claim_attempts": 171,
+          "stale_finish_refused": true,
+          "completed_once": true
+        }
+      }
+    ]
+  },
+  "next_task": "F1-DISTRIBUTED-ADAPTER-PLAN"
+}
