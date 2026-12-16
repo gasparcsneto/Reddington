@@ -1,0 +1,26 @@
+{
+  "baseline": "2b3a08289a7424c57d7036a96b9fd972ef31e3f7",
+  "baseline_ci": 49706018290,
+  "command": "python3 tests/studio_workflow_draft_catalog_smoke.py",
+  "network": "isolated loopback",
+  "browser": "Chromium",
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "checks": [
+    "lazy_catalog",
+    "stable_cursor_for_21_drafts",
+    "published_library_isolated",
+    "fresh_generation_on_open",
+    "refresh_restarts_pagination",
+    "profile_isolation"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-COMPARISON-CONTRACT"
+}

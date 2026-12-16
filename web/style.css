@@ -439,3 +439,10 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #open-workflow-draft input { width: 100%; }
 #open-workflow-draft button, .workflow-draft-panel button { min-height: 44px; max-width: 100%; }
 #draft-open-status:empty, #draft-status:empty { display: none; }
+
+
+#draft-catalog-results { list-style: none; padding: 0; display: grid; gap: 7px; }
+#draft-catalog-results:empty, #draft-catalog-status:empty { display: none; }
+#draft-catalog-results button { width: 100%; text-align: start; }
+#draft-catalog-results button[aria-current="true"] { background: #efdcd3; border-color: #d7b4a6; }
+#draft-catalog-results small { display: block; color: var(--muted); font-size: .75rem; }

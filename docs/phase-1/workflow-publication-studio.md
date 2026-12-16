@@ -2,8 +2,8 @@
 
 Em **Workflow draft**, o operador pode abrir o documento atual para
 edição em rascunho. **Save draft** grava uma geração, com a revisão-base
-e o ID do workflow visíveis. **Open saved draft** reabre uma geração
-persistida pelo ID, inclusive quando o workflow ainda não foi publicado.
+e o ID do workflow visíveis. Em **Saved drafts**, o operador pode reabrir
+uma geração pelo ID, inclusive quando o workflow ainda não foi publicado.
 Um rascunho sem gatilho manual pode receber o primeiro gatilho no canvas.
 
 **Review publication** mostra a geração salva e sua revisão-base antes
