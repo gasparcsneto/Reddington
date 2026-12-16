@@ -2,14 +2,14 @@
 
 use postgres::config::SslMode;
 use postgres::{Client, Config, NoTls};
-use reddington::model::{Error, MAX_OPEN_RUNS, Publication, StartRun, Workflow};
-use reddington::ports::{ExecutionEvents, WorkflowStore};
+use reddington::model::{Claim, Error, MAX_OPEN_RUNS, Publication, Result, StartRun, Workflow};
+use reddington::ports::{ExecutionEvents, Failure, WorkflowStore};
 use reddington::postgres_admission::{PostgresAdmissionStore, migrate};
 use serde_json::json;
 use std::env;
 use std::path::Path;
 use std::sync::Barrier;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn client() -> Client {
     let path =
@@ -234,5 +234,293 @@ fn postgres_pure_admission_contract() {
             .unwrap()
             .run_id,
         old.run_id
+    );
+}
+
+fn legacy_run(control: &mut Client) -> i64 {
+    control.batch_execute(
+        "CREATE SCHEMA reddington_pure;
+         CREATE TABLE reddington_pure.metadata (singleton BOOLEAN PRIMARY KEY CHECK(singleton), version INTEGER NOT NULL);
+         INSERT INTO reddington_pure.metadata VALUES(TRUE,1);",
+    ).unwrap();
+    control
+        .batch_execute(include_str!(
+            "../src/postgres_admission/0001-publication.sql"
+        ))
+        .unwrap();
+    let document = serde_json::to_string(&fixture(10)).unwrap();
+    control
+        .execute(
+            "INSERT INTO reddington_pure.workflows VALUES('pure','Workflow 10',1)",
+            &[],
+        )
+        .unwrap();
+    control
+        .execute(
+            "INSERT INTO reddington_pure.revisions VALUES('pure',1,$1)",
+            &[&document],
+        )
+        .unwrap();
+    let run: i64 = control
+        .query_one(
+            "INSERT INTO reddington_pure.runs(workflow_id,revision,input,state,created_ms)
+         VALUES('pure',1,'{\"numeric\":1.0}','queued',0) RETURNING id",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    control.execute(
+        "INSERT INTO reddington_pure.steps VALUES($1,'start',NULL,'ready',0),($1,'result','start','waiting',0)",
+        &[&run],
+    ).unwrap();
+    control
+        .execute(
+            "INSERT INTO reddington_pure.events VALUES($1,1,'run.queued',0)",
+            &[&run],
+        )
+        .unwrap();
+    run
+}
+
+type LeaseSnapshot = (
+    String,
+    Option<String>,
+    Option<i64>,
+    i64,
+    Option<String>,
+    i64,
+);
+
+fn lease_snapshot(control: &mut Client, claim: &Claim) -> LeaseSnapshot {
+    let row = control
+        .query_one(
+            "SELECT s.state,s.worker,s.deadline_ms,s.epoch,s.output,
+            (SELECT COUNT(*) FROM reddington_pure.events WHERE run_id=s.run_id)
+         FROM reddington_pure.steps s WHERE s.run_id=$1 AND s.node_id=$2",
+            &[&claim.run_id, &claim.node.id],
+        )
+        .unwrap();
+    (
+        row.get(0),
+        row.get(1),
+        row.get(2),
+        row.get(3),
+        row.get(4),
+        row.get(5),
+    )
+}
+
+enum HeldLock {
+    Queue,
+    Step,
+}
+
+fn expect_stale_after_wait(
+    control: &mut Client,
+    claim: &Claim,
+    held_lock: HeldLock,
+    mutate: impl FnOnce(&mut PostgresAdmissionStore) -> Result<()> + Send,
+) {
+    let mut connection = client();
+    let pid: i32 = connection
+        .query_one("SELECT pg_backend_pid()", &[])
+        .unwrap()
+        .get(0);
+    let mut store = PostgresAdmissionStore::attach(connection).unwrap();
+    let deadline: i64 = control.query_one(
+        "UPDATE reddington_pure.steps SET deadline_ms=floor(extract(epoch FROM clock_timestamp())*1000)::bigint+1200
+         WHERE run_id=$1 AND node_id=$2 RETURNING deadline_ms",
+        &[&claim.run_id,&claim.node.id],
+    ).unwrap().get(0);
+    let expected = lease_snapshot(control, claim);
+    let mut guard = control.transaction().unwrap();
+    match held_lock {
+        HeldLock::Queue => guard.query_one(
+            "SELECT version FROM reddington_pure.metadata WHERE singleton FOR UPDATE",
+            &[],
+        ),
+        HeldLock::Step => guard.query_one(
+            "SELECT epoch FROM reddington_pure.steps WHERE run_id=$1 AND node_id=$2 FOR UPDATE",
+            &[&claim.run_id, &claim.node.id],
+        ),
+    }
+    .unwrap();
+    let mut monitor = client();
+    std::thread::scope(|scope| {
+        let operation = scope.spawn(|| mutate(&mut store));
+        let limit = Instant::now() + Duration::from_millis(900);
+        loop {
+            let row = monitor.query_one(
+                "SELECT wait_event_type, floor(extract(epoch FROM clock_timestamp())*1000)::bigint
+                 FROM pg_stat_activity WHERE pid=$1",
+                &[&pid],
+            ).unwrap();
+            let waiting = row.get::<_, Option<String>>(0).as_deref() == Some("Lock");
+            assert!(
+                Instant::now() < limit,
+                "fixture worker did not wait for the PostgreSQL lock"
+            );
+            if waiting {
+                assert!(
+                    row.get::<_, i64>(1) < deadline,
+                    "lease must be live at lock wait"
+                );
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let now: i64 = monitor
+            .query_one(
+                "SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        std::thread::sleep(Duration::from_millis((deadline - now).max(0) as u64 + 5));
+        guard.commit().unwrap();
+        assert_eq!(operation.join().unwrap().unwrap_err(), Error::StaleLease);
+    });
+    assert_eq!(lease_snapshot(control, claim), expected);
+}
+
+#[test]
+#[ignore = "requires a separate disposable PostgreSQL Unix-socket cluster"]
+fn postgres_pure_leases_contract() {
+    let mut control = client();
+    let run = legacy_run(&mut control);
+    assert!(matches!(
+        PostgresAdmissionStore::attach(client()),
+        Err(Error::Storage(_))
+    ));
+    migrate(&mut control).unwrap();
+    migrate(&mut control).unwrap();
+    let mut left = PostgresAdmissionStore::attach(client()).unwrap();
+    let mut right = PostgresAdmissionStore::attach(client()).unwrap();
+    assert_eq!(left.events(run, 0, 10).unwrap()[0].kind, "run.queued");
+    let barrier = Barrier::new(2);
+    let claims = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            left.claim_pure("left").unwrap()
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            right.claim_pure("right").unwrap()
+        });
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    let mut claims = claims.into_iter().flatten();
+    let original = claims.next().unwrap();
+    assert!(claims.next().is_none());
+    assert_eq!(
+        (original.run_id, original.epoch, original.attempt),
+        (run, 1, 1)
+    );
+    let mut forged = original.clone();
+    forged.epoch += 1;
+    assert_eq!(
+        right.heartbeat_pure(&forged).unwrap_err(),
+        Error::StaleLease
+    );
+    forged.epoch = original.epoch;
+    forged.worker = "other".to_owned();
+    assert_eq!(
+        right.heartbeat_pure(&forged).unwrap_err(),
+        Error::StaleLease
+    );
+    assert!(right.heartbeat_pure(&original).unwrap() >= original.deadline_ms);
+
+    let snapshot = lease_snapshot(&mut control, &original);
+    control.batch_execute(
+        "CREATE FUNCTION reddington_pure.reject_result_event() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'controlled lease fixture failure'; END $$;
+         CREATE TRIGGER reject_result_event BEFORE INSERT ON reddington_pure.events FOR EACH ROW
+         WHEN (NEW.kind='step.succeeded') EXECUTE FUNCTION reddington_pure.reject_result_event();",
+    ).unwrap();
+    assert!(matches!(
+        left.finish_pure(&original, &original.input),
+        Err(Error::Storage(_))
+    ));
+    assert_eq!(lease_snapshot(&mut control, &original), snapshot);
+    assert!(right.claim_pure("right").unwrap().is_none());
+    control
+        .batch_execute("DROP TRIGGER reject_result_event ON reddington_pure.events;")
+        .unwrap();
+
+    left.finish_pure(&original, &original.input).unwrap();
+    let result = right.claim_pure("right").unwrap().unwrap();
+    assert_eq!(result.node.id, "result");
+    assert_eq!(original.input, result.input);
+    right.finish_pure(&result, &result.input).unwrap();
+    let events = left.events(run, 0, 16).unwrap();
+    assert_eq!(
+        events.iter().map(|e| e.sequence).collect::<Vec<_>>(),
+        (1..=7).collect::<Vec<_>>()
+    );
+    assert_eq!(events.last().unwrap().kind, "run.succeeded");
+    assert_eq!(events[2].worker.as_deref(), Some(original.worker.as_str()));
+    assert_eq!(events[2].node_id.as_deref(), Some("start"));
+
+    let admitted = left.submit(request("pure", Some("expired")), 0).unwrap();
+    let first = left.claim_pure("left").unwrap().unwrap();
+    expect_stale_after_wait(&mut control, &first, HeldLock::Queue, |store| {
+        store.heartbeat_pure(&first).map(|_| ())
+    });
+    let second = right.claim_pure("right").unwrap().unwrap();
+    assert_eq!((second.epoch, second.attempt), (2, 2));
+    assert_eq!(left.heartbeat_pure(&first).unwrap_err(), Error::StaleLease);
+    expect_stale_after_wait(&mut control, &second, HeldLock::Step, |store| {
+        store.finish_pure(&second, &second.input)
+    });
+    let third = left.claim_pure("left").unwrap().unwrap();
+    assert_eq!((third.epoch, third.attempt), (3, 3));
+    assert_eq!(third.run_id, admitted.run_id);
+    expect_stale_after_wait(&mut control, &third, HeldLock::Queue, |store| {
+        store.fail_pure(&third, Failure::Transient)
+    });
+    assert!(right.claim_pure("right").unwrap().is_none());
+    let state = control.query_one(
+        "SELECT r.state,s.state,s.failure FROM reddington_pure.runs r JOIN reddington_pure.steps s ON s.run_id=r.id
+         WHERE r.id=$1 AND s.node_id='start'",
+        &[&admitted.run_id],
+    ).unwrap();
+    assert_eq!(state.get::<_, String>(0), "dead_letter");
+    assert_eq!(state.get::<_, String>(1), "dead_letter");
+    assert_eq!(state.get::<_, String>(2), "lease_attempt_limit");
+    let events = left.events(admitted.run_id, 0, 30).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "step.lease_expired")
+            .count(),
+        3
+    );
+    assert_eq!(events.last().unwrap().kind, "run.dead_letter");
+
+    let retry = left.submit(request("pure", Some("retry")), 0).unwrap();
+    let pending = left.claim_pure("left").unwrap().unwrap();
+    left.fail_pure(&pending, Failure::Transient).unwrap();
+    let row = control.query_one(
+        "SELECT s.ready_ms,e.time_ms FROM reddington_pure.steps s JOIN reddington_pure.events e ON s.run_id=e.run_id
+         WHERE s.run_id=$1 AND s.node_id='start' AND e.kind='step.retry_scheduled'",
+        &[&retry.run_id],
+    ).unwrap();
+    assert_eq!(row.get::<_, i64>(0) - row.get::<_, i64>(1), 100);
+    control
+        .execute(
+            "UPDATE reddington_pure.steps SET ready_ms=0 WHERE run_id=$1 AND node_id='start'",
+            &[&retry.run_id],
+        )
+        .unwrap();
+    let retried = right.claim_pure("right").unwrap().unwrap();
+    assert_eq!(retried.attempt, 2);
+    left.fail_pure(&retried, Failure::InvalidOutput).unwrap();
+    assert_eq!(
+        left.events(retry.run_id, 0, 15)
+            .unwrap()
+            .last()
+            .unwrap()
+            .kind,
+        "run.dead_letter"
     );
 }

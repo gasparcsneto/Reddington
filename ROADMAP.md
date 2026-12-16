@@ -1491,3 +1491,11 @@ remains the default. The next increment covers durable worker leases
 under the same opt-in boundary.
 [Admission contract](docs/phase-1/distributed-postgres-pure-admission.md) ·
 [Checkpoint](docs/rades/distributed-postgres-pure-admission-state.json)
+
+### Optional PostgreSQL worker leases
+
+The local PostgreSQL laboratory can claim and recover pure nodes with
+database-time fencing and atomic output and events. The next increment
+completes the shared queue port for the pure workflow slice.
+[Lease contract](docs/phase-1/distributed-postgres-lease-store.md) ·
+[Checkpoint](docs/rades/distributed-postgres-lease-store-state.json)
