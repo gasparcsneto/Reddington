@@ -76,6 +76,7 @@ jobs:
           python3 tests/local_model_context_guard_smoke.py
           python3 tests/profile_context_attachments_smoke.py
           python3 tests/icm_context_routing_smoke.py
+          python3 tests/icm_route_retention_smoke.py
           python3 tests/shared_model_turn_smoke.py
           python3 tests/skills_api_smoke.py
           python3 tests/skills_turn_smoke.py

@@ -1,0 +1,11 @@
+{
+  "baseline": "90f05c89057726b91413889a0eb68de9e56f25e1",
+  "baseline_ci": 49700030574,
+  "command": "python3 tests/icm_route_retention_smoke.py",
+  "peer": "simulated guarded provider on isolated loopback",
+  "new_turn_after_expiration": 404,
+  "same_request_key_returns_old_receipt": true,
+  "persisted_receipt_after_restart": true,
+  "cross_profile_history_denied": true,
+  "provider_requests_after_expiration": 0
+}

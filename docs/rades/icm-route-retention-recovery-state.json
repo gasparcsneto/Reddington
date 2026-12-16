@@ -1,0 +1,15 @@
+{
+  "branch": "feat/f1-icm-route-retention-recovery",
+  "predecessor": "docs/rades/icm-local-model-qualification-state.json",
+  "baseline": "90f05c89057726b91413889a0eb68de9e56f25e1",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "plan_digest": "1f37a2001cd0d38259a7b7e78c0ae0a18d43c46016910215035ea35e36dae6dc",
+  "completed": {
+    "F1-ICM-PILOT": "docs/phase-1/evidence/icm-context-routing.json",
+    "F1-ICM-CONTEXT-ROUTING": "docs/phase-1/icm-context-routing.md",
+    "F1-ICM-ROUTE-DISCOVERY": "docs/phase-1/icm-route-discovery.md",
+    "F1-ICM-LOCAL-MODEL-QUALIFICATION": "docs/phase-1/icm-local-model-qualification.md",
+    "F1-ICM-ROUTE-RETENTION-RECOVERY": "docs/phase-1/icm-route-retention-recovery.md"
+  },
+  "claim": "https://github.com/gasparcsneto/Reddington/tree/rades/claims/f1-icm-route-retention-recovery"
+}
