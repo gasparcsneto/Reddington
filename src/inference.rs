@@ -5,6 +5,7 @@ use axum::extract::Extension;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::stream;
+use reddington::context_routing::ContextRoute;
 use reddington::model::valid_id;
 use reddington::model_turns::{
     MAX_MODEL_INPUT_BYTES, MAX_MODEL_OUTPUT_BYTES, MODEL_TURN_WINDOW_MS, ModelFinish, ModelOutput,
@@ -51,6 +52,8 @@ struct ContextPolicy {
     build_info: String,
     context_tokens: u32,
     template_sha256: String,
+    #[serde(default, skip_serializing)]
+    context_routes: Vec<ContextRoute>,
 }
 
 impl ContextPolicy {
@@ -123,6 +126,9 @@ impl LocalModel {
             Err(std::env::VarError::NotPresent) => PROVIDER.into(),
             _ => return Err("invalid model configuration ID".into()),
         };
+        if let Bridge::Guarded(policy) = &bridge {
+            ContextRoute::validate_catalog(&policy.context_routes, &profiles)?;
+        }
         Ok(Some(Arc::new(Self {
             port,
             bridge,
@@ -142,6 +148,16 @@ impl LocalModel {
 
     pub(crate) fn checks_context(&self) -> bool {
         matches!(self.bridge, Bridge::Guarded(_))
+    }
+
+    pub(crate) fn context_route(&self, profile: &str, task: &str) -> Option<&ContextRoute> {
+        let Bridge::Guarded(policy) = &self.bridge else {
+            return None;
+        };
+        policy
+            .context_routes
+            .iter()
+            .find(|route| route.profile == profile && route.task == task)
     }
 
     fn spawn(&self, contextual: bool) -> std::io::Result<Child> {

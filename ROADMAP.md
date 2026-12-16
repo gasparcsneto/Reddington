@@ -12,6 +12,10 @@
 
 Each phase requires acceptance tests and review. The local product uses Rust, Axum, Tokio and SQLite with an independent browser editor. ADRs record the current stack and deferred alternatives.
 
+The independent ICM lane starts with deterministic context routes for
+local profile turns. It reuses the existing admission, private memory,
+skill grants and guarded model bridge. [ICM integration and evidence](docs/phase-1/icm-context-routing.md).
+
 ## Phase 0 checkpoint
 
 The active draft PR includes pinned reference inventories, acceptance cases, the

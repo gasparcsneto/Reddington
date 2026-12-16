@@ -1,6 +1,7 @@
 //! Durable admission and completion for profile-scoped local model turns.
 use crate::agent::MemoryNote;
 pub use crate::agent::RecalledMemory;
+use crate::context_routing::{ContextRoute, ContextRouteReceipt};
 use crate::model::{Error, Result, valid_id};
 use crate::skills::{SkillAccess, SkillAttachment, SkillSelection};
 use crate::sqlite::{SqliteStore, check_scope, decode, encode, memory_note};
@@ -46,14 +47,21 @@ pub struct ModelTurnRequest {
     pub input: String,
     pub recall_key: Option<String>,
     pub skill: Option<SkillSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_route: Option<String>,
 }
 
 impl ModelTurnRequest {
-    fn fingerprint(&self) -> Result<[u8; 32]> {
+    fn fingerprint(&self, route_digest: Option<&str>) -> Result<[u8; 32]> {
         if !valid_id(&self.request_key)
             || self.input.trim().is_empty()
             || self.input.len() > MAX_MODEL_INPUT_BYTES
             || self.recall_key.as_deref().is_some_and(|key| !valid_id(key))
+            || self
+                .context_route
+                .as_deref()
+                .is_some_and(|task| !valid_id(task))
+            || (self.context_route.is_some() && (self.skill.is_some() || self.recall_key.is_some()))
         {
             return Err(Error::Invalid("invalid model turn request".into()));
         }
@@ -65,6 +73,10 @@ impl ModelTurnRequest {
         digest.update(PROVIDER.as_bytes());
         digest.update(b"\n");
         digest.update(encode(self)?.as_bytes());
+        if let Some(route_digest) = route_digest {
+            digest.update(b"\ncontext-route:\n");
+            digest.update(route_digest.as_bytes());
+        }
         Ok(digest.finalize().into())
     }
 }
@@ -95,6 +107,8 @@ pub struct ModelTurnPolicy<'a> {
 pub struct ModelTurnContext {
     pub skill: Option<SkillSelection>,
     pub memory: Option<RecalledMemory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_route: Option<ContextRouteReceipt>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -250,6 +264,18 @@ impl SqliteStore {
         policy: ModelTurnPolicy<'_>,
         live_clock: impl FnOnce() -> Result<i64>,
     ) -> Result<ModelTurnAdmission> {
+        self.admit_model_turn_with_route(login, session, request, policy, None, live_clock)
+    }
+
+    pub fn admit_model_turn_with_route(
+        &mut self,
+        login: ModelTurnLogin<'_>,
+        session: &str,
+        request: ModelTurnRequest,
+        policy: ModelTurnPolicy<'_>,
+        route: Option<&ContextRoute>,
+        live_clock: impl FnOnce() -> Result<i64>,
+    ) -> Result<ModelTurnAdmission> {
         let profile = login.profile;
         login.access.require_profile(profile)?;
         if !policy.granted {
@@ -259,12 +285,25 @@ impl SqliteStore {
         if !valid_id(policy.config_id) {
             return Err(Error::Invalid("invalid model configuration ID".into()));
         }
-        let fingerprint = request.fingerprint()?;
+        if request.context_route.as_deref() != route.map(|route| route.task.as_str())
+            || route.is_some_and(|route| route.profile != profile)
+        {
+            return Err(Error::Forbidden);
+        }
+        if let Some(route) = route {
+            route.validate()?;
+        }
+        let route_digest = route.map(ContextRoute::digest).transpose()?;
+        let fingerprint = request.fingerprint(route_digest.as_deref())?;
+        let skill_selection = route
+            .and_then(|route| route.skill.as_ref())
+            .or(request.skill.as_ref());
+        let memory_key = route
+            .and_then(|route| route.recall_key.as_deref())
+            .or(request.recall_key.as_deref());
         let tx = self.write()?;
         let now = live_clock()?;
-        let authorized_skill = request
-            .skill
-            .as_ref()
+        let authorized_skill = skill_selection
             .map(|selection| selection.admit(&tx, login.access, profile))
             .transpose()?;
         if let Some((fingerprint_before, receipt)) =
@@ -286,14 +325,17 @@ impl SqliteStore {
         let skill = authorized_skill
             .map(|admission| admission.attach(&tx, login.access))
             .transpose()?;
-        let memory = request
-            .recall_key
-            .as_deref()
+        let memory = memory_key
             .map(|key| memory_note(&tx, profile, key, now)?.ok_or(Error::NotFound))
             .transpose()?;
+        let context_route = route
+            .zip(route_digest)
+            .map(|(route, digest)| route.receipt(digest, skill.as_ref(), memory.as_ref()))
+            .transpose()?;
         let context = ModelTurnContext {
-            skill: request.skill,
+            skill: skill_selection.cloned(),
             memory: memory.as_ref().map(RecalledMemory::from),
+            context_route,
         };
         tx.execute(
             "INSERT INTO model_turns(profile,session,request_key,request_digest,login_digest,

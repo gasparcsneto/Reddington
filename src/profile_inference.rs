@@ -91,7 +91,9 @@ async fn start(
     if access.profile() != Some(profile.as_str()) || !model.allows_profile(&profile) {
         return Err(Error::Forbidden.into());
     }
-    if (request.skill.is_some() || request.recall_key.is_some()) && !model.checks_context() {
+    if (request.skill.is_some() || request.recall_key.is_some() || request.context_route.is_some())
+        && !model.checks_context()
+    {
         return Err(
             Error::Invalid("Local model context attachments are unavailable".into()).into(),
         );
@@ -103,7 +105,12 @@ async fn start(
     let login_access = access.clone();
     let admission = db(store.clone(), move |store| {
         authority.with_live_model_login(&login_access, &profile, |login| {
-            let admitted = store.admit_model_turn(
+            let route = request
+                .context_route
+                .as_deref()
+                .map(|task| config.context_route(&profile, task).ok_or(Error::NotFound))
+                .transpose()?;
+            let admitted = store.admit_model_turn_with_route(
                 login,
                 &session,
                 request,
@@ -112,6 +119,7 @@ async fn start(
                     granted: true,
                     slot_reserved,
                 },
+                route,
                 || login_access.active().then(now_ms).ok_or(Error::Forbidden),
             )?;
             match admitted {

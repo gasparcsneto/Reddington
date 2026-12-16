@@ -646,6 +646,7 @@ mod tests {
                         input: "synthetic".into(),
                         recall_key: None,
                         skill: None,
+                        context_route: None,
                     },
                     ModelTurnPolicy {
                         config_id: "fixture",

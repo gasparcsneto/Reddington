@@ -308,6 +308,8 @@ def local_head():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pr", type=int, help="Open draft to attest via the GitHub CLI")
+    parser.add_argument("--lane", choices=("primary", "icm"), default="primary",
+                        help="Choose the existing primary queue or the independent ICM checkpoint")
     parser.add_argument("--claim", action="store_true", help="Claim one task on this registered runner")
     parser.add_argument("--wait-ci", type=int, metavar="SECONDS",
                         help="Resume persisted CI polling for up to 600 seconds (0 for a due poll only)")
@@ -316,8 +318,13 @@ def main():
         parser.error("--claim and --wait-ci require an authenticated draft PR")
     if args.wait_ci is not None and not 0 <= args.wait_ci <= 600:
         parser.error("--wait-ci must be between 0 and 600 seconds")
-    state = json.loads(CHECKPOINT.read_text())
-    plan = json.loads(PLAN.read_text())
+    checkpoint, plan_path, ledger_path = CHECKPOINT, PLAN, LEDGER
+    if args.lane == "icm":
+        checkpoint = Path("docs/rades/icm-context-routing-state.json")
+        plan_path = Path("docs/rades/icm-context-routing-plan.json")
+        ledger_path = Path(".rades/icm-context-routing.sqlite")
+    state = json.loads(checkpoint.read_text())
+    plan = json.loads(plan_path.read_text())
     try:
         next_task = check_checkpoint(state, plan)
         result = {"next_task": next_task, "claimed": False}
@@ -339,7 +346,7 @@ def main():
                 raise ValueError("Use a clean checkout at the exact attested draft head")
             result.update(pr=args.pr, active_prs=active, head=local, ci_run=run)
         if args.claim:
-            with closing(connect(LEDGER)) as db:
+            with closing(connect(ledger_path)) as db:
                 db.executescript(ledger.SCHEMA + CLAIM_SCHEMA)
                 task = durable_claim(db, plan, state, args.pr, local, run)
             result.update(claimed=task is not None, task=task)

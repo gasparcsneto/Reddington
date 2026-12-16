@@ -1,0 +1,27 @@
+{
+  "baseline": "a8147bcfcd81676a1d9415eab624746608dfdc59",
+  "baseline_ci": 49694424864,
+  "pilot_version": "v0.1",
+  "pilot_archive_sha256": "ac310a330729b3e5b8812d1c8bcc8639b6611b9797287eef119f32597fabc7c5",
+  "pilot_reddington_fixture_sha256": "d159dcc085a50908d9199e4c561e4abe59029e899ffbfc19123d2c372cd363e3",
+  "pilot_tests_passed": 10,
+  "integration_rust_passed": 229,
+  "integration_rust_ignored": 2,
+  "pilot_resume_result": {
+    "files": 2,
+    "content_bytes": 817,
+    "content_budget_bytes": 8192,
+    "tool_permissions_granted": 0
+  },
+  "checks": [
+    "authorized_drive_connector_materialized_the_archive_and_matching_reddington_packet",
+    "reviewed_pilot_tests_passed_without_network_in_read_only_sandbox",
+    "synthetic_http_integration_selects_skill_memory_or_both",
+    "foreign_profiles_unauthorized_operators_unknown_tasks_and_oversized_context_are_rejected",
+    "revoked_skill_grant_cannot_be_bypassed_by_a_context_route",
+    "route_receipt_is_persistent_and_retains_legacy_model_turn_compatibility",
+    "changing_the_trusted_route_conflicts_with_the_original_request_key"
+  ],
+  "scope": "Pilot fixtures and new synthetic test data. The product uses its real local admission and guarded bridge against a simulated loopback provider.",
+  "next_task": "F1-ICM-ROUTE-DISCOVERY"
+}
