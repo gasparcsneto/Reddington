@@ -1,0 +1,14 @@
+{
+  "baseline": "3d17a53671a620f63239ea51bf24c89b5c352668",
+  "baseline_ci": 49704463211,
+  "command": "python3 -m unittest discover -s tests -p test_workflow_draft_catalog_contract.py",
+  "scope": "reference model for operator metadata listing over temporary SQLite",
+  "checks_passed": 4,
+  "checks": [
+    "operator_scope_and_metadata_projection",
+    "bounded_page_and_cursor_format",
+    "binary_cursor_and_inserts_between_pages",
+    "current_publication_and_generation_receipt"
+  ],
+  "next_task": "F1-WORKFLOW-DRAFT-CATALOG-API"
+}
