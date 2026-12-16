@@ -1,0 +1,21 @@
+{
+  "baseline": "6fbdafe3368ad265973a8370f3259b02017bd001",
+  "baseline_ci": 49713798915,
+  "scope": "Local HTTP with synthetic workflows and SQLite, in an isolated network namespace",
+  "result": "passed",
+  "command": "python3 tests/workflow_revision_restore_api_smoke.py",
+  "checks": [
+    "operator_only_and_session_revocation",
+    "explicit_nullable_generation_and_bounded_body",
+    "not_found_and_stale_confirmation",
+    "idempotent_receipt_after_reopen_preserves_newer_draft",
+    "active_publication_and_run_revision_preserved",
+    "protected_mcp_fixture_blocked"
+  ],
+  "regressions": [
+    "tests/workflow_draft_api_smoke.py",
+    "tests/workflow_draft_catalog_smoke.py",
+    "tests/workflow_revision_comparison_api_smoke.py"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-RESTORE-STUDIO"
+}

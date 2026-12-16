@@ -1391,3 +1391,13 @@ the active publication and existing runs. Next, expose confirmation
 and receipt recovery through the authenticated operator API.
 [Store and evidence](docs/phase-1/workflow-revision-restore-store.md) ·
 [Checkpoint](docs/rades/workflow-revision-restore-store-state.json)
+
+### Workflow revision restoration API
+
+An authenticated operator can confirm one published source and recover
+its restoration receipt using the same request key and selectors. A
+loopback test verifies conflicts, restart recovery and preservation of
+the active publication and run. Next, add an explicit Studio review
+with safe receipt recovery and no implicit publication.
+[API and evidence](docs/phase-1/workflow-revision-restore-api.md) ·
+[Checkpoint](docs/rades/workflow-revision-restore-api-state.json)

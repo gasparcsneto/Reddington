@@ -8,7 +8,10 @@ use axum::extract::{Path, RawQuery, Request, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use reddington::model::Revision;
-use reddington::workflow_draft::{SaveWorkflowDraft, WorkflowDraft, WorkflowDraftPage};
+use reddington::workflow_draft::{
+    RestoreWorkflowDraft, SaveWorkflowDraft, WorkflowDraft, WorkflowDraftPage,
+    WorkflowDraftRestoration,
+};
 use reddington::workflow_revision_comparison::{Comparison, Selector};
 use serde::Deserialize;
 
@@ -17,6 +20,7 @@ pub fn routes() -> Router<Store> {
         .route("/api/workflow-drafts", get(list))
         .route("/api/workflows/{id}/draft", get(read).put(save))
         .route("/api/workflows/{id}/draft/publish", post(publish))
+        .route("/api/workflows/{id}/draft/restore", post(restore))
         .route(
             "/api/workflows/{id}/draft/{generation}/comparison/{revision}",
             get(compare),
@@ -125,6 +129,20 @@ async fn compare(
                     limit: limit as usize,
                 },
             )
+        })
+        .await
+        .map(Json)
+}
+async fn restore(
+    operator: Operator,
+    State(store): State<Store>,
+    Path(id): Path<String>,
+    request: Request,
+) -> HttpResult<Json<WorkflowDraftRestoration>> {
+    let input = body::<RestoreWorkflowDraft>(request, "Invalid workflow draft restoration").await?;
+    operator
+        .run(store, move |store, scope, access| {
+            store.restore_workflow_draft(scope, &id, input, clock(access)?)
         })
         .await
         .map(Json)
