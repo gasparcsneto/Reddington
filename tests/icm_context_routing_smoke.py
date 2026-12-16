@@ -76,6 +76,13 @@ def main():
             alpha = signin(base, "alpha", tokens["alpha"])
             beta = signin(base, "beta", tokens["beta"])
             operator = signin(base, "operator", tokens["operator"])
+            for token in (beta, operator):
+                assert "context_routes" not in call(base, "/api/models", token=token)[1]
+            catalog = call(base, "/api/models", token=alpha)[1]["context_routes"]
+            assert catalog[0] == {"task": "resume", "content_budget_bytes": 8192, "uses_skill": True,
+                                  "uses_memory": True}
+            assert {item["task"] for item in catalog} == {entry["task"] for entry in routes}
+            assert all(set(item) == set(catalog[0]) for item in catalog)
             before = len(trace)
             for selector, status in [
                 ("unknown", 404),

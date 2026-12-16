@@ -151,13 +151,19 @@ impl LocalModel {
     }
 
     pub(crate) fn context_route(&self, profile: &str, task: &str) -> Option<&ContextRoute> {
-        let Bridge::Guarded(policy) = &self.bridge else {
-            return None;
+        self.context_routes(profile)
+            .find(|route| route.task == task)
+    }
+
+    pub(crate) fn context_routes<'a>(
+        &'a self,
+        profile: &str,
+    ) -> impl Iterator<Item = &'a ContextRoute> {
+        let routes = match &self.bridge {
+            Bridge::Guarded(policy) => policy.context_routes.as_slice(),
+            Bridge::External(_) => &[],
         };
-        policy
-            .context_routes
-            .iter()
-            .find(|route| route.profile == profile && route.task == task)
+        routes.iter().filter(move |route| route.profile == profile)
     }
 
     fn spawn(&self, contextual: bool) -> std::io::Result<Child> {
