@@ -11,7 +11,7 @@ const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
-const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [] }
+const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [], partialRun: null, partialPending: false }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const portability = workflowPortability(apiFetch, openWorkflow, listWorkflows)
@@ -122,12 +122,15 @@ function point(node) {
 function markDirty() {
   state.dirty = true
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision} · edited` : 'Draft'
+  renderPartialLaunch()
 }
 
 function showRevision() {
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
   portability.publication(state.doc, state.revision)
   retention.publication(state.doc?.id, state.revision)
+  renderPartialLaunch()
+  decoratePartialNodes()
 }
 
 function joinPortOffset(index) {
@@ -246,6 +249,7 @@ function draw() {
   }
   drawWires()
   renderInspector()
+  decoratePartialNodes()
 }
 
 function selectedNode() {
@@ -323,6 +327,7 @@ function renderInspector() {
   }
   renderJoin(isJoin ? selected : null)
   byId('remove-node').disabled = !editable
+  renderPartialLaunch()
 }
 
 function renderCall(node) {
@@ -435,6 +440,7 @@ function resetRun() {
   renderWaits([])
   renderBatches([])
   renderRunRelations({ steps: [] })
+  renderPartialRun(null)
 }
 
 function useDocument(doc, revision) {
@@ -507,7 +513,8 @@ async function refreshHistory(signal) {
     const button = document.createElement('button')
     button.type = 'button'
     const expired = run.expired_ms !== undefined
-    button.textContent = `#${run.id} · ${expired ? 'expired' : run.state.replaceAll('_', ' ')}`
+    const target = run.partial_target ? ` · partial to ${run.partial_target}` : ''
+    button.textContent = `#${run.id}${target} · ${expired ? 'expired' : run.state.replaceAll('_', ' ')}`
     button.setAttribute('aria-current', String(!expired && state.run === run.id))
     button.disabled = expired
     if (expired) {
@@ -685,6 +692,7 @@ async function save() {
 }
 
 function drawRun(run) {
+  renderPartialRun(run)
   const pill = byId('run-state')
   pill.dataset.state = run.state
   byId('cancel-run').hidden = Boolean(run.parent_run) || terminal.has(run.state)
@@ -1181,6 +1189,65 @@ byId('remove-node').onclick = action(() => {
   draw()
 })
 byId('save').onclick = action(save)
+function renderPartialLaunch() {
+  const button = byId('run-partial-start')
+  const available = session?.principal.role === 'operator' && Boolean(state.doc) && state.doc.schema_version !== 2
+  button.hidden = !available
+  button.disabled = !available || state.partialPending || state.dirty || !state.revision
+  byId('run-partial-needs-save').hidden = !available || Boolean(state.revision) && !state.dirty
+}
+
+function decoratePartialNodes() {
+  const scope = state.partialRun
+  const visible = scope?.workflow_id === state.doc?.id && scope?.revision === state.revision
+  const members = visible ? new Set(scope.plan.nodes) : null
+  for (const button of graph.children) {
+    button.classList.toggle('outside-partial-run', Boolean(members && !members.has(button.dataset.node)))
+  }
+}
+
+function renderPartialRun(run) {
+  const scope = run?.partial
+  state.partialRun = scope ? { ...scope, workflow_id: run.workflow_id, revision: run.revision } : null
+  byId('run-partial-scope').hidden = !scope
+  byId('replay-run').textContent = scope ? 'Replay partial run' : 'Replay pinned revision'
+  const nodes = byId('run-partial-nodes')
+  nodes.replaceChildren()
+  if (scope) {
+    byId('run-partial-target').textContent = scope.plan.target
+    byId('run-partial-revision').textContent = String(run.revision)
+    byId('run-partial-outcome').textContent = scope.target_state === 'skipped' ? 'Target skipped by a condition.' :
+      `Target ${scope.target_state.replaceAll('_', ' ')}.`
+    for (const id of scope.plan.nodes) {
+      const item = document.createElement('li')
+      item.textContent = id
+      nodes.append(item)
+    }
+  }
+  decoratePartialNodes()
+}
+
+byId('run-partial-start').onclick = action(async () => {
+  if (state.partialPending || session?.principal.role !== 'operator' || !state.revision) return
+  storeInspector()
+  if (state.dirty) return
+  const { doc, revision } = state
+  const target = selectedNode()?.id
+  if (!target) return
+  const input = object(byId('input').value, 'Run input', workflowJson)
+  state.partialPending = true
+  renderPartialLaunch()
+  try {
+    const queued = await request(`/api/workflows/${encodeURIComponent(doc.id)}/partial-runs`, { revision, target, input })
+    if (state.doc !== doc || state.revision !== revision) return
+    await watch(queued.run_id)
+    message(`Partial run #${queued.run_id} submitted through ${target}.`)
+  } finally {
+    state.partialPending = false
+    renderPartialLaunch()
+  }
+})
+
 byId('run').onclick = action(async () => {
   const button = byId('run')
   button.disabled = true

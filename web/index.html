@@ -113,6 +113,18 @@
           <button id="replay-run" type="button" hidden>Replay pinned revision</button>
         </div>
       </div>
+      <section id="run-partial-scope" aria-labelledby="run-partial-heading" hidden>
+        <h3 id="run-partial-heading">Partial run</h3>
+        <dl>
+          <div><dt>Target node</dt><dd id="run-partial-target"></dd></div>
+          <div><dt>Published revision</dt><dd id="run-partial-revision"></dd></div>
+        </dl>
+        <p id="run-partial-outcome" role="status"></p>
+        <details>
+          <summary>Nodes in this run</summary>
+          <ul id="run-partial-nodes" aria-label="Nodes in the partial run"></ul>
+        </details>
+      </section>
       <section id="run-waits" aria-labelledby="run-waits-title" role="status" hidden>
         <h3 id="run-waits-title">Sleeping steps</h3>
         <ul id="run-wait-deadlines"></ul>
@@ -589,6 +601,8 @@
         </select>
       </label>
       <p id="port-types" class="port-types"></p>
+      <button id="run-partial-start" type="button" hidden>Run to selected node</button>
+      <p id="run-partial-needs-save" hidden>Save a revision to run to this node.</p>
       <label id="set-fields-control" for="fields">Set fields
         <textarea id="fields" rows="7" spellcheck="false"></textarea>
       </label>

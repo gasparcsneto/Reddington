@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/workflow-partial-execution-engine-state.json")
-PLAN = Path("docs/rades/workflow-partial-execution-engine-plan.json")
-LEDGER = Path(".rades/workflow-partial-execution-engine.sqlite")
+CHECKPOINT = Path("docs/rades/workflow-partial-execution-studio-state.json")
+PLAN = Path("docs/rades/workflow-partial-execution-studio-plan.json")
+LEDGER = Path(".rades/workflow-partial-execution-studio.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2
