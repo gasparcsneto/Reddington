@@ -33,6 +33,7 @@ let effectRequest
 let effectPending = false
 let session
 let signingOut = false
+let inspection = null
 let agentSending = false
 let delegation
 const memoryEditor = { profile: '', target: '', busy: false }
@@ -497,6 +498,7 @@ function resetRun() {
   stopStream()
   state.run = null
   resetWorkflowMcp()
+  resetInspection()
   const pill = byId('run-state')
   pill.textContent = 'Ready'
   pill.dataset.state = 'ready'
@@ -790,6 +792,7 @@ async function save() {
 }
 
 function drawRun(run) {
+  attachInspection(run)
   state.handlerRun = Boolean(run.failure_source)
   renderPartialRun(run)
   renderRoutes(run)
@@ -817,6 +820,132 @@ function drawRun(run) {
   workflowMcp.run = run
   renderWorkflowMcp()
 }
+
+function clearInspectionPayload() {
+  byId('inspection-inputs').replaceChildren()
+  byId('inspection-output').hidden = true
+  const checkpoint = byId('inspection-checkpoint')
+  checkpoint.hidden = true
+  checkpoint.textContent = ''
+}
+
+function resetInspection() {
+  inspection?.pending?.abort()
+  inspection = null
+  const panel = byId('run-inspection')
+  panel.hidden = true
+  panel.open = false
+  byId('inspection-node').replaceChildren(new Option('Choose a node', ''))
+  byId('inspection-refresh').disabled = true
+  byId('inspection-publication').textContent = ''
+  byId('inspection-status').textContent = ''
+  clearInspectionPayload()
+}
+
+function attachInspection(run) {
+  if (signingOut || session?.principal.role !== 'operator' || run.id === inspection?.run) return
+  resetInspection()
+  inspection = { run: run.id, workflow: run.workflow_id, revision: run.revision,
+    authority: session, partial: Boolean(run.partial), nodes: new Set(run.steps.map(step => step.node_id)) }
+  const chooser = byId('inspection-node')
+  for (const node of inspection.nodes) chooser.add(new Option(node, node))
+  byId('inspection-publication').textContent = `Run #${run.id} · ${run.workflow_id} · Revision ${run.revision}`
+  byId('run-inspection').hidden = false
+}
+
+function inspectionActive(view, controller) {
+  return inspection === view && state.run === view.run && session === view.authority &&
+    !signingOut && !controller.signal.aborted
+}
+
+async function readInspection(view, path, render) {
+  view.pending?.abort()
+  const controller = new AbortController()
+  view.pending = controller
+  const status = byId('inspection-status')
+  status.textContent = 'Reading saved execution…'
+  try {
+    const value = await readWorkflowApi(path, controller.signal)
+    if (inspectionActive(view, controller)) render(value)
+  } catch (error) {
+    if (!inspectionActive(view, controller)) return
+    clearInspectionPayload()
+    status.textContent = {
+      run_details_expired: 'Run details have expired.',
+      forbidden: 'Inspection is unavailable for this publication.',
+    }[error.cause?.error] ?? error.message
+  } finally {
+    if (view.pending === controller) view.pending = null
+  }
+}
+
+byId('run-inspection').ontoggle = () => {
+  const view = inspection
+  if (!byId('run-inspection').open || !view?.partial || view.pending) return
+  readInspection(view, `/api/workflows/${encodeURIComponent(view.workflow)}?revision=${view.revision}`, ({ workflow }) => {
+    const chooser = byId('inspection-node')
+    for (const { id } of workflow.nodes) {
+      if (view.nodes.has(id)) continue
+      chooser.add(new Option(`${id} · outside projection`, id))
+      view.nodes.add(id)
+    }
+    view.partial = false
+    byId('inspection-status').textContent = ''
+  })
+}
+
+function inspectNode(payload, port) {
+  const view = inspection
+  const node = byId('inspection-node').value
+  if (!view || !node || !view.nodes.has(node)) return
+  const query = payload ? new URLSearchParams({ payload, ...(port ? { port } : {}) }) : ''
+  const path = `/api/runs/${view.run}/steps/${encodeURIComponent(node)}/inspection${query ? '?' + query : ''}`
+  clearInspectionPayload()
+  readInspection(view, path, (record) => {
+    if (record.run !== view.run || record.workflow !== view.workflow ||
+        record.revision !== view.revision || record.node !== node) throw new Error('Checkpoint publication changed.')
+    const stateLabel = record.state.replaceAll('_', ' ')
+    byId('inspection-status').textContent = `${node} · ${stateLabel}` +
+      (record.attempt === undefined ? '' : ` · Attempt ${record.attempt}`) +
+      (record.failure ? ` · ${record.failure}` : '') +
+      (payload && record.checkpoint === undefined ? ' · Checkpoint unavailable' : '')
+    const inputs = byId('inspection-inputs')
+    for (const input of record.inputs) {
+      const item = document.createElement('li')
+      const source = input.source.kind === 'workflow_input' ? 'Workflow input' :
+        [input.source.node, input.source.from_route ?? input.source.from_port].filter(Boolean).join(' / ')
+      item.textContent = `${input.port} · ${source} · ${input.state.replaceAll('_', ' ')}` +
+        (input.decision ? ` · Decision ${input.decision}` : '')
+      if (input.state === 'produced') {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = `Read input ${input.port}`
+        button.onclick = () => inspectNode('input', input.port)
+        item.append(' ', button)
+      }
+      inputs.append(item)
+    }
+    byId('inspection-output').hidden = record.output !== 'produced'
+    if (record.checkpoint !== undefined) {
+      const checkpoint = byId('inspection-checkpoint')
+      checkpoint.textContent = JSON.stringify(record.checkpoint, null, 2)
+      checkpoint.hidden = false
+      checkpoint.focus({ preventScroll: true })
+    }
+  })
+}
+
+byId('inspection-node').onchange = () => {
+  byId('inspection-refresh').disabled = !byId('inspection-node').value
+  if (byId('inspection-node').value) inspectNode()
+  else {
+    inspection?.pending?.abort()
+    byId('inspection-status').textContent = ''
+    clearInspectionPayload()
+  }
+}
+byId('inspection-refresh').onclick = () => inspectNode()
+byId('inspection-output').onclick = () => inspectNode('output')
 
 function decorateRoutes() {
   const scope = state.namedRun
@@ -1016,6 +1145,7 @@ async function signedEvents(id, source, signal) {
 async function watch(id, signal) {
   stopStream()
   resetWorkflowMcp()
+  resetInspection()
   state.run = id
   byId('events').replaceChildren()
   let run
@@ -1802,7 +1932,7 @@ function shareAction(operation) {
 
 function shareTime(expires) {
   const time = document.createElement('time')
-  displayMemoryExpiry(time, expires)
+  displayUtcTime(time, expires)
   return time
 }
 
@@ -2579,7 +2709,7 @@ function showSharedModelTurn(turn, keepLiveText = false) {
   byId('agent-shared-recorded').textContent = `${source.owner} / ${source.key}`
   byId('agent-shared-recorded-revision').textContent = source.revision
   byId('agent-shared-recorded-grant').textContent = source.grant_id
-  displayMemoryExpiry(byId('agent-shared-recorded-deadline'), turn.deadline_ms)
+  displayUtcTime(byId('agent-shared-recorded-deadline'), turn.deadline_ms)
   byId('agent-shared-recorded-outcome').textContent = turn.completion?.finish ?? turn.reason ?? label
   const usage = turn.completion?.usage
   byId('agent-shared-recorded-usage').textContent = usage
@@ -2591,7 +2721,7 @@ function showSharedModelTurn(turn, keepLiveText = false) {
 
 function showRecordedMemory(memory) {
   const time = byId('agent-memory-recorded-time')
-  const expires = displayMemoryExpiry(byId('agent-memory-recorded-expiry'), memory?.expires_ms)
+  const expires = displayUtcTime(byId('agent-memory-recorded-expiry'), memory?.expires_ms)
   byId('agent-memory-receipt').hidden = !memory
   byId('agent-memory-recorded').textContent = memory?.key ?? ''
   byId('agent-memory-expiry-label').hidden = !expires
@@ -3065,6 +3195,7 @@ byId('signin-form').onsubmit = action(async (event) => {
 
 byId('sign-out').onclick = action(async () => {
   signingOut = true
+  resetInspection()
   invalidatePartialLaunch()
   renderPartialLaunch()
   goals.reset()

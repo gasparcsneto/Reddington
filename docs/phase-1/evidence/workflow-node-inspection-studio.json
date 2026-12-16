@@ -1,0 +1,12 @@
+{
+  "baseline": "e98706f33a5f746e7860ed697960ca16d556ec1e",
+  "baseline_ci": 49697157379,
+  "browser": "Chromium",
+  "network": "isolated loopback",
+  "viewports": [[1440, 900], [390, 844]],
+  "commands": ["python3 tests/studio_workflow_node_inspection_smoke.py",
+               "python3 tests/workflow_node_inspection_smoke.py"],
+  "checks": ["publication_pin", "per_port_provenance", "bounded_checkpoint_on_demand",
+             "exact_decimal", "skipped_vs_outside_projection", "retention_http_410"],
+  "next_task": "F1-WORKFLOW-PUBLICATION-CONTRACT"
+}

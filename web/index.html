@@ -184,6 +184,17 @@
         <h3 id="run-relations-title" tabindex="-1">Related runs</h3>
         <ul id="related-runs"></ul>
       </section>
+      <details id="run-inspection" hidden>
+        <summary>Inspect node checkpoints</summary>
+        <p id="inspection-publication"></p>
+        <label for="inspection-node">Node</label>
+        <select id="inspection-node"><option value="">Choose a node</option></select>
+        <button id="inspection-refresh" type="button" disabled>Read metadata</button>
+        <p id="inspection-status" role="status"></p>
+        <ul id="inspection-inputs" aria-label="Recorded inputs"></ul>
+        <button id="inspection-output" type="button" hidden>Read output</button>
+        <pre id="inspection-checkpoint" class="inspection-checkpoint" aria-label="Recorded checkpoint" tabindex="0" hidden></pre>
+      </details>
       <section id="workflow-mcp-panel" aria-labelledby="workflow-mcp-title" hidden>
         <h2 id="workflow-mcp-title">MCP step approval</h2>
         <p id="workflow-mcp-step"></p>

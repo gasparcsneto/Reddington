@@ -1263,3 +1263,12 @@ scope, named routes, pinned child runs and expired details. The next
 increment brings this inspection into Studio.
 [API and evidence](docs/phase-1/workflow-node-inspection-api.md) ·
 [Checkpoint](docs/rades/workflow-node-inspection-api-state.json)
+
+### Node inspection in Studio
+
+Operators can inspect an executed node from run history, select a recorded
+input port, or read one output checkpoint. Studio scopes the request to the
+run's publication and distinguishes skipped nodes from nodes outside a partial
+projection. The next increment specifies separate draft and publication lifecycles.
+[Studio and evidence](docs/phase-1/workflow-node-inspection-studio.md) ·
+[Checkpoint](docs/rades/workflow-node-inspection-studio-state.json)

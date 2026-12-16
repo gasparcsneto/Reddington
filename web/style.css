@@ -63,6 +63,10 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .status-pill { border: 1px solid #d8d3c8; border-radius: 20px; padding: 2px 8px; font-size: .73rem; }
 .status-pill[data-state="succeeded"] { color: #14613d; border-color: #74ad8e; }
 .status-pill[data-state="dead_letter"] { color: #9d2b23; border-color: #c66860; }
+#run-inspection { margin: 0 15px 10px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: 7px; overflow-wrap: anywhere; }
+#run-inspection button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+#inspection-inputs { padding-inline-start: 20px; }
+.inspection-checkpoint { min-width: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #run-waits, #run-batches, #run-relations { padding: 0 15px; font-size: .83rem; overflow-wrap: anywhere; }
 #run-waits h3, #run-batches h3, #run-relations h3 { font-size: inherit; margin: 0; }
 #run-wait-deadlines, #run-batch-progress, #related-runs { margin: 4px 0 12px; padding-inline-start: 20px; }
