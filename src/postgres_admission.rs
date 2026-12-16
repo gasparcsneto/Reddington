@@ -1,4 +1,4 @@
-//! Explicitly configured PostgreSQL publication and admission for pure IR v1 workflows.
+//! Explicit PostgreSQL storage for pure IR v1 workflows.
 
 use crate::model::{
     Admission, Error, Event, MAX_OPEN_RUNS, NodeKind, Publication, Result, Revision, StartRun,
@@ -8,46 +8,13 @@ use crate::ports::{ExecutionEvents, WorkflowStore};
 use postgres::{Client, GenericClient, Transaction};
 use std::cell::RefCell;
 
-const SCHEMA_VERSION: i32 = 1;
+mod leases;
 
-const INITIAL_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS reddington_pure.workflows (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    revision BIGINT
-);
-CREATE TABLE IF NOT EXISTS reddington_pure.revisions (
-    workflow_id TEXT NOT NULL REFERENCES reddington_pure.workflows(id),
-    revision BIGINT NOT NULL,
-    document TEXT NOT NULL,
-    PRIMARY KEY(workflow_id, revision)
-);
-CREATE TABLE IF NOT EXISTS reddington_pure.runs (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    workflow_id TEXT NOT NULL,
-    revision BIGINT NOT NULL,
-    idempotency_key TEXT,
-    input TEXT NOT NULL,
-    state TEXT NOT NULL,
-    created_ms BIGINT NOT NULL,
-    FOREIGN KEY(workflow_id, revision) REFERENCES reddington_pure.revisions(workflow_id, revision),
-    UNIQUE(workflow_id, idempotency_key)
-);
-CREATE TABLE IF NOT EXISTS reddington_pure.steps (
-    run_id BIGINT NOT NULL REFERENCES reddington_pure.runs(id),
-    node_id TEXT NOT NULL,
-    parent_id TEXT,
-    state TEXT NOT NULL,
-    ready_ms BIGINT NOT NULL,
-    PRIMARY KEY(run_id, node_id)
-);
-CREATE TABLE IF NOT EXISTS reddington_pure.events (
-    run_id BIGINT NOT NULL REFERENCES reddington_pure.runs(id),
-    sequence BIGINT NOT NULL,
-    kind TEXT NOT NULL,
-    time_ms BIGINT NOT NULL,
-    PRIMARY KEY(run_id, sequence)
-);";
+const SCHEMA_VERSION: i32 = 2;
+
+const INITIAL_SCHEMA: &str = include_str!("postgres_admission/0001-publication.sql");
+
+const LEASE_SCHEMA: &str = include_str!("postgres_admission/0002-leases.sql");
 
 fn storage_error(error: postgres::Error) -> Error {
     match error.code() {
@@ -111,11 +78,21 @@ pub fn migrate(client: &mut Client) -> Result<()> {
          INSERT INTO reddington_pure.metadata VALUES (TRUE, 1) ON CONFLICT DO NOTHING;",
     )
     .map_err(storage_error)?;
-    ensure_version(
-        &mut tx,
-        "SELECT version FROM reddington_pure.metadata WHERE singleton FOR UPDATE",
-    )?;
-    tx.batch_execute(INITIAL_SCHEMA).map_err(storage_error)?;
+    let version: i32 = tx
+        .query_one(
+            "SELECT version FROM reddington_pure.metadata WHERE singleton FOR UPDATE",
+            &[],
+        )
+        .map_err(storage_error)?
+        .get(0);
+    match version {
+        1 => {
+            tx.batch_execute(INITIAL_SCHEMA).map_err(storage_error)?;
+            tx.batch_execute(LEASE_SCHEMA).map_err(storage_error)?;
+        }
+        SCHEMA_VERSION => {}
+        _ => return Err(Error::Storage("unsupported PostgreSQL queue schema".into())),
+    }
     tx.commit().map_err(storage_error)
 }
 
@@ -310,7 +287,7 @@ impl ExecutionEvents for PostgresAdmissionStore {
         let limit = i64::from(limit.clamp(1, 200));
         let rows = client
             .query(
-                "SELECT sequence,kind,time_ms FROM reddington_pure.events
+                "SELECT sequence,kind,time_ms,node_id,worker FROM reddington_pure.events
              WHERE run_id=$1 AND sequence>$2 ORDER BY sequence LIMIT $3",
                 &[&run_id, &after, &limit],
             )
@@ -322,8 +299,8 @@ impl ExecutionEvents for PostgresAdmissionStore {
                 run_id,
                 kind: row.get(1),
                 time_ms: row.get(2),
-                node_id: None,
-                worker: None,
+                node_id: row.get(3),
+                worker: row.get(4),
                 approval_generation: None,
                 operator: None,
                 branch: None,

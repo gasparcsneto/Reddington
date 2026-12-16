@@ -11,6 +11,7 @@ from postgres_queue_probe import server
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bin-dir', type=Path, required=True)
+    parser.add_argument('--contract', choices=('admission', 'leases'), default='admission')
     args = parser.parse_args()
     with server(args.bin_dir.resolve()) as (connection, _):
         parameters = [connection[connection.index(flag) + 1] for flag in ('-h', '-p', '-U', '-d')]
@@ -22,7 +23,7 @@ def main():
         subprocess.run(
             ['cargo', 'test', '--locked', '--offline', '--features', 'postgres-experimental',
              '--test', 'postgres_pure_admission', '--', '--ignored', '--exact',
-             'postgres_pure_admission_contract'],
+             f'postgres_pure_{args.contract}_contract'],
             env=env,
             check=True,
             timeout=180,

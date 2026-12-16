@@ -1,0 +1,37 @@
+{
+  "baseline": "dfd2cc468b3b8ba2fed021409ab8cc1de2289d30",
+  "baseline_ci": 49730682176,
+  "feature": "postgres-experimental",
+  "schema_migration": [
+    1,
+    2
+  ],
+  "local_lab": {
+    "engine": "PostgreSQL 17.12",
+    "network": "isolated namespace, socket only, peer authentication",
+    "harness": "tests/postgres_pure_admission_smoke.py",
+    "tests_passed": [
+      "postgres_pure_admission_contract",
+      "postgres_pure_leases_contract"
+    ],
+    "observations": [
+      "existing version-1 run, node and event rows preserved by two migrations",
+      "exactly one claim across two connections competing for the same ready step",
+      "forged worker and forged epoch rejected; current heartbeat succeeds",
+      "event-write fault rolls back completed step, output and successor readiness",
+      "node-specific lock contention shows live lease at wait and rejects after database expiry",
+      "queue lock contention rejects late heartbeat and failure without state or event mutation",
+      "expired leases reassigned with new epoch and attempt; final expiry yields dead letter",
+      "transient failure persists backoff and permanent failure closes the run",
+      "event sequence, node attribution and worker attribution preserved"
+    ]
+  },
+  "opt_in_all_targets_clippy": "passed",
+  "default_backend": "SQLite",
+  "limitations": [
+    "serialized PostgreSQL writer",
+    "application still composes SQLite",
+    "shared ExecutionQueue qualification, real worker processes and multi-host operation pending"
+  ],
+  "next_task": "F1-DISTRIBUTED-POSTGRES-PURE-QUEUE-PORT"
+}
