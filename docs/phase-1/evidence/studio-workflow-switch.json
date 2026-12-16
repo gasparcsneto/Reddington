@@ -4,7 +4,16 @@
   "matrix_id": "N8-015",
   "workflow_ir": 9,
   "browser": "Chromium 156.0.8078.79",
-  "viewports": [[1440, 900], [390, 844]],
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
   "checks": [
     "keyboard_creation_and_reordering",
     "typed_rules_reserved_names_and_connected_rule_removal_validation",
@@ -19,5 +28,11 @@
     "condition_join_partial_expression_and_bundle_browser_regressions"
   ],
   "scope": "Local Rust, temporary SQLite and Chromium in an isolated network. The viewport tests do not cover assistive technology.",
-  "next_task": "F1-WORKFLOW-FAILURE-HANDLER-CONTRACT"
+  "next_task": "F1-WORKFLOW-FAILURE-HANDLER-CONTRACT",
+  "corrected_ci_failure": {
+    "run": 49689382383,
+    "head": "95012c2349530b58459a3ecb228b6cd970f31571",
+    "finding": "An unquoted comma in the N8-015 implementation status added a CSV column.",
+    "correction": "Serialize the updated row with the CSV writer and validate the complete Python suite."
+  }
 }
