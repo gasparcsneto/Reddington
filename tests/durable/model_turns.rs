@@ -37,6 +37,7 @@ fn request(key: &str) -> ModelTurnRequest {
         input: "Private prompt marker".into(),
         recall_key: None,
         skill: None,
+        context_route: None,
     }
 }
 

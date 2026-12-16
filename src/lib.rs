@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod backup;
+pub mod context_routing;
 pub mod delegation;
 pub mod effects;
 pub mod hermes;

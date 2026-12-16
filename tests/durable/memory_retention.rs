@@ -321,6 +321,7 @@ fn model_admission_preserves_valid_snapshot_and_refuses_expired_new_dispatch() {
         input: "Synthetic prompt".into(),
         recall_key: Some("note".into()),
         skill: None,
+        context_route: None,
     };
     let ModelTurnAdmission::Admitted(dispatch) = store
         .admit_model_turn(login(), "session", request("first"), policy(), || Ok(19))

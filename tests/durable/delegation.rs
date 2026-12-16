@@ -48,6 +48,7 @@ fn seed(store: &mut SqliteStore, profile: &str, nonce: &[u8; 32], key: &str, com
                 input: "synthetic parent".into(),
                 recall_key: None,
                 skill: None,
+                context_route: None,
             },
             ModelTurnPolicy {
                 config_id: "fixture",

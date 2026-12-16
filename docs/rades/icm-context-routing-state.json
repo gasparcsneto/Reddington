@@ -1,0 +1,11 @@
+{
+  "branch": "feat/f1-icm-context-routing",
+  "predecessor": "docs/rades/workflow-failure-handler-studio-state.json",
+  "baseline": "a8147bcfcd81676a1d9415eab624746608dfdc59",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
+  "plan_digest": "55a00ea2b02acd4dc4f90892fb851c055ef0f532ac4349c0279e8057a0d515bd",
+  "completed": {
+    "F1-ICM-PILOT": "docs/phase-1/evidence/icm-context-routing.json",
+    "F1-ICM-CONTEXT-ROUTING": "docs/phase-1/icm-context-routing.md"
+  }
+}

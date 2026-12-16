@@ -1,0 +1,33 @@
+{
+  "objective": "Integrar incrementalmente o roteamento seletivo ICM ao pipeline local de contexto do Reddington.",
+  "tasks": [
+    {
+      "id": "F1-ICM-PILOT",
+      "title": "Validar o piloto ICM v0.1 em isolamento",
+      "acceptance": "Recuperar pelo conector autorizado, fixar hash e executar a suíte sintética sem acesso à rede.",
+      "role": "Researcher",
+      "priority": 1,
+      "after": []
+    },
+    {
+      "id": "F1-ICM-CONTEXT-ROUTING",
+      "title": "Roteamento determinístico por tarefa no turno de modelo",
+      "acceptance": "Selecionar apenas as fontes configuradas por perfil, reutilizar grants e retenção, aplicar o orçamento de bytes e persistir a seleção no recibo.",
+      "role": "Engineer",
+      "priority": 2,
+      "after": [
+        "F1-ICM-PILOT"
+      ]
+    },
+    {
+      "id": "F1-ICM-ROUTE-DISCOVERY",
+      "title": "Expor as rotas disponíveis ao próprio perfil e selecioná-las no Studio",
+      "acceptance": "Listar rotas autorizadas do perfil, tornar a seleção explícita no Studio e preservar os modos de anexos manuais. Verificar troca de sessão, recibo, revogação e compatibilidade em HTTP e Chromium.",
+      "role": "UX",
+      "priority": 3,
+      "after": [
+        "F1-ICM-CONTEXT-ROUTING"
+      ]
+    }
+  ]
+}
