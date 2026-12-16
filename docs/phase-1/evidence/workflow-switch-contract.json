@@ -1,0 +1,22 @@
+{
+  "baseline": "f8768a851053a336b5fa8f6da78d3b60be856d12",
+  "baseline_ci": 49685438261,
+  "matrix_id": "N8-015",
+  "upstream_sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+  "new_python_cases": 9,
+  "python_passed": 313,
+  "checks": [
+    "first_matching_rule_wins_and_can_fan_out",
+    "fallback_may_be_an_unwired_successful_leaf",
+    "typed_comparison_uses_the_existing_predicate_contract",
+    "named_and_fixed_ports_do_not_share_checkpoints_or_events",
+    "joins_keep_input_order_and_mark_discarded_slots",
+    "partial_execution_preserves_route_and_can_skip_its_target",
+    "replay_reuses_the_persisted_projection_and_pinned_rule_order",
+    "route_event_failure_rolls_back_the_output_and_branch_disposition",
+    "expired_lease_cannot_commit_after_recovery",
+    "invalid_routes_and_ambiguous_connections_cannot_be_published"
+  ],
+  "scope": "Independent Python model and temporary SQLite. The n8n binary split was tested in C2-UI. Switch upstream evidence remains static. Rust migration, HTTP and Studio acceptance remain pending.",
+  "next_task": "F1-WORKFLOW-SWITCH-ENGINE"
+}
