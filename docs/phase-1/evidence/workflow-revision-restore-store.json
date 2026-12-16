@@ -1,0 +1,19 @@
+{
+  "baseline": "31738c6d101d871c906d13c31bc35962b3010bc7",
+  "baseline_ci": 49712972235,
+  "command": "cargo test --locked --test durable workflow_revision_restore",
+  "scope": "production Rust store and SQLite with synthetic workflows",
+  "checks_passed": 7,
+  "schema_from": 33,
+  "schema_to": 34,
+  "checks": [
+    "historical_copy_preserves_active_runs",
+    "exact_receipt_replay",
+    "operator_and_stale_confirmation",
+    "protected_origin_and_active_publication",
+    "concurrent_restore",
+    "atomic_rollback",
+    "migration"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-RESTORE-API"
+}
