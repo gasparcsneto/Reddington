@@ -5,6 +5,7 @@ import { workflowSchedules } from './workflow-schedules.js'
 import { workflowWebhooks } from './workflow-webhooks.js'
 import { workflowPortability } from './workflow-portability.js'
 import { workflowRunRetention } from './workflow-run-retention.js'
+import { workflowTransformEditor } from './workflow-transform.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -15,6 +16,9 @@ const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revisio
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const portability = workflowPortability(apiFetch, openWorkflow, listWorkflows)
 const retention = workflowRunRetention(request, apiFetch, workflowJson, refreshRetainedRuns)
+const transformEditor = workflowTransformEditor({
+  apiFetch, parse: workflowJson, parseObject: (text, label) => object(text, label, workflowJson), markDirty,
+})
 let inference
 let effect
 let effectRequest
@@ -198,7 +202,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', call: 'Subworkflow' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', call: 'Subworkflow', transform: 'Transform' }[node.kind]
     element.append(name, kind)
     const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
@@ -274,6 +278,7 @@ function renderInspector() {
   fields.value = isSet ? JSON.stringify(selected.fields, null, 2) : ''
   fields.disabled = !isSet
   byId('set-fields-control').hidden = !isSet
+  transformEditor.render(selected?.kind === 'transform' ? selected : null, session?.principal.role === 'operator')
   byId('condition-fields').hidden = !condition
   byId('condition-path').value = condition ? JSON.stringify(condition.path) : ''
   byId('condition-op').value = condition?.op ?? 'exists'
@@ -294,6 +299,7 @@ function renderInspector() {
   byId('add-mcp-node').hidden = !workflowMcp.capability || state.doc.schema_version >= 3
   byId('add-mcp-node').disabled = state.doc.nodes.some((node) => node.kind === 'mcp_pure')
   byId('add-condition').hidden = state.doc.schema_version === 2
+  byId('add-transform').hidden = state.doc.schema_version === 2
   byId('add-wait-node').hidden = state.doc.schema_version === 2
   byId('add-join-node').hidden = state.doc.schema_version === 2
   byId('add-batch-node').hidden = state.doc.schema_version === 2
@@ -458,12 +464,12 @@ function newDocument() {
 
 async function openWorkflow(id) {
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
-  if (revision.workflow.schema_version > 7) {
-    message('Use the workflow API to open published workflows with transform expressions.', true)
+  if (revision.workflow.schema_version > 8) {
+    message('This workflow publication requires a newer editor.', true)
     return
   }
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
-    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'subworkflow calls' }[revision.workflow.schema_version]
+    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'subworkflow calls', 8: 'transform expressions' }[revision.workflow.schema_version]
     message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
     return
   }
@@ -573,6 +579,7 @@ function storePredicate() {
 }
 
 function storeInspector() {
+  transformEditor.store(selectedNode())
   storeFields()
   storePredicate()
   storeWait()
@@ -1018,8 +1025,8 @@ byId('call-review').onclick = action(async () => {
   const { workflow_id: workflow, revision } = node
   const compared = await readWorkflowApi(`/api/workflows/${workflow}?revision=${revision}`)
   if (selectedNode() !== node || byId('call-target').value !== workflow || Number(byId('call-revision').value) !== revision) return
-  if (compared.workflow.schema_version < 5 || compared.workflow.schema_version > 7) {
-    throw new Error('Select a pure target publication in IR v5, v6 or v7.')
+  if (compared.workflow.schema_version < 5 || compared.workflow.schema_version > state.doc.schema_version) {
+    throw new Error(`Select a pure target publication from IR v5 through v${state.doc.schema_version}.`)
   }
   byId('call-review-result').textContent = `${compared.workflow.name} · ${workflow} · Revision ${revision} · IR v${compared.workflow.schema_version}`
 })
@@ -1082,7 +1089,8 @@ function addNode(config) {
   if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
   if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
   if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
-  if (config.kind === 'call') state.doc.schema_version = 7
+  if (config.kind === 'call' && previousVersion < 7) state.doc.schema_version = 7
+  if (config.kind === 'transform') state.doc.schema_version = 8
   if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
   if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
@@ -1103,6 +1111,12 @@ function addNode(config) {
   draw()
 }
 byId('add-node').onclick = action(() => addNode({ kind: 'set', fields: {} }))
+byId('add-transform').onclick = action(() => {
+  if (!exactNumbers) throw new Error('Use the workflow API for transform expressions in browsers without exact JSON number support.')
+  if (state.doc.schema_version === 2) return
+  addNode({ kind: 'transform', assignments: { result: { op: 'literal', value: null } } })
+  byId('transform-assignments').focus()
+})
 byId('add-condition').onclick = action(() => {
   if (!exactNumbers) throw new Error('Use the workflow API for conditions in browsers without exact JSON number support.')
   if (state.doc.schema_version === 2) return
@@ -1131,7 +1145,8 @@ byId('add-call-node').onclick = action(() => {
   if (!exactNumbers) throw new Error('Use the workflow API for subworkflow calls in browsers without exact JSON number support.')
   if (state.doc.schema_version === 2) return
   const targets = state.catalog.filter(entry => entry.id !== state.doc.id)
-  const target = targets.find(entry => entry.schema_version >= 5) ?? targets[0]
+  const latestIr = Math.max(state.doc.schema_version, 7)
+  const target = targets.find(entry => entry.schema_version >= 5 && entry.schema_version <= latestIr) ?? targets[0]
   if (!target) throw new Error('Publish a target workflow before adding a subworkflow call.')
   addNode({ kind: 'call', workflow_id: target.id, revision: target.revision })
   byId('call-target').focus()
@@ -2675,7 +2690,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    const editable = saved.find(entry => entry.schema_version <= 7 && (entry.schema_version < 3 || exactNumbers))
+    const editable = saved.find(entry => entry.schema_version <= 8 && (entry.schema_version < 3 || exactNumbers))
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }

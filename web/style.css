@@ -373,3 +373,16 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #retention-review dd { margin: 4px 0 10px; overflow-wrap: anywhere; }
 #retention-candidates { padding-inline-start: 18px; font-size: .84rem; }
 #retention-status:empty { margin: 0; }
+
+#transform-fields { border-top: 1px solid var(--edge); padding-top: 12px; margin-top: 12px; min-width: 0; }
+#transform-fields h3 { font-size: .86rem; margin: 0; }
+#transform-builder { margin-top: 8px; }
+#transform-builder summary { cursor: pointer; padding: 7px 0; font-size: .83rem; }
+#transform-builder fieldset { border: 1px solid var(--edge); border-radius: 6px; margin: 10px 0; min-width: 0; }
+#transform-builder legend { font-size: .78rem; }
+#transform-builder fieldset label:first-of-type { margin-top: 0; }
+#transform-fields :is(input, select, button) { min-height: 44px; min-width: 0; max-width: 100%; }
+#transform-preview { margin-top: 10px; }
+#transform-preview-output { background: #fffdfa; border: 1px solid var(--edge); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; max-height: 230px; overflow: auto; }
+#transform-preview-status { font-size: .8rem; overflow-wrap: anywhere; }
+#transform-preview-status:empty { margin: 0; }
