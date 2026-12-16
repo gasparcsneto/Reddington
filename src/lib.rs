@@ -26,6 +26,7 @@ pub mod workflow_expressions;
 pub mod workflow_failure_handler;
 mod workflow_join;
 pub mod workflow_mcp;
+pub mod workflow_node_inspection;
 pub mod workflow_partial;
 pub mod workflow_portability;
 pub mod workflow_run_retention;

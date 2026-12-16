@@ -1,0 +1,20 @@
+{
+  "baseline": "9ad2bde3a914c587cd1046f4f6c93443eb9e2fe2",
+  "baseline_ci": 49695396585,
+  "matrix_id": "N8-003",
+  "rust_passed": 227,
+  "rust_ignored": 2,
+  "checks": [
+    "operator_only_read_and_strict_checkpoint_selector",
+    "ordered_join_provenance_named_routes_and_typed_payload",
+    "legacy_binary_port_provenance",
+    "partial_exclusion_differs_from_skipped_target",
+    "parent_and_child_checkpoint_reads_stay_within_the_requested_run",
+    "new_publication_does_not_retarget_existing_run",
+    "protected_and_expired_runs_do_not_expose_checkpoints",
+    "pinned_read_after_process_restart",
+    "partial_execution_subworkflow_and_run_retention_regressions"
+  ],
+  "scope": "Real Rust server and SQLite in an isolated localhost test. Protected and expired records were created as controlled SQLite fixtures; HTTP verified denial. Studio work remains queued.",
+  "next_task": "F1-WORKFLOW-NODE-INSPECTION-STUDIO"
+}
