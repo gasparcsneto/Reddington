@@ -53,6 +53,7 @@ pub struct RestoreWorkflowDraft {
     pub request_key: String,
     pub source_revision: i64,
     pub expected_revision: i64,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub expected_generation: Option<i64>,
 }
 
