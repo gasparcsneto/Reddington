@@ -1,0 +1,14 @@
+{
+  "baseline": "d514f63d39474d150196095039573ab9642738b8",
+  "baseline_ci": 49706872739,
+  "command": "python3 -m unittest discover -s tests -p test_workflow_revision_comparison_contract.py",
+  "scope": "disposable SQLite contract model with synthetic graph definitions",
+  "checks_passed": 4,
+  "checks": [
+    "typed_numbers_and_stable_metadata",
+    "named_routes_and_ports",
+    "session_and_pinned_selectors",
+    "ambiguous_draft_nodes_rejected"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-COMPARISON-STORE"
+}

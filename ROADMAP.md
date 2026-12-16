@@ -1335,3 +1335,13 @@ library remains separate. The next increment specifies read-only
 comparison of a saved generation with a pinned publication.
 [Studio and evidence](docs/phase-1/workflow-draft-catalog-studio.md) ·
 [Checkpoint](docs/rades/workflow-draft-catalog-studio-state.json)
+
+### Workflow revision comparison contract
+
+The read-only comparison specification pairs an explicit saved draft
+generation and public revision. Ordered pages communicate changed
+nodes, fields and connections while keeping payload values in the
+source documents. Next, qualify the comparison against production
+SQLite snapshots.
+[Contract and evidence](docs/phase-1/workflow-revision-comparison-contract.md) ·
+[Checkpoint](docs/rades/workflow-revision-comparison-contract-state.json)
