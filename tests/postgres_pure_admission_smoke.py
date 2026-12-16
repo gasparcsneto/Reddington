@@ -12,7 +12,7 @@ from postgres_queue_probe import server
 def configure_authority(connection, restart, socket, owner):
     assert re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', owner)
     data = Path(socket).parent / 'data'
-    roles = ('rdd_migration', 'rdd_coordinator', 'rdd_worker')
+    roles = ('rdd_migration', 'rdd_coordinator', 'rdd_worker', 'rdd_worker_second')
     with Path(__file__).with_name('fixtures').joinpath('postgres_authority.sql').open() as sql:
         subprocess.run(connection, stdin=sql, check=True, timeout=10)
     # All roles are mapped to this test UID solely inside the disposable peer fixture.
@@ -26,7 +26,7 @@ def configure_authority(connection, restart, socket, owner):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bin-dir', type=Path, required=True)
-    parser.add_argument('--contract', choices=('admission', 'leases', 'queue', 'workers', 'authority'), default='admission')
+    parser.add_argument('--contract', choices=('admission', 'leases', 'queue', 'workers', 'authority', 'identity'), default='admission')
     args = parser.parse_args()
     with server(args.bin_dir.resolve()) as (connection, restart):
         parameters = [connection[connection.index(flag) + 1] for flag in ('-h', '-p', '-U', '-d')]
@@ -38,7 +38,7 @@ def main():
         contract = f'postgres_pure_{args.contract}_contract'
         if args.contract == 'workers':
             contract = f'postgres_workers::{contract}'
-        if args.contract == 'authority':
+        if args.contract in ('authority', 'identity'):
             configure_authority(connection, restart, parameters[0], parameters[2])
             contract = f'postgres_authority::{contract}'
         subprocess.run(

@@ -9,6 +9,8 @@ use postgres::Transaction;
 impl PostgresAdmissionStore {
     /// Claim a pure node using the database clock and the experimental writer lock.
     pub fn claim_pure(&mut self, worker: &str) -> Result<Option<Claim>> {
+        let principal = self.lease_principal.clone();
+        let worker = principal.as_deref().unwrap_or(worker);
         if !valid_id(worker) {
             return Err(Error::Invalid("invalid worker id".into()));
         }
@@ -53,9 +55,9 @@ impl PostgresAdmissionStore {
         let input = decode(&input)?;
         let deadline = now.saturating_add(LEASE_MS);
         tx.execute(
-            "UPDATE reddington_pure.steps SET state='leased',worker=$3,epoch=epoch+1,attempt=attempt+1,deadline_ms=$4
+            "UPDATE reddington_pure.steps SET state='leased',worker=$3,epoch=epoch+1,attempt=attempt+1,deadline_ms=$4,worker_principal=$5
              WHERE run_id=$1 AND node_id=$2",
-            &[&run,&node_id,&worker,&deadline],
+            &[&run,&node_id,&worker,&deadline,&principal],
         ).map_err(storage_error)?;
         let started = tx
             .execute(
@@ -107,7 +109,7 @@ impl PostgresAdmissionStore {
         let node = claim.node.id.as_str();
         let (mut tx, now, _) = self.locked_lease(claim)?;
         tx.execute(
-            "UPDATE reddington_pure.steps SET state='succeeded',output=$3,worker=NULL,deadline_ms=NULL,failure=NULL
+            "UPDATE reddington_pure.steps SET state='succeeded',output=$3,worker=NULL,worker_principal=NULL,deadline_ms=NULL,failure=NULL
              WHERE run_id=$1 AND node_id=$2",
             &[&run,&node,&output],
         ).map_err(storage_error)?;
@@ -137,7 +139,7 @@ impl PostgresAdmissionStore {
         if cause.retryable() && attempt < MAX_ATTEMPTS {
             let ready = now.saturating_add(100 * 2_i64.pow(attempt - 1));
             tx.execute(
-                "UPDATE reddington_pure.steps SET state='ready',ready_ms=$3,failure=$4,worker=NULL,deadline_ms=NULL
+                "UPDATE reddington_pure.steps SET state='ready',ready_ms=$3,failure=$4,worker=NULL,worker_principal=NULL,deadline_ms=NULL
                  WHERE run_id=$1 AND node_id=$2",
                 &[&run,&node,&ready,&cause.code()],
             ).map_err(storage_error)?;
@@ -158,11 +160,13 @@ impl PostgresAdmissionStore {
     }
 
     fn locked_lease(&mut self, claim: &Claim) -> Result<(Transaction<'_>, i64, u32)> {
+        let principal = self.lease_principal.clone();
+        let worker = principal.as_deref().unwrap_or(&claim.worker);
         let mut tx = self.writer_transaction()?;
         let row = tx.query_opt(
             "SELECT attempt,deadline_ms FROM reddington_pure.steps WHERE run_id=$1 AND node_id=$2 AND epoch=$3
-             AND worker=$4 AND state='leased' FOR UPDATE",
-            &[&claim.run_id,&claim.node.id,&claim.epoch,&claim.worker],
+             AND worker=$4 AND worker_principal IS NOT DISTINCT FROM $5 AND state='leased' FOR UPDATE",
+            &[&claim.run_id,&claim.node.id,&claim.epoch,&worker,&principal],
         ).map_err(storage_error)?.ok_or(Error::StaleLease)?;
         let now = database_time(&mut tx)?;
         let deadline: i64 = row.get(1);
@@ -218,7 +222,7 @@ fn recover_expired(tx: &mut Transaction<'_>, now: i64) -> Result<()> {
         let node: String = row.get(1);
         let attempt = attempt_count(row.get(2))?;
         let changed = tx.execute(
-            "UPDATE reddington_pure.steps SET state='ready',ready_ms=$3,worker=NULL,deadline_ms=NULL
+            "UPDATE reddington_pure.steps SET state='ready',ready_ms=$3,worker=NULL,worker_principal=NULL,deadline_ms=NULL
              WHERE run_id=$1 AND node_id=$2 AND state='leased'",
             &[&run,&node,&now],
         ).map_err(storage_error)?;
@@ -242,12 +246,12 @@ fn dead_letter(
     now: i64,
 ) -> Result<()> {
     tx.execute(
-        "UPDATE reddington_pure.steps SET state='dead_letter',failure=$3,worker=NULL,deadline_ms=NULL
+        "UPDATE reddington_pure.steps SET state='dead_letter',failure=$3,worker=NULL,worker_principal=NULL,deadline_ms=NULL
          WHERE run_id=$1 AND node_id=$2",
         &[&run,&node,&cause],
     ).map_err(storage_error)?;
     tx.execute(
-        "UPDATE reddington_pure.steps SET state='cancelled',worker=NULL,deadline_ms=NULL
+        "UPDATE reddington_pure.steps SET state='cancelled',worker=NULL,worker_principal=NULL,deadline_ms=NULL
          WHERE run_id=$1 AND state IN ('waiting','ready','leased')",
         &[&run],
     )

@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/distributed-postgres-local-authority-contract-state.json")
-PLAN = Path("docs/rades/distributed-postgres-local-authority-contract-plan.json")
-LEDGER = Path(".rades/distributed-postgres-local-authority-contract.sqlite")
+CHECKPOINT = Path("docs/rades/distributed-postgres-authenticated-worker-identity-state.json")
+PLAN = Path("docs/rades/distributed-postgres-authenticated-worker-identity-plan.json")
+LEDGER = Path(".rades/distributed-postgres-authenticated-worker-identity.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2

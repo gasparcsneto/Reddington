@@ -1525,3 +1525,12 @@ for explicit unavailable PostgreSQL configuration. The worker role
 remains read-only until an authenticated principal is bound to the lease.
 [Role matrix](docs/decisions/0032-optional-postgres-queue-adapter.md#autoridade-do-laboratório-local) ·
 [Checkpoint](docs/rades/distributed-postgres-local-authority-contract-state.json)
+
+### Optional PostgreSQL authenticated worker sessions
+
+The trusted local broker binds each lease to its worker's authenticated
+database role. Two peer-authenticated roles passed the cross-principal
+fencing checks. The next increment tests authenticated recovery after
+database and connection loss.
+[Worker identity](docs/phase-1/distributed-postgres-authenticated-worker-identity.md) ·
+[Checkpoint](docs/rades/distributed-postgres-authenticated-worker-identity-state.json)

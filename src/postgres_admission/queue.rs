@@ -93,7 +93,7 @@ impl ExecutionQueue for PostgresAdmissionStore {
                 )
                 .map_err(storage_error)?;
                 tx.execute(
-                    "UPDATE reddington_pure.steps SET state='cancelled',worker=NULL,deadline_ms=NULL
+                    "UPDATE reddington_pure.steps SET state='cancelled',worker=NULL,worker_principal=NULL,deadline_ms=NULL
                      WHERE run_id=$1 AND state IN ('waiting','ready','leased')",
                     &[&id],
                 ).map_err(storage_error)?;
