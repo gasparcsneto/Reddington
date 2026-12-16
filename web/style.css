@@ -105,6 +105,24 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="join"]::before { content: ""; position: absolute; inset: 42px auto 5px 3px; border-left: 1px solid var(--edge); }
 #wires path[data-branch="true"] { stroke: #426a54; }
 #wires path[data-branch="false"] { stroke-dasharray: 5 3; }
+#wires path[data-route-state="selected"] { stroke: #365442; stroke-width: 3; }
+#wires path[data-route-state="skipped"] { stroke-dasharray: 3 4; opacity: .6; }
+#wires path[data-route-state="outside"] { opacity: .3; }
+.graph-node .switch-port { position: absolute; inset-inline: 10px 4px; margin: 0; line-height: 12px; padding-right: 9px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.graph-node .switch-port::after { content: ""; position: absolute; right: 0; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: #815647; }
+.graph-node .switch-port[data-selected="true"] { font-weight: 700; color: #365442; }
+.graph-node .switch-port[data-selected="true"]::after { background: #365442; }
+#switch-title { margin: 10px 0 6px; font-size: .92rem; }
+#switch-fields p { font-size: .8rem; overflow-wrap: anywhere; }
+#switch-rules fieldset { margin: 0 0 8px; min-width: 0; padding: 8px; border: 1px solid var(--edge); border-radius: 6px; }
+#switch-rules legend { color: var(--muted); font-size: .8rem; }
+#switch-rules label { margin: 0 0 6px; }
+.switch-rule-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.switch-rule-actions button, #switch-add-rule { min-height: 44px; font-size: .75rem; }
+#switch-validation { color: #9d2b23; }
+#run-switches { padding: 0 15px; font-size: .83rem; overflow-wrap: anywhere; }
+#run-switch-title { margin: 0; font-size: inherit; }
+#run-switch-routes { margin: 4px 0 12px; padding-inline-start: 20px; }
 .port-types { margin: 6px 0 0; font-size: .75rem; color: var(--muted); }
 #join-heading { margin: 10px 0 6px; font-size: .92rem; }
 #join-inputs fieldset { min-width: 0; margin: 0 0 8px; border: 1px solid var(--edge); border-radius: 6px; padding: 8px; }
