@@ -1372,3 +1372,12 @@ clears the comparison. Next, specify restoring a historical revision
 as a new draft generation while preserving the active publication.
 [Studio and evidence](docs/phase-1/workflow-revision-comparison-studio.md) ·
 [Checkpoint](docs/rades/workflow-revision-comparison-studio-state.json)
+
+### Restore a historical revision to a draft
+
+The restoration contract copies an explicit historical publication into a
+new draft generation. The SQLite reference model covers publication and
+run preservation, a durable receipt, concurrent confirmation and rollback.
+Next, implement the restoration transaction in the draft store.
+[Contract and evidence](docs/phase-1/workflow-revision-restore-contract.md) ·
+[Checkpoint](docs/rades/workflow-revision-restore-contract-state.json)

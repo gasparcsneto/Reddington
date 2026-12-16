@@ -1,0 +1,15 @@
+{
+  "baseline": "8836cb4982234b5bf8c7a82bed93f5e8492e05d3",
+  "baseline_ci": 49712122048,
+  "command": "python3 -m unittest discover -s tests -p test_workflow_revision_restore_contract.py",
+  "scope": "reference SQLite with synthetic graphs",
+  "checks_passed": 5,
+  "checks": [
+    "historical_copy_preserves_current_publication_and_run",
+    "exact_receipt_replay_after_reopen",
+    "actor_and_publication_policy",
+    "concurrent_generation_conflict",
+    "receipt_rollback"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-RESTORE-STORE"
+}
