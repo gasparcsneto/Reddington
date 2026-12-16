@@ -1139,3 +1139,14 @@ and revision compatibility. The next increment specifies manual
 execution through a selected node.
 [Studio and evidence](docs/phase-1/studio-workflow-expressions.md) ·
 [Checkpoint](docs/rades/workflow-expressions-studio-state.json)
+
+## F1-WORKFLOW-PARTIAL-EXECUTION-CONTRACT
+
+The SQLite reference model plans a manual run through one
+selected node on a fixed publication. The run keeps only its
+ancestors and destination in the queue, uses its own input and
+checkpoints, and reserves external effects for eligible full
+runs. The next increment integrates the Rust queue and the
+authenticated entry point.
+[Contract and evidence](docs/phase-1/workflow-partial-execution-contract.md) ·
+[Checkpoint](docs/rades/workflow-partial-execution-contract-state.json)
