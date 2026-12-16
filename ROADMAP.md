@@ -1448,3 +1448,12 @@ PostgreSQL restart. The next increment measures equivalent durability
 and workload conditions across the SQLite and PostgreSQL substrates.
 [Probe and evidence](docs/phase-1/distributed-postgres-probe.md) ·
 [Checkpoint](docs/rades/distributed-postgres-probe-state.json)
+
+### Comparable local queue substrate measurements
+
+The isolated experiment records SQLite and PostgreSQL admissions,
+execution commits, CPU, RSS and lease recovery under the same synthetic
+load and local durability conditions. The next increment translates the
+contract and evidence into an optional adapter plan for the product.
+[Benchmark and evidence](docs/phase-1/distributed-queue-comparable-benchmark.md) ·
+[Checkpoint](docs/rades/distributed-queue-comparable-benchmark-state.json)
