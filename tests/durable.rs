@@ -838,3 +838,6 @@ mod workflow_failure_handler;
 
 #[path = "durable/workflow_draft.rs"]
 mod workflow_draft;
+
+#[path = "durable/workflow_revision_comparison.rs"]
+mod workflow_revision_comparison;
