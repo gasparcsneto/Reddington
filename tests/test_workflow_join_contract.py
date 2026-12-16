@@ -206,7 +206,7 @@ def propagate(db, run, source, now, selected=None):
                 raise ValueError("unexpected target state")
 
 
-def complete(db, run, node, data, now, selected=None):
+def complete(db, run, node, data, now, selected=None, *, route=None):
     try:
         output = engine.encoded(engine.payload(data))
     except ValueError:
@@ -215,9 +215,13 @@ def complete(db, run, node, data, now, selected=None):
     db.execute("UPDATE step SET state='succeeded',output=?,chosen=?,worker=NULL,deadline_ms=NULL WHERE run=? AND node=?",
                (output, selected, run, node))
     engine.event(db, run, "step.succeeded", now, node)
-    if selected is not None:
+    if route is not None:
+        db.execute("UPDATE step SET chosen_route=? WHERE run=? AND node=?", (route, run, node))
+        db.execute("INSERT INTO event(run,node,kind,time_ms,route) VALUES(?,?,'step.route_selected',?,?)",
+                   (run, node, now, route))
+    elif selected is not None:
         engine.event(db, run, "step.branch_selected", now, node, branch=selected)
-    propagate(db, run, node, now, selected)
+    propagate(db, run, node, now, route if route is not None else selected)
     changed = db.execute("""
         UPDATE run SET state='succeeded' WHERE id=? AND state='running'
         AND NOT EXISTS(SELECT 1 FROM step WHERE run=? AND state NOT IN ('succeeded','skipped'))

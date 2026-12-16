@@ -1172,3 +1172,12 @@ The next increment specifies deterministic selection among
 multiple named routes.
 [Studio and evidence](docs/phase-1/studio-workflow-partial-execution.md) ·
 [Checkpoint](docs/rades/workflow-partial-execution-studio-state.json)
+
+## F1-WORKFLOW-SWITCH-CONTRACT
+
+The IR v9 reference model selects one named route from ordered typed
+rules and a fallback. SQLite tests cover fanout, join input disposition,
+partial scope, pinned replay and fenced recovery. The next increment
+integrates the contract with the Rust worker and operator API.
+[Contract and evidence](docs/phase-1/workflow-switch-contract.md) ·
+[Checkpoint](docs/rades/workflow-switch-contract-state.json)
