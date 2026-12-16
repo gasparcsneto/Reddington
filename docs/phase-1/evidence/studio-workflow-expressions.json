@@ -1,0 +1,22 @@
+{
+  "baseline": "5a4559f5d0be6db43d67b9352fcea541d43e4999",
+  "baseline_ci": 49679410130,
+  "matrix_id": "N8-005",
+  "browser": "Chromium 156.0.8078.79",
+  "viewports": [[1440, 900], [390, 844]],
+  "checks": [
+    "add_transform_with_keyboard_and_focus_assignments",
+    "compose_typed_path_and_literal_operands",
+    "advanced_json_assignment_preserves_exact_numeric_values",
+    "reject_duplicate_keys_before_publication",
+    "display_type_error_from_live_operator_preview",
+    "preview_has_no_publication_or_run_side_effects",
+    "preview_matches_persisted_worker_output",
+    "add_subworkflow_without_downgrading_ir",
+    "earlier_revision_preserved_and_reopened_assignments_match",
+    "desktop_and_mobile_viewports",
+    "legacy_subworkflow_and_bundle_studio_regressions"
+  ],
+  "scope": "Local Chromium and Rust core with SQLite fixtures. The editor covers the independent IR v8 expression contract.",
+  "next_task": "F1-WORKFLOW-PARTIAL-EXECUTION-CONTRACT"
+}

@@ -1128,3 +1128,14 @@ bundle roundtrip and run retention. Studio expression authoring
 is the next increment.
 [Engine and evidence](docs/phase-1/workflow-expressions-engine.md) ·
 [Checkpoint](docs/rades/workflow-expressions-engine-state.json)
+
+## F1-WORKFLOW-EXPRESSIONS-STUDIO
+
+The visual editor creates IR v8 transforms with a builder for
+common operations and direct AST editing. Operators can compare
+an authenticated preview with persisted run output. Chromium
+acceptance covers typing, keyboard use, desktop and smartphone,
+and revision compatibility. The next increment specifies manual
+execution through a selected node.
+[Studio and evidence](docs/phase-1/studio-workflow-expressions.md) ·
+[Checkpoint](docs/rades/workflow-expressions-studio-state.json)

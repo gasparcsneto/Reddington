@@ -48,6 +48,7 @@
         </label>
         <div class="node-palette" role="group" aria-label="Add a node">
           <button id="add-node" type="button">＋ Set node</button>
+          <button id="add-transform" type="button">＋ Transform</button>
           <button id="add-condition" type="button">＋ Condition</button>
           <button id="add-wait-node" type="button">＋ Timed wait</button>
           <button id="add-join-node" type="button">＋ Join branches</button>
@@ -591,6 +592,56 @@
       <label id="set-fields-control" for="fields">Set fields
         <textarea id="fields" rows="7" spellcheck="false"></textarea>
       </label>
+      <section id="transform-fields" aria-labelledby="transform-title" hidden>
+        <h3 id="transform-title">Computed fields</h3>
+        <label for="transform-assignments">Assignments (JSON)
+          <textarea id="transform-assignments" rows="7" spellcheck="false"></textarea>
+        </label>
+        <details id="transform-builder">
+          <summary>Add an assignment</summary>
+          <label for="transform-field">Output field
+            <input id="transform-field" maxlength="64" autocomplete="off" spellcheck="false">
+          </label>
+          <label for="transform-operation"><span id="transform-operation-label">Expression operation</span>
+            <select id="transform-operation" aria-labelledby="transform-operation-label">
+              <option value="input">Read input</option>
+              <option value="literal">Literal</option>
+              <option value="default">Default if missing</option>
+              <option value="add">Add integers</option>
+              <option value="concat">Join text</option>
+              <option value="equal">Compare equality</option>
+            </select>
+          </label>
+          <fieldset id="transform-left-operand">
+            <legend>First operand</legend>
+            <label id="transform-left-type-field" for="transform-left-type"><span id="transform-left-type-label">First operand source</span>
+              <select id="transform-left-type" aria-labelledby="transform-left-type-label">
+                <option value="input">Input path</option>
+                <option value="literal">Literal</option>
+              </select>
+            </label>
+            <label for="transform-left-value"><span id="transform-left-value-name">Input path</span>
+              <input id="transform-left-value" aria-labelledby="transform-left-value-name" autocomplete="off" spellcheck="false">
+            </label>
+          </fieldset>
+          <fieldset id="transform-right-operand" hidden>
+            <legend>Second operand</legend>
+            <label id="transform-right-type-field" for="transform-right-type"><span id="transform-right-type-label">Second operand source</span>
+              <select id="transform-right-type" aria-labelledby="transform-right-type-label">
+                <option value="input">Input path</option>
+                <option value="literal">Literal</option>
+              </select>
+            </label>
+            <label for="transform-right-value"><span id="transform-right-value-name">Second JSON value</span>
+              <input id="transform-right-value" aria-labelledby="transform-right-value-name" autocomplete="off" spellcheck="false">
+            </label>
+          </fieldset>
+          <button id="transform-insert" type="button">Insert assignment</button>
+        </details>
+        <button id="transform-preview" type="button" hidden>Preview with run input</button>
+        <pre id="transform-preview-output" aria-label="Transform preview output" hidden></pre>
+        <p id="transform-preview-status" role="status"></p>
+      </section>
       <div id="condition-fields" hidden>
         <label for="condition-path">Field path (JSON list)
           <input id="condition-path" spellcheck="false" autocomplete="off">
