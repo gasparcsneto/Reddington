@@ -1290,3 +1290,12 @@ Direct publication and draft publication use the same revision transaction.
 The next increment exposes draft operations to authenticated operators.
 [Store and evidence](docs/phase-1/workflow-publication-store.md) ·
 [Checkpoint](docs/rades/workflow-publication-store-state.json)
+
+### Workflow draft API
+
+The authenticated operator API saves a draft without making it executable and
+publishes a reviewed generation under compare-and-swap preconditions. It
+recovers the same publication receipt following a lost response.
+Next, surface separate save and publish actions in Studio.
+[API and evidence](docs/phase-1/workflow-publication-api.md) ·
+[Checkpoint](docs/rades/workflow-publication-api-state.json)
