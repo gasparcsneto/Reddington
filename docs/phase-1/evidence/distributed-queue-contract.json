@@ -1,0 +1,27 @@
+{
+  "baseline": "7372982feb3e015061824b068941df7977d52036",
+  "baseline_ci": 49719135757,
+  "scope": "Contract and acceptance design; SQLite existing behavior and PostgreSQL 17 documented semantics",
+  "sqlite_ports": [
+    "src/ports.rs",
+    "src/sqlite.rs",
+    "src/worker.rs"
+  ],
+  "sqlite_tests_in_baseline": [
+    "restart_after_checkpoint_uses_pinned_revision_and_ordered_events",
+    "heartbeat_and_fencing_prevent_a_stale_completion",
+    "concurrent_connections_issue_one_claim",
+    "exhausted_attempts_move_to_dead_letter_and_retry_has_a_delay",
+    "admission_backpressure_keeps_known_idempotency_keys_retrievable",
+    "cancel_fences_leased_work_and_replay_preserves_source_revision"
+  ],
+  "postgresql_docs": {
+    "https://www.postgresql.org/docs/17/datatype-json.html": "174fae488b639d1a498deecf223fab1a7ab58850b66c38d62d76036497eec130",
+    "https://www.postgresql.org/docs/17/sql-select.html": "ea8ffc927ed3ccc103b05d1d0f62d84250648315e0fb85b73e5b0332f355983c",
+    "https://www.postgresql.org/docs/17/functions-datetime.html": "d81cfe73b4421de50b92b813723286bd9db0821bf071e254d97263c2bce04de0",
+    "https://www.postgresql.org/docs/17/runtime-config-wal.html": "f98bb00fa15fc5d4436d32dc7a819613abf02cae62fd2774f6db5d9a862d0051",
+    "https://www.postgresql.org/docs/17/explicit-locking.html": "9d8acab4861ac21c9b2c9613fc9a5a60509e9b6dc63d75727d9f0370045906a6"
+  },
+  "postgresql_probe": "pending",
+  "next_task": "F1-DISTRIBUTED-POSTGRES-PROBE"
+}

@@ -11,7 +11,7 @@
 | F1-MEMORY-RETENTION | MEMORY | Prazo por nota, exclusão e coleta limitada | Migração compatível, fronteira de expiração e recibos isolados [Contrato](profile-memory-retention.md) |
 | F1-TOOLS | MEMORY | Descoberta e execução por capacidades, aprovação e plugin isolado | Permissão explícita, recusa fora de escopo e recibos |
 | F1-HERMES | TOOLS e revisão de distribuição | Adaptador opcional por protocolo ou subprocesso | Contract tests com fixture local, mapa por arquivo e licenças antes de qualquer reutilização |
-| F1-DIST | LIFECYCLE e benchmarks equivalentes | Execução multi-host opcional | Protocolo de leases, backpressure e reconciliação reproduzidos com backend substituto |
+| F1-DIST | LIFECYCLE e benchmarks equivalentes | Execução multi-host opcional | Protocolo de leases, backpressure e reconciliação reproduzidos com backend substituto. [Contrato e critérios](distributed-queue-contract.md) |
 | F1-OPS | Ferramentas ou distribuição | Compensação, segurança de implantação e observabilidade integrada | Falhas controladas, restore, isolamento e orçamento de recursos |
 
 Cada etapa começa pelo caminho normal de uso e pelo menor conjunto de operações. Avançar ao próximo item somente após validação e checkpoint do anterior. Corrigir recuperação e segurança do caminho atual antes de adicionar conectores. [Durabilidade](durability.md) · [ADR de filas](../decisions/0003-execution-queue-comparison.md)
