@@ -1243,3 +1243,13 @@ The next task specifies node inspection from real execution inputs
 and outputs with provenance.
 [Studio and evidence](docs/phase-1/studio-workflow-failure-handler.md) ·
 [Checkpoint](docs/rades/workflow-failure-handler-studio-state.json)
+
+## F1-WORKFLOW-NODE-INSPECTION-CONTRACT
+
+The inspection contract keeps node identity, port provenance and
+payload tied to the exact published run. It retrieves a single
+checkpoint on demand and distinguishes pending, skipped, failed,
+expired and excluded states. The next increment exposes the bounded
+read through the authenticated local API.
+[Contract and evidence](docs/phase-1/workflow-node-inspection-contract.md) ·
+[Checkpoint](docs/rades/workflow-node-inspection-contract-state.json)

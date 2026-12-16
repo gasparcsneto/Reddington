@@ -1,0 +1,21 @@
+{
+  "baseline": "a8147bcfcd81676a1d9415eab624746608dfdc59",
+  "baseline_ci": 49694424864,
+  "matrix_id": "N8-003",
+  "upstream_sha": "e0804bab8702a0a0313b632e4180f3a3cfff4226",
+  "new_python_cases": 9,
+  "python_passed": 333,
+  "checks": [
+    "metadata_does_not_decode_checkpoints_and_root_input_is_typed",
+    "join_inputs_have_order_and_named_or_binary_source_ports",
+    "only_the_requested_checkpoint_is_loaded",
+    "pending_and_skipped_inputs_have_distinct_states",
+    "excluded_partial_members_differ_from_skipped_destinations",
+    "legacy_branch_provenance_uses_the_pinned_revision",
+    "authorization_mcp_scope_and_retention_precede_payload_reads",
+    "retention_and_read_observe_sqlite_snapshot_order_without_writes",
+    "checkpoint_limit_and_sanitized_failures_do_not_leak_storage_contents"
+  ],
+  "scope": "Independent SQLite model reusing the local conditional, join, Switch and partial-execution fixtures. C2-UI previously observed upstream input and output panels. Rust HTTP and Studio acceptance are pending.",
+  "next_task": "F1-WORKFLOW-NODE-INSPECTION-API"
+}
