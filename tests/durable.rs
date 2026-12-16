@@ -221,35 +221,9 @@ fn remove_memory_sharing_schema(connection: &rusqlite::Connection) {
         .unwrap();
 }
 
-fn workflow(value: i64) -> Workflow {
-    serde_json::from_value(json!({
-        "schema_version":1,"id":"demo","name":"Counter",
-        "nodes":[{"id":"start","kind":"manual"},{"id":"set","kind":"set","fields":{"value":value}}],
-        "edges":[{"from":"start","to":"set"}]
-    }))
-    .unwrap()
-}
-
-fn admission(key: Option<&str>) -> StartRun {
-    StartRun {
-        workflow_id: "demo".into(),
-        input: serde_json::from_value(json!({"origin":"fixture"})).unwrap(),
-        idempotency_key: key.map(str::to_owned),
-        revision: None,
-    }
-}
-
-fn publish(store: &mut impl WorkflowStore, value: i64, expected_revision: Option<i64>) {
-    store
-        .publish(Publication {
-            workflow: workflow(value),
-            expected_revision,
-        })
-        .unwrap();
-}
-
 #[path = "durable/queue_port_contract.rs"]
 mod queue_port_contract;
+use queue_port_contract::{admission, publish, workflow};
 
 #[test]
 fn restart_after_checkpoint_uses_pinned_revision_and_ordered_events() {

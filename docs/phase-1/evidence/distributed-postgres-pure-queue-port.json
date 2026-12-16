@@ -1,0 +1,41 @@
+{
+  "baseline": "d2458280992893bfcf69ca3bf5a19752f45bd8a5",
+  "baseline_ci": 49732287073,
+  "feature": "postgres-experimental",
+  "schema_migration": [
+    2,
+    3
+  ],
+  "default_backend": "SQLite",
+  "parity_matrix": "N8-020",
+  "local_lab": {
+    "engine": "PostgreSQL 17.12",
+    "network": "isolated namespace, socket only, peer authentication",
+    "harness": "tests/postgres_pure_admission_smoke.py",
+    "tests_passed": [
+      "postgres_pure_admission_contract",
+      "postgres_pure_leases_contract",
+      "postgres_pure_queue_contract"
+    ],
+    "shared_port_cases": [
+      "restart_after_checkpoint_uses_pinned_revision_and_ordered_events",
+      "concurrent_connections_issue_one_claim",
+      "admission_backpressure_keeps_known_idempotency_keys_retrievable",
+      "cancel_fences_leased_work_and_replay_preserves_source_revision",
+      "concurrent_cancel_and_finish_commit_one_terminal_outcome"
+    ],
+    "additional_observations": [
+      "version-2 fixture run preserved through upgrade",
+      "workflow-scoped run history with exclusive cursor",
+      "lease timing independent of caller clock"
+    ]
+  },
+  "opt_in_all_targets_clippy": "passed",
+  "limitations": [
+    "pure IR 1 manual/set scope",
+    "single serialized writer in lab",
+    "application composition remains SQLite",
+    "independent worker processes and remote operation pending"
+  ],
+  "next_task": "F1-DISTRIBUTED-POSTGRES-LOCAL-WORKERS"
+}

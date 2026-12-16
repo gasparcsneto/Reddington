@@ -1499,3 +1499,12 @@ database-time fencing and atomic output and events. The next increment
 completes the shared queue port for the pure workflow slice.
 [Lease contract](docs/phase-1/distributed-postgres-lease-store.md) ·
 [Checkpoint](docs/rades/distributed-postgres-lease-store-state.json)
+
+### Optional PostgreSQL queue port
+
+The PostgreSQL laboratory implements the shared queue port for pure
+workflows, including history, cancellation and replay. Five common
+contracts ran on SQLite and PostgreSQL. The next increment verifies
+independent local workers and their recovery after process loss.
+[Queue port](docs/phase-1/distributed-postgres-pure-queue-port.md) ·
+[Checkpoint](docs/rades/distributed-postgres-pure-queue-port-state.json)

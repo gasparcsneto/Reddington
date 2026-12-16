@@ -4,12 +4,40 @@
 //! caller supplies a fresh store for each case. Time is controlled through
 //! the queue contract so deadline boundaries remain deterministic.
 
-use super::{admission, publish, workflow};
-use reddington::model::{Error, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Publication};
+use reddington::model::{
+    Error, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Publication, StartRun, Workflow,
+};
 use reddington::ports::{ExecutionEvents, ExecutionQueue, Failure, NodeExecutor, WorkflowStore};
 use reddington::worker::{PureExecutor, tick};
 use serde_json::json;
 use std::sync::Barrier;
+
+pub(super) fn workflow(value: i64) -> Workflow {
+    serde_json::from_value(json!({
+        "schema_version":1,"id":"demo","name":"Counter",
+        "nodes":[{"id":"start","kind":"manual"},{"id":"set","kind":"set","fields":{"value":value}}],
+        "edges":[{"from":"start","to":"set"}]
+    }))
+    .unwrap()
+}
+
+pub(super) fn admission(key: Option<&str>) -> StartRun {
+    StartRun {
+        workflow_id: "demo".into(),
+        input: serde_json::from_value(json!({"origin":"fixture"})).unwrap(),
+        idempotency_key: key.map(str::to_owned),
+        revision: None,
+    }
+}
+
+pub(super) fn publish(store: &mut impl WorkflowStore, value: i64, expected_revision: Option<i64>) {
+    store
+        .publish(Publication {
+            workflow: workflow(value),
+            expected_revision,
+        })
+        .unwrap();
+}
 
 pub(super) fn restart_after_checkpoint_uses_pinned_revision_and_ordered_events<S>(
     open: impl Fn() -> S,

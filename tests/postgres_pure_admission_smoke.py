@@ -11,7 +11,7 @@ from postgres_queue_probe import server
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bin-dir', type=Path, required=True)
-    parser.add_argument('--contract', choices=('admission', 'leases'), default='admission')
+    parser.add_argument('--contract', choices=('admission', 'leases', 'queue'), default='admission')
     args = parser.parse_args()
     with server(args.bin_dir.resolve()) as (connection, _):
         parameters = [connection[connection.index(flag) + 1] for flag in ('-h', '-p', '-U', '-d')]
