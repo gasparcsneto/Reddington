@@ -1,0 +1,13 @@
+CREATE ROLE rdd_migration LOGIN NOINHERIT;
+CREATE ROLE rdd_coordinator LOGIN NOINHERIT;
+CREATE ROLE rdd_worker LOGIN NOINHERIT;
+REVOKE ALL ON DATABASE postgres FROM PUBLIC;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT CONNECT ON DATABASE postgres TO rdd_migration, rdd_coordinator, rdd_worker;
+GRANT CREATE ON DATABASE postgres TO rdd_migration;
+ALTER ROLE rdd_migration IN DATABASE postgres SET search_path=pg_catalog,reddington_pure;
+ALTER ROLE rdd_coordinator IN DATABASE postgres SET search_path=pg_catalog,reddington_pure;
+ALTER ROLE rdd_worker IN DATABASE postgres SET search_path=pg_catalog,reddington_pure;
+CREATE SCHEMA rdd_private;
+CREATE TABLE rdd_private.hidden (dummy int);
+CREATE SCHEMA rdd_shadow AUTHORIZATION rdd_coordinator;

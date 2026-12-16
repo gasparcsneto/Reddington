@@ -1517,3 +1517,11 @@ recovered its lease and confirmed a durable result. The next task
 qualifies local startup and database role boundaries.
 [Local worker proof](docs/phase-1/distributed-postgres-local-workers.md) ·
 [Checkpoint](docs/rades/distributed-postgres-local-workers-state.json)
+
+### Optional local PostgreSQL authority
+
+The socket laboratory qualifies distinct database roles and fails closed
+for explicit unavailable PostgreSQL configuration. The worker role
+remains read-only until an authenticated principal is bound to the lease.
+[Role matrix](docs/decisions/0032-optional-postgres-queue-adapter.md#autoridade-do-laboratório-local) ·
+[Checkpoint](docs/rades/distributed-postgres-local-authority-contract-state.json)

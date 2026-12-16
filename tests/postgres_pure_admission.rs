@@ -12,6 +12,20 @@ use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
 fn client() -> Client {
+    let mut client = client_as(&env::var("REDDINGTON_TEST_PG_ROLE").unwrap());
+    let socket = env::var("REDDINGTON_TEST_PG_SOCKET").unwrap();
+    let root = Path::new(&socket).parent().unwrap();
+    let listeners: String = client
+        .query_one("SHOW listen_addresses", &[])
+        .unwrap()
+        .get(0);
+    let data: String = client.query_one("SHOW data_directory", &[]).unwrap().get(0);
+    assert!(listeners.is_empty());
+    assert_eq!(Path::new(&data), root.join("data"));
+    client
+}
+
+fn client_as(role: &str) -> Client {
     let path =
         env::var("REDDINGTON_TEST_PG_SOCKET").expect("run with the disposable cluster harness");
     let socket = Path::new(&path);
@@ -22,7 +36,7 @@ fn client() -> Client {
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("reddington-pg-probe-"))
     );
-    let mut client = Config::new()
+    Config::new()
         .host_path(socket)
         .port(
             env::var("REDDINGTON_TEST_PG_PORT")
@@ -30,21 +44,13 @@ fn client() -> Client {
                 .parse()
                 .unwrap(),
         )
-        .user(&env::var("REDDINGTON_TEST_PG_ROLE").unwrap())
+        .user(role)
         .dbname(&env::var("REDDINGTON_TEST_PG_DATABASE").unwrap())
         .ssl_mode(SslMode::Disable)
         .connect_timeout(Duration::from_secs(3))
         .options("-c statement_timeout=5000 -c lock_timeout=2500")
         .connect(NoTls)
-        .unwrap();
-    let listeners: String = client
-        .query_one("SHOW listen_addresses", &[])
         .unwrap()
-        .get(0);
-    let data: String = client.query_one("SHOW data_directory", &[]).unwrap().get(0);
-    assert!(listeners.is_empty());
-    assert_eq!(Path::new(&data), root.join("data"));
-    client
 }
 
 fn fixture(version_value: i64) -> Workflow {
@@ -594,3 +600,6 @@ fn postgres_pure_queue_contract() {
 
 #[path = "durable/postgres_workers.rs"]
 mod postgres_workers;
+
+#[path = "durable/postgres_authority.rs"]
+mod postgres_authority;

@@ -1,0 +1,32 @@
+{
+  "baseline": "dc3e42aad79f02366c04c4c07494a8e6d9f0432a",
+  "baseline_ci": 49734780980,
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/154#issuecomment-7761509097",
+  "feature": "postgres-experimental",
+  "default_backend": "SQLite",
+  "test": "tests/durable/postgres_authority.rs::postgres_pure_authority_contract",
+  "adr": "docs/decisions/0032-optional-postgres-queue-adapter.md",
+  "local_lab": {
+    "engine": "PostgreSQL 17.12",
+    "network": "isolated namespace, Unix socket",
+    "peer_identities": [
+      "rdd_migration",
+      "rdd_coordinator",
+      "rdd_worker"
+    ],
+    "peer_mapping": "distinct database identities, intentionally mapped to one fixture UID",
+    "observations": [
+      "migration identity owns schema and completes migrations",
+      "coordinator publishes, admits, claims and cancels synthetic runs",
+      "worker reads history and statistics of pure runs",
+      "worker publish, cancel, claim and finish denied with SQLSTATE 42501",
+      "role escalation, DDL and private-schema access denied",
+      "PUBLIC schema grants absent and restricted roles do not inherit",
+      "same-named table in writable shadow schema does not redirect queries",
+      "explicit unavailable socket returns sanitized startup error"
+    ]
+  },
+  "gate": "Worker mutations remain disabled on the read-only role. The general port uses a caller-declared worker identifier; lease transport authentication and an enforced principal binding remain required.",
+  "opt_in_all_targets_clippy": "passed",
+  "next_task": "F1-DISTRIBUTED-POSTGRES-AUTHENTICATED-WORKER-IDENTITY"
+}
