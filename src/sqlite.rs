@@ -11,7 +11,8 @@ use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
 use crate::{
-    workflow_batch, workflow_call, workflow_join, workflow_mcp, workflow_portability, workflow_wait,
+    workflow_batch, workflow_call, workflow_failure_handler, workflow_join, workflow_mcp,
+    workflow_portability, workflow_wait,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
@@ -19,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_switch::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = workflow_failure_handler::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -261,6 +262,9 @@ impl SqliteStore {
         if version < crate::workflow_switch::SCHEMA_VERSION {
             tx.execute_batch(crate::workflow_switch::SCHEMA)?;
         }
+        if version < workflow_failure_handler::SCHEMA_VERSION {
+            tx.execute_batch(workflow_failure_handler::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -394,6 +398,7 @@ pub(crate) fn terminal_failure(
     )?;
     event(tx, run, Some(node), "step.dead_letter", now)?;
     event(tx, run, None, "run.dead_letter", now)?;
+    workflow_failure_handler::failed(tx, run, node, failure, now)?;
     workflow_call::cancel_tree(tx, run, now)
 }
 
@@ -408,7 +413,8 @@ pub(crate) fn cancel_open_run(tx: &Transaction<'_>, id: i64, now: i64) -> Result
         [id],
     )?;
     workflow_wait::cancel_pending(tx, id)?;
-    event(tx, id, None, "run.cancelled", now)
+    event(tx, id, None, "run.cancelled", now)?;
+    workflow_failure_handler::release(tx, id, now)
 }
 
 fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
@@ -552,6 +558,9 @@ impl SqliteStore {
         let tx = self.write()?;
         let replay_plan = if let Some(source) = replay_of {
             crate::workflow_run_retention::ensure_available(&tx, source)?;
+            if workflow_failure_handler::source_run(&tx, source)?.is_some() {
+                return Err(Error::Forbidden);
+            }
             crate::workflow_partial::read(&tx, source)?
         } else {
             None
@@ -605,6 +614,9 @@ impl SqliteStore {
             crate::workflow_partial::insert(&tx, run_id, plan)?;
         }
         workflow_call::register_root(&tx, run_id, reserved)?;
+        if fixture.is_none() && target.is_none() && replay_of.is_none() {
+            workflow_failure_handler::reserve(&tx, run_id, &selected, now)?;
+        }
         tx.commit()?;
         Ok(Admission {
             run_id,
@@ -723,6 +735,8 @@ impl ExecutionQueue for SqliteStore {
         let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
         let parent_run = workflow_call::parent_run(&tx, id)?;
         let partial_plan = crate::workflow_partial::read(&tx, id)?;
+        let failure_delivery = workflow_failure_handler::delivery(&tx, id)?;
+        let failure_source = workflow_failure_handler::source_run(&tx, id)?;
         let mut steps = Vec::new();
         let mut output = std::collections::BTreeMap::new();
         {
@@ -828,6 +842,8 @@ impl ExecutionQueue for SqliteStore {
             replay_of,
             parent_run,
             partial,
+            failure_delivery,
+            failure_source,
             input: decode(&input)?,
             output,
             steps,
@@ -861,6 +877,7 @@ impl ExecutionQueue for SqliteStore {
         reclaim(&tx, now)?;
         workflow_wait::resume_due(&tx, now)?;
         workflow_call::resume_due(&tx, now)?;
+        workflow_failure_handler::dispatch_due(&tx, now)?;
         let row = tx
             .query_row(
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
@@ -1053,6 +1070,7 @@ pub(crate) fn finish_step(
     )?;
     if complete != 0 {
         event(tx, run, None, "run.succeeded", now)?;
+        workflow_failure_handler::release(tx, run, now)?;
     }
     Ok(())
 }

@@ -1212,3 +1212,13 @@ revocation and admission of a single pure handler. The Rust store
 and workflow scheduler are the next increment.
 [Contract and evidence](docs/phase-1/workflow-failure-handler-contract.md) ·
 [Checkpoint](docs/rades/workflow-failure-handler-contract-state.json)
+
+## F1-WORKFLOW-FAILURE-HANDLER-ENGINE
+
+The Rust queue stores versioned bindings and reserves delivery capacity
+for eligible sources. SQLite v32 records terminal failure and delivery
+together. Worker polling admits a single handler with a pinned revision
+and a sanitized input. The next increment exposes binding management
+and relationship inspection through the local operator API.
+[Engine and evidence](docs/phase-1/workflow-failure-handler-engine.md) ·
+[Checkpoint](docs/rades/workflow-failure-handler-engine-state.json)

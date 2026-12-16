@@ -1,0 +1,23 @@
+{
+  "baseline": "674fe92772eb0853f45455c37a068698cbdd7578",
+  "baseline_ci": 49690648042,
+  "matrix_id": "N8-021",
+  "sqlite_schema": 32,
+  "new_rust_cases": 8,
+  "rust_passed": 226,
+  "rust_ignored": 2,
+  "checks": [
+    "sqlite_v31_migration_keeps_legacy_runs",
+    "operator_role_version_pins_and_generation_compare",
+    "sanitized_failure_envelope_and_retention_of_bound_runs",
+    "separate_capacity_for_armed_and_pending_handlers",
+    "worker_restart_preserves_backpressure_and_revocation",
+    "overdue_delivery_expires_before_admitting_handler",
+    "transactional_rollback_of_terminal_failure_and_dispatch",
+    "concurrent_workers_admit_one_handler",
+    "partial_replay_and_handler_runs_do_not_create_new_deliveries",
+    "handler_cannot_be_replayed_or_bound_to_external_effects"
+  ],
+  "scope": "Rust queue and SQLite integration. Existing localhost process, Switch, retention and effects HTTP regressions passed. Binding configuration through HTTP is pending.",
+  "next_task": "F1-WORKFLOW-FAILURE-HANDLER-API"
+}

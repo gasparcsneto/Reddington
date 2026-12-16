@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 31;
+const CURRENT_SCHEMA_VERSION: i64 = 32;
 
 struct Database(PathBuf);
 
@@ -34,7 +34,17 @@ impl Drop for Database {
     }
 }
 
+fn remove_workflow_failure_handler_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TABLE workflow_failure_deliveries; DROP TABLE workflow_failure_binding_events;
+                              DROP TABLE workflow_failure_bindings;",
+        )
+        .unwrap();
+}
+
 fn remove_workflow_switch_schema(connection: &rusqlite::Connection) {
+    remove_workflow_failure_handler_schema(connection);
     connection
         .execute_batch(
             "ALTER TABLE steps DROP COLUMN chosen_route; ALTER TABLE events DROP COLUMN route;
@@ -815,3 +825,6 @@ mod workflow_portability;
 mod workflow_run_retention;
 #[path = "durable/workflow_switch.rs"]
 mod workflow_switch;
+
+#[path = "durable/workflow_failure_handler.rs"]
+mod workflow_failure_handler;

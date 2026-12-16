@@ -531,6 +531,10 @@ pub struct RunView {
     pub parent_run: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<crate::workflow_partial::PartialRunView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_delivery: Option<crate::workflow_failure_handler::Delivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_source: Option<i64>,
     pub input: Payload,
     pub output: BTreeMap<String, Payload>,
     pub steps: Vec<StepView>,
