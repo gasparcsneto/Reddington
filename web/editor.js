@@ -8,6 +8,7 @@ import { workflowRunRetention } from './workflow-run-retention.js'
 import { workflowTransformEditor } from './workflow-transform.js'
 import { switchPorts, workflowSwitchEditor } from './workflow-switch.js'
 import { workflowFailureHandlers } from './workflow-failure-handlers.js'
+import { workflowDraftEditor } from './workflow-drafts.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -34,6 +35,51 @@ let effectPending = false
 let session
 let signingOut = false
 let inspection = null
+let requestingRun = false
+const drafts = workflowDraftEditor({
+  request, read: readWorkflowApi,
+  context: () => ({
+    doc: state.doc, revision: state.revision, authority: session,
+    operator: session?.principal.role === 'operator' && !signingOut,
+    switching: Boolean(state.opening), executing: requestingRun,
+  }),
+  capture() {
+    storeInspector()
+    const name = byId('workflow-name').value.trim()
+    if (state.doc.name !== name) {
+      state.doc.name = name
+      markDirty()
+    }
+  },
+  open(doc, revision) {
+    if (doc.schema_version === 2 || doc.schema_version > editorIr || (doc.schema_version >= 3 && !exactNumbers)) {
+      message('This draft requires a supported workflow editor and publication policy.', true)
+      return false
+    }
+    useDocument(doc, revision)
+    return true
+  },
+  started() {
+    state.dirty = true
+    invalidatePartialLaunch()
+    showRevision()
+    byId('add-mcp-node').hidden = true
+    const doc = state.doc
+    refreshHistory().catch(() => {
+      if (state.doc === doc && !signingOut) message('Run history could not be loaded.', true)
+    })
+  },
+  async published(revision, signal) {
+    state.revision = revision
+    showRevision()
+    await refreshHistory(signal)
+    if (!signal.aborted) await listWorkflows()
+  },
+  rebased(revision) {
+    state.revision = revision
+    showRevision()
+  },
+})
 let agentSending = false
 let delegation
 const memoryEditor = { profile: '', target: '', busy: false }
@@ -138,13 +184,16 @@ function markDirty() {
   renderPartialLaunch()
   decoratePartialNodes()
   decorateRoutes()
+  drafts.edited()
 }
 
 function showRevision() {
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
-  portability.publication(state.doc, state.revision)
+  const editableRevision = drafts.active() ? null : state.revision
+  portability.publication(state.doc, editableRevision)
   retention.publication(state.doc?.id, state.revision)
-  failureHandlers.publication(state.doc, state.revision)
+  failureHandlers.publication(state.doc, editableRevision)
+  drafts.render()
   renderPartialLaunch()
   decoratePartialNodes()
   decorateRoutes()
@@ -359,7 +408,7 @@ function renderInspector() {
   byId('mcp-node-limit').max = workflowMcp.capability?.max_limit ?? ''
   byId('mcp-node-text').disabled = !workflowMcp.capability
   byId('mcp-node-limit').disabled = !workflowMcp.capability
-  byId('add-mcp-node').hidden = !workflowMcp.capability || state.doc.schema_version >= 3
+  byId('add-mcp-node').hidden = drafts.active() || !workflowMcp.capability || state.doc.schema_version >= 3
   byId('add-mcp-node').disabled = state.doc.nodes.some((node) => node.kind === 'mcp_pure')
   byId('add-condition').hidden = state.doc.schema_version === 2
   byId('add-switch').hidden = state.doc.schema_version === 2
@@ -515,6 +564,7 @@ function resetRun() {
 }
 
 function useDocument(doc, revision) {
+  drafts.reset()
   invalidatePartialLaunch()
   resetRun()
   state.doc = doc
@@ -545,6 +595,7 @@ async function openWorkflow(id) {
   const authority = session
   const opening = {}
   state.opening = opening
+  drafts.render()
   failureHandlers.publication(null, null)
   invalidatePartialLaunch()
   renderPartialLaunch()
@@ -569,6 +620,7 @@ async function openWorkflow(id) {
   } finally {
     if (state.opening === opening) {
       state.opening = null
+      drafts.render()
       if (!signingOut) failureHandlers.publication(state.doc, state.dirty ? null : state.revision)
       renderPartialLaunch()
     }
@@ -1392,6 +1444,8 @@ byId('source-port').onchange = action(({ target }) => {
 })
 function addNode(config) {
   storeInspector()
+  const parent = selectedNode() ?? state.doc.nodes[0]
+  if (!parent) throw new Error('Add a manual trigger before connecting a node.')
   const previousVersion = state.doc.schema_version
   if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
   if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
@@ -1406,7 +1460,6 @@ function addNode(config) {
   if (previousVersion < 5 && state.doc.schema_version >= 5) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: 'main' }))
   }
-  const parent = selectedNode() ?? state.doc.nodes[0]
   let count = state.doc.nodes.length
   while (state.doc.nodes.some((node) => node.id === `step-${count}`)) count++
   const previous = point(parent)
@@ -1418,6 +1471,17 @@ function addNode(config) {
   markDirty()
   draw()
 }
+byId('add-draft-trigger').onclick = action(() => {
+  if (!drafts.active() || state.doc.nodes.some(node => node.kind === 'manual')) return
+  storeInspector()
+  let id = 'trigger'
+  for (let number = 2; state.doc.nodes.some(node => node.id === id); number++) id = `trigger-${number}`
+  state.doc.nodes.push({ id, kind: 'manual', position: { x: 60, y: 105 } })
+  state.selected = id
+  markDirty()
+  draw()
+  graph.querySelector(`[data-node="${id}"]`).focus()
+})
 byId('add-node').onclick = action(() => addNode({ kind: 'set', fields: {} }))
 byId('add-transform').onclick = action(() => {
   if (!exactNumbers) throw new Error('Use the workflow API for transform expressions in browsers without exact JSON number support.')
@@ -1476,6 +1540,7 @@ byId('join-add-input').onclick = action(() => {
   redrawJoin(node.inputs.length - 1)
 })
 byId('add-mcp-node').onclick = action(() => {
+  if (drafts.active()) return
   if (!workflowMcp.capability || state.doc.schema_version >= 3 || state.doc.nodes.some((node) => node.kind === 'mcp_pure')) return
   const { tool, protocol, schema_sha256, fixture_sha256 } = workflowMcp.capability
   addNode({ kind: 'mcp_pure', mcp: { tool, protocol, schema_sha256, fixture_sha256, arguments: { text: '', limit: 16 } } })
@@ -1495,7 +1560,7 @@ byId('remove-node').onclick = action(() => {
   markDirty()
   draw()
 })
-byId('save').onclick = action(save)
+byId('save').onclick = action(() => drafts.active() ? drafts.save() : save())
 function invalidatePartialLaunch() {
   if (!partial.review) return
   partial.pending?.abort()
@@ -1656,15 +1721,28 @@ byId('run-partial-confirm').onclick = action(async () => {
 byId('run').onclick = action(async () => {
   invalidatePartialLaunch()
   const button = byId('run')
+  if (requestingRun) return
+  const doc = state.doc
+  const authority = session
+  const active = () => state.doc === doc && session === authority && !signingOut && !state.opening
+  requestingRun = true
   button.disabled = true
   try {
     const input = object(byId('input').value, 'Run input', workflowJson)
-    await save()
-    const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input })
+    if (drafts.active()) {
+      if (!state.revision) return
+    } else {
+      await save()
+    }
+    if (!active()) return
+    const queued = await request('/api/runs', { workflow_id: doc.id, revision: state.revision, input })
+    if (!active()) return
     await watch(queued.run_id)
-    message(`Run #${queued.run_id} submitted.`)
+    if (active()) message(`Run #${queued.run_id} submitted.`)
   } finally {
+    requestingRun = false
     button.disabled = false
+    if (drafts.active()) drafts.render()
   }
 })
 
@@ -3195,6 +3273,7 @@ byId('signin-form').onsubmit = action(async (event) => {
 
 byId('sign-out').onclick = action(async () => {
   signingOut = true
+  drafts.render()
   resetInspection()
   invalidatePartialLaunch()
   renderPartialLaunch()
@@ -3217,6 +3296,7 @@ byId('sign-out').onclick = action(async () => {
     location.reload()
   } catch (error) {
     signingOut = false
+    drafts.render()
     renderPartialLaunch()
     if (session?.principal.role === 'profile') {
       goals.attach(session.principal.profile)

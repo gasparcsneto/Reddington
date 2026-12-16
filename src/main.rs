@@ -749,6 +749,15 @@ fn app(
             }),
         )
         .route(
+            "/workflow-drafts.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-drafts.js"),
+                )
+            }),
+        )
+        .route(
             "/workflow-failure-handlers.js",
             get(|| async {
                 (

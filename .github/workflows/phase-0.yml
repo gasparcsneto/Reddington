@@ -23,6 +23,7 @@ jobs:
       - name: Check Studio JavaScript
         run: |
           node --input-type=module --check < web/editor.js
+          node --input-type=module --check < web/workflow-drafts.js
           node --input-type=module --check < web/profile-goals.js
           node --input-type=module --check < web/profile-kanban.js
           node --input-type=module --check < web/profile-routines.js

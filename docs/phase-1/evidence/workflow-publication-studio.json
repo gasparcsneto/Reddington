@@ -1,0 +1,28 @@
+{
+  "baseline": "81b7f106cca10c89770cd3e053da6b05a41a7e27",
+  "baseline_ci": 49702428696,
+  "command": "python3 tests/studio_workflow_draft_smoke.py",
+  "network": "isolated loopback",
+  "browser": "Chromium",
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "checks": [
+    "durable_draft",
+    "explicit_publication",
+    "lost_response_receipt_retry",
+    "pinned_run",
+    "newer_publication_conflict",
+    "explicit_rebase",
+    "operator_scope",
+    "empty_draft_recovery"
+  ],
+  "next_task": "F1-WORKFLOW-DRAFT-CATALOG-CONTRACT"
+}
