@@ -1,0 +1,38 @@
+{
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/148#issuecomment-7760344233",
+  "rust_passed": 247,
+  "rust_ignored": 2,
+  "python_passed": 352,
+  "commands": [
+    "cargo test --locked --offline",
+    "python3 -m unittest discover -s tests",
+    "cargo fmt --all -- --check",
+    "cargo clippy --locked --offline --all-targets -- -D warnings"
+  ],
+  "isolated_network_namespace_for_tests": true,
+  "passed_scenarios": [
+    "restart_after_checkpoint_uses_pinned_revision_and_ordered_events",
+    "heartbeat_and_fencing_prevent_a_stale_completion",
+    "concurrent_connections_issue_one_claim",
+    "exhausted_attempts_move_to_dead_letter_and_retry_has_a_delay",
+    "admission_backpressure_keeps_known_idempotency_keys_retrievable",
+    "cancel_fences_leased_work_and_replay_preserves_source_revision",
+    "concurrent_cancel_and_finish_commit_one_terminal_outcome",
+    "sqlite::lease_clock_tests::lease_mutations_check_expiry_after_a_contended_writer_lock",
+    "workflow_mcp::approval_uses_checkpoint_and_pinned_revision_and_requires_authenticated_server",
+    "workflow_expressions::workflow_expressions_rollback_fences_old_worker_and_replays_the_pinned_graph"
+  ],
+  "lease_clock_source_sha256": "ca349d89674c51fc78d85d34944e1b64cfb1cfe4aec1628ee4c6506d564cbd24",
+  "lease_mutations": [
+    "heartbeat",
+    "finish",
+    "fail"
+  ],
+  "lease_contention_observation": "SQLite busy callback establishes the blocked writer before advancing the test clock to the lease deadline; state, output, events and deadline stay identical after rejection.",
+  "baseline": "3fe8bd34c45541f7699b2a151d639a491a83d2d2",
+  "baseline_ci": 49725745033,
+  "scope": "SQLite reference exercised through the workflow, queue and event ports",
+  "source": "tests/durable/queue_port_contract.rs",
+  "source_sha256": "19f6f9b33c26bb89162e269f2facd484ebd33a60e5e72994bae41838443cf1b2",
+  "next_task": "F1-DISTRIBUTED-POSTGRES-DRIVER-REVIEW"
+}

@@ -85,7 +85,18 @@ fn approval_uses_checkpoint_and_pinned_revision_and_requires_authenticated_serve
         .is_err()
     );
     publish_fixture(&mut db, doc, None);
+    let connection = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER detect_unchecked_admission BEFORE INSERT ON runs
+         BEGIN SELECT RAISE(ABORT, 'attempted storage write before pure admission'); END;",
+        )
+        .unwrap();
     assert!(matches!(db.submit(request(), 1), Err(Error::Forbidden)));
+    assert!(db.runs(&document().id, i64::MAX).unwrap().is_empty());
+    connection
+        .execute_batch("DROP TRIGGER detect_unchecked_admission")
+        .unwrap();
     let run = admit(&mut db);
     assert_eq!(db.mcp_proposal(run, NODE), Err(Error::NotFound));
     let mut edited = document();
