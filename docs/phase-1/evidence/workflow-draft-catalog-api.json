@@ -1,0 +1,17 @@
+{
+  "baseline": "93d8a712384b3d0d11d1abf601ae1c152e18ede9",
+  "baseline_ci": 49705275745,
+  "command": "python3 tests/workflow_draft_catalog_smoke.py",
+  "scope": "real HTTP and SQLite with synthetic workflows on isolated loopback",
+  "checks": [
+    "operator_session",
+    "unpublished_drafts",
+    "bounded_name_and_metadata_only",
+    "cursor_validation",
+    "keyset_with_inserts",
+    "published_catalog_isolated",
+    "generation_receipt"
+  ],
+  "observed_query_plan": "SEARCH d USING INDEX sqlite_autoindex_workflow_drafts_1 (workflow_id>?)",
+  "next_task": "F1-WORKFLOW-DRAFT-CATALOG-STUDIO"
+}

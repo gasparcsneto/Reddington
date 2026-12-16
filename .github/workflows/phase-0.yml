@@ -57,6 +57,7 @@ jobs:
           python3 tests/workflow_failure_handler_api_smoke.py
           python3 tests/workflow_node_inspection_smoke.py
           python3 tests/workflow_draft_api_smoke.py
+          python3 tests/workflow_draft_catalog_smoke.py
           python3 tests/workflow_schedule_runtime_smoke.py
           python3 tests/workflow_schedule_api_smoke.py
           python3 tests/workflow_webhook_http_smoke.py

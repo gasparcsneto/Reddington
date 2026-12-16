@@ -1,16 +1,17 @@
 //! Authenticated draft editing and publication of explicitly reviewed generations.
 
 use crate::Store;
-use crate::profile_resource_api::{HttpResult, Operator, body, clock, invalid_page};
-use axum::extract::{Path, Request, State};
+use crate::profile_resource_api::{HttpResult, Operator, body, clock, invalid_page, pagination};
+use axum::extract::{Path, RawQuery, Request, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use reddington::model::Revision;
-use reddington::workflow_draft::{SaveWorkflowDraft, WorkflowDraft};
+use reddington::workflow_draft::{SaveWorkflowDraft, WorkflowDraft, WorkflowDraftPage};
 use serde::Deserialize;
 
 pub fn routes() -> Router<Store> {
     Router::new()
+        .route("/api/workflow-drafts", get(list))
         .route("/api/workflows/{id}/draft", get(read).put(save))
         .route("/api/workflows/{id}/draft/publish", post(publish))
 }
@@ -20,6 +21,21 @@ pub fn routes() -> Router<Store> {
 struct PublishDraft {
     generation: i64,
     expected_revision: Option<i64>,
+}
+
+async fn list(
+    operator: Operator,
+    State(store): State<Store>,
+    RawQuery(query): RawQuery,
+) -> HttpResult<Json<WorkflowDraftPage>> {
+    let (after, limit) = pagination(query.as_deref(), "Invalid workflow draft page")?;
+    let after = after.map(str::to_owned);
+    operator
+        .run(store, move |store, scope, _| {
+            store.workflow_drafts(scope, after.as_deref(), limit)
+        })
+        .await
+        .map(Json)
 }
 
 async fn read(
