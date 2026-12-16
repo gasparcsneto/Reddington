@@ -388,14 +388,18 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #transform-preview-status:empty { margin: 0; }
 
 #run-partial-start { min-height: 44px; width: 100%; overflow-wrap: anywhere; }
-#run-partial-needs-save, #run-partial-outcome, #run-partial-nodes { font-size: .82rem; overflow-wrap: anywhere; }
+#run-partial-needs-save, #run-partial-outcome, #run-partial-nodes, #run-partial-edges, #run-partial-blocked { font-size: .82rem; overflow-wrap: anywhere; }
+#run-partial-confirmation { margin: 8px 0; padding: 8px; border: 1px solid var(--edge); border-radius: 6px; }
+#run-partial-confirmation h3, #run-partial-confirmation p { font-size: .83rem; overflow-wrap: anywhere; }
+#run-partial-confirmation pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10rem; overflow-y: auto; }
+#run-partial-confirmation button { min-height: 44px; }
 #run-partial-scope { padding: 10px 12px; margin: 0 15px 12px; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; }
 #run-partial-scope h3 { font-size: .92rem; margin: 0; }
 #run-partial-scope dl { display: flex; flex-wrap: wrap; gap: 9px 18px; margin: 9px 0; font-size: .83rem; }
 #run-partial-scope dt { color: var(--muted); }
 #run-partial-scope dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 #run-partial-scope summary { cursor: pointer; font-size: .84rem; }
-#run-partial-nodes { padding-inline-start: 18px; }
+#run-partial-nodes, #run-partial-edges { padding-inline-start: 18px; }
 .graph-node.outside-partial-run:not([aria-pressed="true"]):not(:focus-visible) {
   background: #efebe3;
   border-left-color: #95887b;

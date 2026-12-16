@@ -1166,7 +1166,8 @@ scope and result in Studio.
 Operators can run a published revision through a selected node.
 Studio marks the projection, displays the target outcome and
 keeps the same scope on replay. Chromium acceptance covers
-skipped destinations, full runs and the saved revision gate.
+skipped destinations, full runs, the saved revision gate,
+late responses and retries with an unchanged request key.
 The next increment specifies deterministic selection among
 multiple named routes.
 [Studio and evidence](docs/phase-1/studio-workflow-partial-execution.md) ·

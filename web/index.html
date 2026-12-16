@@ -124,6 +124,12 @@
           <summary>Nodes in this run</summary>
           <ul id="run-partial-nodes" aria-label="Nodes in the partial run"></ul>
         </details>
+        <details>
+          <summary>Connections in this run</summary>
+          <ul id="run-partial-edges" aria-label="Connections in the partial run"></ul>
+          <p id="run-partial-no-edges" hidden>This run has no connections.</p>
+        </details>
+        <p>Tool reservations require a full run.</p>
       </section>
       <section id="run-waits" aria-labelledby="run-waits-title" role="status" hidden>
         <h3 id="run-waits-title">Sleeping steps</h3>
@@ -603,6 +609,15 @@
       <p id="port-types" class="port-types"></p>
       <button id="run-partial-start" type="button" hidden>Run to selected node</button>
       <p id="run-partial-needs-save" hidden>Save a revision to run to this node.</p>
+      <p id="run-partial-blocked" hidden></p>
+      <section id="run-partial-confirmation" aria-labelledby="run-partial-confirmation-title" hidden>
+        <h3 id="run-partial-confirmation-title">Review partial run</h3>
+        <p id="run-partial-confirm-scope"></p>
+        <pre id="run-partial-confirm-input" aria-label="Confirmed input"></pre>
+        <button id="run-partial-confirm" type="button">Confirm partial run</button>
+        <button id="run-partial-dismiss" type="button">Close review</button>
+        <p id="run-partial-feedback" role="status"></p>
+      </section>
       <label id="set-fields-control" for="fields">Set fields
         <textarea id="fields" rows="7" spellcheck="false"></textarea>
       </label>
