@@ -1,6 +1,4 @@
-use reddington::model::{
-    Error, LEASE_MS, MAX_ATTEMPTS, MAX_OPEN_RUNS, Publication, StartRun, Workflow,
-};
+use reddington::model::{Error, Publication, StartRun, Workflow};
 use reddington::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use reddington::sqlite::SqliteStore;
 use reddington::worker::{PureExecutor, tick};
@@ -241,7 +239,7 @@ fn admission(key: Option<&str>) -> StartRun {
     }
 }
 
-fn publish(store: &mut SqliteStore, value: i64, expected_revision: Option<i64>) {
+fn publish(store: &mut impl WorkflowStore, value: i64, expected_revision: Option<i64>) {
     store
         .publish(Publication {
             workflow: workflow(value),
@@ -250,188 +248,59 @@ fn publish(store: &mut SqliteStore, value: i64, expected_revision: Option<i64>) 
         .unwrap();
 }
 
+#[path = "durable/queue_port_contract.rs"]
+mod queue_port_contract;
+
 #[test]
 fn restart_after_checkpoint_uses_pinned_revision_and_ordered_events() {
-    let path = Database::new();
-    let mut db = path.open();
-    publish(&mut db, 7, None);
-    let run = db.submit(admission(Some("once")), 100).unwrap();
-    assert!(tick(&mut db, &PureExecutor, "w1", || 100).unwrap());
-    publish(&mut db, 9, Some(1));
-    assert!(matches!(
-        db.publish(Publication {
-            workflow: workflow(11),
-            expected_revision: Some(1)
-        }),
-        Err(Error::Conflict(_))
-    ));
-    drop(db);
-
-    let mut db = path.open();
-    let reused = db.submit(admission(Some("once")), 110).unwrap();
-    assert!(reused.reused);
-    assert_eq!(reused.run_id, run.run_id);
-    assert!(tick(&mut db, &PureExecutor, "w2", || 111).unwrap());
-    assert!(!tick(&mut db, &PureExecutor, "w2", || 112).unwrap());
-    let view = db.run(run.run_id).unwrap();
-    assert_eq!(view.state, "succeeded");
-    assert_eq!(view.revision, 1);
-    assert_eq!(view.output["set"]["value"], json!(7));
-    assert_eq!(view.output["set"]["origin"], json!("fixture"));
-    assert_eq!(
-        view.steps
-            .iter()
-            .find(|s| s.node_id == "start")
-            .unwrap()
-            .attempt,
-        1
-    );
-
-    let events = db.events(run.run_id, 0, 100).unwrap();
-    assert_eq!(events.first().unwrap().kind, "run.queued");
-    assert_eq!(events.last().unwrap().kind, "run.succeeded");
-    assert_eq!(
-        events.iter().filter(|e| e.kind == "step.succeeded").count(),
-        2
-    );
-    assert_eq!(
-        db.events(run.run_id, events[0].sequence, 100)
-            .unwrap()
-            .len(),
-        events.len() - 1
-    );
+    let fixture = Database::new();
+    queue_port_contract::restart_after_checkpoint_uses_pinned_revision_and_ordered_events(|| {
+        fixture.open()
+    });
 }
 
 #[test]
 fn heartbeat_and_fencing_prevent_a_stale_completion() {
-    let path = Database::new();
-    let mut first = path.open();
-    let mut second = path.open();
-    publish(&mut first, 5, None);
-    let run = first.submit(admission(None), 1_000).unwrap();
-    let claim = first.claim("w1", 1_000).unwrap().unwrap();
-    assert!(second.claim("w2", 1_001).unwrap().is_none());
-    let renewed = first.heartbeat(&claim, 1_030).unwrap();
-    assert_eq!(renewed, 1_030 + LEASE_MS);
-    assert!(second.claim("w2", renewed - 1).unwrap().is_none());
-    let recovered = second.claim("w2", renewed).unwrap().unwrap();
-    assert_eq!(recovered.run_id, run.run_id);
-    assert!(recovered.epoch > claim.epoch);
-    assert_eq!(recovered.attempt, 2);
-    assert_eq!(first.heartbeat(&claim, renewed), Err(Error::StaleLease));
-    assert_eq!(
-        first.finish(&claim, &claim.input, renewed),
-        Err(Error::StaleLease)
-    );
-    second
-        .finish(&recovered, &recovered.input, renewed + 1)
-        .unwrap();
-    assert!(
-        second
-            .events(run.run_id, 0, 30)
-            .unwrap()
-            .iter()
-            .any(|e| e.kind == "step.lease_expired")
-    );
+    let fixture = Database::new();
+    queue_port_contract::heartbeat_and_fencing_prevent_a_stale_completion(|| fixture.open());
 }
 
 #[test]
 fn concurrent_connections_issue_one_claim() {
-    let path = Database::new();
-    let mut store = path.open();
-    publish(&mut store, 8, None);
-    store.submit(admission(None), 10).unwrap();
-    let mut first = path.open();
-    let mut second = path.open();
-    let (first, second) = std::thread::scope(|scope| {
-        let a = scope.spawn(|| first.claim("w1", 10).unwrap());
-        let b = scope.spawn(|| second.claim("w2", 10).unwrap());
-        (a.join().unwrap(), b.join().unwrap())
-    });
-    assert_eq!(
-        usize::from(first.is_some()) + usize::from(second.is_some()),
-        1
-    );
+    let fixture = Database::new();
+    queue_port_contract::concurrent_connections_issue_one_claim(|| fixture.open());
 }
 
 #[test]
 fn exhausted_attempts_move_to_dead_letter_and_retry_has_a_delay() {
-    let path = Database::new();
-    let mut db = path.open();
-    publish(&mut db, 7, None);
-    let run = db.submit(admission(None), 0).unwrap();
-    let first = db.claim("w1", 0).unwrap().unwrap();
-    db.fail(&first, Failure::Transient, 10).unwrap();
-    assert!(db.claim("w1", 109).unwrap().is_none());
-    let mut clock = 110;
-    for attempt in 2..=MAX_ATTEMPTS {
-        let lease = db.claim("w2", clock).unwrap().unwrap();
-        assert_eq!(lease.attempt, attempt);
-        clock = lease.deadline_ms;
-    }
-    assert!(db.claim("w3", clock).unwrap().is_none());
-    assert_eq!(db.run(run.run_id).unwrap().state, "dead_letter");
-    assert!(
-        db.events(run.run_id, 0, 30)
-            .unwrap()
-            .iter()
-            .any(|e| e.kind == "step.dead_letter")
-    );
+    let fixture = Database::new();
+    queue_port_contract::exhausted_attempts_move_to_dead_letter_and_retry_has_a_delay(|| {
+        fixture.open()
+    });
 }
 
 #[test]
 fn admission_backpressure_keeps_known_idempotency_keys_retrievable() {
-    let path = Database::new();
-    let mut db = path.open();
-    publish(&mut db, 7, None);
-    let accepted = db.submit(admission(Some("repeat")), 0).unwrap();
-    for _ in 1..MAX_OPEN_RUNS {
-        db.submit(admission(None), 0).unwrap();
-    }
-    assert!(matches!(
-        db.submit(admission(None), 1),
-        Err(Error::Capacity)
-    ));
-    assert_eq!(
-        db.submit(admission(Some("repeat")), 1).unwrap().run_id,
-        accepted.run_id
-    );
-    let mut different = admission(Some("repeat"));
-    different.input.clear();
-    assert!(matches!(db.submit(different, 1), Err(Error::Conflict(_))));
+    let fixture = Database::new();
+    queue_port_contract::admission_backpressure_keeps_known_idempotency_keys_retrievable(|| {
+        fixture.open()
+    });
 }
 
 #[test]
 fn cancel_fences_leased_work_and_replay_preserves_source_revision() {
-    let path = Database::new();
-    let mut db = path.open();
-    publish(&mut db, 7, None);
-    let first = db.submit(admission(None), 1).unwrap();
-    let lease = db.claim("w1", 1).unwrap().unwrap();
-    assert!(matches!(
-        db.replay(first.run_id, 2),
-        Err(Error::Conflict(_))
-    ));
-    assert_eq!(db.cancel(first.run_id, 2).unwrap().state, "cancelled");
-    assert_eq!(db.cancel(first.run_id, 3).unwrap().state, "cancelled");
-    assert_eq!(db.finish(&lease, &lease.input, 3), Err(Error::StaleLease));
-    assert_eq!(db.stats().unwrap().cancelled, 1);
-    publish(&mut db, 42, Some(1));
-    let second = db.replay(first.run_id, 4).unwrap();
-    assert_ne!(first.run_id, second.run_id);
-    assert_eq!(second.revision, 1);
-    assert!(tick(&mut db, &PureExecutor, "w2", || 5).unwrap());
-    assert!(tick(&mut db, &PureExecutor, "w2", || 6).unwrap());
-    let replayed = db.run(second.run_id).unwrap();
-    assert_eq!(replayed.output["set"]["value"], json!(7));
-    assert_eq!(replayed.replay_of, Some(first.run_id));
-    assert_eq!(db.stats().unwrap().succeeded, 1);
-    assert!(
-        db.events(second.run_id, 0, 20)
-            .unwrap()
-            .iter()
-            .any(|event| event.kind == "run.replayed")
-    );
+    let fixture = Database::new();
+    queue_port_contract::cancel_fences_leased_work_and_replay_preserves_source_revision(|| {
+        fixture.open()
+    });
+}
+
+#[test]
+fn concurrent_cancel_and_finish_commit_one_terminal_outcome() {
+    let fixture = Database::new();
+    queue_port_contract::concurrent_cancel_and_finish_commit_one_terminal_outcome(|| {
+        fixture.open()
+    });
 }
 
 #[test]

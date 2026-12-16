@@ -966,8 +966,9 @@ impl ExecutionQueue for SqliteStore {
         }))
     }
 
-    fn heartbeat(&mut self, claim: &Claim, now: i64) -> Result<i64> {
+    fn heartbeat_with_clock(&mut self, claim: &Claim, clock: &dyn Fn() -> i64) -> Result<i64> {
         let tx = self.write()?;
+        let now = clock();
         valid_lease(&tx, claim, now)?;
         let deadline_ms = now.saturating_add(LEASE_MS);
         tx.execute(
@@ -976,10 +977,6 @@ impl ExecutionQueue for SqliteStore {
         )?;
         tx.commit()?;
         Ok(deadline_ms)
-    }
-
-    fn finish(&mut self, claim: &Claim, output: &Payload, now: i64) -> Result<()> {
-        self.finish_with_clock(claim, output, &|| now)
     }
 
     fn finish_with_clock(
@@ -1002,8 +999,14 @@ impl ExecutionQueue for SqliteStore {
         Ok(())
     }
 
-    fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
+    fn fail_with_clock(
+        &mut self,
+        claim: &Claim,
+        cause: Failure,
+        clock: &dyn Fn() -> i64,
+    ) -> Result<()> {
         let tx = self.write()?;
+        let now = clock();
         valid_lease(&tx, claim, now)?;
         if cause.retryable() && claim.attempt < MAX_ATTEMPTS {
             let ready = now.saturating_add(100 * 2_i64.pow(claim.attempt - 1));
@@ -1485,3 +1488,7 @@ impl SqliteStore {
         .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_lease_clock_tests.rs"]
+mod lease_clock_tests;

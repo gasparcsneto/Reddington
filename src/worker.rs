@@ -39,7 +39,7 @@ pub fn tick(
     };
     match executor.execute(&claim.node, claim.input.clone()) {
         Ok(output) => queue.finish_with_clock(&claim, &output, &clock)?,
-        Err(failure) => queue.fail(&claim, failure, clock())?,
+        Err(failure) => queue.fail_with_clock(&claim, failure, &clock)?,
     }
     Ok(true)
 }

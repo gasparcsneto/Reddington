@@ -1465,3 +1465,11 @@ SQLite. It keeps the experimental PostgreSQL path explicit and bounds its
 first acceptance slice to pure workflows and local worker coordination.
 [ADR 0032](docs/decisions/0032-optional-postgres-queue-adapter.md) ·
 [Checkpoint](docs/rades/distributed-adapter-plan-state.json)
+
+### Shared durable queue port contract
+
+The SQLite reference now exercises six existing durable queue scenarios
+through the workflow, queue, and event ports. The next increment reviews
+PostgreSQL driver options and their dependencies against this contract.
+[Contract suite](docs/phase-1/distributed-queue-port-contract-tests.md) ·
+[Checkpoint](docs/rades/distributed-queue-port-contract-tests-state.json)

@@ -207,8 +207,17 @@ fn workflow_expressions_rollback_fences_old_worker_and_replays_the_pinned_graph(
         BEGIN SELECT RAISE(ABORT,'controlled expression failure'); END;",
     )
     .unwrap();
+    let view_before = serde_json::to_value(store.run(id).unwrap()).unwrap();
+    let events_before = serde_json::to_value(store.events(id, 0, 50).unwrap()).unwrap();
     assert!(store.finish(&old, &output, 1).is_err());
-    assert_eq!(store.run(id).unwrap().state, "running");
+    assert_eq!(
+        serde_json::to_value(store.run(id).unwrap()).unwrap(),
+        view_before
+    );
+    assert_eq!(
+        serde_json::to_value(store.events(id, 0, 50).unwrap()).unwrap(),
+        events_before
+    );
     db.execute_batch("DROP TRIGGER fail_transform").unwrap();
     drop(store);
     let mut store = database.open();
