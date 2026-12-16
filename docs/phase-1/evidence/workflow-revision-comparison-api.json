@@ -1,0 +1,15 @@
+{
+  "baseline": "b7e976a9a6fbde7d407bad3b7a046f608d883d58",
+  "baseline_ci": 49708618464,
+  "command": "python3 tests/workflow_revision_comparison_api_smoke.py",
+  "scope": "authenticated comparison through HTTP and SQLite with synthetic workflows",
+  "checks": [
+    "operator_scope_and_sign_out",
+    "pinned_old_revision_after_new_publication",
+    "bounded_pages_and_cursor",
+    "stale_generation_conflict",
+    "missing_revision",
+    "payload_metadata_only"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-COMPARISON-STUDIO"
+}

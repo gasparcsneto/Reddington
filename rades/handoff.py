@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/workflow-revision-comparison-store-state.json")
-PLAN = Path("docs/rades/workflow-revision-comparison-store-plan.json")
-LEDGER = Path(".rades/workflow-revision-comparison-store.sqlite")
+CHECKPOINT = Path("docs/rades/workflow-revision-comparison-api-state.json")
+PLAN = Path("docs/rades/workflow-revision-comparison-api-plan.json")
+LEDGER = Path(".rades/workflow-revision-comparison-api.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2
