@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/distributed-postgres-pure-port-benchmark-state.json")
-PLAN = Path("docs/rades/distributed-postgres-pure-port-benchmark-plan.json")
-LEDGER = Path(".rades/distributed-postgres-pure-port-benchmark.sqlite")
+CHECKPOINT = Path("docs/rades/distributed-postgres-multihost-experiment-spec-state.json")
+PLAN = Path("docs/rades/distributed-postgres-multihost-experiment-spec-plan.json")
+LEDGER = Path(".rades/distributed-postgres-multihost-experiment-spec.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2

@@ -1560,3 +1560,12 @@ client and server resources separately. The next task specifies the
 multi-host experiment while preserving deployment gates.
 [Runtime benchmark](docs/phase-1/distributed-postgres-pure-port-benchmark.md) ·
 [Checkpoint](docs/rades/distributed-postgres-pure-port-benchmark-state.json)
+
+### Multi-host PostgreSQL experiment specification
+
+The experiment defines a private topology, authenticated roles, seven
+failure and load scenarios, and measurable criteria. Executing it
+requires authorized hosts, credentials and an agreed budget. The
+experimental promotion gate remains in place.
+[Experiment specification](docs/phase-1/distributed-postgres-multihost-experiment-spec.md) ·
+[Checkpoint](docs/rades/distributed-postgres-multihost-experiment-spec-state.json)

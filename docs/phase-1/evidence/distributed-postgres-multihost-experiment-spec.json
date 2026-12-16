@@ -1,0 +1,42 @@
+{
+  "baseline": "71d2c2d163c5a6b39e30caeaa32e7da874d6200d",
+  "baseline_ci": 49741309026,
+  "status": "experiment specified; no multi-host experiment executed",
+  "default_backend": "SQLite",
+  "required_hosts": 2,
+  "observed_environment": {
+    "scope": "selected Codex Cloud instance",
+    "observation_state": "running and connected",
+    "configured_secret_bindings": 0,
+    "configured_outbound_identity_bindings": 0,
+    "authorized_multihost_topology_found": false,
+    "hermes_cgroup": [
+      "cgroup2",
+      "ro,nosuid,nodev,noexec,relatime,nsdelegate"
+    ]
+  },
+  "execution_gates": [
+    "approved disposable test hosts",
+    "private network route",
+    "authenticated transport and separate process identities",
+    "approved credential provisioning",
+    "resource and cost budget"
+  ],
+  "cases": {
+    "H1": "split worker delivery",
+    "H2": "admission connection loss",
+    "H3": "worker termination",
+    "H4": "private route loss",
+    "H5": "database outage",
+    "H6": "role isolation",
+    "H7": "backpressure"
+  },
+  "thresholds": {
+    "state": "proposed, unmeasured onsite",
+    "lease_ms": 5000,
+    "worker_failure_recovery_ms": 10000,
+    "database_restored_to_recovery_ms": 10000
+  },
+  "benchmark_reference": "docs/phase-1/evidence/distributed-postgres-pure-port-benchmark.json",
+  "blocked_task": "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT"
+}
