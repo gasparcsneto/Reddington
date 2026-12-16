@@ -1,0 +1,116 @@
+{
+  "baseline": "83d7e5d9848282c7e0f4f6bf772695af9355866f",
+  "baseline_ci": 49738740749,
+  "verdict": "local opt-in laboratory qualified for pure IR 1 manual/set; production promotion remains gated",
+  "default_backend": "SQLite",
+  "attested_candidates": [
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/145",
+      "sha": "7614cb8e7c21a7b50fbcaefc30c76063fb921254",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49720104899",
+      "artifact": "docs/phase-1/distributed-queue-contract.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/146",
+      "sha": "595798992af62473ef0a7ceeac93a5cbd73d6138",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49722486568",
+      "artifact": "docs/phase-1/distributed-postgres-probe.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/147",
+      "sha": "5f9a317de34e37651934efdf6d1c0e8100ff19fe",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49724429859",
+      "artifact": "docs/phase-1/distributed-queue-comparable-benchmark.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/148",
+      "sha": "3fe8bd34c45541f7699b2a151d639a491a83d2d2",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49725745033",
+      "artifact": "docs/decisions/0032-optional-postgres-queue-adapter.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/149",
+      "sha": "518088cc765af387bd4cc9a055d728d022aa21e7",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49727699150",
+      "artifact": "docs/phase-1/distributed-queue-port-contract-tests.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/150",
+      "sha": "fce5a24155c73d3f262725f02c7291749c1a247b",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49728847580",
+      "artifact": "docs/phase-1/distributed-postgres-driver-review.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/151",
+      "sha": "dfd2cc468b3b8ba2fed021409ab8cc1de2289d30",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49730682176",
+      "artifact": "docs/phase-1/distributed-postgres-pure-admission.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/152",
+      "sha": "d2458280992893bfcf69ca3bf5a19752f45bd8a5",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49732287073",
+      "artifact": "docs/phase-1/distributed-postgres-lease-store.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/153",
+      "sha": "8147cc5383468d0bee7a580c7e3114d20aff44f2",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49733626261",
+      "artifact": "docs/phase-1/distributed-postgres-pure-queue-port.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/154",
+      "sha": "dc3e42aad79f02366c04c4c07494a8e6d9f0432a",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49734780980",
+      "artifact": "docs/phase-1/distributed-postgres-local-workers.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/155",
+      "sha": "57be152fb4f8a40a0114869f66534070b194b4fd",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49736172914",
+      "artifact": "docs/phase-1/distributed-postgres-local-authority-contract.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/156",
+      "sha": "5e2f6920045fba25c0b63529c479c5e3285dc928",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49737619358",
+      "artifact": "docs/phase-1/distributed-postgres-authenticated-worker-identity.md"
+    },
+    {
+      "pr": "https://github.com/gasparcsneto/Reddington/pull/157",
+      "sha": "83d7e5d9848282c7e0f4f6bf772695af9355866f",
+      "ci": "https://github.com/gasparcsneto/Reddington/actions/runs/49738740749",
+      "artifact": "docs/phase-1/distributed-postgres-local-authority-recovery.md"
+    }
+  ],
+  "tested_backends": [
+    "bundled SQLite",
+    "PostgreSQL 17.12"
+  ],
+  "license_scope": "audit/licensing/postgres-experimental-dependencies.csv",
+  "performance_evidence": {
+    "sql_substrate": "docs/phase-1/evidence/distributed-queue-comparable-benchmark.json",
+    "process_recovery_sample": "docs/phase-1/evidence/distributed-postgres-local-workers.json",
+    "runtime_end_to_end": "pending"
+  },
+  "gates": [
+    "operator startup selection and bounded capacity",
+    "separate operational process identities",
+    "service-level recovery and multi-host authenticated transport",
+    "equivalent runtime benchmarks"
+  ],
+  "hermes": {
+    "environment_blocker": "cgroup_read_only",
+    "mount": [
+      "cgroup2",
+      "ro,nosuid,nodev,noexec,relatime,nsdelegate"
+    ],
+    "unblock_verified": false
+  },
+  "icm": {
+    "pr": "https://github.com/gasparcsneto/Reddington/pull/128",
+    "head": "c6d3adb20be5ec62f88390062a2e0a979c0653a2",
+    "relationship": "independent draft"
+  },
+  "next_task": "F1-DISTRIBUTED-POSTGRES-PURE-PORT-BENCHMARK"
+}
