@@ -16,6 +16,10 @@ impl NodeExecutor for PureExecutor {
                 let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
                 input.extend(fields.clone());
             }
+            NodeKind::Transform => {
+                let assignments = node.assignments.as_ref().ok_or(Failure::InvalidOutput)?;
+                return assignments.evaluate(input).map_err(Failure::Expression);
+            }
             NodeKind::McpPure => return Err(Failure::InvalidOutput),
         }
         validate_payload(&input).map_err(|_| Failure::InvalidOutput)?;

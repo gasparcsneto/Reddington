@@ -788,6 +788,8 @@ mod workflow_batch;
 
 #[path = "durable/workflow_call.rs"]
 mod workflow_call;
+#[path = "durable/workflow_expressions.rs"]
+mod workflow_expressions;
 #[path = "durable/workflow_portability.rs"]
 mod workflow_portability;
 #[path = "durable/workflow_run_retention.rs"]

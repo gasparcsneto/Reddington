@@ -458,6 +458,10 @@ function newDocument() {
 
 async function openWorkflow(id) {
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
+  if (revision.workflow.schema_version > 7) {
+    message('Use the workflow API to open published workflows with transform expressions.', true)
+    return
+  }
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
     const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'subworkflow calls' }[revision.workflow.schema_version]
     message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
@@ -2671,7 +2675,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     const saved = await listWorkflows()
-    const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
+    const editable = saved.find(entry => entry.schema_version <= 7 && (entry.schema_version < 3 || exactNumbers))
     if (editable) await openWorkflow(editable.id)
     else newDocument()
   }
