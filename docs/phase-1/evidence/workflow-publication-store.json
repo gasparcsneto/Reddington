@@ -1,0 +1,17 @@
+{
+  "baseline": "88106357c532e31cea1593178fe7db4e4053dae6",
+  "baseline_ci": 49700362140,
+  "targeted_rust_tests": 6,
+  "schema_from": 32,
+  "schema_to": 33,
+  "checks": [
+    "draft_visibility_and_operator_scope",
+    "pinned_revision_and_receipt_after_restart",
+    "competing_legacy_and_draft_publications",
+    "schema_upgrade_preserves_revision",
+    "rollback_if_receipt_cannot_be_inserted",
+    "competing_saves_advance_once"
+  ],
+  "scope": "Rust store and production SQLite transactions; HTTP and Studio are subsequent increments",
+  "next_task": "F1-WORKFLOW-PUBLICATION-API"
+}

@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = workflow_failure_handler::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_draft::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -265,6 +265,9 @@ impl SqliteStore {
         if version < workflow_failure_handler::SCHEMA_VERSION {
             tx.execute_batch(workflow_failure_handler::SCHEMA)?;
         }
+        if version < crate::workflow_draft::SCHEMA_VERSION {
+            tx.execute_batch(crate::workflow_draft::SCHEMA)?;
+        }
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -291,33 +294,45 @@ impl SqliteStore {
     }
 
     fn persist_revision(&mut self, publication: Publication) -> Result<Revision> {
-        let workflow = publication.workflow;
-        let document = encode(&workflow)?;
         let tx = self.write()?;
-        workflow_call::reservation(&tx, &workflow)?;
-        let current: Option<i64> = tx
-            .query_row(
-                "SELECT revision FROM workflows WHERE id=?1",
-                [&workflow.id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if current != publication.expected_revision {
-            return Err(Error::Conflict("workflow revision has changed".into()));
-        }
-        let revision = current.unwrap_or(0) + 1;
-        tx.execute(
-            "INSERT INTO workflows(id,name,revision) VALUES(?1,?2,?3)
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision",
-            params![workflow.id, workflow.name, revision],
-        )?;
-        tx.execute(
-            "INSERT INTO revisions(workflow_id,revision,document,ir_version) VALUES(?1,?2,?3,?4)",
-            params![workflow.id, revision, document, workflow.schema_version],
-        )?;
+        let result = append_revision(&tx, publication)?;
         tx.commit()?;
-        Ok(Revision { revision, workflow })
+        Ok(result)
     }
+}
+
+pub(crate) fn latest_revision(tx: &Connection, workflow: &str) -> Result<Option<i64>> {
+    Ok(tx
+        .query_row(
+            "SELECT revision FROM workflows WHERE id=?1",
+            [workflow],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub(crate) fn append_revision(tx: &Transaction<'_>, publication: Publication) -> Result<Revision> {
+    let workflow = publication.workflow;
+    workflow_call::reservation(tx, &workflow)?;
+    let current = latest_revision(tx, &workflow.id)?;
+    if current != publication.expected_revision {
+        return Err(Error::Conflict("workflow revision has changed".into()));
+    }
+    let revision = current
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| Error::Conflict("workflow revision sequence exhausted".into()))?;
+    let document = encode(&workflow)?;
+    tx.execute(
+        "INSERT INTO workflows(id,name,revision) VALUES(?1,?2,?3)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision",
+        params![workflow.id, workflow.name, revision],
+    )?;
+    tx.execute(
+        "INSERT INTO revisions(workflow_id,revision,document,ir_version) VALUES(?1,?2,?3,?4)",
+        params![workflow.id, revision, document, workflow.schema_version],
+    )?;
+    Ok(Revision { revision, workflow })
 }
 
 impl WorkflowStore for SqliteStore {

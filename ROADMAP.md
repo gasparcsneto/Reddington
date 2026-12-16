@@ -1282,3 +1282,11 @@ receipt recovery following a lost response. Next, implement the store
 behind the existing publication boundary.
 [Contract and evidence](docs/phase-1/workflow-publication-contract.md) ·
 [Checkpoint](docs/rades/workflow-publication-contract-state.json)
+
+### SQLite workflow draft store
+
+SQLite migration 33 adds editable generations and durable publication receipts.
+Direct publication and draft publication use the same revision transaction.
+The next increment exposes draft operations to authenticated operators.
+[Store and evidence](docs/phase-1/workflow-publication-store.md) ·
+[Checkpoint](docs/rades/workflow-publication-store-state.json)
