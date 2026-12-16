@@ -1,4 +1,4 @@
-export function workflowDraftEditor({ request, read, context, capture, open, started, published, rebased }) {
+export function workflowDraftEditor({ request, read, restore, context, capture, open, started, published, rebased }) {
   const el = id => document.getElementById(id)
   const path = id => `/api/workflows/${encodeURIComponent(id)}`
   let draft = null
@@ -7,6 +7,9 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   const comparisonRevision = el('draft-compare-revision')
   const comparisonStatus = el('draft-comparison-status')
   const comparisonResults = el('draft-comparison-results')
+  let restoration = null
+  const restoreRevision = el('draft-restore-revision')
+  const restoreStatus = el('draft-restore-status')
   let pending = null
   let catalogAuthority = null
   let catalogCursor = null
@@ -17,12 +20,30 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     return operator && doc && doc.schema_version !== 2
   }
 
+  function readyToRestore(view) {
+    return available(view) && view.revision && (draft ? draft.saved && !draft.review : !view.dirty)
+  }
+
   function render() {
     const view = context()
     const enabled = available(view)
     const busy = Boolean(pending || view.switching || view.executing)
     if (!enabled && comparison) clearComparison()
     el('workflow-draft-panel').hidden = !enabled
+    if (!enabled) {
+      restoration = null
+      restoreStatus.textContent = ''
+    }
+    if (restoration && !restoration.sent && !readyToRestore(view)) restoration = null
+    const restoreReady = readyToRestore(view) && !busy && !restoration
+    el('draft-restore-form').hidden = !enabled || !view.revision
+    restoreRevision.disabled = !restoreReady
+    el('draft-restore-review').disabled = !restoreReady
+    el('draft-restore-confirmation').hidden = !restoration
+    el('draft-restore-confirm').disabled = busy
+    el('draft-restore-confirm').textContent = restoration?.uncertain ? 'Retry restoration' : 'Restore as draft'
+    el('draft-restore-cancel').disabled = busy || Boolean(restoration?.uncertain)
+
     const canCompare = enabled && draft?.saved && view.revision
     comparisonRevision.disabled = !canCompare || (busy && comparisonRequest !== pending?.signal)
     el('draft-compare').disabled = busy || !canCompare
@@ -51,10 +72,10 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     el('draft-enter').disabled = busy
     el('draft-actions').hidden = !draft
     el('add-draft-trigger').hidden = !draft || view.doc.nodes.some(node => node.kind === 'manual')
-    el('draft-review').disabled = busy || !draft?.saved || draft.conflict || Boolean(draft.review) ||
+    el('draft-review').disabled = busy || Boolean(restoration) || !draft?.saved || draft.conflict || Boolean(draft.review) ||
       draft.generation === draft.published
     el('draft-rebase').hidden = !draft?.conflict
-    el('draft-rebase').disabled = busy
+    el('draft-rebase').disabled = busy || Boolean(restoration)
     el('draft-confirmation').hidden = !draft?.review
     el('draft-confirm').disabled = busy
     el('draft-dismiss').disabled = busy || Boolean(draft?.review?.uncertain)
@@ -67,7 +88,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     el('draft-id').textContent = `Workflow ID ${view.doc.id}`
     el('draft-base').textContent = draft.base ? `Draft base revision ${draft.base}` : 'Draft has no base revision'
     el('save').textContent = 'Save draft'
-    el('save').disabled = busy || draft.conflict || Boolean(draft.review)
+    el('save').disabled = busy || Boolean(restoration) || draft.conflict || Boolean(draft.review)
     el('run').textContent = 'Run published revision'
     el('run').disabled = busy || !view.revision
   }
@@ -77,6 +98,9 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
     pending = null
     comparisonRequest = null
     draft = null
+    restoration = null
+    restoreRevision.value = ''
+    restoreStatus.textContent = ''
     clearComparison()
     setStatus('')
     el('draft-open-status').textContent = ''
@@ -93,7 +117,10 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
   }
 
   function edited() {
-    if (!draft) return
+    if (!draft) {
+      render()
+      return
+    }
     draft.saved = false
     clearComparison()
     if (!draft.review?.sent) draft.review = null
@@ -217,7 +244,7 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
 
   function save() {
     return operate(async ({ doc }, signal, active) => {
-      if (!draft || draft.review || draft.conflict) return
+      if (!draft || restoration || draft.review || draft.conflict) return
       capture()
       const body = { workflow: doc, expected_generation: draft.generation, base_revision: draft.base }
       const snapshot = JSON.stringify(doc)
@@ -345,6 +372,102 @@ export function workflowDraftEditor({ request, read, context, capture, open, sta
 
   el('draft-comparison-more').onclick = () => operate(async ({ doc }, signal, active) => {
     if (draft?.saved && comparison?.cursor) await readComparison(doc, comparison, signal, active)
+  })
+
+  el('draft-restore-form').onsubmit = event => {
+    event.preventDefault()
+    return operate(({ doc, revision }) => {
+      const selected = restoreRevision.value
+      if (!/^[1-9][0-9]{0,18}$/.test(selected) || BigInt(selected) > 9223372036854775807n) {
+        restoreStatus.textContent = 'Enter a valid published revision number.'
+        return
+      }
+      const safe = Number.isSafeInteger(Number(selected))
+      if (!safe && typeof JSON.rawJSON !== 'function') {
+        restoreStatus.textContent = 'This browser cannot send the selected revision exactly.'
+        return
+      }
+      capture()
+      if (!readyToRestore(context())) {
+        restoreStatus.textContent = 'Save local edits before restoring a revision.'
+        return
+      }
+      const body = {
+        source_revision: safe ? Number(selected) : JSON.rawJSON(selected),
+        expected_revision: revision,
+        expected_generation: draft?.generation ?? null,
+        request_key: crypto.randomUUID(),
+      }
+      restoration = { body, sent: false }
+      restoreStatus.textContent = ''
+      const draftLabel = draft ? `Replace draft generation ${revisionText(draft.generation)}.` : 'Create a new draft.'
+      el('draft-restore-summary').textContent =
+        `Copy revision ${selected} of ${doc.id}. ${draftLabel} Revision ${revisionText(revision)} stays published.`
+    }).then(() => {
+      if (restoration && !restoration.sent) el('draft-restore-confirm').focus()
+    })
+  }
+
+  el('draft-restore-cancel').onclick = () => {
+    restoration = null
+    render()
+    restoreRevision.focus()
+  }
+
+  const revisionText = value => String(value?.rawJSON ?? value)
+  const sameRevision = (first, second) => revisionText(first) === revisionText(second)
+
+  el('draft-restore-confirm').onclick = () => operate(async ({ doc }, signal, active) => {
+    const review = restoration
+    if (!review) return
+    capture()
+    if (restoration !== review || (!review.sent && !readyToRestore(context()))) return
+    review.sent = true
+    restoreStatus.textContent = 'Confirming restoration…'
+    const { body } = review
+    const endpoint = `${path(doc.id)}/draft`
+    try {
+      const receipt = await restore(`${endpoint}/restore`, body, signal)
+      if (!active()) return
+      const priorGeneration = BigInt(body.expected_generation?.rawJSON ?? body.expected_generation ?? 0)
+      if (!sameRevision(receipt?.generation, priorGeneration + 1n) ||
+          !sameRevision(receipt?.source_revision, body.source_revision) ||
+          !sameRevision(receipt?.base_revision, body.expected_revision)) {
+        throw new Error('The restoration receipt did not match this confirmation.')
+      }
+      const [saved, latest] = await Promise.all([read(endpoint, signal), read(path(doc.id), signal)])
+      if (!active()) return
+      capture()
+      const mayOpen = readyToRestore(context()) && saved.workflow?.id === doc.id &&
+        latest.workflow?.id === doc.id && latest.workflow.schema_version !== 2 &&
+        sameRevision(saved.generation, receipt.generation) && sameRevision(saved.base_revision, receipt.base_revision) &&
+        sameRevision(latest.revision, receipt.base_revision)
+      restoration = null
+      if (mayOpen && open(saved.workflow, latest.revision)) {
+        start(saved.base_revision, saved.generation, true)
+        setStatus(`Restored revision ${revisionText(body.source_revision)} into draft generation ${revisionText(saved.generation)}.`)
+      } else {
+        restoreStatus.textContent = `Restored draft generation ${revisionText(receipt.generation)}. The current editor was kept. Open the saved draft to review its latest generation.`
+      }
+    } catch (error) {
+      if (!active()) return
+      switch (error.cause?.error) {
+        case 'conflict':
+          restoration = null
+          restoreStatus.textContent = 'The draft or published revision changed. Reopen the workflow or saved draft before restoring.'
+          break
+        case 'invalid':
+        case 'invalid_input':
+        case 'not_found':
+        case 'forbidden':
+          restoration = null
+          restoreStatus.textContent = error.message
+          break
+        default:
+          review.uncertain = true
+          restoreStatus.textContent = 'Restoration confirmation is unavailable. Retry to recover the same receipt.'
+      }
+    }
   })
 
   el('draft-review').onclick = () => operate(() => {

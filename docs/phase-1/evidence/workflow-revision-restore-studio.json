@@ -1,0 +1,26 @@
+{
+  "baseline": "9ad7b960409aa96bb4aa6474fa409fa2ba887354",
+  "baseline_ci": 49714883431,
+  "scope": "Chromium, local HTTP, two synthetic operators and SQLite in an isolated network namespace",
+  "browser": "Chromium 156.0.8078.79",
+  "viewports": [[1440, 900], [390, 844]],
+  "command": "python3 tests/studio_workflow_revision_restore_smoke.py",
+  "result": "passed",
+  "checks": [
+    "explicit_source_base_and_generation",
+    "keyboard_review_and_confirmation",
+    "unsaved_edits_preserved",
+    "concurrent_draft_conflict",
+    "same_receipt_recovery_preserves_newer_draft",
+    "late_response_ignored_on_workflow_switch_or_logout",
+    "profile_cannot_access_restoration",
+    "active_publication_and_pinned_run_preserved"
+  ],
+  "regressions": [
+    "tests/studio_workflow_revision_comparison_smoke.py",
+    "tests/studio_workflow_partial_execution_smoke.py",
+    "tests/studio_workflow_draft_smoke.py",
+    "tests/studio_mcp_workflow_smoke.py --require-sandbox"
+  ],
+  "next_task": "F1-WORKFLOW-REVISION-LIFECYCLE-QUALIFICATION"
+}
