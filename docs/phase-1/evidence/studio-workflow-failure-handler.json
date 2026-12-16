@@ -1,0 +1,23 @@
+{
+  "baseline": "eea3408682844b1d9f91b7af8b8f144930aea5ea",
+  "baseline_ci": 49692889229,
+  "matrix_id": "N8-021",
+  "supervision": "https://github.com/gasparcsneto/Reddington/pull/119#issuecomment-7755807405",
+  "browser": "Chromium 156.0.8078.79",
+  "viewports": [[1440, 900], [390, 844]],
+  "checks": [
+    "source_and_eligible_destination_publications_are_verified_before_confirmation",
+    "two_operator_sessions_conflict_and_reload_the_current_generation",
+    "lost_request_or_acknowledgement_never_retries_a_mutation_automatically",
+    "change_of_publication_and_logout_discard_stale_responses",
+    "pending_source_receives_handler_admission_over_a_bounded_stream",
+    "revocation_before_admission_disarms_delivery_and_after_admission_preserves_the_handler",
+    "expired_delivery_has_no_handler_link",
+    "audit_pagination_and_bidirectional_run_navigation",
+    "handler_cannot_offer_replay_or_effect_reservation",
+    "relationships_reopen_after_process_restart",
+    "existing_partial_run_subworkflow_session_and_failure_handler_http_regressions"
+  ],
+  "scope": "Real localhost Rust processes, temporary SQLite and an isolated worker. The second operator, network loss, controlled expiry and pagination scenarios used the desktop viewport.",
+  "next_task": "F1-WORKFLOW-NODE-INSPECTION-CONTRACT"
+}

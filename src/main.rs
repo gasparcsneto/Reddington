@@ -48,7 +48,7 @@ use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Store = Arc<Mutex<SqliteStore>>;
 type ApiResult<T> = Result<T, ApiError>;
@@ -318,6 +318,7 @@ struct StreamCursor {
     after: i64,
     buffered: VecDeque<model::Event>,
     complete: bool,
+    delivery_deadline: Option<Instant>,
 }
 
 async fn watch_events(
@@ -341,6 +342,7 @@ async fn watch_events(
         after: resume.max(after),
         buffered: VecDeque::new(),
         complete: false,
+        delivery_deadline: None,
     };
     let stream = stream::unfold(cursor, |mut c| async move {
         loop {
@@ -361,18 +363,31 @@ async fn watch_events(
             }
             let (run, after) = (c.run, c.after);
             let batch = db(c.store.clone(), move |s| {
-                let state = s.run(run)?.state;
-                let terminal = !matches!(state.as_str(), "queued" | "running");
+                let view = s.run(run)?;
+                let terminal = !matches!(view.state.as_str(), "queued" | "running");
+                let pending_delivery = view
+                    .failure_delivery
+                    .is_some_and(|item| item.state == "pending");
                 let events = s.events(run, after, 200)?;
-                Ok((terminal, events))
+                Ok((terminal, pending_delivery, events))
             })
             .await;
             match batch {
-                Ok((terminal, events)) => {
-                    c.complete = terminal && events.len() < 200;
+                Ok((terminal, pending_delivery, events)) => {
+                    let waiting_for_handler = terminal
+                        && pending_delivery
+                        && Instant::now()
+                            < *c.delivery_deadline
+                                .get_or_insert_with(|| Instant::now() + Duration::from_secs(15));
+                    c.complete = terminal && !waiting_for_handler && events.len() < 200;
                     c.buffered = events.into();
                     if c.buffered.is_empty() && !c.complete {
-                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        let interval = if waiting_for_handler {
+                            Duration::from_secs(1)
+                        } else {
+                            Duration::from_millis(150)
+                        };
+                        tokio::time::sleep(interval).await;
                     }
                 }
                 Err(_) => {
@@ -728,6 +743,15 @@ fn app(
                 (
                     [("content-type", "text/javascript; charset=utf-8")],
                     include_str!("../web/workflow-webhooks.js"),
+                )
+            }),
+        )
+        .route(
+            "/workflow-failure-handlers.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-failure-handlers.js"),
                 )
             }),
         )

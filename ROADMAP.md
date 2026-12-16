@@ -1232,3 +1232,14 @@ increment makes these controls and related-run navigation available in
 Studio.
 [Operator API and evidence](docs/phase-1/workflow-failure-handler-api.md) ·
 [Checkpoint](docs/rades/workflow-failure-handler-api-state.json)
+
+## F1-WORKFLOW-FAILURE-HANDLER-STUDIO
+
+Studio reviews a handler binding against the selected published
+revision and generation. Operators can revoke the binding, inspect
+the audit and open either run in a failure relationship. The source
+can receive a bounded live update after it reaches dead letter.
+The next task specifies node inspection from real execution inputs
+and outputs with provenance.
+[Studio and evidence](docs/phase-1/studio-workflow-failure-handler.md) ·
+[Checkpoint](docs/rades/workflow-failure-handler-studio-state.json)

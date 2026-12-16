@@ -7,6 +7,7 @@ import { workflowPortability } from './workflow-portability.js'
 import { workflowRunRetention } from './workflow-run-retention.js'
 import { workflowTransformEditor } from './workflow-transform.js'
 import { switchPorts, workflowSwitchEditor } from './workflow-switch.js'
+import { workflowFailureHandlers } from './workflow-failure-handlers.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -19,6 +20,7 @@ const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revisio
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const portability = workflowPortability(apiFetch, openWorkflow, listWorkflows)
 const retention = workflowRunRetention(request, apiFetch, workflowJson, refreshRetainedRuns)
+const failureHandlers = workflowFailureHandlers(apiFetch)
 const transformEditor = workflowTransformEditor({
   apiFetch, parse: workflowJson, parseObject: (text, label) => object(text, label, workflowJson), markDirty,
 })
@@ -47,6 +49,7 @@ const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
 const graphEvents = new Set(['step.branch_selected', 'step.skipped', 'step.join_ready', 'step.batch_checkpoint',
   'step.child_admitted', 'step.child_resumed', 'step.child_failed', 'step.route_selected'])
 const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed'])
+const handlerEvents = new Set(['handler.pending', 'handler.admitted', 'handler.disarmed', 'handler.expired'])
 const maxWaitMs = 86_400_000
 const maxBatchSize = 64
 const exactNumbers = typeof JSON.rawJSON === 'function' && JSON.parse('1.0', (_, value, context) => context?.source) === '1.0'
@@ -128,6 +131,7 @@ function point(node) {
 
 function markDirty() {
   state.dirty = true
+  failureHandlers.publication(null, null)
   invalidatePartialLaunch()
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision} · edited` : 'Draft'
   renderPartialLaunch()
@@ -139,6 +143,7 @@ function showRevision() {
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
   portability.publication(state.doc, state.revision)
   retention.publication(state.doc?.id, state.revision)
+  failureHandlers.publication(state.doc, state.revision)
   renderPartialLaunch()
   decoratePartialNodes()
   decorateRoutes()
@@ -538,6 +543,7 @@ async function openWorkflow(id) {
   const authority = session
   const opening = {}
   state.opening = opening
+  failureHandlers.publication(null, null)
   invalidatePartialLaunch()
   renderPartialLaunch()
   const active = (doc) => state.opening === opening && state.doc === doc && session === authority && !signingOut
@@ -561,6 +567,7 @@ async function openWorkflow(id) {
   } finally {
     if (state.opening === opening) {
       state.opening = null
+      if (!signingOut) failureHandlers.publication(state.doc, state.dirty ? null : state.revision)
       renderPartialLaunch()
     }
   }
@@ -569,6 +576,7 @@ async function openWorkflow(id) {
 async function listWorkflows() {
   const entries = await request('/api/workflows')
   state.catalog = entries
+  failureHandlers.catalog(entries)
   if (state.doc && selectedNode()?.kind === 'call') renderCall(selectedNode())
   const nav = byId('workflows')
   nav.replaceChildren()
@@ -854,7 +862,8 @@ function renderRunRelations(run) {
   const list = byId('related-runs')
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.relatedRun : null
   const children = run.steps.filter(step => step.child_run)
-  panel.hidden = !run.parent_run && children.length === 0
+  const delivery = run.failure_delivery
+  panel.hidden = !run.parent_run && !run.failure_source && !delivery && children.length === 0
   list.replaceChildren()
   const link = (id, label, description) => {
     const item = document.createElement('li')
@@ -863,6 +872,7 @@ function renderRunRelations(run) {
     button.dataset.relatedRun = String(id)
     button.textContent = `Open ${label} run #${id}`
     button.onclick = action(async () => {
+      invalidatePartialLaunch()
       await watch(id)
       if (state.run === id) byId('run-relations-title').focus()
     })
@@ -872,6 +882,20 @@ function renderRunRelations(run) {
     if (button.dataset.relatedRun === focused) button.focus({ preventScroll: true })
   }
   if (run.parent_run) link(run.parent_run, 'parent')
+  if (run.failure_source) link(run.failure_source, 'failed source')
+  if (delivery?.handler_run) {
+    link(delivery.handler_run, 'failure handler', `${delivery.target.id} · Revision ${delivery.target.revision}`)
+  } else if (delivery) {
+    const item = document.createElement('li')
+    item.textContent = {
+      armed: 'Failure handling reserved.',
+      pending: 'Failure handler awaiting admission.',
+      released: 'Failure handling reservation released.',
+      disarmed: 'Binding revoked before handler admission.',
+      expired: 'Failure handler delivery expired.',
+    }[delivery.state] ?? delivery.state
+    list.append(item)
+  }
   for (const step of children) {
     link(step.child_run, 'child', `${step.node_id} · ${step.state.replaceAll('_', ' ')}`)
   }
@@ -940,11 +964,14 @@ function appendEvent(event) {
 async function updateRunEvent(id, source, event) {
   if (state.stream !== source) return
   appendEvent(event)
-  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind)) return
+  const handlerEvent = handlerEvents.has(event.kind)
+  if (!handlerEvent && !event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind)) return
   const current = await readWorkflowApi(`/api/runs/${id}`)
   if (state.stream !== source) return
   drawRun(current)
-  if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
+  const delivery = current.failure_delivery?.state
+  const awaitingNotice = delivery === 'pending' || (delivery === 'admitted' && event.kind !== 'handler.admitted')
+  if ((handlerEvent || terminal.has(event.kind.slice(4))) && terminal.has(current.state) && !awaitingNotice) {
     stopStream()
     await refreshHistory()
   }
@@ -1004,7 +1031,7 @@ async function watch(id, signal) {
   }
   if (signal?.aborted || state.run !== id) return
   drawRun(run)
-  if (terminal.has(run.state)) {
+  if (terminal.has(run.state) && run.failure_delivery?.state !== 'pending') {
     const events = await request(`/api/runs/${id}/events`, undefined, 'GET', signal)
     if (signal?.aborted || state.run !== id) return
     events.forEach(appendEvent)
@@ -3004,6 +3031,7 @@ async function startWorkspace() {
       webhooks.attach()
       portability.attach()
       retention.attach()
+      failureHandlers.attach()
       byId('skill-admin').hidden = false
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
@@ -3046,6 +3074,7 @@ byId('sign-out').onclick = action(async () => {
   webhooks.reset()
   portability.reset()
   retention.reset()
+  failureHandlers.reset()
   stopStream()
   inference?.abort()
   clearMemorySearch()
@@ -3068,6 +3097,8 @@ byId('sign-out').onclick = action(async () => {
       webhooks.attach()
       portability.attach()
       retention.attach()
+      failureHandlers.attach()
+      failureHandlers.publication(state.doc, state.dirty ? null : state.revision)
     }
     throw error
   }
