@@ -1253,3 +1253,13 @@ expired and excluded states. The next increment exposes the bounded
 read through the authenticated local API.
 [Contract and evidence](docs/phase-1/workflow-node-inspection-contract.md) ·
 [Checkpoint](docs/rades/workflow-node-inspection-contract-state.json)
+
+## F1-WORKFLOW-NODE-INSPECTION-API
+
+The operator API reads one pinned step and optional checkpoint from
+the same SQLite snapshot. Input provenance follows the durable
+projection or its legacy equivalent. HTTP validation covers partial
+scope, named routes, pinned child runs and expired details. The next
+increment brings this inspection into Studio.
+[API and evidence](docs/phase-1/workflow-node-inspection-api.md) ·
+[Checkpoint](docs/rades/workflow-node-inspection-api-state.json)

@@ -1,6 +1,6 @@
 # ADR 0031 · Leitura de entradas e saídas de um step
 
-**Estado** · Proposta validada no modelo SQLite.
+**Estado** · Validada no modelo e na API local do armazenamento Rust.
 
 A consulta fixa run, revisão e nó. O passo inicial lê metadados
 da fila e do plano materializado. O operador pode pedir um único
@@ -19,4 +19,5 @@ A autorização de operador e as verificações de expiração correm
 antes da leitura do JSON. O recorte exclui publicações MCP protegidas.
 O limite de um payload por resposta limita o maior caso de uma junção
 de oito entradas.
-[Contrato e aceitação](../phase-1/workflow-node-inspection-contract.md)
+[Contrato e aceitação](../phase-1/workflow-node-inspection-contract.md) ·
+[API e evidência](../phase-1/workflow-node-inspection-api.md)
