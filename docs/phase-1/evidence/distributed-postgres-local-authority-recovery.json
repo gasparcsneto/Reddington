@@ -1,0 +1,31 @@
+{
+  "baseline": "5e2f6920045fba25c0b63529c479c5e3285dc928",
+  "baseline_ci": 49737619358,
+  "feature": "postgres-experimental",
+  "default_backend": "SQLite",
+  "parity_matrix": "N8-020",
+  "local_lab": {
+    "engine": "PostgreSQL 17.12",
+    "network": "isolated namespace, peer-authenticated Unix socket",
+    "test": "tests/durable/postgres_authority.rs::postgres_pure_recovery_contract",
+    "harness": "tests/postgres_pure_admission_smoke.py --contract recovery",
+    "interruption": "immediate shutdown and restart of the same disposable database",
+    "observations": [
+      "existing broker session and explicit startup fail during database outage",
+      "previous connection remains unusable after restart",
+      "new authenticated session explicitly connects to recovered database",
+      "same idempotency receipt, persisted worker principal, epoch and deadline after restart",
+      "same event history before an actual recovery transition",
+      "late completion rejected and new epoch acquired after deadline",
+      "one eventual result, one expiry and one completion for the recovered step"
+    ]
+  },
+  "opt_in_all_targets_clippy": "passed",
+  "qualification_scope": [
+    "local immediate database shutdown",
+    "explicit reconnection",
+    "synthetic pure workflow",
+    "no automatic or multi-host recovery claim"
+  ],
+  "next_task": "F1-DISTRIBUTED-POSTGRES-LAB-QUALIFICATION-REVIEW"
+}
