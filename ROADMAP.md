@@ -1508,3 +1508,12 @@ contracts ran on SQLite and PostgreSQL. The next increment verifies
 independent local workers and their recovery after process loss.
 [Queue port](docs/phase-1/distributed-postgres-pure-queue-port.md) ·
 [Checkpoint](docs/rades/distributed-postgres-pure-queue-port-state.json)
+
+### Optional local PostgreSQL worker recovery
+
+Two independent worker processes finished pure workflows over a private
+Unix socket. After the first process was killed, the surviving process
+recovered its lease and confirmed a durable result. The next task
+qualifies local startup and database role boundaries.
+[Local worker proof](docs/phase-1/distributed-postgres-local-workers.md) ·
+[Checkpoint](docs/rades/distributed-postgres-local-workers-state.json)

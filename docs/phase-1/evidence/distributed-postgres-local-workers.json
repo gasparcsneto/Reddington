@@ -1,0 +1,40 @@
+{
+  "baseline": "8147cc5383468d0bee7a580c7e3114d20aff44f2",
+  "baseline_ci": 49733626261,
+  "feature": "postgres-experimental",
+  "default_backend": "SQLite",
+  "parity_matrix": "N8-020",
+  "local_lab": {
+    "engine": "PostgreSQL 17.12",
+    "network": "isolated namespace, peer-authenticated Unix socket",
+    "host_os": "Linux",
+    "build_profile": "debug test with debug symbols disabled",
+    "fixture": "tests/durable/postgres_workers.rs",
+    "synthetic_runs": 2,
+    "interruption": "SIGKILL to the child process after it reported its own claim",
+    "duration_definition": "monotonic time from sending SIGKILL to polling durable succeeded state",
+    "samples": [
+      {
+        "completed_runs": 2,
+        "configured_lease_ms": 5000,
+        "expired_leases": 1,
+        "interruption_to_durable_completion_ms": 5004,
+        "recovered_attempt": 2,
+        "recovered_epoch": 2,
+        "workers": 2
+      }
+    ],
+    "observations": [
+      "worker processes claimed distinct runs",
+      "surviving worker recovered the interrupted step at epoch two",
+      "interrupted step produced one success event and one expiry",
+      "both runs durably succeeded and survivor exited normally"
+    ]
+  },
+  "opt_in_all_targets_clippy": "passed",
+  "limitations": [
+    "one sample, no throughput or multi-host conclusion",
+    "laboratory only"
+  ],
+  "next_task": "F1-DISTRIBUTED-POSTGRES-LOCAL-AUTHORITY-CONTRACT"
+}
