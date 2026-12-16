@@ -68,7 +68,9 @@ pub(crate) fn enabled(tx: &Transaction<'_>, run: i64) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs r JOIN revisions v
           ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-          WHERE r.id=?1 AND v.ir_version>=?2)",
+          WHERE r.id=?1 AND (v.ir_version>=?2 OR EXISTS(
+              SELECT 1 FROM workflow_partial_runs p WHERE p.run_id=r.id
+          )))",
         params![run, IR_VERSION],
         |row| row.get(0),
     )?)

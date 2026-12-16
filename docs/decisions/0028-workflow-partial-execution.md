@@ -1,6 +1,6 @@
 # ADR 0028 · Recorte explícito de execução por destino
 
-**Estado** · Proposta verificada no modelo SQLite.
+**Estado** · Validada no modelo, na fila Rust SQLite v30 e na API de operador.
 
 Executar até um nó produz uma execução isolada a partir de uma
 publicação fixa e de entrada explícita. O planejador escolhe
@@ -20,3 +20,4 @@ modo, revisão e entrada. Replay reutiliza o plano e as
 tentativas usam o fencing normal da fila. A vinculação de
 efeitos externos exige um run integral elegível.
 [Contrato e testes](../phase-1/workflow-partial-execution-contract.md)
+[Engine e API](../phase-1/workflow-partial-execution-engine.md)
