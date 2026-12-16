@@ -1,0 +1,63 @@
+{
+  "baseline": "27daf1f19375aae17748577a1585ef2559546e7f",
+  "baseline_ci": 49699083822,
+  "command": "python3 tests/icm_local_model_smoke.py",
+  "llama_cpp": "b7966",
+  "llama_archive_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+  "weights_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+  "context_tokens": 768,
+  "build": "debug",
+  "synthetic_only": true,
+  "loopback_only": true,
+  "source_bytes": {
+    "manual_full": 524,
+    "routed_full": 524,
+    "routed_selective": 27
+  },
+  "provider_reported_tokens": [
+    {
+      "manual_full": {
+        "prompt_tokens": 350,
+        "completion_tokens": 96
+      },
+      "routed_full": {
+        "prompt_tokens": 350,
+        "completion_tokens": 96
+      },
+      "routed_selective": {
+        "prompt_tokens": 133,
+        "completion_tokens": 28
+      }
+    },
+    {
+      "manual_full": {
+        "prompt_tokens": 350,
+        "completion_tokens": 96
+      },
+      "routed_full": {
+        "prompt_tokens": 350,
+        "completion_tokens": 96
+      },
+      "routed_selective": {
+        "prompt_tokens": 133,
+        "completion_tokens": 28
+      }
+    },
+    {
+      "manual_full": {
+        "prompt_tokens": 350,
+        "completion_tokens": 96
+      },
+      "routed_full": {
+        "prompt_tokens": 350,
+        "completion_tokens": 96
+      },
+      "routed_selective": {
+        "prompt_tokens": 133,
+        "completion_tokens": 28
+      }
+    }
+  ],
+  "revocation_prevented_generation": true,
+  "next_task": "F1-ICM-ROUTE-RETENTION-RECOVERY"
+}

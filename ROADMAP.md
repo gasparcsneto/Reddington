@@ -15,10 +15,12 @@ Each phase requires acceptance tests and review. The local product uses Rust, Ax
 The independent ICM lane starts with deterministic context routes for
 local profile turns. It reuses the existing admission, private memory,
 skill grants and guarded model bridge. Profile users can select a route in
-Studio and verify the persisted attachment byte count. The next increment
-qualifies routed turns with the pinned offline model.
+Studio and verify the persisted attachment byte count. Three paired
+offline trials measured context selection using the pinned local model.
+Next, the lane covers context retention across restart.
 [ICM integration](docs/phase-1/icm-context-routing.md) ·
-[Studio and evidence](docs/phase-1/icm-route-discovery.md).
+[Studio](docs/phase-1/icm-route-discovery.md) ·
+[Offline model evidence](docs/phase-1/icm-local-model-qualification.md).
 
 ## Phase 0 checkpoint
 
