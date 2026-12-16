@@ -1160,3 +1160,15 @@ normal Rust queue. The next increment exposes the action,
 scope and result in Studio.
 [Engine and evidence](docs/phase-1/workflow-partial-execution-engine.md) ·
 [Checkpoint](docs/rades/workflow-partial-execution-engine-state.json)
+
+## F1-WORKFLOW-PARTIAL-EXECUTION-STUDIO
+
+Operators can run a published revision through a selected node.
+Studio marks the projection, displays the target outcome and
+keeps the same scope on replay. Chromium acceptance covers
+skipped destinations, full runs, the saved revision gate,
+late responses and retries with an unchanged request key.
+The next increment specifies deterministic selection among
+multiple named routes.
+[Studio and evidence](docs/phase-1/studio-workflow-partial-execution.md) ·
+[Checkpoint](docs/rades/workflow-partial-execution-studio-state.json)

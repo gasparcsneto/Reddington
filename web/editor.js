@@ -11,7 +11,8 @@ const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
-const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [] }
+const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, catalog: [], partialRun: null, opening: null }
+const partial = { review: null, pending: null }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const portability = workflowPortability(apiFetch, openWorkflow, listWorkflows)
@@ -22,6 +23,7 @@ const transformEditor = workflowTransformEditor({
 let inference
 let effect
 let effectRequest
+let effectPending = false
 let session
 let signingOut = false
 let agentSending = false
@@ -88,8 +90,8 @@ function workflowJson(text) {
   })
 }
 
-function readWorkflowApi(path) {
-  return request(path, undefined, 'GET', undefined, workflowJson)
+function readWorkflowApi(path, signal) {
+  return request(path, undefined, 'GET', signal, workflowJson)
 }
 
 function action(operation) {
@@ -121,13 +123,18 @@ function point(node) {
 
 function markDirty() {
   state.dirty = true
+  invalidatePartialLaunch()
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision} · edited` : 'Draft'
+  renderPartialLaunch()
+  decoratePartialNodes()
 }
 
 function showRevision() {
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision}` : 'Draft'
   portability.publication(state.doc, state.revision)
   retention.publication(state.doc?.id, state.revision)
+  renderPartialLaunch()
+  decoratePartialNodes()
 }
 
 function joinPortOffset(index) {
@@ -184,6 +191,7 @@ function select(node) {
   if (state.selected === node.id) return
   storeInspector()
   state.selected = node.id
+  invalidatePartialLaunch()
   for (const element of graph.children) {
     element.setAttribute('aria-pressed', String(element.dataset.node === node.id))
   }
@@ -246,6 +254,7 @@ function draw() {
   }
   drawWires()
   renderInspector()
+  decoratePartialNodes()
 }
 
 function selectedNode() {
@@ -323,6 +332,7 @@ function renderInspector() {
   }
   renderJoin(isJoin ? selected : null)
   byId('remove-node').disabled = !editable
+  renderPartialLaunch()
 }
 
 function renderCall(node) {
@@ -435,9 +445,11 @@ function resetRun() {
   renderWaits([])
   renderBatches([])
   renderRunRelations({ steps: [] })
+  renderPartialRun(null)
 }
 
 function useDocument(doc, revision) {
+  invalidatePartialLaunch()
   resetRun()
   state.doc = doc
   state.revision = revision
@@ -463,20 +475,36 @@ function newDocument() {
 }
 
 async function openWorkflow(id) {
-  const revision = await readWorkflowApi(`/api/workflows/${id}`)
-  if (revision.workflow.schema_version > 8) {
-    message('This workflow publication requires a newer editor.', true)
-    return
+  const previous = state.doc
+  const authority = session
+  const opening = {}
+  state.opening = opening
+  invalidatePartialLaunch()
+  renderPartialLaunch()
+  const active = (doc) => state.opening === opening && state.doc === doc && session === authority && !signingOut
+  try {
+    const revision = await readWorkflowApi(`/api/workflows/${id}`)
+    if (!active(previous)) return
+    if (revision.workflow.schema_version > 8) {
+      message('This workflow publication requires a newer editor.', true)
+      return
+    }
+    if (revision.workflow.schema_version >= 3 && !exactNumbers) {
+      const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'subworkflow calls', 8: 'transform expressions' }[revision.workflow.schema_version]
+      message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
+      return
+    }
+    useDocument(revision.workflow, revision.revision)
+    await refreshHistory()
+    if (!active(revision.workflow)) return
+    await listWorkflows()
+    if (active(revision.workflow)) message(`Opened revision ${revision.revision}.`)
+  } finally {
+    if (state.opening === opening) {
+      state.opening = null
+      renderPartialLaunch()
+    }
   }
-  if (revision.workflow.schema_version >= 3 && !exactNumbers) {
-    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'subworkflow calls', 8: 'transform expressions' }[revision.workflow.schema_version]
-    message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
-    return
-  }
-  useDocument(revision.workflow, revision.revision)
-  await refreshHistory()
-  await listWorkflows()
-  message(`Opened revision ${revision.revision}.`)
 }
 
 async function listWorkflows() {
@@ -507,13 +535,17 @@ async function refreshHistory(signal) {
     const button = document.createElement('button')
     button.type = 'button'
     const expired = run.expired_ms !== undefined
-    button.textContent = `#${run.id} · ${expired ? 'expired' : run.state.replaceAll('_', ' ')}`
+    const target = run.partial_target ? ` · partial to ${run.partial_target}` : ''
+    button.textContent = `#${run.id}${target} · ${expired ? 'expired' : run.state.replaceAll('_', ' ')}`
     button.setAttribute('aria-current', String(!expired && state.run === run.id))
     button.disabled = expired
     if (expired) {
       button.title = `Details expired at ${new Date(run.expired_ms).toISOString()}`
     } else {
-      button.onclick = action(() => watch(run.id))
+      button.onclick = action(() => {
+        invalidatePartialLaunch()
+        return watch(run.id)
+      })
     }
     container.append(button)
   }
@@ -676,6 +708,7 @@ async function save() {
   }
   state.doc.name = byId('workflow-name').value.trim()
   if (!state.dirty && state.revision) return
+  invalidatePartialLaunch()
   const saved = await request('/api/workflows', { workflow: state.doc, expected_revision: state.revision })
   state.revision = saved.revision
   state.dirty = false
@@ -685,12 +718,14 @@ async function save() {
 }
 
 function drawRun(run) {
+  renderPartialRun(run)
   const pill = byId('run-state')
   pill.dataset.state = run.state
   byId('cancel-run').hidden = Boolean(run.parent_run) || terminal.has(run.state)
   byId('replay-run').hidden = Boolean(run.parent_run) || !terminal.has(run.state)
   pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
-  if (run.state === 'succeeded') byId('effect-run').value = run.id
+  if (run.partial) byId('effect-run').value = ''
+  else if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
     steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state, batch, child_run }) => ({ node_id, state, attempt,
@@ -841,27 +876,29 @@ async function signedEvents(id, source, signal) {
   }
 }
 
-async function watch(id) {
+async function watch(id, signal) {
   stopStream()
   resetWorkflowMcp()
   state.run = id
   byId('events').replaceChildren()
   let run
   try {
-    run = await readWorkflowApi(`/api/runs/${id}`)
+    run = await readWorkflowApi(`/api/runs/${id}`, signal)
   } catch (error) {
+    if (signal?.aborted) return
     if (state.run === id && error.cause?.error === 'run_details_expired') {
       resetRun()
       await refreshHistory()
     }
     throw error
   }
-  if (state.run !== id) return
+  if (signal?.aborted || state.run !== id) return
   drawRun(run)
   if (terminal.has(run.state)) {
-    const events = await request(`/api/runs/${id}/events`)
-    if (state.run === id) events.forEach(appendEvent)
-    await refreshHistory()
+    const events = await request(`/api/runs/${id}/events`, undefined, 'GET', signal)
+    if (signal?.aborted || state.run !== id) return
+    events.forEach(appendEvent)
+    await refreshHistory(signal)
     return
   }
   if (session) {
@@ -995,7 +1032,10 @@ byId('cancel-run').onclick = action(async () => {
   message(`Run #${id} cancelled.`)
 })
 byId('replay-run').onclick = action(async () => {
-  const replay = await request(`/api/runs/${state.run}/replay`, {})
+  const { run, doc, revision } = state
+  const authority = session
+  const replay = await request(`/api/runs/${run}/replay`, {})
+  if (state.run !== run || state.doc !== doc || state.revision !== revision || session !== authority || signingOut || state.opening) return
   await watch(replay.run_id)
   message(`Replay #${replay.run_id} submitted using revision ${replay.revision}.`)
 })
@@ -1181,7 +1221,165 @@ byId('remove-node').onclick = action(() => {
   draw()
 })
 byId('save').onclick = action(save)
+function invalidatePartialLaunch() {
+  if (!partial.review) return
+  partial.pending?.abort()
+  partial.pending = null
+  partial.review = null
+  byId('run-partial-confirm-input').textContent = ''
+  byId('run-partial-feedback').textContent = ''
+  renderPartialLaunch()
+}
+
+function partialRestriction() {
+  if (state.doc.schema_version === 2) return 'Protected workflows require a full run.'
+  const calls = new Set(state.doc.nodes.filter(node => node.kind === 'call').map(node => node.id))
+  if (!calls.size) return ''
+  const pending = [state.selected]
+  const visited = new Set()
+  while (pending.length) {
+    const node = pending.pop()
+    if (visited.has(node)) continue
+    if (calls.has(node)) return 'This target depends on a subworkflow. Use a full run.'
+    visited.add(node)
+    for (const edge of state.doc.edges) if (edge.to === node) pending.push(edge.from)
+  }
+  return ''
+}
+
+function renderPartialLaunch() {
+  const button = byId('run-partial-start')
+  const available = session?.principal.role === 'operator' && Boolean(state.doc) && !signingOut
+  const restriction = available ? partialRestriction() : ''
+  button.hidden = !available
+  button.disabled = !available || Boolean(partial.review || restriction || state.opening) || state.dirty || !state.revision || !state.selected
+  byId('run-partial-needs-save').hidden = !available || Boolean(state.revision) && !state.dirty
+  byId('run-partial-blocked').hidden = !restriction
+  byId('run-partial-blocked').textContent = restriction
+  byId('run-partial-confirmation').hidden = !available || !partial.review
+  byId('run-partial-confirm').disabled = Boolean(partial.pending)
+  byId('run-partial-confirm').textContent = partial.review?.uncertain ? 'Retry confirmed partial run' : 'Confirm partial run'
+  byId('run-partial-dismiss').disabled = Boolean(partial.pending)
+}
+
+function decoratePartialNodes() {
+  const scope = state.partialRun
+  const visible = !state.dirty && scope?.workflow_id === state.doc?.id && scope?.revision === state.revision
+  const members = visible ? new Set(scope.plan.nodes) : null
+  for (const button of graph.children) {
+    button.classList.toggle('outside-partial-run', Boolean(members && !members.has(button.dataset.node)))
+  }
+}
+
+function renderPartialRun(run) {
+  const scope = run?.partial
+  state.partialRun = scope ? { ...scope, workflow_id: run.workflow_id, revision: run.revision } : null
+  byId('run-partial-scope').hidden = !scope
+  byId('effect-request').disabled = Boolean(scope || effectPending)
+  byId('replay-run').textContent = scope ? 'Replay partial run' : 'Replay pinned revision'
+  const nodes = byId('run-partial-nodes')
+  const edges = byId('run-partial-edges')
+  nodes.replaceChildren()
+  edges.replaceChildren()
+  if (scope) {
+    byId('run-partial-target').textContent = scope.plan.target
+    byId('run-partial-revision').textContent = String(run.revision)
+    byId('run-partial-outcome').textContent = scope.target_state === 'skipped' ? 'Target skipped by a condition.' :
+      `Target ${scope.target_state.replaceAll('_', ' ')}.`
+    const states = new Map(run.steps.map(step => [step.node_id, step.state]))
+    for (const id of scope.plan.nodes) {
+      const item = document.createElement('li')
+      item.textContent = `${id} · ${(states.get(id) ?? 'pending').replaceAll('_', ' ')}`
+      nodes.append(item)
+    }
+    for (const connection of scope.plan.edges) {
+      const item = document.createElement('li')
+      item.textContent = `${connection.from} · ${connection.from_port} → ${connection.to} · ${connection.to_port}`
+      edges.append(item)
+    }
+    byId('run-partial-no-edges').hidden = scope.plan.edges.length > 0
+  }
+  decoratePartialNodes()
+}
+
+byId('node-controls').addEventListener('input', invalidatePartialLaunch)
+byId('run-partial-start').onclick = action(() => {
+  if (byId('run-partial-start').disabled) return
+  storeInspector()
+  if (state.dirty) return
+  const { doc, revision } = state
+  const target = selectedNode()?.id
+  if (!target) return
+  const sample = byId('input').value
+  const input = object(sample, 'Run input', workflowJson)
+  const body = JSON.stringify({ revision, target, input, idempotency_key: crypto.randomUUID() })
+  partial.review = { doc, revision, target, sample, body, authority: session, uncertain: false }
+  byId('run-partial-confirm-scope').textContent = `${doc.name} · Revision ${revision} · Target ${target}`
+  byId('run-partial-confirm-input').textContent = sample
+  renderPartialLaunch()
+  byId('run-partial-confirm').focus()
+})
+
+byId('run-partial-dismiss').onclick = () => {
+  invalidatePartialLaunch()
+  byId('run-partial-start').focus()
+}
+
+byId('run-partial-confirm').onclick = action(async () => {
+  const review = partial.review
+  if (!review || partial.pending) return
+  const active = () => partial.review === review && review.doc === state.doc && review.revision === state.revision &&
+    review.target === state.selected && review.sample === byId('input').value && review.authority === session &&
+    !state.dirty && !signingOut && !state.opening
+  if (!active()) return invalidatePartialLaunch()
+  const pending = new AbortController()
+  partial.pending = pending
+  const feedback = byId('run-partial-feedback')
+  feedback.textContent = 'Submitting partial run…'
+  renderPartialLaunch()
+  let queued
+  try {
+    const response = await apiFetch(`/api/workflows/${encodeURIComponent(review.doc.id)}/partial-runs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: review.body,
+      signal: AbortSignal.any([pending.signal, AbortSignal.timeout(15_000)]),
+    })
+    if (!active()) return
+    if (response.status >= 400 && response.status < 500) {
+      const error = await response.json().catch(() => null)
+      if (!active()) return
+      invalidatePartialLaunch()
+      message(error?.message ?? `Request failed (${response.status}).`, true)
+      return
+    }
+    if (!response.ok) throw new Error('Partial run acknowledgement failed.')
+    const acknowledgement = await response.json()
+    if (!Number.isSafeInteger(acknowledgement?.run_id) || acknowledgement.run_id < 1 || acknowledgement.revision !== review.revision) {
+      throw new Error('Invalid partial run acknowledgement.')
+    }
+    queued = acknowledgement
+  } catch {
+    if (!active()) return
+    review.uncertain = true
+    feedback.textContent = 'No confirmation received. Retry the same request or check run history.'
+  } finally {
+    if (active() && !queued) {
+      partial.pending = null
+      renderPartialLaunch()
+    }
+  }
+  if (!active() || !queued) return
+  try {
+    await watch(queued.run_id, pending.signal)
+    if (active()) message(`Partial run #${queued.run_id} submitted through ${review.target}.`)
+  } catch {
+    if (active()) message(`Partial run #${queued.run_id} was submitted. Open it in run history to retry viewing it.`, true)
+  } finally {
+    if (active()) invalidatePartialLaunch()
+  }
+})
+
 byId('run').onclick = action(async () => {
+  invalidatePartialLaunch()
   const button = byId('run')
   button.disabled = true
   try {
@@ -2472,6 +2670,7 @@ function showEffect(record) {
 }
 
 byId('effect-request').onclick = action(async () => {
+  if (state.partialRun || effectPending) return
   const button = byId('effect-request')
   const run_id = byId('effect-run').valueAsNumber
   const turn_id = byId('effect-turn').valueAsNumber
@@ -2483,12 +2682,14 @@ byId('effect-request').onclick = action(async () => {
   const request_key = previous?.run_id === run_id && previous?.turn_id === turn_id &&
     previous?.reservation === reservation ? previous.request_key : crypto.randomUUID()
   effectRequest = { run_id, turn_id, reservation, request_key }
+  effectPending = true
   button.disabled = true
   try {
     showEffect(await request('/api/effects', effectRequest))
     effectRequest = undefined
   } finally {
-    button.disabled = false
+    effectPending = false
+    button.disabled = Boolean(state.partialRun)
   }
 })
 byId('effect-approve').onclick = action(async () => showEffect(await request(`/api/effects/${effect.id}/approve`, {})))
@@ -2718,6 +2919,8 @@ byId('signin-form').onsubmit = action(async (event) => {
 
 byId('sign-out').onclick = action(async () => {
   signingOut = true
+  invalidatePartialLaunch()
+  renderPartialLaunch()
   goals.reset()
   kanban.reset()
   routines.reset()
@@ -2736,6 +2939,7 @@ byId('sign-out').onclick = action(async () => {
     location.reload()
   } catch (error) {
     signingOut = false
+    renderPartialLaunch()
     if (session?.principal.role === 'profile') {
       goals.attach(session.principal.profile)
       kanban.attach(session.principal.profile)
