@@ -1,0 +1,21 @@
+{
+  "baseline": "14816d728b72ed3bb65178769d63f0d7b0867dfc",
+  "baseline_ci": 49680609634,
+  "matrix_id": "N8-013",
+  "new_python_cases": 9,
+  "python_passed": 304,
+  "checks": [
+    "ancestor_plan_omits_unrelated_nodes_and_descendants",
+    "root_only_selection",
+    "condition_can_skip_target_without_leaking_other_output",
+    "joins_preserve_port_order_and_skipped_slots",
+    "call_outside_projection_is_excluded",
+    "exact_mode_target_revision_and_typed_input_idempotency",
+    "atomic_admission_and_two_competing_requests",
+    "effect_link_rejected_for_partial_run",
+    "timer_recovery_without_rerunning_ancestor",
+    "replay_uses_original_publication_and_plan_after_update"
+  ],
+  "scope": "Independent Python reference engine with SQLite fixtures for IR v5 execution and IR v7 planning. Rust runtime and operator API remain pending.",
+  "next_task": "F1-WORKFLOW-PARTIAL-EXECUTION-ENGINE"
+}
