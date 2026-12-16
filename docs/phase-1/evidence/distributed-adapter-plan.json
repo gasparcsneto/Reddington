@@ -1,0 +1,23 @@
+{
+  "baseline": "5f9a317de34e37651934efdf6d1c0e8100ff19fe",
+  "baseline_ci": 49724429859,
+  "scope": "Optional adapter implementation proposal and gated acceptance sequence",
+  "decision_status": "proposed",
+  "decision_record": "docs/decisions/0032-optional-postgres-queue-adapter.md",
+  "runtime_local_default": "sqlite",
+  "candidate_slice": [
+    "pinned pure workflow publication",
+    "transactional admission",
+    "worker leases",
+    "run events"
+  ],
+  "existing_boundaries": [
+    "src/ports.rs",
+    "src/main.rs",
+    "src/worker.rs",
+    "src/sqlite.rs"
+  ],
+  "probe_sha256": "3ce8d36c3a4009a7efe924c8abfc47f6136cf333964ca5232177c72c94750041",
+  "benchmark_sha256": "89a21f59850d06ef74229dda1aa33f034854b4ed03addf9a1aa87a1fea2d4651",
+  "next_task": "F1-DISTRIBUTED-QUEUE-PORT-CONTRACT-TESTS"
+}
