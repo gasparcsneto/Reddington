@@ -1430,3 +1430,12 @@ and Studio graph loading. The next increment specifies distributed queue
 semantics and a comparable workload while retaining SQLite locally.
 [Benchmark and samples](docs/phase-1/local-performance-baseline.md) ·
 [Checkpoint](docs/rades/local-performance-baseline-state.json)
+
+### Optional distributed queue contract
+
+The contract preserves the existing workflow and execution ports. It
+specifies lease fencing, authorization, cursor ordering and a comparative
+SQLite/PostgreSQL acceptance workload. SQLite remains the local default.
+Next, validate the contract with a bounded PostgreSQL probe.
+[Contract and acceptance](docs/phase-1/distributed-queue-contract.md) ·
+[Checkpoint](docs/rades/distributed-queue-contract-state.json)
