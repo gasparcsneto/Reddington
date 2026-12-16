@@ -1,0 +1,15 @@
+{
+  "baseline": "a0e4100d7526607a842f575650f1204e8f8af329",
+  "baseline_ci": 49699248954,
+  "checks_passed": 6,
+  "scope": "reference lifecycle modeled in disposable SQLite",
+  "checks": [
+    "draft_visibility",
+    "durable_ack",
+    "rebase_after_legacy_publish",
+    "atomic_rollback",
+    "exclusive_concurrent_save",
+    "exclusive_legacy_and_new_publication"
+  ],
+  "next_task": "F1-WORKFLOW-PUBLICATION-STORE"
+}
