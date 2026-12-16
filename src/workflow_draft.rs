@@ -47,7 +47,64 @@ pub struct SaveWorkflowDraft {
     pub workflow: Workflow,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct WorkflowDraftSummary {
+    pub workflow_id: String,
+    pub name: String,
+    pub generation: i64,
+    pub base_revision: Option<i64>,
+    pub published_revision: Option<i64>,
+    pub generation_publication: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct WorkflowDraftPage {
+    pub items: Vec<WorkflowDraftSummary>,
+    pub next_after: Option<String>,
+}
+
 impl SqliteStore {
+    pub fn workflow_drafts(
+        &self,
+        access: SkillAccess<'_>,
+        after: Option<&str>,
+        limit: u32,
+    ) -> Result<WorkflowDraftPage> {
+        access.operator()?;
+        if !(1..=50).contains(&limit) || after.is_some_and(|key| !valid_id(key)) {
+            return Err(Error::Invalid("invalid workflow draft page".into()));
+        }
+        let mut query = self.connection.prepare(
+            "SELECT d.workflow_id, substr(json_extract(d.document, '$.name'), 1, 120),
+                    d.generation, d.base_revision, w.revision, p.revision
+             FROM workflow_drafts d
+             LEFT JOIN workflows w ON w.id=d.workflow_id
+             LEFT JOIN workflow_draft_publications p
+                 ON p.workflow_id=d.workflow_id AND p.generation=d.generation
+             WHERE d.workflow_id > ?1 COLLATE BINARY
+             ORDER BY d.workflow_id COLLATE BINARY LIMIT ?2",
+        )?;
+        let mut items = query
+            .query_map(params![after.unwrap_or_default(), limit + 1], |row| {
+                Ok(WorkflowDraftSummary {
+                    workflow_id: row.get(0)?,
+                    name: row.get(1)?,
+                    generation: row.get(2)?,
+                    base_revision: row.get(3)?,
+                    published_revision: row.get(4)?,
+                    generation_publication: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let next_after = if items.len() > limit as usize {
+            items.pop();
+            items.last().map(|row| row.workflow_id.clone())
+        } else {
+            None
+        };
+        Ok(WorkflowDraftPage { items, next_after })
+    }
+
     pub fn workflow_draft(&self, access: SkillAccess<'_>, workflow: &str) -> Result<WorkflowDraft> {
         access.operator()?;
         check_id(workflow)?;

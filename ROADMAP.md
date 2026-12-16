@@ -1317,3 +1317,12 @@ generation. The SQLite reference model covers unpublished drafts and
 inserts between pages. Next, implement the authenticated metadata listing.
 [Contract and evidence](docs/phase-1/workflow-draft-catalog-contract.md) ·
 [Checkpoint](docs/rades/workflow-draft-catalog-contract-state.json)
+
+### Operator workflow draft catalogue
+
+The authenticated HTTP catalogue exposes bounded draft metadata and an
+ID cursor while preserving the public workflow list. SQLite joins the
+current public revision and the receipt for the saved generation in
+the same query. Next, add catalogue navigation to the Studio library.
+[API and evidence](docs/phase-1/workflow-draft-catalog-api.md) ·
+[Checkpoint](docs/rades/workflow-draft-catalog-api-state.json)
