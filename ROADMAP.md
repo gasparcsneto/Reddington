@@ -1272,3 +1272,13 @@ run's publication and distinguishes skipped nodes from nodes outside a partial
 projection. The next increment specifies separate draft and publication lifecycles.
 [Studio and evidence](docs/phase-1/workflow-node-inspection-studio.md) ·
 [Checkpoint](docs/rades/workflow-node-inspection-studio-state.json)
+
+### Draft and publication lifecycle
+
+The proposed lifecycle stores editable drafts by generation and publishes a
+reviewed generation as an immutable revision. A disposable SQLite model
+covers optimistic concurrency, compatible direct publication and
+receipt recovery following a lost response. Next, implement the store
+behind the existing publication boundary.
+[Contract and evidence](docs/phase-1/workflow-publication-contract.md) ·
+[Checkpoint](docs/rades/workflow-publication-contract-state.json)
