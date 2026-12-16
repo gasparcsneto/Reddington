@@ -1,0 +1,16 @@
+{
+  "baseline": "ba52b15197a94a99c4ae33a828428c94dda269b9",
+  "baseline_ci": 49701530884,
+  "command": "python3 tests/workflow_draft_api_smoke.py",
+  "checks": [
+    "active_operator",
+    "request_size",
+    "unpublished_workflow_cannot_execute",
+    "incomplete_draft_saved",
+    "concurrent_legacy_publish",
+    "protected_mcp_never_published_by_draft",
+    "receipt_after_restart",
+    "revoked_session"
+  ],
+  "next_task": "F1-WORKFLOW-PUBLICATION-STUDIO"
+}
