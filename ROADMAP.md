@@ -1411,3 +1411,13 @@ A workflow change discards old responses in the editor. Next, qualify
 comparison, restoration, publication and pinned execution together.
 [Studio and evidence](docs/phase-1/workflow-revision-restore-studio.md) ·
 [Checkpoint](docs/rades/workflow-revision-restore-studio-state.json)
+
+### Integrated qualification of the local revision lifecycle
+
+The browser acceptance follows one workflow through comparison,
+restoration, an explicit new publication and replay of an earlier
+partial run after a server restart. The original and new runs stay bound
+to their own publications. The next increment refreshes the local
+runtime and graph performance measurements against the qualified SHA.
+[Qualification and evidence](docs/phase-1/workflow-revision-lifecycle-qualification.md) ·
+[Checkpoint](docs/rades/workflow-revision-lifecycle-qualification-state.json)
