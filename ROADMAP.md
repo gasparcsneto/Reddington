@@ -1542,3 +1542,12 @@ shutdown and explicit reconnection. The next task reconciles local
 qualification evidence and remaining production gates.
 [Recovery proof](docs/phase-1/distributed-postgres-local-authority-recovery.md) ·
 [Checkpoint](docs/rades/distributed-postgres-local-authority-recovery-state.json)
+
+### PostgreSQL laboratory qualification review
+
+The evidence review covers pure workflows, runtime parity, identity,
+worker interruption, database shutdown and dependency scope. SQLite
+remains the product default. Production promotion retains its gates.
+The next experiment measures both pure Rust ports at the same durability.
+[Qualification review](docs/phase-1/distributed-postgres-lab-qualification-review.md) ·
+[Checkpoint](docs/rades/distributed-postgres-lab-qualification-review-state.json)

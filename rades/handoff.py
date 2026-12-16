@@ -16,9 +16,9 @@ from rades import ci_wait, ledger
 REPOSITORY = "gasparcsneto/Reddington"
 DIRECTIVE = 7720355441
 OWNER = "gasparcsneto"
-CHECKPOINT = Path("docs/rades/distributed-postgres-local-authority-recovery-state.json")
-PLAN = Path("docs/rades/distributed-postgres-local-authority-recovery-plan.json")
-LEDGER = Path(".rades/distributed-postgres-local-authority-recovery.sqlite")
+CHECKPOINT = Path("docs/rades/distributed-postgres-lab-qualification-review-state.json")
+PLAN = Path("docs/rades/distributed-postgres-lab-qualification-review-plan.json")
+LEDGER = Path(".rades/distributed-postgres-lab-qualification-review.sqlite")
 WORKFLOW = "phase-0.yml"
 WAIT_LEDGER = Path(".rades/ci-wait.sqlite")
 BUDGET = 2
