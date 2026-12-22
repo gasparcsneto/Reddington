@@ -118,7 +118,7 @@ class Client:
 
 
 @contextmanager
-def server(bin_dir):
+def server(bin_dir, *, prepare_tls=None):
     with TemporaryDirectory(prefix='reddington-pg-probe-') as scratch:
         root = Path(scratch)
         user = pwd.getpwuid(os.geteuid()).pw_name
@@ -128,8 +128,12 @@ def server(bin_dir):
         pg_ctl = bin_dir / 'pg_ctl'
         command(bin_dir / 'initdb', '-D', data, '--auth-local=peer', '--auth-host=scram-sha-256',
                 '--locale=C', '--encoding=UTF8', '-U', user, '--no-instructions')
+        listen = ''
+        if prepare_tls is not None:
+            prepare_tls(root, data)
+            listen = '127.0.0.1'
         options = (
-            f"-c listen_addresses='' -k {socket} -p 55441 "
+            f"-c listen_addresses='{listen}' -k {socket} -p 55441 "
             "-c fsync=on -c full_page_writes=on -c synchronous_commit=on "
             "-c shared_buffers=16MB -c max_connections=8 -c jit=off"
         )

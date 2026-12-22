@@ -14,10 +14,18 @@ use std::{path::Path, time::Duration};
 
 mod leases;
 mod queue;
+#[cfg(all(unix, feature = "postgres-tls"))]
+mod tcp_tls;
+#[cfg(all(unix, feature = "postgres-tls"))]
+pub use tcp_tls::{ClientCertificate, TcpTlsEndpoint};
 #[cfg(unix)]
 mod worker_identity;
 #[cfg(unix)]
 pub use worker_identity::LocalWorkerSession;
+
+#[cfg(unix)]
+const SESSION_OPTIONS: &str =
+    "-c search_path=pg_catalog,reddington_pure -c statement_timeout=5000 -c lock_timeout=2500";
 
 const SCHEMA_VERSION: i32 = 4;
 
@@ -196,14 +204,14 @@ fn connect_unix(socket: &Path, port: u16, database: &str, role: &str) -> Result<
         ));
     }
     Config::new()
-            .host_path(socket)
-            .port(port)
-            .dbname(database)
-            .user(role)
-            .connect_timeout(Duration::from_secs(3))
-            .options("-c search_path=pg_catalog,reddington_pure -c statement_timeout=5000 -c lock_timeout=2500")
-            .connect(NoTls)
-            .map_err(storage_error)
+        .host_path(socket)
+        .port(port)
+        .dbname(database)
+        .user(role)
+        .connect_timeout(Duration::from_secs(3))
+        .options(SESSION_OPTIONS)
+        .connect(NoTls)
+        .map_err(storage_error)
 }
 
 fn check_capacity(tx: &mut Transaction<'_>) -> Result<()> {

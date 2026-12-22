@@ -1,0 +1,55 @@
+{
+  "checkpoint": {
+    "pr": 160,
+    "sha": "dddd8133c4626bcc7589eaa6389e225e57bec3dc",
+    "ci_run": 49742326603,
+    "completed": 148,
+    "total": 150,
+    "next_task": null
+  },
+  "base": {
+    "pr": 161,
+    "sha": "ff19c126b6fd622a7777a0df0d957d79d80a0674",
+    "ci_run": 51197136719
+  },
+  "codex_cloud": {
+    "platform": "Linux x86_64",
+    "unprivileged_cgroup_mount": "cgroup2 ro,nsdelegate",
+    "unprivileged_hermes_preflight": "cgroup_read_only",
+    "cgroup_root_check_outside_command_sandbox": "cgroup_not_delegated",
+    "docker_daemon": {"reachable_from_authorized_diagnostic": true, "version": "29.9.2", "cgroup_version": 2},
+    "python_regression_tests_passed": 353,
+    "hermes_manifest_checks": ["approved manifest scope", "writable bundle denied", "noncanonical inventory path denied"],
+    "hermes_real_execution": "blocked",
+    "postgres": {
+      "engine_version": "17.12",
+      "system_tls_version": "OpenSSL 3.5.7",
+      "scope": "database and Rust client processes in the same host loopback-only network namespace",
+      "harness": "tests/postgres_tls_smoke.py",
+      "unix_worker_identity_regression": "passed",
+      "contracts_passed": [
+        "server chain, hostname and PostgreSQL ALPN required",
+        "client chain and authenticated role required by fixture",
+        "private regular credential files and no plaintext authentication",
+        "bounded startup and lock wait",
+        "explicit reconnect after backend termination and stable receipt without additional events",
+        "TLS coordinator and worker claim, heartbeat and finish"
+      ],
+      "sample": {
+        "query": "queue stats over established sessions; 8 warmups and 48 alternated samples per transport",
+        "unit": "microseconds",
+        "percentiles": [50, 95],
+        "debug": {"tcp_tls": [1124, 4913], "unix": [851, 5707], "stalled_startup_ms": 3055},
+        "release": {"tcp_tls": [435, 3165], "unix": [541, 2778], "stalled_startup_ms": 3040}
+      },
+      "multi_container": "evaluated, not executed",
+      "multi_host": "authorization and topology required"
+    }
+  },
+  "hosted_runner_evidence": {
+    "workflow": ".github/workflows/phase-0.yml",
+    "step": "Observe hosted runner delegation and container capability",
+    "probe": "scripts/rades/probe-hosted-runner.sh",
+    "scope": "delegation preflight and Docker availability in the runner executing the exact PR head"
+  }
+}

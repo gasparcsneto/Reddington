@@ -44,7 +44,7 @@ fn adapter_access_denied(error: Error) {
     );
 }
 
-fn grant_fixture_roles(admin: &mut Client) {
+pub(super) fn grant_fixture_roles(admin: &mut Client) {
     admin.batch_execute(
         "GRANT USAGE ON SCHEMA reddington_pure TO rdd_coordinator,rdd_worker,rdd_worker_second;
          GRANT SELECT ON ALL TABLES IN SCHEMA reddington_pure TO rdd_coordinator,rdd_worker,rdd_worker_second;

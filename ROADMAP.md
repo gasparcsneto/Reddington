@@ -1576,3 +1576,12 @@ The preparation runbook covers local delegated Linux, the gated
 PostgreSQL topology, and an isolated execution design reusable across
 projects. Both Phase 1 execution gates remain recorded in the PR #160
 checkpoint. [Runbook](docs/phase-1/executor-readiness.md)
+
+### Cloud Only preparation
+
+The cloud qualification adds opt-in authenticated PostgreSQL transport,
+repeatable same-host TLS tests, offline Hermes bundle checks, and a
+capability probe for the existing GitHub-hosted runner. Real Hermes
+execution and the PostgreSQL multi-host matrix retain their existing gates.
+[Qualification](docs/phase-1/cloud-only-execution.md) ·
+[Evidence](docs/phase-1/evidence/cloud-only-execution.json)
