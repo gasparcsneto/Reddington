@@ -88,6 +88,30 @@ class BundleTests(unittest.TestCase):
             with self.assertRaisesRegex(Unavailable, "bundle_digest"):
                 acp_manifest.load_bundle(self.bundle, self.manifest, digest)
 
+    def test_manifest_cli_reports_its_scope_and_rejects_a_writable_bundle(self):
+        digest = self.write_manifest()
+        args = ["manifest", "--manifest", str(self.manifest), "--approved-sha256", digest]
+        output = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(output):
+            self.assertEqual(acp_manifest.main(), 0)
+        self.assertEqual(json.loads(output.getvalue()), {
+            "status": "passed", "scope": "manifest_only", "manifest_sha256": digest,
+        })
+        output = io.StringIO()
+        with patch.object(sys, "argv", [*args, "--bundle", str(self.bundle)]), redirect_stdout(output):
+            self.assertEqual(acp_manifest.main(), 1)
+        self.assertEqual(json.loads(output.getvalue()), {
+            "status": "unavailable", "scope": "sealed_bundle", "code": "bundle_writable",
+        })
+        self.hashes["hermes/../outside"] = "0" * 64
+        args[-1] = self.write_manifest()
+        output = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(output):
+            self.assertEqual(acp_manifest.main(), 1)
+        self.assertEqual(json.loads(output.getvalue()), {
+            "status": "unavailable", "scope": "manifest_only", "code": "manifest_invalid",
+        })
+
 
 class OperatorTests(unittest.TestCase):
     @staticmethod

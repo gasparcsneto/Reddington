@@ -21,10 +21,28 @@ impl LocalWorkerSession {
         coordinator_role: &str,
         worker_role: &str,
     ) -> Result<Self> {
-        let mut identity = connect_unix(socket, port, database, worker_role)?;
+        let identity = connect_unix(socket, port, database, worker_role)?;
+        Self::attach(
+            connect_unix(socket, port, database, coordinator_role)?,
+            identity,
+        )
+    }
+
+    /// Open two authenticated sessions at the same configured TLS endpoint.
+    #[cfg(feature = "postgres-tls")]
+    pub fn connect_tcp_tls(
+        endpoint: &super::TcpTlsEndpoint<'_>,
+        coordinator: (&str, &super::ClientCertificate<'_>),
+        worker: (&str, &super::ClientCertificate<'_>),
+    ) -> Result<Self> {
+        let identity = super::tcp_tls::connect_tcp_tls(endpoint, worker.0, Some(worker.1))?;
+        let queue = super::tcp_tls::connect_tcp_tls(endpoint, coordinator.0, Some(coordinator.1))?;
+        Self::attach(queue, identity)
+    }
+
+    fn attach(queue: Client, mut identity: Client) -> Result<Self> {
         let principal = authenticated_principal(&mut identity)?;
-        let mut queue =
-            PostgresAdmissionStore::connect_unix(socket, port, database, coordinator_role)?;
+        let mut queue = PostgresAdmissionStore::attach(queue)?;
         queue.lease_principal = Some(principal);
         Ok(Self { queue, identity })
     }

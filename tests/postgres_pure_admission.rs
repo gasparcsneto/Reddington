@@ -606,3 +606,7 @@ mod postgres_authority;
 
 #[path = "durable/pure_queue_port_benchmark.rs"]
 mod pure_queue_port_benchmark;
+
+#[cfg(feature = "postgres-tls")]
+#[path = "durable/postgres_tls.rs"]
+mod postgres_tls;

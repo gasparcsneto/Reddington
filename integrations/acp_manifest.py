@@ -1,9 +1,11 @@
 """Verify the operator-approved Hermes ACP runtime bundle before mounting it."""
 
+import argparse
 from dataclasses import dataclass
 import hashlib
+import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import stat
 
@@ -31,6 +33,13 @@ class Bundle:
     digest: str
 
 
+def inventory_path(name):
+    entry = PurePosixPath(name)
+    return (len(entry.parts) >= 2 and entry.parts[0] in ROOTS
+            and entry.as_posix() == name and ".." not in entry.parts
+            and "\\" not in name and "\x00" not in name)
+
+
 def read_manifest(path, approved):
     if not HEXSHA.fullmatch(approved):
         raise Unavailable("manifest_digest")
@@ -54,7 +63,8 @@ def read_manifest(path, approved):
         files = manifest["files"]
         if (not isinstance(files, dict) or len(files) > MAX_FILES or not REQUIRED <= files.keys()
                 or files["model/llama-server"] != LLAMA_SHA or files["model/model.gguf"] != WEIGHTS_SHA
-                or any(not isinstance(digest, str) or not HEXSHA.fullmatch(digest) for digest in files.values())):
+                or any(not inventory_path(name) or not isinstance(digest, str) or not HEXSHA.fullmatch(digest)
+                       for name, digest in files.items())):
             raise Unavailable("manifest_invalid")
     except (OSError, ProtocolError, Rejected, TypeError):
         raise Unavailable("manifest_invalid") from None
@@ -131,3 +141,26 @@ def load_bundle(root, path, approved):
     except (OSError, ValueError, RuntimeError):
         raise Unavailable("bundle_unavailable") from None
     return Bundle(root, policy, approved)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--approved-sha256", required=True)
+    parser.add_argument("--bundle", type=Path, help="Also verify the actual read-only bundle")
+    args = parser.parse_args()
+    scope = "sealed_bundle" if args.bundle is not None else "manifest_only"
+    try:
+        if args.bundle is None:
+            read_manifest(args.manifest, args.approved_sha256)
+        else:
+            load_bundle(args.bundle, args.manifest, args.approved_sha256)
+    except Unavailable as error:
+        print(json.dumps({"scope": scope, "status": "unavailable", "code": str(error)}))
+        return 1
+    print(json.dumps({"scope": scope, "status": "passed", "manifest_sha256": args.approved_sha256}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
