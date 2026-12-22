@@ -1569,3 +1569,10 @@ requires authorized hosts, credentials and an agreed budget. The
 experimental promotion gate remains in place.
 [Experiment specification](docs/phase-1/distributed-postgres-multihost-experiment-spec.md) ·
 [Checkpoint](docs/rades/distributed-postgres-multihost-experiment-spec-state.json)
+
+### Executor qualification readiness
+
+The preparation runbook covers local delegated Linux, the gated
+PostgreSQL topology, and an isolated execution design reusable across
+projects. Both Phase 1 execution gates remain recorded in the PR #160
+checkpoint. [Runbook](docs/phase-1/executor-readiness.md)
