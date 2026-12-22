@@ -1,0 +1,35 @@
+{
+  "scope": "Preparação de infraestrutura. Nenhum host, credencial, runner ou listener provisionado.",
+  "checkpoint": {
+    "pr": 160,
+    "sha": "dddd8133c4626bcc7589eaa6389e225e57bec3dc",
+    "ci_run": 49742326603,
+    "completed": 148,
+    "total": 150,
+    "next_task": null,
+    "claimed": false,
+    "remote_main": "482b9758412aa69b144ed113d7162fce90e5cd86"
+  },
+  "hermes": {
+    "preflight_invocation": "scripts/rades/check-hermes-executor.sh /sys/fs/cgroup",
+    "cgroup_filesystem": "cgroup2",
+    "observed_mount_option": "ro",
+    "exit_code": 1,
+    "code": "cgroup_read_only",
+    "delegated_executor_validated": false,
+    "systemd_example_executed": false
+  },
+  "postgres": {
+    "transport_at_checkpoint": "Unix socket local, NoTls",
+    "authorized_multi_host_topology": false,
+    "external_cases_executed": false,
+    "owner_transport_requirements": "https://github.com/gasparcsneto/Reddington/pull/160#issuecomment-7762765429"
+  },
+  "preparation_checks": {
+    "bash_syntax_runbook_and_script": "passed",
+    "wrapper_dispatch_matches_existing_clis_in_both_modes": "passed",
+    "acp_supervision_unit_tests": 8,
+    "acp_operator_unit_tests": 8,
+    "fixtures_qualify_real_delegation": false
+  }
+}
