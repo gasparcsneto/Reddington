@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Capacity probe for a disposable hosted job. The unit payload runs as the job UID.
-set -eu
+set -euo pipefail
 
 describe_group() {
     local label=$1 path=$2 entry meta
@@ -56,7 +56,46 @@ check_unit() {
     test -z "$processes" || unavailable parent_contains_processes
     printf '%s\n' '+cpu +memory +pids' >"$parent/cgroup.subtree_control" ||
         unavailable controller_write_failed
-    exec /usr/bin/python3 -B -m integrations.acp_supervision --check-cgroup "$parent"
+    /usr/bin/python3 -B -m integrations.acp_supervision --check-cgroup "$parent"
+    exec /usr/bin/python3 -B - "$parent" <<'PYTHON'
+import json
+from pathlib import Path
+from selectors import DefaultSelector, EVENT_READ
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic
+from uuid import uuid4
+
+from integrations.acp_supervision import Attempt, LIMITS
+
+parent = Path(sys.argv[1])
+with TemporaryDirectory(prefix="rades-cgroup-probe-") as directory:
+    attempt = Attempt(parent / f"probe-{uuid4().hex}", Path(directory) / "profile")
+    try:
+        attempt.prepare()
+        child = attempt.spawn([
+            sys.executable, "-I", "-S", "-c",
+            "import os, time; "
+            "child = os.fork(); "
+            "child and print('ready', flush=True); "
+            "time.sleep(10)",
+        ], stdout=subprocess.PIPE)
+        with DefaultSelector() as selector:
+            selector.register(child.stdout, EVENT_READ)
+            if not selector.select(timeout=4) or child.stdout.readline() != b"ready\n":
+                raise RuntimeError("synthetic_tree_not_ready")
+        members = (attempt.group / "cgroup.procs").read_text().split()
+        if len(members) != 2 or str(child.pid) not in members:
+            raise RuntimeError("synthetic_tree_membership_unverified")
+    finally:
+        started = monotonic()
+        attempt.clean()
+    if attempt.group.exists() or attempt.profile.exists():
+        raise RuntimeError("synthetic_cleanup_unverified")
+    print(json.dumps({"synthetic_tree": "terminated", "members": len(members),
+                      "limits": LIMITS, "cleanup_ms": round(1000 * (monotonic() - started))}))
+PYTHON
 }
 
 if [[ $# == 2 && $1 == --unit-probe ]]; then
@@ -81,7 +120,7 @@ if [[ ${RUNNER_ENVIRONMENT:-} != github-hosted || $(id -u) == 0 ]] ||
     exit 0
 fi
 
-systemd --version | sed -n '1p'
+systemctl --version | sed -n '1p'
 if timeout 3s systemctl --user show --property=Version --value >/dev/null 2>&1; then
     printf 'user_manager=reachable\n'
 else
@@ -100,7 +139,7 @@ for variant in subgroup direct; do
         -p 'Delegate=cpu memory pids' -p RuntimeMaxSec=20 \
         "${properties[@]}" /usr/bin/bash "$PWD/scripts/rades/probe-hosted-runner.sh" \
         --unit-probe "$variant"; then
-        printf 'delegation=preflight_passed variant=%s\n' "$variant"
+        printf 'delegation=synthetic_tree_passed variant=%s\n' "$variant"
         exit 0
     fi
     printf 'delegation=unavailable variant=%s\n' "$variant"
