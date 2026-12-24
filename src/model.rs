@@ -79,6 +79,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_size: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::model_providers::ModelBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -92,6 +94,7 @@ pub enum NodeKind {
     Wait,
     Join,
     Batch,
+    Llm,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,7 +156,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=6 => self.schema_version,
+            3..=7 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -192,6 +195,11 @@ impl Workflow {
                     "batch configuration requires a batch node".into(),
                 ));
             }
+            if node.kind != NodeKind::Llm && node.model.is_some() {
+                return Err(Error::Invalid(
+                    "model configuration requires an LLM node".into(),
+                ));
+            }
             match (
                 node.kind,
                 &node.fields,
@@ -222,7 +230,7 @@ impl Workflow {
                         ));
                     }
                 }
-                (NodeKind::Batch, None, None, None, None, None) if expected_version == 6 => {
+                (NodeKind::Batch, None, None, None, None, None) if expected_version >= 6 => {
                     if !node.item_path.as_deref().is_some_and(valid_payload_path)
                         || !node.batch_size.is_some_and(|size| {
                             (1..=crate::workflow_batch::MAX_BATCH_SIZE).contains(&size)
@@ -238,6 +246,12 @@ impl Workflow {
                 {
                     preview.validate(fixture.ok_or(Error::Forbidden)?)?;
                     has_preview = true;
+                }
+                (NodeKind::Llm, None, None, None, None, None) if expected_version >= 7 => {
+                    node.model
+                        .as_ref()
+                        .ok_or_else(|| Error::Invalid("LLM nodes require a model binding".into()))?
+                        .validate()?;
                 }
                 _ => {
                     return Err(Error::Invalid(
@@ -263,11 +277,15 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
-                (3..=6, NodeKind::Condition, Some(Port::True | Port::False))
-                    | (3..=6, NodeKind::Manual | NodeKind::Set, Some(Port::Main))
-                    | (4..=6, NodeKind::Wait, Some(Port::Main))
-                    | (5 | 6, NodeKind::Join, Some(Port::Main))
-                    | (6, NodeKind::Batch, Some(Port::Main))
+                (3..=7, NodeKind::Condition, Some(Port::True | Port::False))
+                    | (
+                        3..=7,
+                        NodeKind::Manual | NodeKind::Set | NodeKind::Llm,
+                        Some(Port::Main)
+                    )
+                    | (4..=7, NodeKind::Wait, Some(Port::Main))
+                    | (5..=7, NodeKind::Join, Some(Port::Main))
+                    | (6 | 7, NodeKind::Batch, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -276,10 +294,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5 | 6, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=7, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5 | 6, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=7, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -492,6 +510,23 @@ mod tests {
             to_port: None,
         });
         assert!(workflow.validate().is_err());
+    }
+
+    #[test]
+    fn llm_nodes_require_schema_seven_and_a_binding() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":7,"id":"ask","name":"Ask",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"model","kind":"llm","model":{"provider_id":"llama-local","prompt":"Hello"}}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"model","to_port":"main"}]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let encoded = serde_json::to_value(&workflow).unwrap();
+        assert_eq!(encoded["nodes"][1]["model"]["provider_id"], "llama-local");
+        assert!(!encoded.to_string().contains("api_key"));
     }
 
     #[test]
