@@ -39,6 +39,16 @@ const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
 const wires = byId('wires')
 const graph = byId('nodes')
+const viewport = document.querySelector('.canvas-viewport')
+const view = { scale: 1, x: 0, y: 0 }
+const minScale = 0.4
+const maxScale = 2.4
+const snapRadius = 28
+const pointers = new Map()
+let spacePan = false
+let panDrag = null
+let pinch = null
+let connecting = null
 
 function message(text, error = false) {
   const status = byId('status')
@@ -120,7 +130,69 @@ function showRevision() {
 }
 
 function joinPortOffset(index) {
-  return 48 + index * 22
+  return 70 + index * 22
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value))
+}
+
+function applyView() {
+  canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
+  const label = byId('zoom-level')
+  if (label) label.textContent = `${Math.round(view.scale * 100)}%`
+}
+
+function clientToCanvas(clientX, clientY) {
+  const rect = viewport.getBoundingClientRect()
+  return {
+    x: (clientX - rect.left - view.x) / view.scale,
+    y: (clientY - rect.top - view.y) / view.scale,
+  }
+}
+
+function zoomAt(clientX, clientY, nextScale) {
+  const rect = viewport.getBoundingClientRect()
+  const px = clientX - rect.left
+  const py = clientY - rect.top
+  const canvasX = (px - view.x) / view.scale
+  const canvasY = (py - view.y) / view.scale
+  view.scale = clamp(nextScale, minScale, maxScale)
+  view.x = px - canvasX * view.scale
+  view.y = py - canvasY * view.scale
+  applyView()
+}
+
+function zoomBy(factor) {
+  const rect = viewport.getBoundingClientRect()
+  zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, view.scale * factor)
+}
+
+function resetView() {
+  view.scale = 1
+  view.x = 0
+  view.y = 0
+  applyView()
+}
+
+function outputAnchor(node, port) {
+  const pos = point(node)
+  const y = pos.y + (port === 'true' ? 19 : port === 'false' ? 43 : 30)
+  return { x: pos.x + 152, y }
+}
+
+function inputAnchor(node, port) {
+  const pos = point(node)
+  if (node.kind === 'join') {
+    const index = Math.max(0, (node.inputs ?? []).indexOf(port))
+    return { x: pos.x, y: pos.y + joinPortOffset(index) }
+  }
+  return { x: pos.x, y: pos.y + 30 }
+}
+
+function wirePath(from, to) {
+  const bend = Math.max(40, Math.abs(to.x - from.x) * .45)
+  return `M${from.x},${from.y} C${from.x + bend},${from.y} ${to.x - bend},${to.y} ${to.x},${to.y}`
 }
 
 function drawWires() {
@@ -129,30 +201,46 @@ function drawWires() {
     const source = state.doc.nodes.find((node) => node.id === edge.from)
     const target = state.doc.nodes.find((node) => node.id === edge.to)
     if (!source || !target) continue
-    const a = point(source)
-    const b = point(target)
-    const x = a.x + 152
-    const y = a.y + (edge.from_port === 'true' ? 19 : edge.from_port === 'false' ? 43 : 30)
-    const end = b.y + (target.kind === 'join' ? joinPortOffset(target.inputs.indexOf(edge.to_port)) : 30)
-    const bend = Math.max(40, Math.abs(b.x - x) * .45)
+    const start = outputAnchor(source, edge.from_port)
+    const end = inputAnchor(target, edge.to_port)
     const wire = document.createElementNS(svg, 'path')
-    wire.setAttribute('d', `M${x},${y} C${x + bend},${y} ${b.x - bend},${end} ${b.x},${end}`)
+    wire.setAttribute('d', wirePath(start, end))
     if (edge.from_port) wire.dataset.branch = edge.from_port
     if (edge.to_port) wire.dataset.toPort = edge.to_port
     wires.append(wire)
   }
+  if (connecting?.preview) wires.append(connecting.preview)
+}
+
+function makePort(node, role, port, className) {
+  const dot = document.createElement('span')
+  dot.className = className
+  dot.dataset.role = role
+  dot.dataset.port = port
+  dot.dataset.node = node.id
+  dot.setAttribute('aria-hidden', 'true')
+  dot.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || connecting) return
+    event.preventDefault()
+    event.stopPropagation()
+    startConnect(node, role, port, event)
+  })
+  return dot
 }
 
 function drawJoinPorts(element, node) {
-  element.querySelectorAll('.join-port').forEach(item => item.remove())
+  element.querySelectorAll('.join-port, .join-input-port').forEach(item => item.remove())
   element.style.minHeight = `${joinPortOffset(node.inputs.length - 1) + 12}px`
   node.inputs.forEach((port, index) => {
+    const top = joinPortOffset(index)
     const label = document.createElement('span')
     label.className = 'join-port'
     label.dataset.port = port
-    label.style.top = `${joinPortOffset(index) - 6}px`
+    label.style.top = `${top - 6}px`
     label.textContent = port
-    element.append(label)
+    const dot = makePort(node, 'input', port, 'port port-input join-input-port')
+    dot.style.top = `${top - 6}px`
+    element.append(label, dot)
   })
 }
 
@@ -195,10 +283,9 @@ function draw() {
     element.append(name, kind)
     const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
-      const dot = document.createElement('span')
-      dot.className = `port port-${port}`
-      dot.setAttribute('aria-hidden', 'true')
-      element.append(dot)
+      const role = port === 'input' ? 'input' : 'output'
+      const name = port === 'input' || port === 'output' ? 'main' : port
+      element.append(makePort(node, role, name, `port port-${port}`))
     }
     if (node.kind === 'join') drawJoinPorts(element, node)
     if (node.kind === 'condition') {
@@ -220,13 +307,13 @@ function draw() {
       moveNode(element, node, current.x + x, current.y + y)
     })
     element.addEventListener('pointerdown', action((start) => {
-      if (start.button !== 0) return
+      if (start.button !== 0 || start.target.closest('.port') || spacePan) return
       const before = point(node)
       select(node)
       element.setPointerCapture(start.pointerId)
       element.onpointermove = (move) => {
-        const dx = move.clientX - start.clientX
-        const dy = move.clientY - start.clientY
+        const dx = (move.clientX - start.clientX) / view.scale
+        const dy = (move.clientY - start.clientY) / view.scale
         if (Math.abs(dx) + Math.abs(dy) > 4) moveNode(element, node, before.x + dx, before.y + dy)
       }
       element.onlostpointercapture = () => { element.onpointermove = null }
@@ -936,6 +1023,217 @@ function replaceInput(node, port, source, sourcePort) {
   drawWires()
   markDirty()
 }
+
+function nodeById(id) {
+  return state.doc?.nodes.find((node) => node.id === id)
+}
+
+function canConnect(source, target) {
+  return Boolean(source && target && source.id !== target.id && target.kind !== 'manual'
+    && availableSources(target).some((node) => node.id === source.id))
+}
+
+function compatiblePorts(origin) {
+  const ports = [...graph.querySelectorAll('.port')]
+  return ports.filter((dot) => {
+    const node = nodeById(dot.dataset.node)
+    if (!node || node.id === origin.node.id) return false
+    if (origin.role === 'output') return dot.dataset.role === 'input' && canConnect(origin.node, node)
+    return dot.dataset.role === 'output' && canConnect(node, origin.node)
+  })
+}
+
+function nearestPort(clientX, clientY, candidates) {
+  let best = null
+  let bestDistance = snapRadius
+  for (const dot of candidates) {
+    const rect = dot.getBoundingClientRect()
+    const dx = clientX - (rect.left + rect.width / 2)
+    const dy = clientY - (rect.top + rect.height / 2)
+    const distance = Math.hypot(dx, dy)
+    if (distance <= bestDistance) {
+      best = dot
+      bestDistance = distance
+    }
+  }
+  return best
+}
+
+function clearPortMarks() {
+  for (const dot of graph.querySelectorAll('.port')) {
+    dot.classList.remove('is-valid', 'is-snap')
+  }
+}
+
+function updateConnectPreview(clientX, clientY) {
+  if (!connecting) return
+  const snap = nearestPort(clientX, clientY, connecting.targets)
+  for (const dot of connecting.targets) dot.classList.toggle('is-snap', dot === snap)
+  connecting.snap = snap
+  const cursor = clientToCanvas(clientX, clientY)
+  const originNode = connecting.node
+  let start
+  let end
+  if (connecting.role === 'output') {
+    start = outputAnchor(originNode, connecting.port)
+    end = snap ? inputAnchor(nodeById(snap.dataset.node), snap.dataset.port) : cursor
+  } else {
+    start = snap ? outputAnchor(nodeById(snap.dataset.node), snap.dataset.port) : cursor
+    end = inputAnchor(originNode, connecting.port)
+  }
+  connecting.preview.setAttribute('d', wirePath(start, end))
+  connecting.preview.classList.toggle('is-snapped', Boolean(snap))
+}
+
+function finishConnect(commit) {
+  if (!connecting) return
+  const snap = connecting.snap
+  const origin = connecting
+  connecting = null
+  viewport.classList.remove('is-connecting')
+  clearPortMarks()
+  origin.preview.remove()
+  if (!commit || !snap) {
+    drawWires()
+    return
+  }
+  const other = nodeById(snap.dataset.node)
+  if (origin.role === 'output') {
+    replaceInput(other, snap.dataset.port, origin.node.id, origin.port === 'main' ? undefined : origin.port)
+  } else {
+    replaceInput(origin.node, origin.port, other.id, snap.dataset.port === 'main' ? undefined : snap.dataset.port)
+  }
+  renderInspector()
+}
+
+function startConnect(node, role, port, event) {
+  if (!state.doc || connecting) return
+  select(node)
+  const preview = document.createElementNS(svg, 'path')
+  preview.classList.add('wire-preview')
+  connecting = { node, role, port, preview, targets: [], snap: null, pointerId: event.pointerId }
+  connecting.targets = compatiblePorts(connecting)
+  for (const dot of connecting.targets) dot.classList.add('is-valid')
+  viewport.classList.add('is-connecting')
+  viewport.setPointerCapture(event.pointerId)
+  drawWires()
+  updateConnectPreview(event.clientX, event.clientY)
+}
+
+function isTypingTarget(target) {
+  return Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"]'))
+}
+
+function beginPan(event) {
+  panDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y }
+  viewport.classList.add('is-panning')
+  viewport.setPointerCapture(event.pointerId)
+}
+
+function pinchState() {
+  const points = [...pointers.values()]
+  if (points.length < 2) return null
+  const [a, b] = points
+  return {
+    distance: Math.hypot(b.x - a.x, b.y - a.y),
+    x: (a.x + b.x) / 2,
+    y: (a.y + b.y) / 2,
+  }
+}
+
+viewport.addEventListener('pointerdown', (event) => {
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  if (pointers.size === 2) {
+    panDrag = null
+    viewport.classList.remove('is-panning')
+    pinch = pinchState()
+    return
+  }
+  if (connecting || event.target.closest('.canvas-controls')) return
+  const overNode = Boolean(event.target.closest('.graph-node, .port'))
+  const panGesture = event.button === 1 || (event.button === 0 && spacePan)
+    || (event.button === 0 && !overNode && (event.target === viewport || event.target === canvas || event.target === wires || event.target === graph))
+  if (!panGesture) return
+  event.preventDefault()
+  beginPan(event)
+})
+
+viewport.addEventListener('pointermove', (event) => {
+  if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  if (pinch && pointers.size >= 2) {
+    const next = pinchState()
+    if (next && pinch.distance > 0) {
+      zoomAt(next.x, next.y, view.scale * (next.distance / pinch.distance))
+      view.x += next.x - pinch.x
+      view.y += next.y - pinch.y
+      applyView()
+    }
+    pinch = next
+    return
+  }
+  if (connecting && event.pointerId === connecting.pointerId) {
+    updateConnectPreview(event.clientX, event.clientY)
+    return
+  }
+  if (panDrag && event.pointerId === panDrag.pointerId) {
+    view.x = panDrag.viewX + (event.clientX - panDrag.x)
+    view.y = panDrag.viewY + (event.clientY - panDrag.y)
+    applyView()
+  }
+})
+
+function endPointer(event) {
+  pointers.delete(event.pointerId)
+  if (pointers.size < 2) pinch = null
+  if (connecting && event.pointerId === connecting.pointerId) finishConnect(event.type === 'pointerup')
+  if (panDrag && event.pointerId === panDrag.pointerId) {
+    panDrag = null
+    viewport.classList.remove('is-panning')
+  }
+}
+
+viewport.addEventListener('pointerup', endPointer)
+viewport.addEventListener('pointercancel', endPointer)
+viewport.addEventListener('lostpointercapture', (event) => {
+  if (panDrag && event.pointerId === panDrag.pointerId) {
+    panDrag = null
+    viewport.classList.remove('is-panning')
+  }
+})
+
+viewport.addEventListener('wheel', (event) => {
+  event.preventDefault()
+  const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08
+  zoomAt(event.clientX, event.clientY, view.scale * factor)
+}, { passive: false })
+
+viewport.addEventListener('auxclick', (event) => {
+  if (event.button === 1) event.preventDefault()
+})
+
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Space' && !isTypingTarget(event.target)) {
+    event.preventDefault()
+    spacePan = true
+    if (!connecting) viewport.classList.add('is-panning')
+  }
+  if (event.key === 'Escape' && connecting) {
+    event.preventDefault()
+    finishConnect(false)
+  }
+})
+
+window.addEventListener('keyup', (event) => {
+  if (event.code === 'Space') {
+    spacePan = false
+    if (!panDrag) viewport.classList.remove('is-panning')
+  }
+})
+
+byId('zoom-in').onclick = () => zoomBy(1.15)
+byId('zoom-out').onclick = () => zoomBy(1 / 1.15)
+byId('zoom-reset').onclick = () => resetView()
+applyView()
 
 byId('previous').onchange = action(({ target }) => {
   const node = selectedNode()

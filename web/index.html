@@ -56,6 +56,12 @@
         </div>
       </header>
       <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
+        <div class="canvas-controls" role="group" aria-label="Canvas zoom">
+          <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+          <span id="zoom-level" aria-live="polite">100%</span>
+          <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+          <button id="zoom-reset" type="button">Reset view</button>
+        </div>
         <div id="canvas">
           <svg id="wires" aria-hidden="true"></svg>
           <div id="nodes"></div>
