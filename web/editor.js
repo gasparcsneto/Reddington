@@ -3,6 +3,7 @@ import { profileKanban } from './profile-kanban.js'
 import { profileRoutines } from './profile-routines.js'
 import { workflowSchedules } from './workflow-schedules.js'
 import { workflowWebhooks } from './workflow-webhooks.js'
+import { modelProviders } from './model-providers.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -11,6 +12,7 @@ const routines = profileRoutines(request)
 const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
+const providers = modelProviders(request)
 let inference
 let effect
 let effectRequest
@@ -279,7 +281,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model' }[node.kind]
     element.append(name, kind)
     const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
@@ -364,6 +366,16 @@ function renderInspector() {
   byId('batch-fields').hidden = selected?.kind !== 'batch'
   byId('batch-path').value = selected?.item_path ? JSON.stringify(selected.item_path) : ''
   byId('batch-size').value = selected?.batch_size ?? ''
+  byId('llm-fields').hidden = selected?.kind !== 'llm'
+  if (selected?.kind === 'llm') {
+    const binding = selected.model ?? {}
+    byId('llm-provider').value = binding.provider_id ?? ''
+    byId('llm-model').value = binding.model_id ?? ''
+    byId('llm-skill').value = binding.skill_id ?? ''
+    byId('llm-prompt').value = binding.prompt ?? ''
+    byId('llm-prompt-path').value = binding.prompt_path ? JSON.stringify(binding.prompt_path) : ''
+    byId('llm-output').value = binding.output_field ?? 'reply'
+  }
   byId('mcp-node-fields').hidden = !mcp
   byId('mcp-node-text').value = mcp?.arguments.text ?? ''
   byId('mcp-node-limit').value = mcp?.arguments.limit ?? ''
@@ -376,6 +388,7 @@ function renderInspector() {
   byId('add-wait-node').hidden = state.doc.schema_version === 2
   byId('add-join-node').hidden = state.doc.schema_version === 2
   byId('add-batch-node').hidden = state.doc.schema_version === 2
+  byId('add-llm-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -523,7 +536,7 @@ function newDocument() {
 async function openWorkflow(id) {
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
-    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches' }[revision.workflow.schema_version]
+    const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'workflows with LLM models' }[revision.workflow.schema_version]
     message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
     return
   }
@@ -622,6 +635,32 @@ function storeInspector() {
   storeWait()
   storeJoinNames()
   storeBatch()
+  storeLlm()
+}
+
+function storeLlm() {
+  const node = selectedNode()
+  if (node?.kind !== 'llm') return
+  const provider = byId('llm-provider').value
+  if (!provider) throw new Error('Select a registered model provider.')
+  const prompt = byId('llm-prompt').value.trim()
+  const pathText = byId('llm-prompt-path').value.trim()
+  const path = pathText ? readKeyPath(pathText, 'Enter the prompt path as a JSON list of keys.') : null
+  if (!prompt && !path) throw new Error('Enter a prompt, a prompt path, or both.')
+  const output = byId('llm-output').value.trim() || 'reply'
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(output)) throw new Error('Use an output field with 1–64 letters, digits, hyphens or underscores.')
+  const skill = byId('llm-skill').value.trim()
+  if (skill && !/^[A-Za-z0-9_-]{1,64}$/.test(skill)) throw new Error('Use a skill ID with 1–64 letters, digits, hyphens or underscores.')
+  const model = byId('llm-model').value.trim()
+  node.model = {
+    provider_id: provider,
+    ...(model ? { model_id: model } : {}),
+    ...(skill ? { skill_id: skill } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(path ? { prompt_path: path } : {}),
+    output_field: output,
+  }
+  markDirty()
 }
 
 function storeBatch() {
@@ -683,6 +722,10 @@ async function save() {
         }
       }
     }
+  }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'llm')) {
+    if (!node.model?.provider_id) throw new Error(`Select a model provider for ${node.id}.`)
+    if (!node.model.prompt && !node.model.prompt_path) throw new Error(`Enter a prompt for ${node.id}.`)
   }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
@@ -1256,7 +1299,8 @@ function addNode(config) {
   const previousVersion = state.doc.schema_version
   if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
   if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
-  if (config.kind === 'batch') state.doc.schema_version = 6
+  if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
+  if (config.kind === 'llm') state.doc.schema_version = 7
   if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
   if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
@@ -1300,6 +1344,19 @@ byId('add-batch-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   addNode({ kind: 'batch', item_path: ['items'], batch_size: 5 })
   byId('batch-path').focus()
+})
+byId('add-llm-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  const provider = providers.providers().find(item => item.enabled && item.kind !== 'acp')
+  addNode({
+    kind: 'llm',
+    model: {
+      provider_id: provider?.id ?? 'llama-local',
+      prompt: 'Respond using the workflow input.',
+      output_field: 'reply',
+    },
+  })
+  byId('llm-prompt').focus()
 })
 byId('join-add-input').onclick = action(() => {
   storeJoinNames()
@@ -2839,6 +2896,7 @@ async function startWorkspace() {
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
+    await providers.attach()
     const saved = await listWorkflows()
     const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)
@@ -2871,6 +2929,7 @@ byId('sign-out').onclick = action(async () => {
   routines.reset()
   schedules.reset()
   webhooks.reset()
+  providers.reset()
   stopStream()
   inference?.abort()
   clearMemorySearch()

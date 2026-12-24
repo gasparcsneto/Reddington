@@ -52,6 +52,7 @@
           <button id="add-wait-node" type="button" data-kind="wait">＋ Timed wait</button>
           <button id="add-join-node" type="button" data-kind="join">＋ Join branches</button>
           <button id="add-batch-node" type="button" data-kind="batch">＋ Batch items</button>
+          <button id="add-llm-node" type="button" data-kind="llm">＋ LLM model</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -182,6 +183,70 @@
             </div>
           </section>
         </section>
+      </details>
+      <details id="model-providers" class="model-providers" hidden>
+        <summary>Model providers</summary>
+        <p id="provider-status" role="status"></p>
+        <div class="provider-actions">
+          <button id="provider-new" type="button">Register provider</button>
+          <button id="provider-refresh" type="button">Refresh providers</button>
+        </div>
+        <ul id="provider-list" aria-label="Registered model providers"></ul>
+        <form id="provider-form" hidden>
+          <fieldset class="preview-fields" id="provider-fields">
+            <label for="provider-id">Provider ID
+              <input id="provider-id" maxlength="64" pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false" required>
+            </label>
+            <label for="provider-name">Display name
+              <input id="provider-name" maxlength="120" required>
+            </label>
+            <label for="provider-kind">Provider kind
+              <select id="provider-kind">
+                <option value="openai_compatible">OpenAI-compatible HTTP</option>
+                <option value="llama_local">Local llama.cpp</option>
+                <option value="acp">ACP harness metadata</option>
+              </select>
+            </label>
+            <label for="provider-classification">Model class
+              <select id="provider-classification">
+                <option value="standard">Standard</option>
+                <option value="abliterated">Abliterated / uncensored</option>
+              </select>
+            </label>
+            <label for="provider-locality">Endpoint locality
+              <select id="provider-locality">
+                <option value="local">Local</option>
+                <option value="cloud">Cloud</option>
+              </select>
+            </label>
+            <label for="provider-model">Model ID
+              <input id="provider-model" maxlength="160" required>
+            </label>
+            <label for="provider-url">Base URL
+              <input id="provider-url" maxlength="512" spellcheck="false" placeholder="https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1">
+            </label>
+            <label for="provider-context">Context window
+              <input id="provider-context" type="number" min="1" max="10000000" step="1">
+            </label>
+            <label for="provider-secret">API key environment variable
+              <input id="provider-secret" maxlength="64" spellcheck="false" placeholder="OPENROUTER_API_KEY" autocomplete="off">
+            </label>
+            <label for="provider-harness">ACP harness ID
+              <input id="provider-harness" maxlength="64" spellcheck="false">
+            </label>
+            <label class="provider-enabled" for="provider-enabled">
+              <input id="provider-enabled" type="checkbox" checked>
+              Enabled
+            </label>
+            <p class="provider-help">Store only the environment variable name. Reddington never saves or returns the secret value.</p>
+            <div class="provider-actions">
+              <button id="provider-save" type="submit">Register provider</button>
+              <button id="provider-check" type="button" hidden>Check configuration</button>
+              <button id="provider-remove" type="button" hidden>Remove provider</button>
+              <button id="provider-cancel" type="button">Cancel</button>
+            </div>
+          </fieldset>
+        </form>
       </details>
       <details id="workflow-webhooks" class="workflow-webhooks" hidden>
         <summary>Workflow webhooks</summary>
@@ -529,6 +594,26 @@
         <h3 id="join-heading">Join inputs</h3>
         <div id="join-inputs"></div>
         <button id="join-add-input" type="button">Add input</button>
+      </section>
+      <section id="llm-fields" hidden>
+        <label for="llm-provider">Model provider
+          <select id="llm-provider"></select>
+        </label>
+        <label for="llm-model">Model ID override
+          <input id="llm-model" maxlength="160" spellcheck="false">
+        </label>
+        <label for="llm-skill">Bound skill ID
+          <input id="llm-skill" maxlength="64" spellcheck="false" placeholder="Optional published skill">
+        </label>
+        <label for="llm-prompt">Prompt
+          <textarea id="llm-prompt" rows="4" maxlength="4096"></textarea>
+        </label>
+        <label for="llm-prompt-path">Prompt path (JSON list)
+          <input id="llm-prompt-path" spellcheck="false" placeholder='["text"]'>
+        </label>
+        <label for="llm-output">Output field
+          <input id="llm-output" maxlength="64" spellcheck="false" value="reply">
+        </label>
       </section>
       <div id="mcp-node-fields" hidden>
         <label for="mcp-node-text">Text to preview
