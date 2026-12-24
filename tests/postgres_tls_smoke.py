@@ -15,7 +15,7 @@ def openssl(root, *arguments):
     )
 
 
-def prepare(root, data):
+def certificates(root):
     for authority in ('ca', 'wrong-ca'):
         openssl(root, 'req', '-new', '-x509', '-newkey', 'ec',
                 '-pkeyopt', 'ec_paramgen_curve:P-256', '-noenc', '-days', '2',
@@ -27,6 +27,7 @@ def prepare(root, data):
         ('server', 'test-db', 'subjectAltName=DNS:db.reddington.test\nextendedKeyUsage=serverAuth', 'ca'),
         ('coordinator', 'rdd_fixture_coordinator', 'extendedKeyUsage=clientAuth', 'ca'),
         ('worker', 'rdd_fixture_worker', 'extendedKeyUsage=clientAuth', 'ca'),
+        ('second', 'rdd_fixture_second', 'extendedKeyUsage=clientAuth', 'ca'),
         ('untrusted', 'rdd_fixture_coordinator', 'extendedKeyUsage=clientAuth', 'wrong-ca'),
     ):
         openssl(root, 'req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
@@ -37,6 +38,9 @@ def prepare(root, data):
                 '-CAcreateserial', '-days', '2', '-extfile', 'extensions', '-out', f'{name}.pem')
         (root / f'{name}.key').chmod(0o600)
 
+
+def prepare(root, data):
+    certificates(root)
     with (data / 'postgresql.conf').open('a') as config:
         config.write("\nssl = on\n"
                      "ssl_cert_file = '../server.pem'\n"

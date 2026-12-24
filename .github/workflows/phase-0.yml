@@ -46,6 +46,17 @@ jobs:
         run: cargo clippy --locked --all-targets --features postgres-tls -- -D warnings
       - name: Observe hosted runner delegation and container capability
         run: bash scripts/rades/probe-hosted-runner.sh
+      - name: Check hosted Hermes qualification entrypoint
+        run: |
+          bash -n scripts/rades/qualify-hosted-hermes.sh
+          python3 -B scripts/rades/qualify-hermes-turns.py --help > /dev/null
+          if test -x /usr/bin/bwrap; then
+            printf 'hermes_bubblewrap=available\n'
+          else
+            printf 'hermes_bubblewrap=missing\n'
+          fi
+      - name: Validate PostgreSQL TLS on a private container network
+        run: python3 -B tests/postgres_container_smoke.py
       - name: Validate independent local workers
         run: |
           cargo build --locked
