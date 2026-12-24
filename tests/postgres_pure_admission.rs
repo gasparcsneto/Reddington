@@ -11,6 +11,10 @@ use std::path::Path;
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "postgres-tls")]
+#[path = "durable/postgres_container.rs"]
+mod postgres_container;
+
 fn client() -> Client {
     let mut client = client_as(&env::var("REDDINGTON_TEST_PG_ROLE").unwrap());
     let socket = env::var("REDDINGTON_TEST_PG_SOCKET").unwrap();

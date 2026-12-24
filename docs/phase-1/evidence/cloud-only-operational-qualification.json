@@ -1,0 +1,62 @@
+{
+  "base": {
+    "pr": 163,
+    "sha": "2f212b1eb1e31bf0a9a1a3dada4e9d389ad2a854",
+    "ci": 51427191978
+  },
+  "checkpoint": {
+    "pr": 160,
+    "completed": 148,
+    "total": 150,
+    "gates_preserved": [
+      "Hermes real qualification",
+      "PostgreSQL independent-host H1\u2013H7"
+    ]
+  },
+  "postgres": {
+    "fixture": "tests/postgres_container_smoke.py",
+    "image": "postgres@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2",
+    "observed_in_codex_cloud": {
+      "scope": "single-host multi-container",
+      "postgres": "17.7",
+      "namespaces": 5,
+      "concurrent_receipt": true,
+      "privileges": {
+        "direct_worker_write": "42501",
+        "identity_mismatch": "rejected",
+        "missing_certificate": "rejected"
+      },
+      "takeover": {
+        "original_epoch": 1,
+        "replacement_epoch": 2
+      },
+      "terminal": {
+        "completed_runs": 1,
+        "completed_steps": 2,
+        "expired": 1,
+        "run": 1
+      },
+      "route": {
+        "elapsed_ms": 7616,
+        "reused": true,
+        "route_lost": true
+      },
+      "database_recovery": {
+        "receipts_reused": 2,
+        "same_volume": true
+      }
+    },
+    "classification": "intermediate multi-container lab, one host"
+  },
+  "hermes": {
+    "entrypoint": "scripts/rades/qualify-hosted-hermes.sh",
+    "cgroup_baseline": "synthetic real-kernel tree terminated, PR 163",
+    "qualification": "blocked pending sealed bundle and independently approved manifest digest available on the runner",
+    "checkpoint_changed": false
+  },
+  "private_connectivity": {
+    "configured_outbound_identities": 0,
+    "private_inter_runner_route": "not verified",
+    "postgres_listener_public": false
+  }
+}
