@@ -1,1 +1,982 @@
-$(cat /tmp/index-full.html)
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reddington</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/editor.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <img src="/brand.png" width="118" height="39" alt="Reddington">
+    <div class="toolbar" id="workflow-actions">
+      <span id="revision-label">Draft</span>
+      <button id="save" type="button">Save revision</button>
+      <button id="run" class="primary" type="button">Run workflow</button>
+    </div>
+    <button id="sign-out" type="button" hidden>Sign out</button>
+  </header>
+  <section class="signin" id="signin" hidden aria-labelledby="signin-title">
+    <h1 id="signin-title">Sign in to Reddington</h1>
+    <form id="signin-form">
+      <label for="operator-id">Operator or profile ID
+        <input id="operator-id" autocomplete="username" maxlength="64" required>
+      </label>
+      <label for="operator-token">Access token
+        <input id="operator-token" type="password" autocomplete="current-password" minlength="64" maxlength="64" required>
+      </label>
+      <button id="sign-in" type="submit">Sign in</button>
+    </form>
+  </section>
+  <main class="layout" id="workspace" hidden>
+    <aside class="library" aria-label="Workflow library">
+      <div class="line">
+        <h1>Workflows</h1>
+        <button id="new" type="button" aria-label="New workflow">＋</button>
+      </div>
+      <nav id="workflows" aria-label="Saved workflows"></nav>
+      <section class="history">
+        <h2>Run history</h2>
+        <div id="runs"></div>
+      </section>
+    </aside>
+    <section class="workbench" aria-label="Workflow editor">
+      <header class="workbench-header">
+        <label for="workflow-name">Workflow name
+          <input id="workflow-name" maxlength="120">
+        </label>
+        <div class="node-palette" role="group" aria-label="Add a node">
+          <button id="add-node" type="button" data-kind="set">＋ Set node</button>
+          <button id="add-condition" type="button" data-kind="condition">＋ Condition</button>
+          <button id="add-wait-node" type="button" data-kind="wait">＋ Timed wait</button>
+          <button id="add-join-node" type="button" data-kind="join">＋ Join branches</button>
+          <button id="add-batch-node" type="button" data-kind="batch">＋ Batch items</button>
+          <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
+        </div>
+      </header>
+      <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
+        <div id="canvas">
+          <svg id="wires" aria-hidden="true"></svg>
+          <div id="nodes"></div>
+        </div>
+      </div>
+      <div class="output-header">
+        <h2>Run result</h2>
+        <div class="run-controls">
+          <span id="run-state" class="status-pill">Ready</span>
+          <button id="cancel-run" type="button" hidden>Cancel run</button>
+          <button id="replay-run" type="button" hidden>Replay pinned revision</button>
+        </div>
+      </div>
+      <section id="run-waits" aria-labelledby="run-waits-title" role="status" hidden>
+        <h3 id="run-waits-title">Sleeping steps</h3>
+        <ul id="run-wait-deadlines"></ul>
+      </section>
+      <section id="run-batches" aria-labelledby="run-batches-title" role="status" hidden>
+        <h3 id="run-batches-title">Batch progress</h3>
+        <ul id="run-batch-progress"></ul>
+      </section>
+      <section id="workflow-mcp-panel" aria-labelledby="workflow-mcp-title" hidden>
+        <h2 id="workflow-mcp-title">MCP step approval</h2>
+        <p id="workflow-mcp-step"></p>
+        <button id="workflow-mcp-review" type="button">Review pinned step</button>
+        <div id="workflow-mcp-reviewed" hidden>
+          <pre id="workflow-mcp-arguments" aria-label="Pinned MCP arguments"></pre>
+          <p>Proposal <code id="workflow-mcp-proposal"></code></p>
+          <button id="workflow-mcp-approve" type="button">Approve workflow step</button>
+        </div>
+        <div id="workflow-mcp-approved" hidden>
+          <p id="workflow-mcp-receipt"></p>
+          <button id="workflow-mcp-dispatch" type="button">Dispatch approved step</button>
+        </div>
+        <p id="workflow-mcp-status" role="status"></p>
+      </section>
+      <div class="output">
+        <pre id="result" aria-label="Run result">Select a run or execute the workflow.</pre>
+        <ol id="events" aria-label="Execution events"></ol>
+      </div>
+      <details id="workflow-schedules" class="workflow-schedules" hidden>
+        <summary>Workflow schedules</summary>
+        <p id="schedule-status" role="status"></p>
+        <div class="schedule-actions">
+          <button id="schedule-new" type="button">New schedule</button>
+          <button id="schedule-refresh" type="button">Refresh schedules</button>
+        </div>
+        <ul id="schedule-list" aria-label="Saved schedules"></ul>
+        <div class="schedule-actions">
+          <button id="schedule-prev" type="button" hidden>Previous schedules</button>
+          <button id="schedule-next" type="button" hidden>Next schedules</button>
+        </div>
+        <form id="schedule-form" aria-labelledby="schedule-form-title" hidden>
+          <h2 id="schedule-form-title"></h2>
+          <fieldset id="schedule-fields">
+            <label id="schedule-key-field">Schedule key
+              <input id="schedule-key" required maxlength="64" pattern="[A-Za-z0-9_\-]+" spellcheck="false">
+            </label>
+            <label>Workflow ID
+              <input id="schedule-workflow" required maxlength="64" pattern="[A-Za-z0-9_\-]+" spellcheck="false">
+            </label>
+            <label>Published revision
+              <input id="schedule-publication" type="number" min="1" max="9007199254740991" required>
+            </label>
+            <label>Start date and time (UTC)
+              <input id="schedule-start" type="datetime-local" step="0.001" min="1970-01-01T00:00" max="9999-12-31T23:59:59.999" required>
+            </label>
+            <label>Frequency
+              <select id="schedule-frequency">
+                <option value="once">Once</option>
+                <option value="interval">Fixed interval</option>
+              </select>
+            </label>
+            <label id="schedule-interval-field" hidden>Interval (seconds)
+              <input id="schedule-interval" type="number" min="60" max="31536000" step="0.001" value="86400" required disabled>
+            </label>
+            <label>Late tolerance (seconds)
+              <input id="schedule-grace" type="number" min="0" max="60" step="0.001" value="60" required>
+            </label>
+            <label>Missed times
+              <select id="schedule-misfire">
+                <option value="skip">Skip missed times</option>
+                <option value="coalesce_latest">Run the latest within 24 hours</option>
+              </select>
+            </label>
+          </fieldset>
+          <div class="schedule-actions">
+            <button id="schedule-save" type="submit"></button>
+            <button id="schedule-cancel-form" type="button">Cancel edit</button>
+          </div>
+        </form>
+        <section id="schedule-detail" aria-labelledby="schedule-heading" hidden>
+          <h2 id="schedule-heading" tabindex="-1"></h2>
+          <p id="schedule-meta"></p>
+          <dl id="schedule-definition"></dl>
+          <div class="schedule-actions">
+            <button id="schedule-edit" type="button">Edit schedule</button>
+            <button id="schedule-enable" type="button">Review activation</button>
+            <button id="schedule-pause" type="button">Pause schedule</button>
+            <button id="schedule-revoke" type="button">Review publication revocation</button>
+          </div>
+          <section id="schedule-review" aria-labelledby="schedule-review-heading" hidden>
+            <h2 id="schedule-review-heading" tabindex="-1"></h2>
+            <p id="schedule-review-summary"></p>
+            <div class="schedule-actions">
+              <button id="schedule-confirm" type="button"></button>
+              <button id="schedule-cancel-review" type="button">Cancel review</button>
+            </div>
+          </section>
+          <section id="schedule-history" aria-labelledby="schedule-history-heading">
+            <h2 id="schedule-history-heading" tabindex="-1">Schedule decisions</h2>
+            <ol id="schedule-decisions"></ol>
+            <p id="schedule-no-decisions" hidden>No decisions for this page.</p>
+            <div class="schedule-actions">
+              <button id="schedule-history-prev" type="button" hidden>Previous decisions</button>
+              <button id="schedule-history-next" type="button" hidden>Next decisions</button>
+              <button id="schedule-history-refresh" type="button">Refresh decisions</button>
+            </div>
+          </section>
+        </section>
+      </details>
+      <details id="workflow-webhooks" class="workflow-webhooks" hidden>
+        <summary>Workflow webhooks</summary>
+        <p id="webhook-status" role="status"></p>
+        <div id="webhook-controls" hidden>
+          <div class="webhook-actions">
+            <button id="webhook-new" type="button">New webhook</button>
+            <button id="webhook-refresh" type="button">Refresh webhooks</button>
+          </div>
+          <ul id="webhook-list" aria-label="Saved webhooks"></ul>
+          <div class="webhook-actions">
+            <button id="webhook-prev" type="button" hidden>Previous webhooks</button>
+            <button id="webhook-next" type="button" hidden>Next webhooks</button>
+          </div>
+          <form id="webhook-form" aria-labelledby="webhook-form-title" hidden>
+            <h2 id="webhook-form-title">New local webhook</h2>
+            <fieldset id="webhook-fields">
+              <label>Endpoint name
+                <input id="webhook-name" maxlength="64" pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label>Workflow ID
+                <input id="webhook-workflow" maxlength="64" pattern="[A-Za-z0-9_\-]+" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label>Published revision
+                <input id="webhook-publication" type="number" min="1" max="9007199254740991" required>
+              </label>
+            </fieldset>
+            <div class="webhook-actions">
+              <button type="submit">Create paused webhook</button>
+              <button id="webhook-cancel-form" type="button">Cancel</button>
+            </div>
+          </form>
+          <section id="webhook-detail" aria-labelledby="webhook-heading" hidden>
+            <h2 id="webhook-heading" tabindex="-1"></h2>
+            <p id="webhook-meta"></p>
+            <dl id="webhook-definition"></dl>
+            <div class="webhook-actions">
+              <button id="webhook-enable" type="button">Review activation</button>
+              <button id="webhook-rotate" type="button">Review credential rotation</button>
+              <button id="webhook-revoke" type="button">Review revocation</button>
+            </div>
+            <section id="webhook-review" aria-labelledby="webhook-review-heading" hidden>
+              <h2 id="webhook-review-heading" tabindex="-1"></h2>
+              <p id="webhook-review-summary"></p>
+              <div class="webhook-actions">
+                <button id="webhook-confirm" type="button"></button>
+                <button id="webhook-cancel-review" type="button">Cancel review</button>
+              </div>
+            </section>
+            <section id="webhook-issued" aria-labelledby="webhook-issued-heading" hidden>
+              <h2 id="webhook-issued-heading" tabindex="-1">Credential issued</h2>
+              <p id="webhook-issued-help">Save this credential in the sender’s private configuration before closing this panel.</p>
+              <label>Webhook credential
+                <input id="webhook-credential" readonly autocomplete="off" spellcheck="false" aria-describedby="webhook-issued-help">
+              </label>
+              <button id="webhook-hide" type="button">Clear credential</button>
+            </section>
+          </section>
+        </div>
+      </details>
+    </section>
+    <details id="profile-kanban" class="kanban-workspace" hidden>
+      <summary>Kanban boards</summary>
+      <p id="kanban-status" role="status"></p>
+      <div class="kanban-toolbar">
+        <ul id="kanban-boards" class="kanban-board-list" aria-label="Saved Kanban boards"></ul>
+        <div class="kanban-actions">
+          <button id="kanban-boards-prev" type="button" hidden>Previous boards</button>
+          <button id="kanban-boards-next" type="button" hidden>Next boards</button>
+          <button id="kanban-boards-refresh" type="button">Refresh boards</button>
+        </div>
+      </div>
+      <details id="kanban-create-board">
+        <summary>New board</summary>
+        <form id="kanban-board-form" aria-label="Create Kanban board">
+          <fieldset id="kanban-board-fields" class="preview-fields kanban-form">
+            <label for="kanban-board-key">Board key
+              <input id="kanban-board-key" maxlength="64" autocomplete="off" spellcheck="false" required>
+            </label>
+            <label for="kanban-board-title">Board title
+              <input id="kanban-board-title" maxlength="160" autocomplete="off" required>
+            </label>
+            <button type="submit">Create board</button>
+          </fieldset>
+        </form>
+      </details>
+      <section id="kanban-board" class="kanban-board" aria-labelledby="kanban-heading" hidden>
+        <header class="kanban-heading">
+          <div>
+            <h2 id="kanban-heading" tabindex="-1"></h2>
+            <p id="kanban-revision"></p>
+          </div>
+          <button id="kanban-refresh" type="button">Refresh board</button>
+        </header>
+        <details id="kanban-create-card">
+          <summary>New card</summary>
+          <form id="kanban-card-form" aria-label="Create card">
+            <fieldset id="kanban-card-fields" class="preview-fields kanban-form">
+              <label for="kanban-card-key">Card key
+                <input id="kanban-card-key" maxlength="64" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label for="kanban-card-title">Card title
+                <input id="kanban-card-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <button type="submit">Create card</button>
+            </fieldset>
+          </form>
+        </details>
+        <div class="kanban-columns">
+          <section class="kanban-column" aria-labelledby="kanban-todo-heading">
+            <h3 id="kanban-todo-heading">To do</h3>
+            <ul id="kanban-todo"></ul>
+          </section>
+          <section class="kanban-column" aria-labelledby="kanban-in-progress-heading">
+            <h3 id="kanban-in-progress-heading">In progress</h3>
+            <ul id="kanban-in_progress"></ul>
+          </section>
+          <section class="kanban-column" aria-labelledby="kanban-done-heading">
+            <h3 id="kanban-done-heading">Done</h3>
+            <ul id="kanban-done"></ul>
+          </section>
+          <section class="kanban-column" aria-labelledby="kanban-cancelled-heading">
+            <h3 id="kanban-cancelled-heading">Cancelled</h3>
+            <ul id="kanban-cancelled"></ul>
+          </section>
+        </div>
+        <section id="kanban-card-detail" aria-labelledby="kanban-selected-title" hidden>
+          <h3 id="kanban-selected-title" tabindex="-1"></h3>
+          <p id="kanban-card-meta"></p>
+          <div id="kanban-card-controls">
+            <section id="kanban-dependencies" aria-labelledby="kanban-dependencies-heading" hidden>
+              <h4 id="kanban-dependencies-heading">Prerequisites</h4>
+              <ul id="kanban-linked" aria-label="Linked prerequisites"></ul>
+            </section>
+            <form id="kanban-link-form" aria-label="Add prerequisite" hidden>
+              <fieldset id="kanban-link-fields" class="preview-fields kanban-form">
+                <label for="kanban-prerequisite"><span id="kanban-prerequisite-label">Prerequisite card</span>
+                  <select id="kanban-prerequisite" aria-labelledby="kanban-prerequisite-label" required></select>
+                </label>
+                <button type="submit">Add prerequisite</button>
+              </fieldset>
+            </form>
+            <div class="kanban-actions">
+              <button id="kanban-rename" type="button" hidden>Rename card</button>
+              <button id="kanban-start" type="button" hidden>Start card</button>
+              <button id="kanban-pause" type="button" hidden>Pause card</button>
+              <button id="kanban-complete" type="button" hidden>Review card completion</button>
+              <button id="kanban-cancel" type="button" hidden>Review card cancellation</button>
+            </div>
+          </div>
+          <form id="kanban-rename-form" aria-label="Rename card" hidden>
+            <fieldset id="kanban-rename-fields" class="preview-fields kanban-form">
+              <label for="kanban-rename-title">Updated card title
+                <input id="kanban-rename-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <button type="submit">Save title</button>
+              <button id="kanban-rename-back" type="button">Close editor</button>
+            </fieldset>
+          </form>
+          <section id="kanban-review" aria-labelledby="kanban-review-title" hidden>
+            <h4 id="kanban-review-title"></h4>
+            <p id="kanban-review-context"></p>
+            <div class="kanban-actions">
+              <button id="kanban-confirm" type="button" aria-describedby="kanban-review-context"></button>
+              <button id="kanban-review-back" type="button">Back to card</button>
+            </div>
+          </section>
+        </section>
+        <details id="kanban-history">
+          <summary>Board history</summary>
+          <ol id="kanban-events" aria-label="Kanban events"></ol>
+          <div class="kanban-actions">
+            <button id="kanban-events-prev" type="button" hidden>Previous Kanban events</button>
+            <button id="kanban-events-next" type="button" hidden>Next Kanban events</button>
+          </div>
+        </details>
+      </section>
+    </details>
+    <details id="profile-routines" class="routine-workspace" hidden>
+      <summary>Routines</summary>
+      <p id="routine-status" role="status"></p>
+      <div class="routine-toolbar">
+        <ul id="routine-list" aria-label="Saved routines"></ul>
+        <div class="routine-actions">
+          <button id="routine-prev" type="button" hidden>Previous routines</button>
+          <button id="routine-next" type="button" hidden>Next routines</button>
+          <button id="routine-refresh" type="button">Refresh routines</button>
+          <button id="routine-new" type="button">New routine</button>
+        </div>
+      </div>
+      <details id="routine-inbox" class="routine-card">
+        <summary>Local routine inbox</summary>
+        <p id="routine-inbox-empty" hidden>No deliveries in this inbox.</p>
+        <ol id="routine-inbox-list" aria-label="Routine inbox items" tabindex="-1"></ol>
+        <div class="routine-actions">
+          <button id="routine-inbox-prev" type="button" hidden>Previous inbox page</button>
+          <button id="routine-inbox-next" type="button" hidden>Next inbox page</button>
+          <button id="routine-inbox-refresh" type="button">Refresh inbox</button>
+        </div>
+      </details>
+      <form id="routine-form" class="routine-card" aria-labelledby="routine-form-heading" hidden>
+        <h2 id="routine-form-heading"></h2>
+        <fieldset id="routine-form-fields" class="preview-fields">
+          <label id="routine-key-field" for="routine-key">Routine key
+            <input id="routine-key" maxlength="64" pattern="[a-zA-Z0-9_\-]{1,64}" autocomplete="off" spellcheck="false" required>
+          </label>
+          <label for="routine-title">Routine title
+            <input id="routine-title" maxlength="160" autocomplete="off" required>
+          </label>
+          <label for="routine-start">Start date and time (UTC)
+            <input id="routine-start" type="datetime-local" min="1970-01-01T00:00" max="9999-12-31T23:59:59.999" step="0.001" required>
+          </label>
+          <label for="routine-frequency"><span id="routine-frequency-label">Frequency</span>
+            <select id="routine-frequency" aria-labelledby="routine-frequency-label">
+              <option value="once">Once</option>
+              <option value="interval">Fixed interval</option>
+            </select>
+          </label>
+          <label id="routine-period-field" for="routine-period" hidden>Interval (seconds)
+            <input id="routine-period" type="number" min="60" max="31536000" step="0.001" value="60" required disabled>
+          </label>
+          <label for="routine-grace">Late tolerance (seconds)
+            <input id="routine-grace" type="number" min="0" max="60" step="0.001" value="60" required>
+          </label>
+          <label for="routine-policy"><span id="routine-policy-label">Missed occurrence policy</span>
+            <select id="routine-policy" aria-labelledby="routine-policy-label">
+              <option value="skip">Skip missed time</option>
+              <option value="coalesce_latest">Record latest missed time within 24 hours</option>
+            </select>
+          </label>
+        </fieldset>
+        <div class="routine-actions">
+          <button id="routine-save" type="submit"></button>
+          <button id="routine-form-back" type="button">Close editor</button>
+        </div>
+      </form>
+      <section id="routine-detail" class="routine-card" aria-labelledby="routine-heading" hidden>
+        <header class="routine-toolbar">
+          <div>
+            <h2 id="routine-heading" tabindex="-1"></h2>
+            <p id="routine-meta"></p>
+          </div>
+          <div class="routine-actions">
+            <button id="routine-edit" type="button">Edit schedule</button>
+            <button id="routine-enable" type="button">Enable routine</button>
+            <button id="routine-pause" type="button">Pause routine</button>
+          </div>
+        </header>
+        <dl class="routine-definition">
+          <div><dt>Starts (UTC)</dt><dd id="routine-anchor"></dd></div>
+          <div><dt>Frequency</dt><dd id="routine-interval"></dd></div>
+          <div><dt>Late tolerance</dt><dd id="routine-tolerance"></dd></div>
+          <div><dt>Missed times</dt><dd id="routine-misfire"></dd></div>
+          <div><dt>Next time (UTC)</dt><dd id="routine-next-time"></dd></div>
+        </dl>
+        <details id="routine-delivery">
+          <summary>Local delivery</summary>
+          <p id="routine-delivery-meta" tabindex="-1"></p>
+          <label id="routine-delivery-policy-field" for="routine-delivery-policy" hidden>
+            <span id="routine-delivery-policy-label">Delivery policy</span>
+            <select id="routine-delivery-policy" aria-labelledby="routine-delivery-policy-label">
+              <option value="on_time">Scheduled occurrences</option>
+              <option value="all_occurrences">Scheduled and recovered occurrences</option>
+            </select>
+          </label>
+          <div class="routine-actions">
+            <button id="routine-delivery-review-open" type="button" hidden>Review delivery authorization</button>
+            <button id="routine-delivery-revoke" type="button" hidden>Revoke delivery</button>
+            <button id="routine-delivery-refresh" type="button">Refresh delivery</button>
+          </div>
+          <section id="routine-delivery-review" class="routine-card" aria-labelledby="routine-delivery-review-heading" hidden>
+            <h3 id="routine-delivery-review-heading" tabindex="-1">Confirm delivery authorization</h3>
+            <dl class="routine-definition">
+              <div><dt>Destination</dt><dd>Local inbox for this profile</dd></div>
+              <div><dt>Policy</dt><dd id="routine-delivery-review-policy"></dd></div>
+            </dl>
+            <div class="routine-actions">
+              <button id="routine-delivery-confirm" type="button">Authorize delivery</button>
+              <button id="routine-delivery-review-back" type="button">Back to delivery</button>
+            </div>
+          </section>
+        </details>
+        <details id="routine-history">
+          <summary>Routine history</summary>
+          <label for="routine-history-kind"><span id="routine-history-kind-label">History type</span>
+            <select id="routine-history-kind" aria-labelledby="routine-history-kind-label">
+              <option value="decisions">Planning decisions</option>
+              <option value="occurrences">Recorded occurrences</option>
+              <option value="configurations">Configuration changes</option>
+            </select>
+          </label>
+          <p id="routine-history-empty" hidden>No records in this history.</p>
+          <ol id="routine-records" aria-label="Routine records" tabindex="-1"></ol>
+          <div class="routine-actions">
+            <button id="routine-history-prev" type="button" hidden>Previous records</button>
+            <button id="routine-history-next" type="button" hidden>Next records</button>
+          </div>
+        </details>
+      </section>
+    </details>
+    <aside class="inspector" aria-label="Node inspector">
+      <div id="node-controls">
+      <h2 id="node-title">Inspector</h2>
+      <label id="previous-control" for="previous">Previous node
+        <select id="previous"></select>
+      </label>
+      <label id="source-port-control" for="source-port" hidden><span id="source-port-label">Previous output</span>
+        <select id="source-port" aria-labelledby="source-port-label">
+          <option value="true">True</option>
+          <option value="false">False</option>
+        </select>
+      </label>
+      <p id="port-types" class="port-types"></p>
+      <label id="set-fields-control" for="fields">Set fields
+        <textarea id="fields" rows="7" spellcheck="false"></textarea>
+      </label>
+      <div id="condition-fields" hidden>
+        <label for="condition-path">Field path (JSON list)
+          <input id="condition-path" spellcheck="false" autocomplete="off">
+        </label>
+        <label for="condition-op"><span id="condition-op-label">Comparison</span>
+          <select id="condition-op" aria-labelledby="condition-op-label">
+            <option value="exists">Exists</option>
+            <option value="eq">Equals</option>
+            <option value="gt">Greater than</option>
+            <option value="lt">Less than</option>
+          </select>
+        </label>
+        <label id="condition-literal-control" for="condition-literal" hidden>Compare with (JSON)
+          <input id="condition-literal" spellcheck="false" autocomplete="off">
+        </label>
+      </div>
+      <label id="wait-control" for="wait-duration" hidden>Wait duration (milliseconds)
+        <input id="wait-duration" type="number" min="1" max="86400000" step="1" inputmode="numeric" required>
+      </label>
+      <section id="batch-fields" hidden>
+        <label for="batch-path">Items path (JSON list)
+          <input id="batch-path" spellcheck="false" autocomplete="off">
+        </label>
+        <label for="batch-size">Items per batch
+          <input id="batch-size" type="number" min="1" max="64" step="1" inputmode="numeric" required>
+        </label>
+      </section>
+      <section id="join-fields" aria-labelledby="join-heading" hidden>
+        <h3 id="join-heading">Join inputs</h3>
+        <div id="join-inputs"></div>
+        <button id="join-add-input" type="button">Add input</button>
+      </section>
+      <div id="mcp-node-fields" hidden>
+        <label for="mcp-node-text">Text to preview
+          <textarea id="mcp-node-text" rows="4" maxlength="2048"></textarea>
+        </label>
+        <label for="mcp-node-limit">Characters to keep
+          <input id="mcp-node-limit" type="number" min="1" step="1">
+        </label>
+      </div>
+      <button id="remove-node" type="button">Remove selected node</button>
+      <section class="initial-input">
+        <h2>Run input</h2>
+        <label for="input">JSON object
+          <textarea id="input" rows="6" spellcheck="false">{
+  "source": "editor"
+}</textarea>
+        </label>
+      </section>
+      </div>
+      <details class="agent-panel" id="profile-goals" hidden>
+        <summary>Profile goals</summary>
+        <p id="goal-status" role="status"></p>
+        <details id="goal-create">
+          <summary>New goal</summary>
+          <form id="goal-create-form" aria-label="Create goal">
+            <fieldset class="preview-fields" id="goal-create-fields">
+              <label for="goal-new-key">Goal key
+                <input id="goal-new-key" maxlength="64" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label for="goal-new-title">Goal title
+                <input id="goal-new-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <label for="goal-new-criteria">Completion criteria
+                <textarea id="goal-new-criteria" rows="3" maxlength="2048" required></textarea>
+              </label>
+              <button type="submit">Create goal</button>
+            </fieldset>
+          </form>
+        </details>
+        <ul class="catalog-tools" id="goal-list" aria-label="Saved goals"></ul>
+        <div class="goal-actions">
+          <button id="goal-prev" type="button" hidden>Previous goals</button>
+          <button id="goal-next" type="button" hidden>Next goals</button>
+          <button id="goal-refresh" type="button">Refresh goals</button>
+        </div>
+        <section id="goal-detail" aria-labelledby="goal-title" hidden>
+          <h2 id="goal-title" tabindex="-1"></h2>
+          <p id="goal-meta"></p>
+          <div id="goal-definition">
+            <dl class="catalog-meta">
+              <dt>Completion criteria</dt>
+              <dd id="goal-criteria"></dd>
+            </dl>
+            <div class="goal-actions">
+              <button id="goal-revise" type="button" hidden>Edit definition</button>
+              <button id="goal-activate" type="button" hidden>Activate goal</button>
+              <button id="goal-pause" type="button" hidden>Pause goal</button>
+              <button id="goal-complete" type="button" hidden>Review completion</button>
+              <button id="goal-cancel" type="button" hidden>Review cancellation</button>
+            </div>
+          </div>
+          <form id="goal-edit" aria-label="Edit goal" hidden>
+            <fieldset class="preview-fields" id="goal-edit-fields">
+              <label for="goal-edit-title">Updated title
+                <input id="goal-edit-title" maxlength="160" autocomplete="off" required>
+              </label>
+              <label for="goal-edit-criteria">Updated criteria
+                <textarea id="goal-edit-criteria" rows="3" maxlength="2048" required></textarea>
+              </label>
+              <div class="goal-actions">
+                <button type="submit">Save definition</button>
+                <button id="goal-edit-back" type="button">Close editor</button>
+              </div>
+            </fieldset>
+          </form>
+          <section id="goal-review" aria-labelledby="goal-review-title" hidden>
+            <h3 id="goal-review-title"></h3>
+            <p id="goal-review-context"></p>
+            <div class="goal-actions">
+              <button id="goal-review-confirm" type="button" aria-describedby="goal-review-context"></button>
+              <button id="goal-review-back" type="button">Back to goal</button>
+            </div>
+          </section>
+          <details id="goal-history">
+            <summary>Goal history</summary>
+            <ol id="goal-events" aria-label="Goal events"></ol>
+            <div class="goal-actions">
+              <button id="goal-events-prev" type="button" hidden>Previous events</button>
+              <button id="goal-events-next" type="button" hidden>Next events</button>
+            </div>
+          </details>
+        </section>
+      </details>
+      <details class="agent-panel">
+        <summary>Local agent</summary>
+        <label for="agent-profile">Profile
+          <input id="agent-profile" maxlength="64" value="local">
+        </label>
+        <label for="agent-session">Session
+          <input id="agent-session" maxlength="64" value="session-1">
+        </label>
+        <label for="agent-model">Provider
+          <select id="agent-model"></select>
+        </label>
+        <details id="agent-memory-editor" open>
+          <summary>Profile memory</summary>
+          <p id="memory-scope"></p>
+          <form id="memory-search" aria-label="Search profile memory" aria-describedby="memory-scope" hidden>
+            <label id="memory-search-mode-field" for="memory-search-mode" hidden>Search mode
+              <select id="memory-search-mode">
+                <option value="literal">Literal text</option>
+                <option value="semantic">Semantic similarity</option>
+              </select>
+            </label>
+            <label for="memory-search-query">Search notes
+              <input id="memory-search-query" type="search" maxlength="256" spellcheck="false" autocomplete="off" required>
+            </label>
+            <button id="memory-search-submit" type="submit">Search memory</button>
+            <p id="memory-search-status" role="status"></p>
+            <ul id="memory-search-results" aria-label="Matching notes" hidden></ul>
+            <button id="memory-search-more" type="button" hidden>More results</button>
+          </form>
+          <fieldset id="memory-fields" class="preview-fields" aria-label="Profile memory" aria-describedby="memory-scope">
+            <label for="memory-key">Memory key
+              <input id="memory-key" maxlength="64" spellcheck="false" autocomplete="off">
+            </label>
+            <button id="memory-load" type="button">Load memory</button>
+            <label for="memory-value">Memory value
+              <textarea id="memory-value" rows="2" maxlength="4096"></textarea>
+            </label>
+            <div id="memory-retention-controls" hidden>
+              <dl id="memory-stored-policy" class="catalog-meta" hidden>
+                <dt>Stored expiry</dt>
+                <dd><time id="memory-stored-expiry" hidden></time><span id="memory-stored-indefinite" hidden>Until deleted</span></dd>
+              </dl>
+              <label for="memory-retention"><span id="memory-retention-label">Retention</span>
+                <select id="memory-retention" aria-labelledby="memory-retention-label">
+                  <option value="keep">Keep current policy</option>
+                  <option value="until">Set expiry</option>
+                  <option value="until_deleted">Remove expiry</option>
+                </select>
+              </label>
+              <label id="memory-expiry-control" for="memory-expiry" hidden>Expiry (UTC)
+                <input id="memory-expiry" type="datetime-local" step="0.001">
+              </label>
+            </div>
+            <button id="memory-save" type="button">Save memory</button>
+          </fieldset>
+        </details>
+        <details id="memory-share-panel" hidden>
+          <summary>Shared memory</summary>
+          <p id="memory-share-profile"></p>
+          <details id="memory-share-create">
+            <summary>Share a note</summary>
+            <form id="memory-share-form" aria-label="Share a note">
+              <fieldset id="memory-share-fields" class="preview-fields" aria-describedby="memory-share-profile">
+                <label for="memory-share-key">Source note key
+                  <input id="memory-share-key" maxlength="64" spellcheck="false" autocomplete="off" required>
+                </label>
+                <label for="memory-share-recipient">Recipient account
+                  <input id="memory-share-recipient" maxlength="64" spellcheck="false" autocomplete="off" required>
+                </label>
+                <label for="memory-share-destination">Recipient profile
+                  <input id="memory-share-destination" maxlength="64" spellcheck="false" autocomplete="off" required>
+                </label>
+                <label for="memory-share-usage"><span id="memory-share-usage-label">Grant permission</span>
+                  <select id="memory-share-usage" aria-labelledby="memory-share-usage-label">
+                    <option value="read">Read only</option>
+                    <option value="read_and_local_turn">Read and permit local turns</option>
+                  </select>
+                </label>
+                <label for="memory-share-expiry">Grant expiry (UTC)
+                  <input type="datetime-local" id="memory-share-expiry" step="0.001" required>
+                </label>
+                <button type="submit">Review grant</button>
+              </fieldset>
+            </form>
+            <section id="memory-share-review" aria-labelledby="memory-share-review-title" hidden>
+              <h2 id="memory-share-review-title">Review grant</h2>
+              <dl id="memory-share-reviewed-fields" class="catalog-meta"></dl>
+              <button id="memory-share-confirm" type="button">Confirm sharing</button>
+            </section>
+          </details>
+          <button id="memory-share-refresh" type="button">Refresh shares</button>
+          <p id="memory-share-status" role="status"></p>
+          <section class="memory-share-section" aria-labelledby="memory-share-incoming-title">
+            <h2 id="memory-share-incoming-title">Received notes</h2>
+            <ul id="memory-share-incoming" aria-label="Received notes"></ul>
+            <button id="memory-share-more-incoming" type="button" hidden>More received notes</button>
+            <section id="memory-share-reading" aria-labelledby="memory-share-reading-title" hidden>
+              <h2 id="memory-share-reading-title">Shared note</h2>
+              <pre id="memory-share-value" aria-label="Shared note value" tabindex="-1"></pre>
+            </section>
+          </section>
+          <section class="memory-share-section" aria-labelledby="memory-share-outgoing-title">
+            <h2 id="memory-share-outgoing-title">Sent grants</h2>
+            <ul id="memory-share-outgoing" aria-label="Sent grants"></ul>
+            <button id="memory-share-more-outgoing" type="button" hidden>More sent grants</button>
+            <section id="memory-share-revoke" aria-labelledby="memory-share-revoke-title" hidden>
+              <h2 id="memory-share-revoke-title">Revoke grant</h2>
+              <p id="memory-share-revoke-scope"></p>
+              <button id="memory-share-revoke-cancel" type="button">Cancel revocation</button>
+              <button id="memory-share-revoke-confirm" type="button">Confirm revocation</button>
+            </section>
+          </section>
+        </details>
+        <label for="agent-tool">Pure tool
+          <select id="agent-tool"><option value="">No tool</option></select>
+        </label>
+        <label id="tool-config" for="tool-argument" hidden>Tool argument
+          <input id="tool-argument" value="null">
+        </label>
+        <label id="agent-context-memory-control" for="agent-context-memory-key" hidden>Recall note by key (optional)
+          <input id="agent-context-memory-key" maxlength="64" spellcheck="false" autocomplete="off">
+        </label>
+        <section id="agent-skill-panel" aria-labelledby="agent-skill-title" hidden>
+          <h2 id="agent-skill-title">Turn skill</h2>
+          <label for="agent-skill-choice">Skill
+            <select id="agent-skill-choice"><option value="">No skill</option></select>
+          </label>
+          <div class="agent-skill-actions">
+            <button id="agent-skill-review" type="button">Review skill</button>
+            <button id="agent-skill-refresh" type="button">Refresh skills</button>
+          </div>
+          <div id="agent-skill-preview" hidden>
+            <dl class="catalog-meta">
+              <dt>Reviewed revision</dt><dd id="agent-skill-reviewed"></dd>
+              <dt>Package SHA-256</dt><dd><code id="agent-skill-digest"></code></dd>
+            </dl>
+            <pre id="agent-skill-markdown" class="skill-markdown" aria-label="Skill Markdown" tabindex="0"></pre>
+            <button id="agent-skill-use" type="button">Use reviewed skill</button>
+          </div>
+          <p id="agent-skill-status" role="status"></p>
+        </section>
+        <section id="agent-shared-selection" aria-labelledby="agent-shared-selection-title" hidden>
+          <h2 id="agent-shared-selection-title">Shared note for next turn</h2>
+          <p id="agent-shared-selection-details"></p>
+          <button type="button" id="agent-shared-selection-clear">Clear shared note</button>
+        </section>
+        <label for="agent-input">Prompt
+          <textarea id="agent-input" rows="3" maxlength="8192"></textarea>
+        </label>
+        <button id="agent-send" type="button" disabled>Send turn</button>
+        <button id="agent-cancel" type="button" hidden>Cancel prompt</button>
+        <pre id="agent-result" aria-label="Agent result" aria-live="polite"></pre>
+        <section id="agent-model-receipt" aria-labelledby="agent-model-receipt-title" hidden>
+          <h2 id="agent-model-receipt-title">Model turn</h2>
+          <label id="agent-receipt-kind-field" for="agent-receipt-kind" hidden><span id="agent-receipt-kind-label">Receipt type</span>
+            <select id="agent-receipt-kind" aria-labelledby="agent-receipt-kind-label">
+              <option value="private">Private turn</option>
+              <option value="shared">Shared-memory turn</option>
+            </select>
+          </label>
+          <label for="agent-model-turn-key">Turn request key
+            <input id="agent-model-turn-key" maxlength="64" spellcheck="false" autocomplete="off">
+          </label>
+          <button id="agent-model-turn-check" type="button">Check turn</button>
+          <p id="agent-model-turn-state" role="status"></p>
+          <dl id="agent-memory-receipt" class="catalog-meta" aria-label="Recorded memory provenance" hidden>
+            <dt>Recorded memory</dt><dd id="agent-memory-recorded"></dd>
+            <dt>Memory last updated</dt><dd><time id="agent-memory-recorded-time"></time></dd>
+            <dt id="agent-memory-expiry-label" hidden>Memory expiry at admission</dt>
+            <dd id="agent-memory-expiry-value" hidden><time id="agent-memory-recorded-expiry"></time></dd>
+          </dl>
+          <dl id="agent-shared-receipt" class="catalog-meta" aria-label="Recorded shared memory provenance" hidden>
+            <dt>Shared note</dt><dd id="agent-shared-recorded"></dd>
+            <dt>Note revision</dt><dd><code id="agent-shared-recorded-revision"></code></dd>
+            <dt>Grant</dt><dd><code id="agent-shared-recorded-grant"></code></dd>
+            <dt>Turn deadline</dt><dd><time id="agent-shared-recorded-deadline"></time></dd>
+            <dt>Outcome</dt><dd id="agent-shared-recorded-outcome"></dd>
+            <dt>Token usage</dt><dd id="agent-shared-recorded-usage"></dd>
+          </dl>
+          <section id="delegation-panel" aria-labelledby="delegation-title" hidden>
+            <h2 id="delegation-title">Delegate a local task</h2>
+            <label for="delegation-tool">Tool to delegate
+              <select id="delegation-tool"></select>
+            </label>
+            <label for="delegation-argument">Argument (JSON)
+              <textarea id="delegation-argument" maxlength="8192" rows="3" spellcheck="false" autocomplete="off"></textarea>
+            </label>
+            <p id="delegation-hint"></p>
+            <button id="delegation-review" type="button">Review delegation</button>
+            <div id="delegation-review-details" hidden>
+              <dl class="catalog-meta">
+                <dt>Reviewed tool</dt><dd id="delegation-reviewed-tool"></dd>
+                <dt>Manifest SHA-256</dt><dd><code id="delegation-manifest"></code></dd>
+              </dl>
+              <pre id="delegation-preview" class="delegation-value" aria-label="Reviewed argument" tabindex="0"></pre>
+              <button id="delegation-approve" type="button">Approve and run</button>
+            </div>
+            <p id="delegation-status" role="status"></p>
+            <div id="delegation-receipt" hidden>
+              <div class="agent-skill-actions">
+                <button id="delegation-cancel" type="button">Cancel delegation</button>
+                <button id="delegation-refresh" type="button">Refresh delegation</button>
+              </div>
+              <pre id="delegation-result" class="delegation-value" aria-label="Delegation result" tabindex="0" hidden></pre>
+              <ol id="delegation-events" aria-label="Delegation events"></ol>
+            </div>
+          </section>
+        </section>
+        <dl id="agent-skill-receipt" class="catalog-meta" aria-label="Recorded skill provenance" hidden>
+          <dt>Recorded skill</dt><dd id="agent-skill-recorded"></dd>
+          <dt>Package SHA-256</dt><dd><code id="agent-skill-recorded-digest"></code></dd>
+        </dl>
+      </details>
+      <details class="agent-panel" id="skill-admin" hidden>
+        <summary>Manage skills</summary>
+        <details class="skill-admin-step" id="skill-admin-catalog">
+          <summary>Saved revisions</summary>
+          <fieldset class="preview-fields" id="skill-admin-catalog-fields" aria-label="Saved revisions">
+            <p id="skill-admin-catalog-status" role="status"></p>
+            <ul id="skill-admin-catalog-list" class="catalog-tools" aria-label="Saved skill revisions" tabindex="0"></ul>
+            <div class="agent-skill-actions">
+              <button id="skill-admin-catalog-prev" type="button" disabled>Previous page</button>
+              <button id="skill-admin-catalog-next" type="button" disabled>Next page</button>
+              <button id="skill-admin-catalog-refresh" type="button">Refresh catalog</button>
+            </div>
+          </fieldset>
+        </details>
+        <form id="skill-admin-draft">
+          <fieldset class="preview-fields" id="skill-admin-draft-fields">
+            <legend>Create a draft</legend>
+            <label for="skill-admin-id">Skill ID
+              <input id="skill-admin-id" maxlength="64" required>
+            </label>
+            <label for="skill-admin-title">Title
+              <input id="skill-admin-title" maxlength="120" required>
+            </label>
+            <label for="skill-admin-text">Skill Markdown
+              <textarea id="skill-admin-text" rows="5" maxlength="16384" required></textarea>
+            </label>
+            <label for="skill-admin-head">Current head (0 for a new skill)
+              <input id="skill-admin-head" type="number" min="0" step="1" value="0" required>
+            </label>
+            <button type="submit">Create draft</button>
+          </fieldset>
+        </form>
+        <details class="skill-admin-step" id="skill-admin-reopen">
+          <summary>Open a saved revision</summary>
+          <form id="skill-admin-inspect">
+            <fieldset class="preview-fields" id="skill-admin-inspect-fields">
+              <label for="skill-admin-saved-id">Saved skill ID
+                <input id="skill-admin-saved-id" maxlength="64" required>
+              </label>
+              <label for="skill-admin-saved-revision">Revision number
+                <input id="skill-admin-saved-revision" type="number" min="1" step="1" required>
+              </label>
+              <label for="skill-admin-saved-digest">Saved package SHA-256
+                <input id="skill-admin-saved-digest" maxlength="64" required>
+              </label>
+              <button type="submit">Review saved revision</button>
+            </fieldset>
+          </form>
+        </details>
+        <section class="skill-admin-step" id="skill-admin-review" aria-labelledby="skill-admin-review-title" hidden>
+          <h2 id="skill-admin-review-title">Review revision</h2>
+          <dl class="catalog-meta">
+            <dt>Revision</dt><dd id="skill-admin-reviewed"></dd>
+            <dt>Package SHA-256</dt><dd><code id="skill-admin-digest"></code></dd>
+            <dt>Submitted by</dt><dd id="skill-admin-source"></dd>
+            <dt>Publication</dt><dd id="skill-admin-publication"></dd>
+          </dl>
+          <pre id="skill-admin-markdown" class="skill-markdown" aria-label="Reviewed Markdown" tabindex="0"></pre>
+          <button id="skill-admin-publish" type="button">Publish reviewed revision</button>
+        </section>
+        <section class="skill-admin-step" id="skill-admin-access" aria-labelledby="skill-admin-access-title" hidden>
+          <h2 id="skill-admin-access-title">Profile access</h2>
+          <form id="skill-admin-grant-form">
+            <fieldset class="preview-fields" id="skill-admin-grant-fields">
+              <label for="skill-admin-profile">Profile ID
+                <input id="skill-admin-profile" maxlength="64" required>
+              </label>
+              <button type="submit">Check current access</button>
+            </fieldset>
+          </form>
+          <div id="skill-admin-current" hidden>
+            <dl class="catalog-meta" aria-label="Current profile grant" id="skill-admin-grant-meta" tabindex="0">
+              <dt>Profile</dt><dd id="skill-admin-current-profile"></dd>
+              <dt>Grant generation</dt><dd id="skill-admin-generation"></dd>
+              <dt>Granted revision</dt><dd id="skill-admin-current-revision"></dd>
+              <dt>Granted package SHA-256</dt><dd><code id="skill-admin-current-digest"></code></dd>
+            </dl>
+            <button id="skill-admin-grant" type="button">Grant reviewed revision</button>
+            <button id="skill-admin-revoke" type="button">Revoke current grant</button>
+          </div>
+        </section>
+        <p id="skill-admin-status" role="status"></p>
+      </details>
+      <details class="agent-panel" id="effect-panel" hidden>
+        <summary>Tool approval</summary>
+        <label for="effect-run">Completed run ID
+          <input id="effect-run" type="number" min="1">
+        </label>
+        <label for="effect-turn">Saved agent turn ID
+          <input id="effect-turn" type="number" min="1">
+        </label>
+        <label for="effect-reservation">Reservation reference
+          <input id="effect-reservation" maxlength="64">
+        </label>
+        <button id="effect-request" type="button">Request reservation</button>
+        <pre id="effect-result" aria-label="Tool approval result" aria-live="polite"></pre>
+        <button id="effect-approve" type="button" hidden>Approve reservation</button>
+        <button id="effect-deny" type="button" hidden>Deny reservation</button>
+        <button id="effect-refresh" type="button" hidden>Refresh status</button>
+      </details>
+      <details class="agent-panel" id="mcp-catalog" hidden>
+        <summary>MCP catalog</summary>
+        <dl class="catalog-meta">
+          <dt>Peer</dt><dd id="mcp-peer"></dd>
+          <dt>Protocol</dt><dd id="mcp-protocol"></dd>
+          <dt>Excluded declarations</dt><dd id="mcp-denied"></dd>
+          <dt>Snapshot SHA-256</dt><dd><code id="mcp-sha"></code></dd>
+        </dl>
+        <ul id="mcp-tools" class="catalog-tools" aria-label="Verified tools and schema hashes"></ul>
+      </details>
+      <details class="agent-panel" id="mcp-preview" hidden>
+        <summary>MCP fixture preview</summary>
+        <dl class="catalog-meta">
+          <dt>Fixture</dt><dd><code id="mcp-preview-tool"></code></dd>
+          <dt>Schema SHA-256</dt><dd><code id="mcp-preview-schema"></code></dd>
+        </dl>
+        <form id="mcp-preview-form">
+          <fieldset id="mcp-preview-fields" class="preview-fields">
+            <label for="mcp-preview-text">Preview text
+              <textarea id="mcp-preview-text" rows="3" required></textarea>
+            </label>
+            <label for="mcp-preview-limit">Character limit
+              <input id="mcp-preview-limit" type="number" min="1" value="16" required>
+            </label>
+            <button type="submit">Review arguments</button>
+          </fieldset>
+        </form>
+        <section id="mcp-preview-review" aria-labelledby="mcp-preview-review-title" hidden>
+          <h2 id="mcp-preview-review-title">Reviewed arguments</h2>
+          <pre id="mcp-preview-args"></pre>
+          <button id="mcp-preview-approve" type="button">Approve fixture call</button>
+        </section>
+        <section id="mcp-preview-receipt" aria-labelledby="mcp-preview-receipt-title" hidden>
+          <h2 id="mcp-preview-receipt-title">Approval receipt</h2>
+          <dl class="catalog-meta">
+            <dt>Receipt ID</dt><dd><code id="mcp-preview-id"></code></dd>
+            <dt>Arguments SHA-256</dt><dd><code id="mcp-preview-digest"></code></dd>
+            <dt>Expires</dt><dd><time id="mcp-preview-expires"></time></dd>
+          </dl>
+          <button id="mcp-preview-run" type="button">Run approved fixture</button>
+          <button id="mcp-preview-refresh" type="button">Refresh receipt</button>
+          <button id="mcp-preview-reset" type="button">New review</button>
+        </section>
+        <p id="mcp-preview-status" role="status"></p>
+        <pre id="mcp-preview-result" aria-label="Fixture result" aria-live="polite" hidden></pre>
+      </details>
+    </aside>
+  </main>
+  <footer id="status" role="status" aria-live="polite">Loading local workspace</footer>
+</body>
+</html>
