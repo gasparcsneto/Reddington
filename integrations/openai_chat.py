@@ -1,0 +1,80 @@
+"""Call a bounded OpenAI-compatible chat completions endpoint.
+
+The helper reads a JSON request from stdin. API keys are taken only from the
+named environment variable and are never written to stdout or stderr.
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+MAX_REQUEST = 16_384
+MAX_RESPONSE = 32_768
+MAX_TEXT = 32_768
+
+
+def fail(message):
+    json.dump({"ok": False, "error": message}, sys.stdout)
+    sys.stdout.write("\n")
+    return 1
+
+
+def main():
+    raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
+    if len(raw) > MAX_REQUEST:
+        return fail("request exceeds 16 KiB")
+    try:
+        request = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return fail("invalid request JSON")
+    if not isinstance(request, dict):
+        return fail("invalid request JSON")
+    url = request.get("url")
+    model = request.get("model")
+    prompt = request.get("prompt")
+    env_name = request.get("api_key_env")
+    timeout_ms = request.get("timeout_ms", 35_000)
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        return fail("invalid provider URL")
+    if "@" in url.split("://", 1)[-1].split("/", 1)[0]:
+        return fail("provider URL must not include credentials")
+    if not isinstance(model, str) or not model.strip() or not isinstance(prompt, str) or not prompt.strip():
+        return fail("model and prompt are required")
+    if type(timeout_ms) is not int or not 1_000 <= timeout_ms <= 40_000:
+        return fail("invalid timeout")
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if env_name is not None:
+        if not isinstance(env_name, str) or env_name not in os.environ or not os.environ[env_name]:
+            return fail("referenced secret is not configured")
+        headers["Authorization"] = f"Bearer {os.environ[env_name]}"
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0,
+    }).encode("utf-8")
+    http_request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
+            payload = response.read(MAX_RESPONSE + 1)
+    except urllib.error.HTTPError as error:
+        return fail(f"provider returned HTTP {error.code}")
+    except Exception:
+        return fail("provider request failed")
+    if len(payload) > MAX_RESPONSE:
+        return fail("provider response exceeds 32 KiB")
+    try:
+        decoded = json.loads(payload.decode("utf-8"))
+        text = decoded["choices"][0]["message"]["content"]
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError):
+        return fail("provider response is not a chat completion")
+    if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_TEXT:
+        return fail("provider text is invalid")
+    json.dump({"ok": True, "text": text}, sys.stdout)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

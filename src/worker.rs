@@ -15,11 +15,24 @@ impl NodeExecutor for PureExecutor {
                 let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
                 input.extend(fields.clone());
             }
-            NodeKind::McpPure => return Err(Failure::InvalidOutput),
+            NodeKind::McpPure | NodeKind::Llm => return Err(Failure::InvalidOutput),
         }
         validate_payload(&input).map_err(|_| Failure::InvalidOutput)?;
         Ok(input)
     }
+}
+
+pub fn finish_claim(
+    queue: &mut impl ExecutionQueue,
+    executor: &impl NodeExecutor,
+    claim: &crate::model::Claim,
+    clock: impl Fn() -> i64,
+) -> Result<()> {
+    match executor.execute(&claim.node, claim.input.clone()) {
+        Ok(output) => queue.finish_with_clock(claim, &output, &clock)?,
+        Err(failure) => queue.fail(claim, failure, clock())?,
+    }
+    Ok(())
 }
 
 pub fn tick(
@@ -31,10 +44,7 @@ pub fn tick(
     let Some(claim) = queue.claim(worker, clock())? else {
         return Ok(false);
     };
-    match executor.execute(&claim.node, claim.input.clone()) {
-        Ok(output) => queue.finish_with_clock(&claim, &output, &clock)?,
-        Err(failure) => queue.fail(&claim, failure, clock())?,
-    }
+    finish_claim(queue, executor, &claim, clock)?;
     Ok(true)
 }
 

@@ -1,0 +1,280 @@
+//! Bounded workflow dispatch for registered OpenAI-compatible and local model providers.
+use crate::model::{Error, Node, NodeKind, Payload, Result, payload_at_path, validate_payload};
+use crate::model_providers::{Classification, ModelProvider, ProviderKind};
+use crate::ports::Failure;
+use crate::sqlite::SqliteStore;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::Command;
+use tokio::time::timeout;
+
+const MAX_REPLY_BYTES: usize = 32 * 1024;
+const DISPATCH_TIMEOUT: Duration = Duration::from_secs(40);
+
+pub struct DispatchRequest {
+    pub provider: ModelProvider,
+    pub model_id: String,
+    pub prompt: String,
+    pub skill_markdown: Option<String>,
+}
+
+pub fn assemble_prompt(
+    node: &Node,
+    input: &Payload,
+    skill_markdown: Option<&str>,
+) -> Result<String> {
+    let binding = node
+        .model
+        .as_ref()
+        .ok_or_else(|| Error::Invalid("LLM node is missing a model binding".into()))?;
+    let mut parts = Vec::new();
+    if let Some(markdown) = skill_markdown.filter(|text| !text.trim().is_empty()) {
+        parts.push(format!("Skill instructions:\n{markdown}"));
+    }
+    if let Some(prompt) = &binding.prompt {
+        parts.push(prompt.clone());
+    }
+    if let Some(path) = &binding.prompt_path {
+        let value = payload_at_path(input, path)
+            .ok_or_else(|| Error::Invalid("prompt path is missing from the step input".into()))?;
+        parts.push(match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        });
+    }
+    let prompt = parts.join("\n\n");
+    if prompt.trim().is_empty() || prompt.len() > 8_192 {
+        return Err(Error::Invalid(
+            "assembled model prompt is empty or too large".into(),
+        ));
+    }
+    Ok(prompt)
+}
+
+pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<DispatchRequest> {
+    if node.kind != NodeKind::Llm {
+        return Err(Error::Invalid("expected an LLM node".into()));
+    }
+    let binding = node
+        .model
+        .as_ref()
+        .ok_or_else(|| Error::Invalid("LLM node is missing a model binding".into()))?;
+    binding.validate()?;
+    let provider = store.model_provider(&binding.provider_id)?;
+    if !provider.enabled {
+        return Err(Error::Invalid("model provider is disabled".into()));
+    }
+    if provider.kind == ProviderKind::Acp {
+        return Err(Error::Invalid(
+            "ACP providers cannot run workflow LLM nodes yet".into(),
+        ));
+    }
+    if provider.secret_required && !provider.secret_configured {
+        return Err(Error::Invalid(
+            "referenced provider secret is not configured".into(),
+        ));
+    }
+    let skill_markdown = match &binding.skill_id {
+        Some(skill_id) => Some(
+            store
+                .published_skill_markdown(skill_id)?
+                .ok_or_else(|| Error::Invalid("published skill is required".into()))?,
+        ),
+        None => None,
+    };
+    let prompt = assemble_prompt(node, input, skill_markdown.as_deref())?;
+    Ok(DispatchRequest {
+        model_id: binding
+            .model_id
+            .clone()
+            .unwrap_or_else(|| provider.model_id.clone()),
+        provider,
+        prompt,
+        skill_markdown,
+    })
+}
+
+pub fn apply_reply(node: &Node, mut input: Payload, reply: &str) -> Result<Payload> {
+    let field = node
+        .model
+        .as_ref()
+        .map(|binding| binding.output_key())
+        .unwrap_or("reply");
+    input.insert(field.to_owned(), Value::String(reply.to_owned()));
+    if let Some(binding) = &node.model {
+        input.insert(
+            "model_provider".into(),
+            Value::String(binding.provider_id.clone()),
+        );
+    }
+    validate_payload(&input)?;
+    Ok(input)
+}
+
+fn chat_url(provider: &ModelProvider) -> Result<String> {
+    let base = if let Some(url) = provider.base_url.as_deref() {
+        url.trim_end_matches('/').to_owned()
+    } else if provider.kind == ProviderKind::LlamaLocal {
+        let port = std::env::var("REDDINGTON_LLAMA_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|port| *port > 0)
+            .ok_or_else(|| {
+                Error::Invalid(
+                    "local llama.cpp runtime is not configured for workflow dispatch".into(),
+                )
+            })?;
+        format!("http://127.0.0.1:{port}/v1")
+    } else {
+        return Err(Error::Invalid("provider base URL is required".into()));
+    };
+    if base.ends_with("/chat/completions") {
+        Ok(base)
+    } else if base.ends_with("/v1") {
+        Ok(format!("{base}/chat/completions"))
+    } else {
+        Ok(format!("{base}/v1/chat/completions"))
+    }
+}
+
+fn helper_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("integrations/openai_chat.py")
+}
+
+pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, Failure> {
+    let url = chat_url(&request.provider).map_err(|_| Failure::InvalidOutput)?;
+    let payload = json!({
+        "url": url,
+        "model": request.model_id,
+        "prompt": request.prompt,
+        "api_key_env": request.provider.api_key_env,
+        "classification": match request.provider.classification {
+            Classification::Standard => "standard",
+            Classification::Abliterated => "abliterated",
+        },
+        "locality": match request.provider.locality {
+            crate::model_providers::Locality::Local => "local",
+            crate::model_providers::Locality::Cloud => "cloud",
+        },
+        "timeout_ms": 35_000
+    });
+    let encoded = serde_json::to_vec(&payload).map_err(|_| Failure::InvalidOutput)?;
+    let mut command = Command::new("/usr/bin/python3");
+    command
+        .args(["-I", "-u"])
+        .arg(helper_path())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(name) = &request.provider.api_key_env
+        && let Some(value) = std::env::var_os(name)
+    {
+        command.env(name, value);
+    }
+    if let Ok(port) = std::env::var("REDDINGTON_LLAMA_PORT") {
+        command.env("REDDINGTON_LLAMA_PORT", port);
+    }
+    let mut child = command.spawn().map_err(|_| Failure::Transient)?;
+    let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
+    stdin
+        .write_all(&encoded)
+        .await
+        .map_err(|_| Failure::Transient)?;
+    drop(stdin);
+    let mut stdout = child.stdout.take().ok_or(Failure::Transient)?;
+    let mut output = Vec::new();
+    let read = timeout(DISPATCH_TIMEOUT, async {
+        stdout
+            .read_to_end(&mut output)
+            .await
+            .map_err(|_| Failure::Transient)?;
+        child.wait().await.map_err(|_| Failure::Transient)
+    })
+    .await
+    .map_err(|_| Failure::Transient)??;
+    if !read.success() || output.len() > MAX_REPLY_BYTES {
+        return Err(Failure::Transient);
+    }
+    let body: Value = serde_json::from_slice(&output).map_err(|_| Failure::InvalidOutput)?;
+    if body.get("ok") != Some(&Value::Bool(true)) {
+        return Err(Failure::Transient);
+    }
+    let text = body
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or(Failure::InvalidOutput)?;
+    if text.len() > MAX_REPLY_BYTES {
+        return Err(Failure::InvalidOutput);
+    }
+    Ok(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model_providers::{Locality, ModelBinding};
+    use serde_json::json;
+
+    #[test]
+    fn assembles_prompt_from_binding_and_input_path() {
+        let node = Node {
+            id: "ask".into(),
+            kind: NodeKind::Llm,
+            fields: None,
+            mcp: None,
+            predicate: None,
+            wait_ms: None,
+            inputs: None,
+            item_path: None,
+            batch_size: None,
+            model: Some(ModelBinding {
+                provider_id: "ollama".into(),
+                model_id: None,
+                skill_id: None,
+                prompt: Some("Summarize.".into()),
+                prompt_path: Some(vec!["text".into()]),
+                output_field: Some("reply".into()),
+            }),
+            position: None,
+        };
+        let input = json!({"text":"hello world"}).as_object().unwrap().clone();
+        let prompt = assemble_prompt(&node, &input, Some("Stay concise.")).unwrap();
+        assert!(prompt.contains("Stay concise."));
+        assert!(prompt.contains("Summarize."));
+        assert!(prompt.contains("hello world"));
+        assert!(!prompt.contains("sk-"));
+    }
+
+    #[test]
+    fn chat_url_normalizes_openai_compatible_bases() {
+        let provider = ModelProvider {
+            id: "ollama".into(),
+            name: "Ollama".into(),
+            kind: ProviderKind::OpenaiCompatible,
+            classification: Classification::Abliterated,
+            locality: Locality::Local,
+            model_id: "llama3.2".into(),
+            base_url: Some("http://127.0.0.1:11434/v1".into()),
+            context_window: Some(8192),
+            api_key_env: None,
+            secret_required: false,
+            secret_configured: true,
+            enabled: true,
+            builtin: false,
+            harness: None,
+            revision: 1,
+            created_ms: 1,
+            updated_ms: 1,
+        };
+        assert_eq!(
+            chat_url(&provider).unwrap(),
+            "http://127.0.0.1:11434/v1/chat/completions"
+        );
+    }
+}
