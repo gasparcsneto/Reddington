@@ -13,6 +13,7 @@ const NODE_KINDS = [
   { kind: 'code', title: 'Code', hint: 'Run a sandboxed Python snippet' },
   { kind: 'loop', title: 'Loop', hint: 'For-each / map over items' },
   { kind: 'guardrail', title: 'Guardrail', hint: 'Policy and PII filter' },
+  { kind: 'media', title: 'Media / File', hint: 'Extract documents, tables, and vision payloads' },
   { kind: 'switch', title: 'Switch', hint: 'Route by named branches' },
   { kind: 'subworkflow', title: 'Subworkflow', hint: 'Invoke another saved workflow' },
   { kind: 'checkpoint', title: 'Checkpoint', hint: 'Save or restore a session snapshot' },

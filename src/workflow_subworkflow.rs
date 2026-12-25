@@ -169,7 +169,7 @@ pub fn expand_plan(
 }
 
 fn execute_pure_graph(
-    store: &SqliteStore,
+    store: &mut SqliteStore,
     workflow: &Workflow,
     input: Payload,
     stack: &[String],
@@ -285,6 +285,22 @@ fn execute_pure_graph(
                     if let Some(binding) = &node.guardrail {
                         output =
                             crate::workflow_guardrail::apply_guardrail(binding, &output, plan)?;
+                    }
+                }
+                NodeKind::Media => {
+                    if let Some(binding) = &node.media {
+                        let workspace_id = store
+                            .workflow_workspace_id(&workflow.id)
+                            .unwrap_or_else(|_| {
+                                crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
+                            });
+                        output = crate::workflow_media::apply_media(
+                            store,
+                            binding,
+                            &output,
+                            &workspace_id,
+                            plan,
+                        )?;
                     }
                 }
                 NodeKind::Subworkflow => {

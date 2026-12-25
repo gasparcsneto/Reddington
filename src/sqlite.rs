@@ -17,10 +17,10 @@ use crate::{workflow_batch, workflow_join, workflow_mcp, workflow_wait};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::studio_triggers::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workspace_files::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -112,6 +112,7 @@ PRAGMA user_version=10;
 
 pub struct SqliteStore {
     pub(crate) connection: Connection,
+    pub(crate) files_root: PathBuf,
 }
 
 impl From<rusqlite::Error> for Error {
@@ -160,6 +161,8 @@ pub(crate) fn revision(connection: &Connection, id: &str, number: Option<i64>) -
 
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let files_root = crate::workspace_files::files_root_for_db(path);
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(3))?;
         connection.execute_batch(
@@ -302,10 +305,18 @@ impl SqliteStore {
             crate::studio_triggers::migrate(&tx)?;
         }
         crate::studio_triggers::migrate(&tx)?;
+        if version < crate::workspace_files::SCHEMA_VERSION {
+            crate::workspace_files::migrate(&tx)?;
+        }
+        crate::workspace_files::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
-        Ok(Self { connection })
+        std::fs::create_dir_all(&files_root).ok();
+        Ok(Self {
+            connection,
+            files_root,
+        })
     }
 
     pub(crate) fn write(&mut self) -> Result<Transaction<'_>> {
@@ -387,6 +398,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_code(&publication.workflow)?;
         self.validate_workflow_loop(&publication.workflow)?;
         self.validate_workflow_guardrail(&publication.workflow)?;
+        self.validate_workflow_media(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -678,7 +690,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=21, _) => Ok(()),
+        (1 | 3..=22, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }

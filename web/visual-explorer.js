@@ -12,6 +12,7 @@ const tabs = [
   { id: 'evals', label: 'Evals' },
   { id: 'variables', label: 'Variables' },
   { id: 'knowledge', label: 'Knowledge' },
+  { id: 'files', label: 'Files' },
   { id: 'published', label: 'Published' },
   { id: 'analytics', label: 'Analytics' },
 ]
@@ -28,7 +29,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenPublished, renderPublished, onUsePrompt }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenPublished, renderPublished, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -368,6 +369,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         if (tab.id === 'prompts') onOpenPrompts?.()
         if (tab.id === 'evals') onOpenEvals?.()
         if (tab.id === 'variables') onOpenVariables?.()
+        if (tab.id === 'files') onOpenFiles?.()
         render()
       }
       tabList.append(button)
@@ -400,6 +402,10 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     }
     if (state.tab === 'knowledge') {
       renderKnowledge?.(list)
+      return
+    }
+    if (state.tab === 'files') {
+      renderFiles?.(list)
       return
     }
     if (state.tab === 'published') {

@@ -10,9 +10,10 @@ import sys
 import urllib.error
 import urllib.request
 
-MAX_REQUEST = 16_384
+MAX_REQUEST = 262_144
 MAX_RESPONSE = 32_768
 MAX_TEXT = 32_768
+MAX_IMAGES = 4
 
 
 def fail(message):
@@ -24,7 +25,7 @@ def fail(message):
 def main():
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if len(raw) > MAX_REQUEST:
-        return fail("request exceeds 16 KiB")
+        return fail("request exceeds 256 KiB")
     try:
         request = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -49,9 +50,20 @@ def main():
         if not isinstance(env_name, str) or env_name not in os.environ or not os.environ[env_name]:
             return fail("referenced secret is not configured")
         headers["Authorization"] = f"Bearer {os.environ[env_name]}"
+    images = request.get("images") or []
+    if images and not isinstance(images, list):
+        return fail("images must be a list of data URIs")
+    content = prompt
+    if images:
+        blocks = [{"type": "text", "text": prompt}]
+        for item in images[:MAX_IMAGES]:
+            if not isinstance(item, str) or not item.startswith("data:image/"):
+                return fail("vision images must be image data URIs")
+            blocks.append({"type": "image_url", "image_url": {"url": item}})
+        content = blocks
     body = json.dumps({
         "model": model,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [{"role": "user", "content": content}],
         "temperature": 0,
     }).encode("utf-8")
     http_request = urllib.request.Request(url, data=body, headers=headers, method="POST")

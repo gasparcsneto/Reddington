@@ -205,6 +205,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         NodeKind::Code => ActionClass::Safe,
         NodeKind::Loop => ActionClass::Safe,
         NodeKind::Guardrail => ActionClass::Safe,
+        NodeKind::Media => ActionClass::Mutating,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -240,6 +241,17 @@ pub fn action_class_for(node: &Node) -> ActionClass {
                 crate::workflow_loop::LoopActionKind::Llm
                 | crate::workflow_loop::LoopActionKind::Router,
             ) => ActionClass::External,
+            _ => ActionClass::Safe,
+        };
+    }
+    if node.kind == NodeKind::Media {
+        return match node.media.as_ref() {
+            Some(binding)
+                if binding.mode == crate::workflow_media::MediaMode::IngestKnowledge
+                    || binding.auto_ingest =>
+            {
+                ActionClass::Mutating
+            }
             _ => ActionClass::Safe,
         };
     }
@@ -543,6 +555,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_loop::planned_loop_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::Guardrail {
                     crate::workflow_guardrail::planned_guardrail_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Media {
+                    crate::workflow_media::planned_media_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };
