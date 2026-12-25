@@ -325,6 +325,11 @@ fn execute_pure_graph(
                         )?;
                     }
                 }
+                NodeKind::WebExtract => {
+                    if plan {
+                        output.insert("planned".into(), serde_json::Value::Bool(true));
+                    }
+                }
                 NodeKind::Subworkflow => {
                     let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
                         Error::Invalid("subworkflow nodes require a binding".into())

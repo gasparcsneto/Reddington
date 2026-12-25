@@ -409,6 +409,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_media(&publication.workflow)?;
         self.validate_workflow_notify(&publication.workflow)?;
         self.validate_workflow_cache(&publication.workflow)?;
+        self.validate_workflow_web_extract(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -700,7 +701,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=24, _) => Ok(()),
+        (1 | 3..=25, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -941,6 +942,13 @@ impl ExecutionQueue for SqliteStore {
                 .max(LEASE_MS)
         } else if node.kind == NodeKind::Notify {
             10_000.max(LEASE_MS)
+        } else if node.kind == NodeKind::WebExtract {
+            node.web_extract
+                .as_ref()
+                .map(|binding| i64::from(binding.timeout_s).saturating_mul(1_000))
+                .unwrap_or(12_000)
+                .saturating_add(2_000)
+                .max(LEASE_MS)
         } else if node.kind == NodeKind::Code {
             node.code
                 .as_ref()
@@ -1028,6 +1036,15 @@ impl ExecutionQueue for SqliteStore {
                 .max(LEASE_MS)
         } else if claim.node.kind == NodeKind::Notify {
             10_000.max(LEASE_MS)
+        } else if claim.node.kind == NodeKind::WebExtract {
+            claim
+                .node
+                .web_extract
+                .as_ref()
+                .map(|binding| i64::from(binding.timeout_s).saturating_mul(1_000))
+                .unwrap_or(12_000)
+                .saturating_add(2_000)
+                .max(LEASE_MS)
         } else {
             LEASE_MS
         };

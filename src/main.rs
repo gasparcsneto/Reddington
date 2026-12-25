@@ -45,6 +45,7 @@ mod workflow_resilience_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
 mod workflow_versions_api;
+mod workflow_web_extract_api;
 mod workflow_webhook_http;
 mod workspace_api;
 mod workspace_bundle_api;
@@ -1175,6 +1176,24 @@ fn app(
             }),
         )
         .route(
+            "/web-extract-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/web-extract-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/edge-insert.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/edge-insert.js"),
+                )
+            }),
+        )
+        .route(
             "/workspace-files.js",
             get(|| async {
                 (
@@ -1270,6 +1289,7 @@ fn app(
         .merge(workflow_media_api::routes())
         .merge(workflow_notify_api::routes())
         .merge(workflow_cache_api::routes())
+        .merge(workflow_web_extract_api::routes())
         .merge(run_compare_api::routes())
         .merge(run_profile_api::routes())
         .merge(workspace_files_api::routes())
@@ -1655,6 +1675,79 @@ async fn work(store: Store, id: String) {
                 if finished.is_err() {
                     eprintln!("worker could not settle a cache step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::WebExtract => {
+                if reddington::workflow_pin::is_pinned(&claim.node) {
+                    let finished = db(store.clone(), move |s| {
+                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                        s.finish(&claim, &output, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a pinned web_extract step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    continue;
+                }
+                let authorized = {
+                    let run_id = claim.run_id;
+                    let node_id = claim.node.id.clone();
+                    db(store.clone(), move |s| {
+                        s.authorize_llm_dispatch(run_id, &node_id)
+                    })
+                    .await
+                };
+                if authorized.is_err() {
+                    let claim_for_fail = claim.clone();
+                    let _ = db(store.clone(), move |s| {
+                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    continue;
+                }
+                let prepared = {
+                    let run_id = claim.run_id;
+                    let node = claim.node.clone();
+                    let input = claim.input.clone();
+                    db(store.clone(), move |s| {
+                        let view = s.run(run_id)?;
+                        s.prepare_web_extract(&view.workflow_id, &node, &input)
+                    })
+                    .await
+                };
+                match prepared {
+                    Ok(request) => match reddington::workflow_web_extract::dispatch(&request).await
+                    {
+                        Ok(extracted) => {
+                            let finished = db(store.clone(), move |s| {
+                                s.settle_web_extract_claim(&claim, &extracted, now_ms())
+                            })
+                            .await;
+                            if finished.is_err() {
+                                eprintln!("worker could not settle a web_extract step");
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                            }
+                        }
+                        Err(failure) => {
+                            let finished =
+                                db(store.clone(), move |s| s.fail(&claim, failure, now_ms())).await;
+                            if finished.is_err() {
+                                eprintln!("worker could not fail a web_extract step");
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                            }
+                        }
+                    },
+                    Err(_) => {
+                        let finished = db(store.clone(), move |s| {
+                            s.fail(&claim, Failure::InvalidOutput, now_ms())
+                        })
+                        .await;
+                        if finished.is_err() {
+                            eprintln!("worker could not fail a web_extract prepare");
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    }
                 }
             }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Notify => {

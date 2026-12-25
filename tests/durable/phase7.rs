@@ -379,7 +379,7 @@ fn templates_instantiate_and_export_import_roundtrip_rejects_secrets() {
     let database = Database::new();
     let mut store = database.open();
     let templates = reddington::workflow_resilience::templates();
-    assert_eq!(templates.len(), 15);
+    assert_eq!(templates.len(), 16);
     assert!(
         templates
             .iter()
@@ -409,6 +409,11 @@ fn templates_instantiate_and_export_import_roundtrip_rejects_secrets() {
         templates
             .iter()
             .any(|item| item.id == "cached-smart-ai-pipeline")
+    );
+    assert!(
+        templates
+            .iter()
+            .any(|item| item.id == "web-research-digest-agent")
     );
     assert!(
         templates

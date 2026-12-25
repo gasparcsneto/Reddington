@@ -54,6 +54,7 @@ impl SqliteStore {
         check_media_nodes(&request.graph, &mut checks);
         check_notify_nodes(&request.graph, &mut checks);
         check_cache_nodes(&request.graph, &mut checks);
+        check_web_extract_nodes(&request.graph, &mut checks);
         check_output_schemas(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
@@ -297,6 +298,17 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                         Some(node.id.clone()),
                         format!("Cache node {} has no cache binding.", node.id),
                         "Choose a cache mode, namespace, key template, and TTL in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::WebExtract => {
+                let empty = node.web_extract.is_none();
+                if empty {
+                    checks.push(fail(
+                        "empty_web_extract_binding",
+                        Some(node.id.clone()),
+                        format!("Web extract node {} has no web_extract binding.", node.id),
+                        "Set a URL template or inline HTML in the inspector.",
                     ));
                 }
             }
@@ -759,6 +771,47 @@ fn check_notify_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                 ),
                 "Set the named environment variable, or keep dry_run enabled until the destination is configured.",
             ));
+        }
+    }
+}
+
+fn check_web_extract_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::WebExtract {
+            continue;
+        }
+        let Some(binding) = node.web_extract.as_ref() else {
+            continue;
+        };
+        if !binding.has_source() {
+            checks.push(check(
+                "warn",
+                "web_extract_source_missing",
+                Some(node.id.clone()),
+                format!(
+                    "Web extract node {} has neither url nor html_input configured.",
+                    node.id
+                ),
+                "Set a URL template or paste inline HTML in the inspector.",
+            ));
+            continue;
+        }
+        match binding.validate() {
+            Ok(()) => checks.push(pass(
+                "web_extract_ok",
+                Some(node.id.clone()),
+                format!(
+                    "Web extract node {} passed source and timeout validation.",
+                    node.id
+                ),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "invalid_web_extract",
+                Some(node.id.clone()),
+                format!("Web extract node {} is invalid: {error}", node.id),
+                "Fix url, html_input, mode, selector, max_chars, and timeout_s in the inspector.",
+            )),
         }
     }
 }

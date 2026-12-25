@@ -273,6 +273,7 @@ mod tests {
             media: None,
             notify: None,
             cache: None,
+            web_extract: None,
             output_schema: None,
             repair_on_invalid: false,
             retry: None,

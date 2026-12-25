@@ -48,6 +48,8 @@ import { notificationsFeed } from './notifications-feed.js'
 import { runDiff } from './run-diff.js'
 import { cacheStudio } from './cache-studio.js'
 import { cacheManager } from './cache-manager.js'
+import { webExtractStudio } from './web-extract-studio.js'
+import { edgeInsert } from './edge-insert.js'
 import { runProfiler } from './run-profiler.js'
 
 const byId = (id) => document.getElementById(id)
@@ -94,6 +96,8 @@ let notifications
 let runDiffModal
 let cacheNode
 let cacheStore
+let webExtractNode
+let edgeInsertUi
 let profiler
 let files
 let triggerNode
@@ -327,6 +331,7 @@ notifyNode = notifyStudio({ request, scoped, message })
 notifications = notificationsFeed({ request, scoped, message })
 cacheNode = cacheStudio({ request, scoped, message })
 cacheStore = cacheManager({ request, scoped, message })
+webExtractNode = webExtractStudio({ request, scoped, message })
 profiler = runProfiler({
   request,
   message,
@@ -696,6 +701,7 @@ function drawWires() {
     wires.append(wire)
   }
   if (connecting?.preview) wires.append(connecting.preview)
+  edgeInsertUi?.drawButtons()
 }
 
 function makePort(node, role, port, className) {
@@ -766,7 +772,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert', cache: 'Cache / TTL' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert', cache: 'Cache / TTL', web_extract: 'Web Extract' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -971,6 +977,14 @@ function draw() {
         badges.append(badge)
       }
     }
+    if (node.kind === 'web_extract') {
+      for (const text of webExtractNode?.badges(node) ?? ['WEB • MD']) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     const schemaBadge = outputSchema?.badge(state.runView?.steps?.find(step => step.node_id === node.id)?.output)
     if (schemaBadge) {
       const badge = document.createElement('span')
@@ -1118,6 +1132,7 @@ function renderInspector() {
   mediaNode?.fillInspector(selected)
   notifyNode?.fillInspector(selected)
   cacheNode?.fillInspector(selected)
+  webExtractNode?.fillInspector(selected)
   outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
@@ -1238,6 +1253,7 @@ function renderInspector() {
   byId('add-media-node').hidden = state.doc.schema_version === 2
   byId('add-notify-node').hidden = state.doc.schema_version === 2
   byId('add-cache-node').hidden = state.doc.schema_version === 2
+  byId('add-web-extract-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1576,6 +1592,7 @@ function storeInspector() {
   storeMedia()
   storeNotify()
   storeCache()
+  storeWebExtract()
   storeOutputSchema()
   storeResilience()
   storeNodePermission()
@@ -1747,6 +1764,16 @@ function storeCache() {
   if (JSON.stringify(node.cache) !== JSON.stringify(next)) ergonomics?.record()
   node.cache = next
   bumpSchema(24)
+  markDirty()
+}
+
+function storeWebExtract() {
+  const node = selectedNode()
+  if (node?.kind !== 'web_extract') return
+  const next = webExtractNode.readInspector()
+  if (JSON.stringify(node.web_extract) !== JSON.stringify(next)) ergonomics?.record()
+  node.web_extract = next
+  bumpSchema(25)
   markDirty()
 }
 
@@ -2965,6 +2992,49 @@ ergonomics = canvasErgonomics({
   point,
 })
 ergonomics.bind()
+function defaultConfigForKind(kind) {
+  if (kind === 'guardrail') return { kind, guardrail: guardrailNode.defaultBinding() }
+  if (kind === 'router') return { kind, router: router.defaultBinding() }
+  if (kind === 'llm') {
+    const provider = providers.providers().find(item => item.enabled && item.kind !== 'acp')
+    return { kind, model: { provider_id: provider?.id ?? 'llama-local', prompt: 'Respond using the workflow input.', output_field: 'reply' } }
+  }
+  if (kind === 'agent') {
+    const profile = agents.profiles().find(item => item.enabled) ?? { id: 'local-writer' }
+    return { kind, agent_id: profile.id, agent: { profile_id: profile.id, prompt: 'Respond using the workflow input.', output_field: 'reply' } }
+  }
+  if (kind === 'cache') return { kind, cache: cacheNode.defaultBinding() }
+  if (kind === 'web_extract') return { kind, web_extract: webExtractNode.defaultBinding() }
+  if (kind === 'media') return { kind, media: mediaNode.defaultBinding() }
+  if (kind === 'knowledge') return { kind, knowledge: { operation: 'search', query: '{{input.prompt}}', top_k: 5 } }
+  if (kind === 'code') return { kind, code: codeNode.defaultBinding() }
+  if (kind === 'transform') return { kind, transform: { operation: 'pick', keys: ['status', 'ok'] } }
+  if (kind === 'condition') return { kind, predicate: { op: 'exists', path: ['value'] } }
+  if (kind === 'notify') return { kind, notify: notifyNode.defaultBinding() }
+  if (kind === 'http') return { kind, http: { method: 'GET', url: '{{vars.API_BASE}}/status', timeout_ms: 10000, allow_private_hosts: false } }
+  if (kind === 'loop') return { kind, loop: loopNode.defaultBinding() }
+  if (kind === 'set') return { kind, fields: { note: 'inserted' } }
+  return { kind }
+}
+function bumpForKind(kind) {
+  const versions = { wait: 4, join: 5, batch: 6, llm: 7, agent: 8, trigger: 9, memory: 9, checkpoint: 10, switch: 11, subworkflow: 11, compare: 13, http: 14, transform: 14, knowledge: 15, crew: 16, router: 17, human_input: 18, code: 19, loop: 20, guardrail: 21, media: 22, notify: 23, cache: 24, web_extract: 25 }
+  if (versions[kind]) bumpSchema(versions[kind])
+}
+edgeInsertUi = edgeInsert({
+  getDoc: () => state.doc,
+  record: () => ergonomics?.record(),
+  markDirty,
+  draw,
+  point,
+  outputAnchor,
+  inputAnchor,
+  defaultConfig: defaultConfigForKind,
+  bumpForKind,
+  selectNode: (id) => {
+    state.selected = id
+    renderInspector()
+  },
+})
 annotations = canvasAnnotations({
   getDoc: () => state.doc,
   record: () => ergonomics?.record(),
@@ -2992,6 +3062,7 @@ const NODE_BUTTONS = {
   media: 'add-media-node',
   notify: 'add-notify-node',
   cache: 'add-cache-node',
+  web_extract: 'add-web-extract-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -3071,6 +3142,7 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Media Node', hint: 'Extract documents, tables, vision payloads, or ingest files', keywords: ['media', 'file', 'pdf', 'csv', 'vision', 'insert'], run: () => insertStudioNode('media') },
     { group: 'Add Nodes', title: 'Insert Notify Node', hint: 'Deliver an in-app or outbound alert', keywords: ['notify', 'alert', 'slack', 'discord', 'telegram', 'insert'], run: () => insertStudioNode('notify') },
     { group: 'Add Nodes', title: 'Insert Cache Node', hint: 'Get, set, or invalidate a workspace TTL cache', keywords: ['cache', 'ttl', 'insert'], run: () => insertStudioNode('cache') },
+    { group: 'Add Nodes', title: 'Add Web Extract Node', hint: 'Read a URL or inline HTML into markdown, text, links, or metadata', keywords: ['web_extract', 'scrape', 'url', 'site', 'insert'], run: () => insertStudioNode('web_extract') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
@@ -3248,6 +3320,7 @@ function addNode(config) {
   if (config.kind === 'media' && state.doc.schema_version < 22) bumpSchema(22)
   if (config.kind === 'notify' && state.doc.schema_version < 23) bumpSchema(23)
   if (config.kind === 'cache' && state.doc.schema_version < 24) bumpSchema(24)
+  if (config.kind === 'web_extract' && state.doc.schema_version < 25) bumpSchema(25)
   if ((config.output_schema || config.repair_on_invalid) && state.doc.schema_version < 20) bumpSchema(20)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
@@ -3585,6 +3658,14 @@ byId('add-cache-node').onclick = action(() => {
   })
   byId('cache-mode').focus()
 })
+byId('add-web-extract-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'web_extract',
+    web_extract: webExtractNode.defaultBinding(),
+  })
+  byId('web-extract-url').focus()
+})
 byId('add-sticky-note')?.addEventListener('click', action(() => {
   annotations.addNote()
 }))
@@ -3614,6 +3695,18 @@ for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-m
   }))
 }
 byId('cache-test-action')?.addEventListener('click', action(() => cacheNode.testAction()))
+byId('web-extract-test')?.addEventListener('click', action(() => webExtractNode.testExtract()))
+byId('web-extract-html-toggle')?.addEventListener('change', action(() => {
+  webExtractNode.syncHtmlFields()
+  storeWebExtract()
+}))
+for (const id of ['web-extract-url', 'web-extract-html', 'web-extract-mode', 'web-extract-selector', 'web-extract-max-chars', 'web-extract-timeout', 'web-extract-auto-ingest', 'web-extract-collection']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeWebExtract()
+    webExtractNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
 for (const id of ['cache-mode', 'cache-namespace', 'cache-key-template', 'cache-value-template', 'cache-ttl-seconds']) {
   byId(id)?.addEventListener('change', action(() => {
     storeCache()
