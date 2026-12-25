@@ -124,6 +124,10 @@ pub struct PlanNode {
     pub switch_branches: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subworkflow_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compare_strategy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compare_candidates: Option<Vec<crate::workflow_compare::ResolvedCandidate>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -189,7 +193,9 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Batch
         | NodeKind::Trigger
         | NodeKind::Switch => ActionClass::Safe,
-        NodeKind::Llm | NodeKind::Agent | NodeKind::Subworkflow => ActionClass::External,
+        NodeKind::Llm | NodeKind::Agent | NodeKind::Subworkflow | NodeKind::Compare => {
+            ActionClass::External
+        }
         NodeKind::McpPure | NodeKind::McpTool => ActionClass::Mutating,
         NodeKind::Memory | NodeKind::Checkpoint => ActionClass::Mutating,
     }
@@ -303,6 +309,11 @@ pub fn plan_workflow(workflow: &Workflow, revision: i64) -> Result<ExecutionPlan
                     .subworkflow
                     .as_ref()
                     .map(|binding| binding.workflow_id.clone()),
+                compare_strategy: node
+                    .compare
+                    .as_ref()
+                    .map(|binding| binding.strategy.as_str().to_owned()),
+                compare_candidates: None,
             }
         })
         .collect();
@@ -470,7 +481,11 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
             let class = action_class_for(node);
             if is_plan(mode) {
                 let input = parent_input(tx, run, node, parent.as_deref())?;
-                let output = planned_output(node, input)?;
+                let output = if node.kind == NodeKind::Compare {
+                    crate::workflow_compare::planned_compare_tx(tx, &workflow, node, input, run)?
+                } else {
+                    planned_output(node, input)?
+                };
                 finish_step(tx, run, &node_id, &output, now)?;
                 event(tx, run, Some(&node_id), "step.planned", now)?;
                 planned = true;
@@ -590,6 +605,27 @@ impl SqliteStore {
                 node.permission_mode = route.permission_mode;
                 node.requires_approval = route.requires_approval;
             }
+        }
+        for node in &mut plan.nodes {
+            if node.kind != NodeKind::Compare {
+                continue;
+            }
+            let Some(workflow_node) = revision.workflow.node(&node.id) else {
+                continue;
+            };
+            let Some(binding) = &workflow_node.compare else {
+                continue;
+            };
+            let mut resolved = Vec::new();
+            for candidate in &binding.candidates {
+                if let Ok(item) =
+                    self.resolve_candidate(&revision.workflow, workflow_node, candidate)
+                {
+                    resolved.push(item);
+                }
+            }
+            node.compare_strategy = Some(binding.strategy.as_str().to_owned());
+            node.compare_candidates = Some(resolved);
         }
         for node in &mut plan.nodes {
             if node.kind != NodeKind::Subworkflow {

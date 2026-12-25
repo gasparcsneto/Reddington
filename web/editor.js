@@ -15,6 +15,8 @@ import { mcpConnectors } from './mcp-connectors.js'
 import { workflowResilience } from './workflow-resilience.js'
 import { workflowTemplates } from './workflow-templates.js'
 import { studioLive } from './studio-live.js'
+import { modelCompare } from './model-compare.js'
+import { canvasErgonomics } from './canvas-ergonomics.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -35,6 +37,8 @@ const connectors = mcpConnectors(request)
 const resilience = workflowResilience({ request })
 const templates = workflowTemplates({ request, scoped })
 const views = studioViews()
+const compare = modelCompare({ request, providers, agents })
+let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
 })
@@ -277,6 +281,7 @@ function bumpSchema(version) {
 function markDirty() {
   state.dirty = true
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision} · edited` : 'Draft'
+  ergonomics?.renderMinimap()
 }
 
 function showRevision() {
@@ -295,6 +300,7 @@ function applyView() {
   canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
   const label = byId('zoom-level')
   if (label) label.textContent = `${Math.round(view.scale * 100)}%`
+  ergonomics?.renderMinimap()
 }
 
 function clientToCanvas(clientX, clientY) {
@@ -344,7 +350,7 @@ function fitGraph() {
     maxX = Math.max(maxX, pos.x + 190)
     maxY = Math.max(maxY, pos.y + 130)
   }
-  const pad = 28
+  const pad = 56
   const scale = clamp(
     Math.min((rect.width - pad * 2) / Math.max(1, maxX - minX), (rect.height - pad * 2) / Math.max(1, maxY - minY), 1),
     minScale,
@@ -460,7 +466,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -564,6 +570,14 @@ function draw() {
       mcpBadge.textContent = connector?.name ?? node.mcp_tool?.connector_id ?? 'MCP'
       badges.append(mcpBadge)
     }
+    if (node.kind === 'compare') {
+      for (const text of compare.badges(node)) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
       skillBadge.className = 'node-badge'
@@ -611,6 +625,7 @@ function draw() {
     element.addEventListener('pointerdown', action((start) => {
       if (start.button !== 0 || start.target.closest('.port') || spacePan) return
       const before = point(node)
+      ergonomics?.record()
       select(node)
       element.setPointerCapture(start.pointerId)
       element.onpointermove = (move) => {
@@ -677,6 +692,7 @@ function renderInspector() {
   byId('switch-fields').hidden = selected?.kind !== 'switch'
   byId('subworkflow-fields').hidden = selected?.kind !== 'subworkflow'
   byId('mcp-tool-fields').hidden = selected?.kind !== 'mcp_tool'
+  compare.fillInspector(selected)
   byId('routine-inspector').hidden = !(selected?.kind === 'trigger' || selected?.kind === 'memory')
   byId('resilience-fields').hidden = !selected || selected.kind === 'manual' || selected.kind === 'trigger'
   byId('node-max-retries').value = selected?.retry?.max_retries ?? ''
@@ -776,6 +792,7 @@ function renderInspector() {
   byId('add-checkpoint-node').hidden = state.doc.schema_version === 2
   byId('add-switch-node').hidden = state.doc.schema_version === 2
   byId('add-subworkflow-node').hidden = state.doc.schema_version === 2
+  byId('add-compare-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -931,6 +948,8 @@ function useDocument(doc, revision) {
   syncRunLabel()
   showRevision()
   draw()
+  ergonomics?.resetHistory()
+  ergonomics?.renderMinimap()
   byId('runs').replaceChildren()
   if (views.mode() === 'split') requestAnimationFrame(() => fitGraph())
 }
@@ -1059,8 +1078,19 @@ function storeInspector() {
   storeSwitch()
   storeSubworkflow()
   storeMcpTool()
+  storeCompare()
   storeResilience()
   storeNodePermission()
+}
+
+function storeCompare() {
+  const node = selectedNode()
+  if (node?.kind !== 'compare') return
+  const next = compare.readInspector()
+  if (JSON.stringify(node.compare) !== JSON.stringify(next)) ergonomics?.record()
+  node.compare = next
+  bumpSchema(13)
+  markDirty()
 }
 
 function storeResilience() {
@@ -1585,6 +1615,10 @@ async function save() {
       throw new Error(`Configure an agent profile for ${node.id}.`)
     }
   }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'compare')) {
+    if ((node.compare?.candidates ?? []).length < 2) throw new Error(`Add at least two candidates for ${node.id}.`)
+    if (!node.compare?.prompt && !node.compare?.prompt_path) throw new Error(`Enter a prompt for ${node.id}.`)
+  }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
     const { text, limit } = node.mcp.arguments
@@ -1631,6 +1665,7 @@ function drawRun(run) {
   workflowMcp.run = run
   renderWorkflowMcp()
   resilience.load(run.id, graph).then(() => resilience.renderInspector(state.selected)).catch(() => {})
+  compare.renderRun(run).catch(() => {})
 }
 
 function renderWaits(steps) {
@@ -1928,6 +1963,7 @@ function edgeFrom(source, target, port, destination = 'main') {
 }
 
 function replaceInput(node, port, source, sourcePort) {
+  ergonomics?.record()
   const index = state.doc.edges.findIndex(edge => edge.to === node.id && (edge.to_port ?? 'main') === port)
   if (source) {
     const next = edgeFrom(source, node.id, sourcePort, port)
@@ -2150,6 +2186,23 @@ byId('zoom-in').onclick = () => zoomBy(1.15)
 byId('zoom-out').onclick = () => zoomBy(1 / 1.15)
 byId('zoom-reset').onclick = () => resetView()
 applyView()
+ergonomics = canvasErgonomics({
+  getDoc: () => state.doc,
+  restoreDoc: (doc) => {
+    state.doc = doc
+    if (!doc.nodes.some(node => node.id === state.selected)) state.selected = doc.nodes[0]?.id ?? null
+    renderInspector()
+  },
+  draw,
+  markDirty,
+  fitGraph,
+  resetView,
+  applyView,
+  view,
+  viewport,
+  point,
+})
+ergonomics.bind()
 
 byId('previous').onchange = action(({ target }) => {
   const node = selectedNode()
@@ -2170,6 +2223,7 @@ byId('source-port').onchange = action(({ target }) => {
       ? ['main', 'error']
       : ['true', 'false']
   if (!allowed.includes(incoming.from_port) || !allowed.includes(target.value)) return
+  ergonomics?.record()
   incoming.from_port = target.value
   drawWires()
   markDirty()
@@ -2183,6 +2237,7 @@ function addNode(config) {
   if (config.kind === 'llm' && state.doc.schema_version < 7) state.doc.schema_version = 7
   if (config.kind === 'agent' && state.doc.schema_version < 8) state.doc.schema_version = 8
   if (state.doc.schema_version < 12 && (config.retry || config.on_error)) bumpSchema(12)
+  if (config.kind === 'compare' && state.doc.schema_version < 13) bumpSchema(13)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -2222,6 +2277,7 @@ function addNode(config) {
   while (state.doc.nodes.some((node) => node.id === `step-${count}`)) count++
   const previous = point(parent)
   const node = { id: `step-${count}`, ...config, position: { x: Math.min(previous.x + 230, 1100), y: previous.y + 110 } }
+  ergonomics?.record()
   state.doc.nodes.push(node)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 2
   state.doc.edges.push(edgeFrom(parent.id, node.id, undefined, node.inputs?.[0]))
@@ -2417,6 +2473,37 @@ byId('add-memory-node').onclick = action(() => {
   })
   byId('memory-node-key').focus()
 })
+byId('add-compare-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({ kind: 'compare', compare: compare.defaultBinding() })
+  byId('compare-prompt').focus()
+})
+byId('compare-add-candidate')?.addEventListener('click', action(() => {
+  const node = selectedNode()
+  if (node?.kind !== 'compare') return
+  ergonomics?.record()
+  const binding = node.compare ?? compare.defaultBinding()
+  if ((binding.candidates ?? []).length >= 8) throw new Error('Compare nodes support at most 8 candidates.')
+  binding.candidates = [...(binding.candidates ?? []), { id: `candidate-${(binding.candidates?.length ?? 0) + 1}`, provider_id: 'llama-local' }]
+  node.compare = binding
+  bumpSchema(13)
+  markDirty()
+  compare.fillInspector(node)
+  draw()
+}))
+byId('compare-candidate-list')?.addEventListener('click', action((event) => {
+  const button = event.target.closest('[data-remove]')
+  if (!button) return
+  const node = selectedNode()
+  if (node?.kind !== 'compare') return
+  const index = Number(button.dataset.remove)
+  if ((node.compare?.candidates ?? []).length <= 2) throw new Error('Compare nodes require at least 2 candidates.')
+  ergonomics?.record()
+  node.compare.candidates.splice(index, 1)
+  markDirty()
+  compare.fillInspector(node)
+  draw()
+}))
 byId('add-llm-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   const provider = providers.providers().find(item => item.enabled && item.kind !== 'acp')
@@ -2448,6 +2535,7 @@ byId('add-mcp-node').onclick = action(() => {
 byId('remove-node').onclick = action(() => {
   const node = selectedNode()
   if (!node || node.kind === 'manual' || node.kind === 'trigger') return
+  ergonomics?.record()
   const incoming = state.doc.edges.find((edge) => edge.to === node.id)
   state.doc.nodes = state.doc.nodes.filter((item) => item.id !== node.id)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 1
@@ -2511,6 +2599,7 @@ async function previewPlan() {
   if (state.dirty || !state.revision) await save()
   const plan = await request(`/api/workflows/${state.doc.id}/plan`, { revision: state.revision })
   byId('plan-preview').textContent = JSON.stringify(plan, null, 2)
+  compare.renderPlan(plan)
   resilience.showPlan(plan, graph)
   resilience.renderInspector(state.selected)
   const list = byId('delegation-trace-list')
@@ -2569,6 +2658,7 @@ async function executeWorkflow() {
   await save()
   if ((state.doc.permission_mode ?? 'auto') === 'plan') {
     await previewPlan()
+    if (views.mode() === 'canvas') views.apply('split')
     return
   }
   const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input })

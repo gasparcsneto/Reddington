@@ -22,6 +22,7 @@ mod skill_registry_api;
 mod skills_api;
 mod studio_live_api;
 mod supervision_cadence;
+mod workflow_compare_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
@@ -881,6 +882,24 @@ fn app(
             }),
         )
         .route(
+            "/model-compare.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/model-compare.js"),
+                )
+            }),
+        )
+        .route(
+            "/canvas-ergonomics.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/canvas-ergonomics.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -920,6 +939,7 @@ fn app(
         .merge(skill_registry_api::routes())
         .merge(mcp_connectors_api::routes())
         .merge(workflow_resilience_api::routes())
+        .merge(workflow_compare_api::routes())
         .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
@@ -1179,6 +1199,82 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle an MCP tool step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Compare => {
+                let authorized = {
+                    let run_id = claim.run_id;
+                    let node_id = claim.node.id.clone();
+                    db(store.clone(), move |s| {
+                        s.authorize_llm_dispatch(run_id, &node_id)
+                    })
+                    .await
+                };
+                if authorized.is_err() {
+                    let claim_for_fail = claim.clone();
+                    let _ = db(store.clone(), move |s| {
+                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    continue;
+                }
+                let prepared = {
+                    let run_id = claim.run_id;
+                    let node = claim.node.clone();
+                    let input = claim.input.clone();
+                    db(store.clone(), move |s| {
+                        let view = s.run(run_id)?;
+                        let workflow =
+                            WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
+                                .workflow;
+                        s.prepare_compare(&workflow, &node, &input)
+                    })
+                    .await
+                };
+                let outcome = match prepared {
+                    Ok((binding, _prompt, candidates)) => {
+                        let mut outcomes = Vec::new();
+                        for candidate in &candidates {
+                            outcomes.push(
+                                reddington::workflow_compare::dispatch_candidate(
+                                    candidate,
+                                    &claim.input,
+                                )
+                                .await,
+                            );
+                        }
+                        match reddington::workflow_compare::apply_strategy(
+                            &claim.node,
+                            &claim.input,
+                            &binding,
+                            outcomes,
+                        ) {
+                            Ok((output, results)) => {
+                                let run_id = claim.run_id;
+                                let node_id = claim.node.id.clone();
+                                let persisted = db(store.clone(), move |s| {
+                                    s.persist_compare_results(run_id, &node_id, &results)
+                                })
+                                .await;
+                                if persisted.is_err() {
+                                    Err(Failure::InvalidOutput)
+                                } else {
+                                    Ok(output)
+                                }
+                            }
+                            Err(_) => Err(Failure::InvalidOutput),
+                        }
+                    }
+                    Err(_) => Err(Failure::InvalidOutput),
+                };
+                let finished = db(store.clone(), move |s| match outcome {
+                    Ok(output) => s.finish(&claim, &output, now_ms()),
+                    Err(failure) => s.fail(&claim, failure, now_ms()),
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a compare step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }

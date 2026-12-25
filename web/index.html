@@ -314,6 +314,7 @@
           <button id="add-checkpoint-node" type="button" data-kind="checkpoint">＋ Checkpoint</button>
           <button id="add-switch-node" type="button" data-kind="switch">＋ Switch</button>
           <button id="add-subworkflow-node" type="button" data-kind="subworkflow">＋ Subworkflow</button>
+          <button id="add-compare-node" type="button" data-kind="compare">＋ Compare / Arena</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -323,11 +324,16 @@
           <span id="zoom-level" aria-live="polite">100%</span>
           <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
           <button id="zoom-reset" type="button">Reset view</button>
+          <button id="fit-view" type="button">Fit to view</button>
+          <button id="auto-layout" type="button">Auto-Layout</button>
+          <button id="canvas-undo" type="button" disabled>Undo</button>
+          <button id="canvas-redo" type="button" disabled>Redo</button>
         </div>
         <div id="canvas">
           <svg id="wires" aria-hidden="true"></svg>
           <div id="nodes"></div>
         </div>
+        <canvas id="canvas-minimap" class="canvas-minimap" width="180" height="120" aria-label="Canvas minimap"></canvas>
       </div>
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
         <div class="output-header">
@@ -365,6 +371,7 @@
           <button id="chat-run" class="primary" type="button">Send</button>
         </div>
         <pre id="plan-preview" aria-label="Plan preview">Plan previews appear here.</pre>
+        <div id="compare-cards-chat" class="compare-cards" hidden aria-label="Side-by-side comparison cards"></div>
         <section id="delegation-traces" aria-labelledby="delegation-traces-title">
           <h3 id="delegation-traces-title">Delegation traces</h3>
           <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
@@ -946,6 +953,28 @@
           <option value="full_access">Full access</option>
         </select>
       </label>
+      <section id="compare-fields" hidden>
+        <label for="compare-prompt">Shared prompt
+          <textarea id="compare-prompt" rows="3" maxlength="4096"></textarea>
+        </label>
+        <label for="compare-prompt-path">Prompt path (JSON list)
+          <input id="compare-prompt-path" spellcheck="false" placeholder='["prompt"]'>
+        </label>
+        <label for="compare-strategy">Selection strategy
+          <select id="compare-strategy">
+            <option value="all">all</option>
+            <option value="fastest">fastest</option>
+            <option value="first_ok">first_ok</option>
+            <option value="manual_pick">manual_pick</option>
+          </select>
+        </label>
+        <label for="compare-output">Output field
+          <input id="compare-output" maxlength="64" spellcheck="false" value="reply">
+        </label>
+        <div id="compare-candidate-list" aria-label="Compare candidates"></div>
+        <button id="compare-add-candidate" type="button">Add candidate</button>
+        <div id="compare-cards-inspector" class="compare-cards" hidden aria-label="Comparison cards"></div>
+      </section>
       <section id="llm-fields" hidden>
         <label for="llm-provider">Model provider
           <select id="llm-provider"></select>

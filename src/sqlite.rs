@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::studio_workspaces::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_compare::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -269,6 +269,7 @@ impl SqliteStore {
             crate::studio_workspaces::migrate(&tx, 0)?;
         }
         crate::studio_workspaces::migrate(&tx, 0)?;
+        tx.execute_batch(crate::workflow_compare::SCHEMA)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -336,6 +337,7 @@ impl WorkflowStore for SqliteStore {
         publication.workflow.validate_manual()?;
         self.validate_workflow_models(&publication.workflow)?;
         self.validate_workflow_agents(&publication.workflow)?;
+        self.validate_workflow_compare(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -626,7 +628,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=12, _) => Ok(()),
+        (1 | 3..=13, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -839,8 +841,17 @@ impl ExecutionQueue for SqliteStore {
         } else {
             run_input
         };
-        let lease_ms = if matches!(node.kind, NodeKind::Llm | NodeKind::Agent) {
-            crate::model_providers::MODEL_LEASE_MS
+        let lease_ms = if matches!(
+            node.kind,
+            NodeKind::Llm | NodeKind::Agent | NodeKind::Compare
+        ) {
+            crate::model_providers::MODEL_LEASE_MS.saturating_mul(
+                node.compare
+                    .as_ref()
+                    .map(|binding| binding.candidates.len() as i64)
+                    .unwrap_or(1)
+                    .max(1),
+            )
         } else {
             LEASE_MS
         };
@@ -878,8 +889,19 @@ impl ExecutionQueue for SqliteStore {
     fn heartbeat(&mut self, claim: &Claim, now: i64) -> Result<i64> {
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
-        let lease_ms = if matches!(claim.node.kind, NodeKind::Llm | NodeKind::Agent) {
-            crate::model_providers::MODEL_LEASE_MS
+        let lease_ms = if matches!(
+            claim.node.kind,
+            NodeKind::Llm | NodeKind::Agent | NodeKind::Compare
+        ) {
+            crate::model_providers::MODEL_LEASE_MS.saturating_mul(
+                claim
+                    .node
+                    .compare
+                    .as_ref()
+                    .map(|binding| binding.candidates.len() as i64)
+                    .unwrap_or(1)
+                    .max(1),
+            )
         } else {
             LEASE_MS
         };

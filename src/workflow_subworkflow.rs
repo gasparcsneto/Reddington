@@ -227,7 +227,7 @@ fn execute_pure_graph(
                     branch = Some(selected);
                 }
             }
-            NodeKind::Llm | NodeKind::Agent => {
+            NodeKind::Llm | NodeKind::Agent | NodeKind::Compare => {
                 if plan {
                     output.insert("planned".into(), Value::Bool(true));
                 } else {
