@@ -380,7 +380,7 @@ def main():
                 call(base, "/api/credentials/phase32-missing", method="DELETE", status=204)
 
                 version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]
-                assert version == 56, version
+                assert version == 57, version
                 tables = {
                     row[0]
                     for row in sqlite3.connect(db).execute(
