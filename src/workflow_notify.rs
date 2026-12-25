@@ -799,7 +799,8 @@ impl SqliteStore {
         if dry_run {
             binding.dry_run = true;
         }
-        prepare_notify(&binding, &vars, &claim.input)
+        let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
+        prepare_notify(&binding, &vars, &scoped)
     }
 
     pub fn prepare_notify_test(

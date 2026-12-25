@@ -56,6 +56,8 @@ import { tablesManager } from './tables-manager.js'
 import { canvasGroups } from './canvas-groups.js'
 import { nodePalette } from './node-palette.js'
 import { systemHealth } from './system-health.js'
+import { expressionPicker } from './expression-picker.js'
+import { dlqStudio } from './dlq-studio.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -115,6 +117,10 @@ let annotations
 let preflight
 let bundle
 let ergonomics
+let mapper
+let dlq
+let workflowCatalog = []
+let failedNodeHalo = null
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
 })
@@ -387,6 +393,33 @@ generator = workflowGenerate({
 })
 nodePalette()
 studioHealth = systemHealth({ request, message })
+mapper = expressionPicker({
+  request,
+  scoped,
+  getWorkflow: () => state.doc,
+  getSelected: () => selectedNode(),
+  getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
+  message,
+})
+mapper.attach()
+dlq = dlqStudio({
+  request,
+  scoped,
+  message,
+  getWorkflows: () => workflowCatalog,
+  getWorkflow: () => state.doc,
+  saveWorkflow: async () => {
+    if (state.dirty || !state.revision) await save()
+  },
+  openWorkflow,
+  inspectFailedNode: (nodeId) => {
+    failedNodeHalo = nodeId
+    if (nodeId) jumpToNode(nodeId)
+    draw()
+  },
+  markDirty,
+})
+dlq.refresh().catch(() => {})
 preflight = preflightHealth({
   request,
   scoped,
@@ -788,7 +821,7 @@ function draw() {
   for (const node of state.doc.nodes) {
     const element = document.createElement('button')
     element.type = 'button'
-    element.className = 'graph-node'
+    element.className = node.id === failedNodeHalo ? 'graph-node dlq-failed' : 'graph-node'
     element.dataset.node = node.id
     element.dataset.kind = node.kind
     element.setAttribute('aria-pressed', String(node.id === state.selected))
@@ -1321,6 +1354,7 @@ function renderInspector() {
   }
   renderJoin(isJoin ? selected : null)
   byId('remove-node').disabled = !editable
+  mapper?.attach()
 }
 
 function joinButton(label, operation, disabled = false) {
@@ -1473,6 +1507,7 @@ function useDocument(doc, revision) {
   state.dirty = false
   byId('workflow-name').value = doc.name
   byId('permission-mode').value = doc.permission_mode ?? 'auto'
+  dlq?.fillErrorWorkflowSelect()
   syncRunLabel()
   showRevision()
   draw()
@@ -1511,6 +1546,8 @@ async function openWorkflow(id) {
 
 async function listWorkflows() {
   const entries = await request(scoped('/api/workflows'), undefined, 'GET')
+  workflowCatalog = entries
+  dlq?.fillErrorWorkflowSelect()
   const nav = byId('workflows')
   nav.replaceChildren()
   for (const entry of entries) {
@@ -2449,6 +2486,7 @@ async function save() {
   }
   state.doc.name = byId('workflow-name').value.trim()
   state.doc.permission_mode = byId('permission-mode').value
+  dlq?.storeErrorWorkflow()
   if (!state.dirty && state.revision) return
   const versionNote = byId('version-note')?.value.trim()
   const saved = await request(scoped('/api/workflows'), { workflow: state.doc, expected_revision: state.revision, ...(versionNote ? { version_note: versionNote } : {}) })
@@ -3189,6 +3227,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Toggle Execution Profiler', hint: 'Overlay latency, cost, and cache-hit heat on the canvas', keywords: ['profiler', 'heatmap', 'bottleneck', 'gargalo', 'latency'], run: () => profiler.toggle() },
     { group: 'Actions', title: 'Open Workspace Cache', hint: 'Inspect SQLite TTL cache entries, hit counts, and remaining TTL', keywords: ['cache', 'ttl', 'hits', 'memorizar'], run: () => { explorer.showTab('cache'); return cacheStore.open() } },
     { group: 'Actions', title: 'Open Data Tables', hint: 'Browse workspace structured tables, rows, and CSV export', keywords: ['tables', 'data_table', 'crm', 'tabela', 'planilha'], run: () => { explorer.showTab('tables'); return tablesStore.open() } },
+    { group: 'Actions', title: 'Open Dead-Letter Queue', hint: 'Inspect, replay, or dismiss failed workflow runs', keywords: ['dlq', 'dead letter', 'replay', 'error', 'recovery'], run: () => dlq.open() },
+    { group: 'Actions', title: 'Map Data Expression', hint: 'Insert upstream, variable, or trigger tokens into the selected field', keywords: ['expression', 'mapper', 'template', 'upstream'], run: () => mapper.attach() },
     { group: 'Actions', title: 'Compare Recent Runs', hint: 'Open Triggers & Run History and compare two runs side by side', keywords: ['compare', 'runs', 'diff', 'history'], run: async () => { await triggerNode.open(); message('Select two runs, then click Compare Runs.') } },
     { group: 'Actions', title: 'Register Active Workflow Triggers', hint: 'Sync canvas trigger nodes into the live webhook and schedule runtime', keywords: ['register', 'sync', 'trigger', 'webhook'], run: () => triggerNode.syncActiveWorkflow() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },

@@ -39,6 +39,7 @@ class PhaseThirtyContractTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
         guide = (ROOT / "docs" / "CONSOLIDATION_STUDIO_GUIDE.md").read_text()
         self.assertIn("schema-26", guide.lower() + readme.lower())
+        self.assertIn("studio_phase: 30", guide)
         self.assertIn("/api/system/health", readme)
         self.assertIn("/api/system/health", guide)
         self.assertIn("Search Nodes", guide)

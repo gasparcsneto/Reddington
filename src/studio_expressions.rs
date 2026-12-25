@@ -1,0 +1,451 @@
+//! Expression preview and upstream field discovery for the Studio data mapper.
+use crate::model::{Error, Payload, Result, Workflow, valid_id};
+use crate::ports::{ExecutionQueue, WorkflowStore};
+use crate::sqlite::SqliteStore;
+use crate::studio_workspaces::{DEFAULT_WORKSPACE, resolve_workspace_id};
+use crate::workflow_pin::is_pinned;
+use crate::workspace_vars::{
+    collect_tokens, interpolate, looks_like_secret_key, looks_like_secret_value, token_is_resolved,
+};
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+const MASK: &str = "***";
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct PreviewRequest {
+    pub template: String,
+    #[serde(default)]
+    pub context: Value,
+    #[serde(default)]
+    pub workflow_id: Option<String>,
+    #[serde(default)]
+    pub node_id: Option<String>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewResponse {
+    pub rendered: String,
+    pub resolved_tokens: Vec<String>,
+    pub unresolved_tokens: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FieldToken {
+    pub path: String,
+    pub token: String,
+    pub preview: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UpstreamNodeFields {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub source: String,
+    pub fields: Vec<FieldToken>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct VariableToken {
+    pub key: String,
+    pub token: String,
+    pub preview: String,
+    pub secret: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UpstreamFields {
+    pub workflow_id: String,
+    pub node_id: String,
+    pub workspace_id: String,
+    pub upstream_nodes: Vec<UpstreamNodeFields>,
+    pub workspace_variables: Vec<VariableToken>,
+    pub trigger: Vec<FieldToken>,
+    pub input: Vec<FieldToken>,
+}
+
+impl SqliteStore {
+    pub fn scoped_input_for_run(&self, run_id: i64, input: &Payload) -> Payload {
+        match self.run(run_id) {
+            Ok(view) => self.enrich_expression_input(&view.workflow_id, Some(run_id), input),
+            Err(_) => input.clone(),
+        }
+    }
+
+    pub fn scoped_input_for_workflow(&self, workflow_id: &str, input: &Payload) -> Payload {
+        let run_id = self.latest_run_id_for_workflow(workflow_id).ok().flatten();
+        self.enrich_expression_input(workflow_id, run_id, input)
+    }
+
+    pub fn latest_run_id_for_workflow(&self, workflow_id: &str) -> Result<Option<i64>> {
+        if !valid_id(workflow_id) {
+            return Err(Error::Invalid("invalid workflow id".into()));
+        }
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id FROM runs WHERE workflow_id=?1 ORDER BY id DESC LIMIT 1",
+                [workflow_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn enrich_expression_input(
+        &self,
+        workflow_id: &str,
+        run_id: Option<i64>,
+        input: &Payload,
+    ) -> Payload {
+        let mut scoped = input.clone();
+        let workflow = WorkflowStore::revision(self, workflow_id, None)
+            .ok()
+            .map(|revision| revision.workflow);
+        if !scoped.contains_key("trigger") {
+            let trigger = run_id
+                .and_then(|id| self.run(id).ok())
+                .map(|view| view.input)
+                .unwrap_or_else(|| input.clone());
+            scoped.insert("trigger".into(), Value::Object(trigger));
+        }
+        let mut nodes = Map::new();
+        if let Some(workflow) = &workflow {
+            for node in &workflow.nodes {
+                if is_pinned(node)
+                    && let Some(value) = &node.pinned_output
+                {
+                    let payload = value_as_payload(value);
+                    nodes.insert(node.id.clone(), Value::Object(payload.clone()));
+                    scoped
+                        .entry(node.id.clone())
+                        .or_insert_with(|| Value::Object(payload));
+                }
+            }
+        }
+        if let Some(run_id) = run_id
+            && let Ok(view) = self.run(run_id)
+        {
+            for step in view.steps {
+                if let Some(output) = step.output {
+                    nodes.insert(step.node_id.clone(), Value::Object(output.clone()));
+                    scoped
+                        .entry(step.node_id.clone())
+                        .or_insert(Value::Object(output));
+                }
+            }
+        }
+        if let Some(workflow) = workflow {
+            for node in workflow.nodes {
+                if nodes.contains_key(&node.id) {
+                    continue;
+                }
+                if let Ok(Some(output)) = self.latest_node_output(workflow_id, &node.id) {
+                    nodes.insert(node.id.clone(), Value::Object(output.clone()));
+                    scoped.entry(node.id).or_insert(Value::Object(output));
+                }
+            }
+        }
+        scoped.insert("$node".into(), Value::Object(nodes));
+        scoped
+    }
+
+    pub fn preview_expression(&self, request: &PreviewRequest) -> Result<PreviewResponse> {
+        if request.template.len() > 16_384 {
+            return Err(Error::Invalid("template exceeds 16 KiB".into()));
+        }
+        let workspace_id = resolve_workspace_id(request.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
+        let (vars, input) = self.expression_context(request, &workspace_id)?;
+        let rendered_raw = interpolate(&request.template, &vars, &input)?;
+        let mut resolved_tokens = Vec::new();
+        let mut unresolved_tokens = Vec::new();
+        for token in collect_tokens(&request.template) {
+            if token_is_resolved(&token, &vars, &input) {
+                resolved_tokens.push(token);
+            } else {
+                unresolved_tokens.push(token);
+            }
+        }
+        Ok(PreviewResponse {
+            rendered: mask_preview_text(&rendered_raw, &vars),
+            resolved_tokens,
+            unresolved_tokens,
+        })
+    }
+
+    pub fn upstream_fields(
+        &self,
+        workflow_id: &str,
+        node_id: &str,
+        workspace_id: Option<&str>,
+    ) -> Result<UpstreamFields> {
+        if !valid_id(workflow_id) || !valid_id(node_id) {
+            return Err(Error::Invalid("invalid workflow or node id".into()));
+        }
+        let workflow = WorkflowStore::revision(self, workflow_id, None)?.workflow;
+        if workflow.node(node_id).is_none() {
+            return Err(Error::NotFound);
+        }
+        let workspace_id = match workspace_id {
+            Some(value) => resolve_workspace_id(Some(value))?,
+            None => self
+                .workflow_workspace_id(workflow_id)
+                .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned()),
+        };
+        self.require_workspace(&workspace_id)?;
+        let run_id = self.latest_run_id_for_workflow(workflow_id)?;
+        let run = run_id.and_then(|id| self.run(id).ok());
+        let input = run
+            .as_ref()
+            .map(|view| view.input.clone())
+            .unwrap_or_default();
+        let scoped = self.enrich_expression_input(workflow_id, run_id, &input);
+        let vars = self.variable_map(&workspace_id).unwrap_or_default();
+        let upstream_ids = upstream_node_ids(&workflow, node_id);
+        let mut upstream_nodes = Vec::new();
+        for upstream_id in upstream_ids {
+            let Some(node) = workflow.node(&upstream_id) else {
+                continue;
+            };
+            let (source, payload) = node_payload(self, &workflow, run.as_ref(), &upstream_id);
+            upstream_nodes.push(UpstreamNodeFields {
+                id: node.id.clone(),
+                label: node.id.clone(),
+                kind: format!("{:?}", node.kind).to_ascii_lowercase(),
+                source,
+                fields: flatten_fields(&payload, Some(&node.id)),
+            });
+        }
+        let mut workspace_variables = Vec::new();
+        for (key, value) in vars {
+            let secret = looks_like_secret_key(&key) || looks_like_secret_value(&value);
+            workspace_variables.push(VariableToken {
+                token: format!("{{{{vars.{key}}}}}"),
+                preview: if secret {
+                    MASK.into()
+                } else {
+                    clip_preview(&value)
+                },
+                secret,
+                key,
+            });
+        }
+        let trigger_source = if input.is_empty() { &scoped } else { &input };
+        Ok(UpstreamFields {
+            workflow_id: workflow_id.to_owned(),
+            node_id: node_id.to_owned(),
+            workspace_id,
+            upstream_nodes,
+            workspace_variables,
+            trigger: flatten_prefixed(trigger_source, "trigger"),
+            input: flatten_prefixed(trigger_source, "input"),
+        })
+    }
+
+    fn expression_context(
+        &self,
+        request: &PreviewRequest,
+        workspace_id: &str,
+    ) -> Result<(BTreeMap<String, String>, Payload)> {
+        let mut vars = self.variable_map(workspace_id).unwrap_or_default();
+        let mut input = Payload::new();
+        if let Some(workflow_id) = request.workflow_id.as_deref() {
+            if !valid_id(workflow_id) {
+                return Err(Error::Invalid("invalid workflow id".into()));
+            }
+            vars = self.vars_for_workflow(workflow_id).unwrap_or(vars);
+            let run_id = self.latest_run_id_for_workflow(workflow_id)?;
+            if let Some(run_id) = run_id
+                && let Ok(view) = self.run(run_id)
+            {
+                input = view.input;
+            }
+            input = self.enrich_expression_input(workflow_id, run_id, &input);
+        }
+        merge_context(&mut vars, &mut input, &request.context);
+        Ok((vars, input))
+    }
+}
+
+fn merge_context(vars: &mut BTreeMap<String, String>, input: &mut Payload, context: &Value) {
+    let Some(map) = context.as_object() else {
+        return;
+    };
+    if let Some(Value::Object(var_map)) = map.get("vars") {
+        for (key, value) in var_map {
+            vars.insert(key.clone(), stringify_value(value));
+        }
+    }
+    if let Some(Value::Object(input_map)) = map.get("input") {
+        for (key, value) in input_map {
+            input.insert(key.clone(), value.clone());
+        }
+    }
+    if let Some(trigger) = map.get("trigger") {
+        input.insert("trigger".into(), trigger.clone());
+    }
+    if let Some(Value::Object(nodes)) = map.get("nodes").or_else(|| map.get("$node")) {
+        input.insert("$node".into(), Value::Object(nodes.clone()));
+        for (key, value) in nodes {
+            input.entry(key.clone()).or_insert(value.clone());
+        }
+    }
+    for (key, value) in map {
+        if matches!(
+            key.as_str(),
+            "vars" | "input" | "trigger" | "nodes" | "$node"
+        ) {
+            continue;
+        }
+        input.entry(key.clone()).or_insert(value.clone());
+    }
+}
+
+fn node_payload(
+    store: &SqliteStore,
+    workflow: &Workflow,
+    run: Option<&crate::model::RunView>,
+    node_id: &str,
+) -> (String, Payload) {
+    if let Some(node) = workflow.node(node_id)
+        && is_pinned(node)
+        && let Some(value) = &node.pinned_output
+    {
+        return ("pinned".into(), value_as_payload(value));
+    }
+    if let Some(run) = run
+        && let Some(step) = run.steps.iter().find(|step| step.node_id == node_id)
+        && let Some(output) = &step.output
+    {
+        return ("run".into(), output.clone());
+    }
+    if let Ok(Some(output)) = store.latest_node_output(&workflow.id, node_id) {
+        return ("run".into(), output);
+    }
+    ("none".into(), Payload::new())
+}
+
+fn upstream_node_ids(workflow: &Workflow, node_id: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![node_id.to_owned()];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(current) = pending.pop() {
+        for edge in workflow.edges.iter().filter(|edge| edge.to == current) {
+            if seen.insert(edge.from.clone()) {
+                found.push(edge.from.clone());
+                pending.push(edge.from.clone());
+            }
+        }
+    }
+    found
+}
+
+fn flatten_prefixed(payload: &Payload, prefix: &str) -> Vec<FieldToken> {
+    let mut fields = Vec::new();
+    if payload.is_empty() {
+        fields.push(FieldToken {
+            path: prefix.into(),
+            token: format!("{{{{{prefix}}}}}"),
+            preview: String::new(),
+        });
+        return fields;
+    }
+    for (key, value) in payload {
+        push_field(&mut fields, &format!("{prefix}.{key}"), value);
+    }
+    fields
+}
+
+fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
+    let mut fields = Vec::new();
+    if let Some(node_id) = node_id {
+        fields.push(FieldToken {
+            path: format!("{node_id}.output"),
+            token: format!("{{{{$node.{node_id}}}}}"),
+            preview: clip_preview(&Value::Object(payload.clone()).to_string()),
+        });
+    }
+    for (key, value) in payload {
+        let path = match node_id {
+            Some(node_id) => format!("{node_id}.{key}"),
+            None => key.clone(),
+        };
+        push_field(&mut fields, &path, value);
+        if node_id.is_some() {
+            fields.push(FieldToken {
+                path: format!("$node.{path}"),
+                token: format!("{{{{$node.{path}}}}}"),
+                preview: preview_value(value),
+            });
+        }
+        fields.push(FieldToken {
+            path: format!("input.{key}"),
+            token: format!("{{{{input.{key}}}}}"),
+            preview: preview_value(value),
+        });
+    }
+    fields
+}
+
+fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
+    fields.push(FieldToken {
+        path: path.to_owned(),
+        token: format!("{{{{{path}}}}}"),
+        preview: preview_value(value),
+    });
+    if let Some(object) = value.as_object() {
+        for (key, child) in object {
+            push_field(fields, &format!("{path}.{key}"), child);
+        }
+    }
+}
+
+fn preview_value(value: &Value) -> String {
+    let text = stringify_value(value);
+    if looks_like_secret_value(&text) {
+        MASK.into()
+    } else {
+        clip_preview(&text)
+    }
+}
+
+fn clip_preview(text: &str) -> String {
+    text.chars().take(160).collect()
+}
+
+fn stringify_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn value_as_payload(value: &Value) -> Payload {
+    match value {
+        Value::Object(map) => map.clone(),
+        other => {
+            let mut map = Map::new();
+            map.insert("value".into(), other.clone());
+            map
+        }
+    }
+}
+
+fn mask_preview_text(rendered: &str, vars: &BTreeMap<String, String>) -> String {
+    let mut masked = rendered.to_owned();
+    for (key, value) in vars {
+        if (looks_like_secret_key(key) || looks_like_secret_value(value)) && !value.is_empty() {
+            masked = masked.replace(value, MASK);
+        }
+    }
+    if looks_like_secret_value(&masked) {
+        MASK.into()
+    } else {
+        masked
+    }
+}

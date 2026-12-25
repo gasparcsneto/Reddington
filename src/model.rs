@@ -63,6 +63,8 @@ pub struct Workflow {
     pub annotations: Vec<crate::workflow_annotations::Annotation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<crate::workflow_groups::CanvasGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_workflow_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -262,6 +264,13 @@ impl Workflow {
             return Err(Error::Invalid(
                 "workflow name must contain 1 to 120 bytes".into(),
             ));
+        }
+        if self
+            .error_workflow_id
+            .as_deref()
+            .is_some_and(|id| !valid_id(id))
+        {
+            return Err(Error::Invalid("invalid error_workflow_id".into()));
         }
         if self.nodes.is_empty() || self.nodes.len() > MAX_NODES || self.edges.len() >= MAX_NODES {
             return Err(Error::Invalid(

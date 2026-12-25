@@ -8,6 +8,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
+fn strip_expression_scope(output: &mut Payload, original: &Payload, scoped: &Payload) {
+    output.remove("$node");
+    if !original.contains_key("trigger") {
+        output.remove("trigger");
+    }
+    if let Some(Value::Object(nodes)) = scoped.get("$node") {
+        for key in nodes.keys() {
+            if !original.contains_key(key) {
+                output.remove(key);
+            }
+        }
+    }
+}
+
 pub const IR_VERSION: u32 = 14;
 const MAX_KEYS: usize = 64;
 const MAX_TEMPLATE: usize = 8_192;
@@ -266,8 +280,10 @@ impl SqliteStore {
                 Error::Invalid("transform nodes require a transform binding".into())
             })?;
         let vars = self.vars_for_workflow(&view.workflow_id)?;
-        match apply_transform(binding, &vars, &claim.input) {
+        let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
+        match apply_transform(binding, &vars, &scoped) {
             Ok(mut output) => {
+                strip_expression_scope(&mut output, &claim.input, &scoped);
                 if dry_run {
                     output.insert("planned".into(), Value::Bool(true));
                 }
@@ -292,7 +308,9 @@ pub fn planned_transform(
         .as_ref()
         .ok_or_else(|| Error::Invalid("transform nodes require a transform binding".into()))?;
     let vars = store.vars_for_workflow(workflow_id)?;
-    let mut output = apply_transform(binding, &vars, &input)?;
+    let scoped = store.scoped_input_for_workflow(workflow_id, &input);
+    let mut output = apply_transform(binding, &vars, &scoped)?;
+    strip_expression_scope(&mut output, &input, &scoped);
     output.insert("planned".into(), Value::Bool(true));
     output.insert("node_id".into(), Value::String(node.id.clone()));
     crate::model::validate_payload(&output)?;

@@ -1,0 +1,532 @@
+//! Dead-letter queue capture, replay, and error-workflow fallback.
+use crate::model::{Error, Payload, Result, StartRun, valid_id, validate_payload};
+use crate::ports::{ExecutionQueue, WorkflowStore};
+use crate::sqlite::{SqliteStore, decode, encode, finish_step};
+use crate::studio_workspaces::{DEFAULT_WORKSPACE, resolve_workspace_id};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+pub(crate) const SCHEMA_VERSION: i64 = 47;
+const _: () = assert!(SCHEMA_VERSION > crate::workspace_tables::SCHEMA_VERSION);
+const MAX_LIST: u32 = 200;
+const DEFAULT_LIST: u32 = 50;
+pub const ERROR_HANDLER_FLAG: &str = "_reddington_error_handler";
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS dlq_entries (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    workflow_id TEXT NOT NULL,
+    workflow_name TEXT NOT NULL,
+    run_id INTEGER NOT NULL UNIQUE,
+    source TEXT NOT NULL CHECK(source IN ('manual','webhook','cron','api','app')),
+    failed_node_id TEXT,
+    failed_node_kind TEXT,
+    error_message TEXT NOT NULL,
+    input_payload_json TEXT NOT NULL,
+    node_outputs_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('open','replayed','dismissed')),
+    replayed_run_id INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL CHECK(updated_at >= created_at)
+);
+CREATE INDEX IF NOT EXISTS dlq_entries_workspace
+    ON dlq_entries(workspace_id, status, created_at DESC, id);
+CREATE INDEX IF NOT EXISTS dlq_entries_workflow
+    ON dlq_entries(workflow_id, status, created_at DESC);
+PRAGMA user_version=47;
+";
+
+pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DlqEntry {
+    pub id: String,
+    pub workspace_id: String,
+    pub workflow_id: String,
+    pub workflow_name: String,
+    pub run_id: i64,
+    pub source: String,
+    pub failed_node_id: Option<String>,
+    pub failed_node_kind: Option<String>,
+    pub error_message: String,
+    pub input_payload: Value,
+    pub node_outputs: Value,
+    pub status: String,
+    pub replayed_run_id: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct DlqListQuery {
+    pub workspace_id: Option<String>,
+    pub status: Option<String>,
+    pub workflow_id: Option<String>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ReplayRequest {
+    #[serde(default)]
+    pub override_input: Option<Payload>,
+    #[serde(default)]
+    pub from_failed_node: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ReplayResponse {
+    pub ok: bool,
+    pub dlq_id: String,
+    pub run_id: i64,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_node_id: Option<String>,
+}
+
+impl SqliteStore {
+    pub fn capture_open_failures(&mut self, now: i64) -> Result<Vec<String>> {
+        let run_ids = {
+            let mut statement = self.connection.prepare(
+                "SELECT id FROM runs
+                 WHERE state='dead_letter'
+                   AND id NOT IN (SELECT run_id FROM dlq_entries)
+                 ORDER BY id",
+            )?;
+            let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut captured = Vec::new();
+        for run_id in run_ids {
+            if let Some(id) = self.capture_run_failure(run_id, now)? {
+                captured.push(id);
+            }
+        }
+        Ok(captured)
+    }
+
+    pub fn capture_run_failure(&mut self, run_id: i64, now: i64) -> Result<Option<String>> {
+        let view = match self.run(run_id) {
+            Ok(view) => view,
+            Err(Error::NotFound) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if view.state != "dead_letter" {
+            return Ok(None);
+        }
+        if self.dlq_entry_for_run(run_id)?.is_some() {
+            return Ok(None);
+        }
+        let workflow =
+            WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
+        let workspace_id = self
+            .workflow_workspace_id(&view.workflow_id)
+            .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned());
+        let failed = view
+            .steps
+            .iter()
+            .find(|step| step.state == "dead_letter")
+            .or_else(|| view.steps.iter().find(|step| step.failure.is_some()));
+        let failed_node_id = failed.map(|step| step.node_id.clone());
+        let failed_node_kind = failed_node_id.as_ref().and_then(|id| {
+            workflow
+                .node(id)
+                .map(|node| format!("{:?}", node.kind).to_ascii_lowercase())
+        });
+        let error_message = failed
+            .and_then(|step| step.failure.clone())
+            .unwrap_or_else(|| "workflow run failed".into());
+        let mut outputs = serde_json::Map::new();
+        for step in &view.steps {
+            if let Some(output) = &step.output {
+                outputs.insert(step.node_id.clone(), Value::Object(output.clone()));
+            }
+        }
+        let source = self.run_dlq_source(run_id)?;
+        let id = format!("dlq-{run_id}");
+        self.connection.execute(
+            "INSERT INTO dlq_entries(
+                id, workspace_id, workflow_id, workflow_name, run_id, source,
+                failed_node_id, failed_node_kind, error_message, input_payload_json,
+                node_outputs_json, status, replayed_run_id, created_at, updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'open',NULL,?12,?12)",
+            params![
+                id,
+                workspace_id,
+                view.workflow_id,
+                workflow.name,
+                run_id,
+                source,
+                failed_node_id,
+                failed_node_kind,
+                clip_error(&error_message),
+                encode(&view.input)?,
+                serde_json::to_string(&Value::Object(outputs)).unwrap_or_else(|_| "{}".into()),
+                now
+            ],
+        )?;
+        self.maybe_trigger_error_workflow(&workflow, &view, &error_message, failed_node_id, now)?;
+        Ok(Some(id))
+    }
+
+    pub fn list_dlq(&mut self, query: &DlqListQuery, now: i64) -> Result<Vec<DlqEntry>> {
+        self.capture_open_failures(now)?;
+        let workspace = query
+            .workspace_id
+            .as_deref()
+            .map(|value| resolve_workspace_id(Some(value)))
+            .transpose()?;
+        if let Some(workspace_id) = &workspace {
+            self.require_workspace(workspace_id)?;
+        }
+        if let Some(status) = query.status.as_deref()
+            && !matches!(status, "open" | "replayed" | "dismissed")
+        {
+            return Err(Error::Invalid("invalid DLQ status".into()));
+        }
+        if let Some(workflow_id) = query.workflow_id.as_deref()
+            && !valid_id(workflow_id)
+        {
+            return Err(Error::Invalid("invalid workflow id".into()));
+        }
+        let limit = query.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
+        let mut statement = self.connection.prepare(
+            "SELECT id, workspace_id, workflow_id, workflow_name, run_id, source,
+                    failed_node_id, failed_node_kind, error_message, input_payload_json,
+                    node_outputs_json, status, replayed_run_id, created_at, updated_at
+             FROM dlq_entries
+             WHERE (?1 IS NULL OR workspace_id=?1)
+               AND (?2 IS NULL OR status=?2)
+               AND (?3 IS NULL OR workflow_id=?3)
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?4",
+        )?;
+        let rows = statement.query_map(
+            params![workspace, query.status, query.workflow_id, limit],
+            row_entry,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn get_dlq(&mut self, id: &str, now: i64) -> Result<DlqEntry> {
+        self.capture_open_failures(now)?;
+        self.dlq_entry(id)
+    }
+
+    pub fn dismiss_dlq(&mut self, id: &str, now: i64) -> Result<DlqEntry> {
+        let entry = self.dlq_entry(id)?;
+        if entry.status == "dismissed" {
+            return Ok(entry);
+        }
+        self.connection.execute(
+            "UPDATE dlq_entries SET status='dismissed', updated_at=?2 WHERE id=?1",
+            params![id, now.max(entry.created_at)],
+        )?;
+        self.dlq_entry(id)
+    }
+
+    pub fn delete_dlq(&mut self, id: &str) -> Result<()> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM dlq_entries WHERE id=?1", [id])?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    pub fn replay_dlq(
+        &mut self,
+        id: &str,
+        request: ReplayRequest,
+        now: i64,
+    ) -> Result<(ReplayResponse, i64)> {
+        let entry = self.dlq_entry(id)?;
+        if entry.status == "dismissed" {
+            return Err(Error::Conflict(
+                "dismissed DLQ entries cannot be replayed".into(),
+            ));
+        }
+        let input = match request.override_input {
+            Some(payload) => payload,
+            None => decode(
+                &serde_json::to_string(&entry.input_payload).unwrap_or_else(|_| "{}".into()),
+            )?,
+        };
+        validate_payload(&input)?;
+        let admission = if request.from_failed_node {
+            self.submit_from_failed_node(&entry, input, now)?
+        } else {
+            ExecutionQueue::submit(
+                self,
+                StartRun {
+                    workflow_id: entry.workflow_id.clone(),
+                    input,
+                    idempotency_key: None,
+                    revision: None,
+                },
+                now,
+            )?
+        };
+        Ok((
+            ReplayResponse {
+                ok: false,
+                dlq_id: entry.id,
+                run_id: admission.run_id,
+                state: "queued".into(),
+                error: None,
+                failed_node_id: entry.failed_node_id,
+            },
+            admission.run_id,
+        ))
+    }
+
+    pub fn settle_dlq_replay(&mut self, id: &str, run_id: i64, now: i64) -> Result<ReplayResponse> {
+        let view = self.run(run_id)?;
+        if view.state == "succeeded" {
+            let entry = self.dlq_entry(id)?;
+            self.connection.execute(
+                "UPDATE dlq_entries
+                 SET status='replayed', replayed_run_id=?2, updated_at=?3
+                 WHERE id=?1",
+                params![id, run_id, now.max(entry.created_at)],
+            )?;
+            return Ok(ReplayResponse {
+                ok: true,
+                dlq_id: id.to_owned(),
+                run_id,
+                state: view.state,
+                error: None,
+                failed_node_id: None,
+            });
+        }
+        let _ = self.capture_run_failure(run_id, now)?;
+        let failed = view
+            .steps
+            .iter()
+            .find(|step| step.state == "dead_letter")
+            .cloned();
+        Ok(ReplayResponse {
+            ok: false,
+            dlq_id: id.to_owned(),
+            run_id,
+            state: view.state,
+            error: failed
+                .as_ref()
+                .and_then(|step| step.failure.clone())
+                .or(Some("replay failed".into())),
+            failed_node_id: failed.map(|step| step.node_id),
+        })
+    }
+
+    fn submit_from_failed_node(
+        &mut self,
+        entry: &DlqEntry,
+        input: Payload,
+        now: i64,
+    ) -> Result<crate::model::Admission> {
+        let admission = ExecutionQueue::submit(
+            self,
+            StartRun {
+                workflow_id: entry.workflow_id.clone(),
+                input,
+                idempotency_key: None,
+                revision: None,
+            },
+            now,
+        )?;
+        let Some(failed_node_id) = entry.failed_node_id.as_deref() else {
+            return Ok(admission);
+        };
+        let original = self.run(entry.run_id)?;
+        let workflow =
+            WorkflowStore::revision(self, &original.workflow_id, Some(original.revision))?.workflow;
+        let skip = downstream_inclusive(&workflow, failed_node_id);
+        let tx = self.write()?;
+        for _ in 0..workflow.nodes.len().saturating_mul(2).max(1) {
+            let ready = {
+                let mut statement = tx.prepare(
+                    "SELECT node_id FROM steps WHERE run_id=?1 AND state='ready' ORDER BY node_id",
+                )?;
+                let rows =
+                    statement.query_map([admission.run_id], |row| row.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let mut progressed = false;
+            for node_id in ready {
+                if skip.contains(&node_id) {
+                    continue;
+                }
+                let Some(step) = original.steps.iter().find(|step| step.node_id == node_id) else {
+                    continue;
+                };
+                if step.state != "succeeded" {
+                    continue;
+                }
+                let Some(output) = &step.output else {
+                    continue;
+                };
+                finish_step(&tx, admission.run_id, &node_id, output, now)?;
+                progressed = true;
+                break;
+            }
+            if !progressed {
+                break;
+            }
+        }
+        tx.commit()?;
+        Ok(admission)
+    }
+
+    fn maybe_trigger_error_workflow(
+        &mut self,
+        workflow: &crate::model::Workflow,
+        view: &crate::model::RunView,
+        error: &str,
+        failed_node_id: Option<String>,
+        now: i64,
+    ) -> Result<()> {
+        let Some(error_workflow_id) = workflow.error_workflow_id.as_deref() else {
+            return Ok(());
+        };
+        if error_workflow_id == workflow.id {
+            return Ok(());
+        }
+        if view
+            .input
+            .get(ERROR_HANDLER_FLAG)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        if WorkflowStore::revision(self, error_workflow_id, None).is_err() {
+            return Ok(());
+        }
+        let mut input = Payload::new();
+        input.insert("error".into(), json!(clip_error(error)));
+        input.insert(
+            "failed_node_id".into(),
+            failed_node_id.map(Value::String).unwrap_or(Value::Null),
+        );
+        input.insert(
+            "source_workflow_id".into(),
+            Value::String(workflow.id.clone()),
+        );
+        input.insert("run_id".into(), json!(view.id));
+        input.insert("input".into(), Value::Object(view.input.clone()));
+        input.insert(ERROR_HANDLER_FLAG.into(), Value::Bool(true));
+        if validate_payload(&input).is_err() {
+            input.remove("input");
+        }
+        let _ = ExecutionQueue::submit(
+            self,
+            StartRun {
+                workflow_id: error_workflow_id.to_owned(),
+                input,
+                idempotency_key: None,
+                revision: None,
+            },
+            now,
+        );
+        Ok(())
+    }
+
+    fn run_dlq_source(&self, run_id: i64) -> Result<String> {
+        let source: String = self
+            .connection
+            .query_row(
+                "SELECT COALESCE(trigger_source,'manual') FROM runs WHERE id=?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| "manual".into());
+        Ok(match source.as_str() {
+            "webhook" => "webhook",
+            "schedule" | "cron" => "cron",
+            "api" => "api",
+            "app" => "app",
+            _ => "manual",
+        }
+        .into())
+    }
+
+    fn dlq_entry(&self, id: &str) -> Result<DlqEntry> {
+        if !valid_id(id) {
+            return Err(Error::Invalid("invalid DLQ id".into()));
+        }
+        self.connection
+            .query_row(
+                "SELECT id, workspace_id, workflow_id, workflow_name, run_id, source,
+                        failed_node_id, failed_node_kind, error_message, input_payload_json,
+                        node_outputs_json, status, replayed_run_id, created_at, updated_at
+                 FROM dlq_entries WHERE id=?1",
+                [id],
+                row_entry,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    fn dlq_entry_for_run(&self, run_id: i64) -> Result<Option<DlqEntry>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id, workspace_id, workflow_id, workflow_name, run_id, source,
+                        failed_node_id, failed_node_kind, error_message, input_payload_json,
+                        node_outputs_json, status, replayed_run_id, created_at, updated_at
+                 FROM dlq_entries WHERE run_id=?1",
+                [run_id],
+                row_entry,
+            )
+            .optional()?)
+    }
+}
+
+fn downstream_inclusive(workflow: &crate::model::Workflow, node_id: &str) -> BTreeSet<String> {
+    let mut skip = BTreeSet::new();
+    let mut pending = vec![node_id.to_owned()];
+    while let Some(current) = pending.pop() {
+        if !skip.insert(current.clone()) {
+            continue;
+        }
+        for edge in workflow.edges.iter().filter(|edge| edge.from == current) {
+            pending.push(edge.to.clone());
+        }
+    }
+    skip
+}
+
+fn clip_error(text: &str) -> String {
+    text.chars().take(2_000).collect()
+}
+
+fn row_entry(row: &Row<'_>) -> rusqlite::Result<DlqEntry> {
+    let input: String = row.get(9)?;
+    let outputs: String = row.get(10)?;
+    Ok(DlqEntry {
+        id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        workflow_id: row.get(2)?,
+        workflow_name: row.get(3)?,
+        run_id: row.get(4)?,
+        source: row.get(5)?,
+        failed_node_id: row.get(6)?,
+        failed_node_kind: row.get(7)?,
+        error_message: row.get(8)?,
+        input_payload: serde_json::from_str(&input).unwrap_or(Value::Object(Default::default())),
+        node_outputs: serde_json::from_str(&outputs).unwrap_or(Value::Object(Default::default())),
+        status: row.get(11)?,
+        replayed_run_id: row.get(12)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
+    })
+}

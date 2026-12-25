@@ -472,6 +472,27 @@ impl SqliteStore {
         self.set_run_trigger_source(admission.run_id, "api")?;
         Ok(admission)
     }
+
+    pub fn submit_published_run_from(
+        &mut self,
+        app: &PublishedApp,
+        input: Payload,
+        now: i64,
+        source: &str,
+    ) -> Result<crate::model::Admission> {
+        validate_payload(&input)?;
+        let admission = self.submit(
+            crate::model::StartRun {
+                workflow_id: app.workflow_id.clone(),
+                input,
+                idempotency_key: None,
+                revision: None,
+            },
+            now,
+        )?;
+        self.set_run_trigger_source(admission.run_id, source)?;
+        Ok(admission)
+    }
 }
 
 pub fn tokens_match(expected: &str, provided: &str) -> bool {
