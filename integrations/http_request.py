@@ -130,6 +130,10 @@ def main():
     env_name = request.get("auth_env_var")
     credential_auth = request.get("credential_auth")
     timeout_ms = request.get("timeout_ms", 10_000)
+    # Spec imports ask for a larger reply; workflow nodes keep the 32 KiB default.
+    max_response = request.get("max_response", MAX_RESPONSE)
+    if type(max_response) is not int or not 1_024 <= max_response <= 1_048_576:
+        return fail("invalid max_response")
     allow_private = bool(request.get("allow_private_hosts"))
     if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
         return fail("invalid HTTP method")
@@ -172,17 +176,17 @@ def main():
     http_request = urllib.request.Request(url, data=data, headers=outbound, method=method)
     try:
         with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
-            payload = response.read(MAX_RESPONSE + 1)
+            payload = response.read(max_response + 1)
             status = response.status
             response_headers = {key: value for key, value in response.headers.items()}
     except urllib.error.HTTPError as error:
-        payload = error.read(MAX_RESPONSE + 1)
+        payload = error.read(max_response + 1)
         status = error.code
         response_headers = {key: value for key, value in error.headers.items()} if error.headers else {}
     except Exception:
         return fail("HTTP request failed")
-    if len(payload) > MAX_RESPONSE:
-        return fail("HTTP response exceeds 32 KiB")
+    if len(payload) > max_response:
+        return fail("HTTP response exceeds the size limit")
     content_type = response_headers.get("Content-Type") or response_headers.get("content-type")
     json.dump(
         {

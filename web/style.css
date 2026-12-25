@@ -703,3 +703,14 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .field-hint { display: block; color: var(--muted, #6b7280); font-size: 11px; line-height: 1.4; }
 .skill-versions { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; }
 .skill-versions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Phase 39: integrations hub (Explorer tab) */
+.integrations-hub { display: grid; gap: 8px; }
+.hub-section { border: 1px solid var(--edge); border-radius: 8px; padding: 6px 8px; background: #fff; }
+.hub-section > summary { cursor: pointer; font-weight: 600; }
+.hub-section input, .hub-section textarea, .hub-section select { width: 100%; margin-top: 6px; box-sizing: border-box; }
+.hub-section > button { margin: 6px 6px 0 0; }
+.hub-hint, .hub-meta { color: var(--muted); font-size: .78rem; }
+.hub-hint { margin: 6px 0 0; }
+.hub-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.hub-row { display: grid; gap: 2px; border-top: 1px solid var(--edge); padding-top: 6px; }

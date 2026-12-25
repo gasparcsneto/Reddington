@@ -5,6 +5,7 @@ mod delegation_api;
 mod eval_suites_api;
 mod identity;
 mod inference;
+mod integrations_hub_api;
 mod mcp_catalog;
 mod mcp_connectors_api;
 mod mcp_preview;
@@ -1398,6 +1399,15 @@ fn app(
             }),
         )
         .route(
+            "/integrations-hub.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/integrations-hub.js"),
+                )
+            }),
+        )
+        .route(
             "/n8n-shell.js",
             get(|| async {
                 (
@@ -1479,6 +1489,7 @@ fn app(
         .merge(studio_chat_api::routes())
         .merge(token_streams::routes())
         .merge(agent_runtime::routes())
+        .merge(integrations_hub_api::routes())
         .merge(credential_profiles_api::routes())
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())

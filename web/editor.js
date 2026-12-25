@@ -65,6 +65,7 @@ import { tokenStreams } from './token-stream.js'
 import { workflowTests } from './workflow-tests.js'
 import { agentTrace } from './agent-trace.js'
 import { auditFeed } from './audit-feed.js'
+import { integrationsHub } from './integrations-hub.js'
 import { n8nShell } from './n8n-shell.js'
 
 const byId = (id) => document.getElementById(id)
@@ -101,6 +102,7 @@ let generator
 let replay
 let agentStepTrace
 let audit
+let integrations
 let crew
 let router
 let humanInput
@@ -289,6 +291,8 @@ const explorer = visualExplorer({
   },
   onOpenAudit: () => audit?.refresh(document.getElementById('explorer-list')),
   renderAudit: host => audit?.refresh(host),
+  onOpenIntegrations: () => integrations?.refresh(document.getElementById('explorer-list')),
+  renderIntegrations: host => integrations?.refresh(host),
   onOpenEvals: () => evals?.open(),
   onUsePrompt: (template) => {
     prompts?.select(template.id)
@@ -522,6 +526,17 @@ preflight = preflightHealth({
 })
 agentStepTrace = agentTrace({ request })
 audit = auditFeed({ request, scoped })
+integrations = integrationsHub({
+  request,
+  scoped,
+  message,
+  onOpenWorkflow: id => openWorkflow(id),
+  onAddNode: action(config => {
+    if (!state.doc) throw new Error('Open a workflow first.')
+    addNode(config)
+    message(`Added a ${config.kind} node. Review its parameters in the node editor.`)
+  }),
+})
 replay = runReplay({
   request,
   getDoc: () => state.doc,
@@ -6010,6 +6025,8 @@ async function startWorkspace() {
     await refreshSideChat()
     await credentials?.refresh()
     await cloudroom?.refresh()
+    // Integration actions join the node drawer; the hub itself loads on demand.
+    await integrations?.loadActions().catch(() => {})
     await renderWorkspacePanels()
     await triggerNode?.refresh()
     const saved = await listWorkflows()
