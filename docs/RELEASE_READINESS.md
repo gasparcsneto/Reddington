@@ -27,7 +27,13 @@ endpoint, then drives Chromium through `tests/e2e/release_audit.cjs`:
 4. Arena: two candidates answer side by side.
 5. Packages and integrations: a workflow is picked from the checklist and exported; every hub section renders; a package from another instance is inspected, mapped to a local provider and imported.
 6. Audit: the log lists what happened.
-7. Sign-in on: a viewer cannot save, an owner sees the members, a wrong token is refused.
+7. Sign-in on: a viewer cannot save; an owner sees the members, reloads them, changes a role and removes a member; a wrong token is refused.
+8. Node editor: a double-click on a node opens the three panes (INPUT, Parameters, OUTPUT) and Back returns to the canvas.
+9. Node drawer: the `+` on a node opens "What happens next?", a search finds a node kind, the new node is added and connected, a node can be dragged, and the hover action deletes it. These use real mouse clicks.
+10. Command palette: Ctrl+K finds Copy CLI.
+11. Executions: the header view lists the run that just finished.
+12. Explorer: every tab of every rail panel renders without a page error or a failed request, and each drawer a tab opens can be closed.
+13. Phone: at 390 px wide the page does not scroll sideways and Save and Execute workflow are on screen.
 
 The audit fails on any page error or unexpected 4xx/5xx response. To run it locally:
 
@@ -37,9 +43,21 @@ npm install --no-save playwright@1.63.0 && npx playwright install chromium
 python3 tests/studio_release_e2e.py
 ```
 
-It does not cover: the node editor's three panes field by field, triggers and
-schedules, the file vault, knowledge base, data tables, channel gateways, or
-mobile layouts. Those have API smokes only.
+It does not cover: each node kind's parameters field by field, creating
+triggers and schedules, uploading to the file vault, editing knowledge and data
+tables, or sending through channel gateways. Those have API smokes only. The
+phone check covers the first screen only.
+
+### Rough edges the audit found in the layout
+
+These are left for the visual design work; nothing here loses data.
+
+- The side drawer (Workflows, Explorer) is drawn over the page. In the Chat and
+  Split views it covers the thread list, **+ New Thread** and **Send Thread**
+  until it is closed with its rail icon.
+- Drawers opened from Explorer tabs (Tables, Tests, Prompts, Evals, Variables,
+  Cache, Analytics) stay open when the view or the rail panel changes, and can
+  cover **Execute workflow** or each other's Close button.
 
 ## Measured runtime figures
 

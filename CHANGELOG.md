@@ -14,6 +14,9 @@ Each phase landed as one pull request with its own smoke test in
 - Browser audit of the Studio's critical flows (`tests/studio_release_e2e.py`), run in CI.
 - Measured runtime figures in `docs/RELEASE_READINESS.md`, with the checklist of what is left before a release.
 
+### Fixed
+- The `+` and the hover actions (run, pin, delete) drawn on a canvas node did nothing on a real mouse click: the node captured the pointer for dragging and the click went to the node instead. They work now; dragging is unchanged.
+
 ### Member management (Phase 47)
 - Owners change roles, remove members and reload the sign-in file from the Studio, with no restart. `reddington auth-entry <id> <role> --write` appends a new member to the file.
 
