@@ -52,6 +52,53 @@
         <input id="explorer-search" maxlength="80" spellcheck="false" autocomplete="off">
       </label>
       <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Explorer sections"></div>
+      <details id="agent-create-panel" class="agent-create-panel" hidden>
+        <summary>Create agent</summary>
+      <form id="agent-create" class="agent-create">
+        <label for="agent-create-id">Agent ID
+          <input id="agent-create-id" maxlength="64" spellcheck="false" required>
+        </label>
+        <label for="agent-create-name">Name
+          <input id="agent-create-name" maxlength="120" required>
+        </label>
+        <label for="agent-create-harness">Harness
+          <select id="agent-create-harness">
+            <option value="local_llama">Local llama</option>
+            <option value="openai_compatible">OpenAI-compatible</option>
+            <option value="hermes_acp">Hermes ACP</option>
+          </select>
+        </label>
+        <label for="agent-create-provider">Provider
+          <select id="agent-create-provider"></select>
+        </label>
+        <label for="agent-create-fallback">Fallback provider
+          <select id="agent-create-fallback"></select>
+        </label>
+        <label for="agent-create-class">Routing class
+          <select id="agent-create-class">
+            <option value="">Any</option>
+            <option value="standard">Standard</option>
+            <option value="abliterated">Abliterated</option>
+          </select>
+        </label>
+        <label for="agent-create-locality">Routing locality
+          <select id="agent-create-locality">
+            <option value="">Any</option>
+            <option value="local">Local</option>
+            <option value="cloud">Cloud</option>
+          </select>
+        </label>
+        <label for="agent-create-mode">Permission
+          <select id="agent-create-mode">
+            <option value="auto">Auto</option>
+            <option value="manual">Manual</option>
+            <option value="plan">Plan</option>
+            <option value="full_access">Full access</option>
+          </select>
+        </label>
+        <button type="submit">Create agent</button>
+      </form>
+      </details>
       <div id="explorer-list" class="explorer-list"></div>
       <p id="explorer-status" role="status"></p>
     </aside>
@@ -78,6 +125,7 @@
           <button id="add-join-node" type="button" data-kind="join">＋ Join branches</button>
           <button id="add-batch-node" type="button" data-kind="batch">＋ Batch items</button>
           <button id="add-llm-node" type="button" data-kind="llm">＋ LLM model</button>
+          <button id="add-agent-node" type="button" data-kind="agent">＋ Agent</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -105,6 +153,10 @@
           <button id="chat-run" class="primary" type="button">Send</button>
         </div>
         <pre id="plan-preview" aria-label="Plan preview">Plan previews appear here.</pre>
+        <section id="delegation-traces" aria-labelledby="delegation-traces-title">
+          <h3 id="delegation-traces-title">Delegation traces</h3>
+          <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
+        </section>
         <section id="permission-approvals" hidden>
           <h3>Pending approvals</h3>
           <ul id="permission-approval-list"></ul>
@@ -665,6 +717,55 @@
         <label for="llm-output">Output field
           <input id="llm-output" maxlength="64" spellcheck="false" value="reply">
         </label>
+      </section>
+      <section id="agent-fields" hidden>
+        <label for="agent-node-profile">Agent profile
+          <select id="agent-node-profile"></select>
+        </label>
+        <label for="agent-node-harness">Harness override
+          <select id="agent-node-harness">
+            <option value="">Profile default</option>
+            <option value="local_llama">Local llama</option>
+            <option value="openai_compatible">OpenAI-compatible</option>
+            <option value="hermes_acp">Hermes ACP</option>
+          </select>
+        </label>
+        <label for="agent-node-provider">Provider override
+          <select id="agent-node-provider"></select>
+        </label>
+        <label for="agent-node-fallback">Fallback provider
+          <select id="agent-node-fallback"></select>
+        </label>
+        <label for="agent-node-class">Routing class
+          <select id="agent-node-class">
+            <option value="">Profile default</option>
+            <option value="standard">Standard</option>
+            <option value="abliterated">Abliterated</option>
+          </select>
+        </label>
+        <label for="agent-node-locality">Routing locality
+          <select id="agent-node-locality">
+            <option value="">Profile default</option>
+            <option value="local">Local</option>
+            <option value="cloud">Cloud</option>
+          </select>
+        </label>
+        <label for="agent-node-skills">Bound skill IDs
+          <input id="agent-node-skills" maxlength="256" spellcheck="false" placeholder="skill-one, skill-two">
+        </label>
+        <label for="agent-node-instructions">System prompt
+          <textarea id="agent-node-instructions" rows="3" maxlength="4096"></textarea>
+        </label>
+        <label for="agent-node-prompt">Prompt
+          <textarea id="agent-node-prompt" rows="3" maxlength="4096"></textarea>
+        </label>
+        <label for="agent-node-depth">Max delegation depth
+          <input id="agent-node-depth" type="number" min="1" max="8" step="1">
+        </label>
+        <label for="agent-node-output">Output field
+          <input id="agent-node-output" maxlength="64" spellcheck="false" value="reply">
+        </label>
+        <pre id="agent-node-trace" aria-label="Selected agent trace">Select a run to inspect this agent.</pre>
       </section>
       <div id="mcp-node-fields" hidden>
         <label for="mcp-node-text">Text to preview

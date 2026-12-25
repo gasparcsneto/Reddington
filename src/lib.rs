@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod agent_profiles;
 pub mod backup;
 pub mod delegation;
 pub mod effects;

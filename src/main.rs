@@ -1,3 +1,4 @@
+mod agent_profiles_api;
 mod delegation_api;
 mod identity;
 mod inference;
@@ -752,6 +753,15 @@ fn app(
             }),
         )
         .route(
+            "/agent-profiles.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/agent-profiles.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -783,6 +793,7 @@ fn app(
         .merge(memory_sharing_api::routes())
         .merge(model_providers_api::routes())
         .merge(permission_api::routes())
+        .merge(agent_profiles_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -857,6 +868,153 @@ async fn work(store: Store, id: String) {
     loop {
         let worker = id.clone();
         match db(store.clone(), move |s| s.claim(&worker, now_ms())).await {
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Agent => {
+                let authorized = {
+                    let run_id = claim.run_id;
+                    let node_id = claim.node.id.clone();
+                    db(store.clone(), move |s| {
+                        s.authorize_agent_dispatch(run_id, &node_id)
+                    })
+                    .await
+                };
+                if authorized.is_err() {
+                    let claim_for_fail = claim.clone();
+                    let _ = db(store.clone(), move |s| {
+                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    continue;
+                }
+                let prepared = {
+                    let run_id = claim.run_id;
+                    let node = claim.node.clone();
+                    let input = claim.input.clone();
+                    db(store.clone(), move |s| {
+                        let view = s.run(run_id)?;
+                        let workflow =
+                            WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
+                                .workflow;
+                        s.prepare_agent_dispatch(&workflow, &node, &input)
+                    })
+                    .await
+                };
+                let started = now_ms();
+                let outcome = match prepared {
+                    Ok(dispatch) => {
+                        let mut used_fallback = false;
+                        let reply = if reddington::agent_profiles::can_dispatch(&dispatch.provider)
+                        {
+                            match reddington::workflow_model::dispatch(
+                                &reddington::agent_profiles::dispatch_request(&dispatch, false),
+                            )
+                            .await
+                            {
+                                Ok(text) => Ok(text),
+                                Err(_)
+                                    if dispatch
+                                        .fallback
+                                        .as_ref()
+                                        .is_some_and(reddington::agent_profiles::can_dispatch) =>
+                                {
+                                    used_fallback = true;
+                                    reddington::workflow_model::dispatch(
+                                        &reddington::agent_profiles::dispatch_request(
+                                            &dispatch, true,
+                                        ),
+                                    )
+                                    .await
+                                }
+                                Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
+                                    &dispatch.route,
+                                    &claim.input,
+                                )),
+                            }
+                        } else if dispatch
+                            .fallback
+                            .as_ref()
+                            .is_some_and(reddington::agent_profiles::can_dispatch)
+                        {
+                            used_fallback = true;
+                            match reddington::workflow_model::dispatch(
+                                &reddington::agent_profiles::dispatch_request(&dispatch, true),
+                            )
+                            .await
+                            {
+                                Ok(text) => Ok(text),
+                                Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
+                                    &dispatch.route,
+                                    &claim.input,
+                                )),
+                            }
+                        } else {
+                            Ok(reddington::sqlite::SqliteStore::local_agent_reply(
+                                &dispatch.route,
+                                &claim.input,
+                            ))
+                        };
+                        match reply {
+                            Ok(text) => {
+                                let route = dispatch.route.clone();
+                                let node = claim.node.clone();
+                                let input = claim.input.clone();
+                                let run_id = claim.run_id;
+                                let duration = now_ms().saturating_sub(started);
+                                db(store.clone(), move |s| {
+                                    let output = s.apply_agent_reply(
+                                        &node,
+                                        input,
+                                        &route,
+                                        &text,
+                                        used_fallback,
+                                    )?;
+                                    let workflow = {
+                                        let view = s.run(run_id)?;
+                                        WorkflowStore::revision(
+                                            s,
+                                            &view.workflow_id,
+                                            Some(view.revision),
+                                        )?
+                                        .workflow
+                                    };
+                                    let depth = reddington::agent_profiles::guard_delegation(
+                                        &workflow,
+                                        &node,
+                                        route.max_depth,
+                                    )
+                                    .unwrap_or(1);
+                                    s.record_delegation_trace(
+                                        reddington::agent_profiles::TraceWrite {
+                                            run_id,
+                                            node_id: &node.id,
+                                            route: &route,
+                                            status: "succeeded",
+                                            depth,
+                                            duration_ms: Some(duration),
+                                            summary: Some(&text),
+                                            output: Some(&output),
+                                            now: now_ms(),
+                                        },
+                                    )?;
+                                    Ok(output)
+                                })
+                                .await
+                                .map_err(|_| Failure::InvalidOutput)
+                            }
+                            Err(failure) => Err(failure),
+                        }
+                    }
+                    Err(_) => Err(Failure::InvalidOutput),
+                };
+                let finished = db(store.clone(), move |s| match outcome {
+                    Ok(output) => s.finish(&claim, &output, now_ms()),
+                    Err(failure) => s.fail(&claim, failure, now_ms()),
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle an agent step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Llm => {
                 let authorized = {
                     let run_id = claim.run_id;

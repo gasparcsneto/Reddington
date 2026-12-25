@@ -726,11 +726,11 @@ impl SqliteStore {
 
     pub(crate) fn validate_workflow_models(&self, workflow: &crate::model::Workflow) -> Result<()> {
         if workflow.schema_version < IR_VERSION {
-            if workflow
-                .nodes
-                .iter()
-                .any(|node| node.kind == crate::model::NodeKind::Llm || node.model.is_some())
-            {
+            if workflow.nodes.iter().any(|node| {
+                node.kind == crate::model::NodeKind::Llm
+                    || node.kind == crate::model::NodeKind::Agent
+                    || node.model.is_some()
+            }) {
                 return Err(Error::Invalid(
                     "LLM nodes require workflow schema_version 7".into(),
                 ));

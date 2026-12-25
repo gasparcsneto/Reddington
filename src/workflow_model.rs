@@ -243,6 +243,7 @@ mod tests {
             }),
             permission_mode: None,
             agent_id: None,
+            agent: None,
             position: None,
         };
         let input = json!({"text":"hello world"}).as_object().unwrap().clone();

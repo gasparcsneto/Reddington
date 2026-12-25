@@ -6,20 +6,26 @@ import { workflowWebhooks } from './workflow-webhooks.js'
 import { modelProviders } from './model-providers.js'
 import { visualExplorer } from './visual-explorer.js'
 import { studioViews } from './studio-views.js'
+import { agentProfiles } from './agent-profiles.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
-const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null }
+const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, traces: [] }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const providers = modelProviders(request)
+const agents = agentProfiles(request)
 const views = studioViews()
 const explorer = visualExplorer({
   request,
   onAdd: (entry) => addExplorerNode(entry),
   onOpenWorkflow: (id) => openWorkflow(id),
+  onCreateAgent: async (draft) => {
+    await agents.create(draft)
+    fillAgentSelects()
+  },
 })
 let inference
 let effect
@@ -289,7 +295,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -313,11 +319,31 @@ function draw() {
         }
       }
     }
-    if (node.agent_id) {
+    if (node.kind === 'agent' || node.agent_id) {
+      const profile = agents.profile(node.agent?.profile_id || node.agent_id)
       const agentBadge = document.createElement('span')
       agentBadge.className = 'node-badge'
-      agentBadge.textContent = node.agent_id
+      agentBadge.textContent = profile?.name ?? node.agent_id ?? node.agent?.profile_id ?? 'agent'
       badges.append(agentBadge)
+      const harnessBadge = document.createElement('span')
+      harnessBadge.className = 'node-badge'
+      harnessBadge.textContent = (node.agent?.harness || profile?.harness || 'agent').replaceAll('_', ' ')
+      badges.append(harnessBadge)
+      const providerId = node.agent?.provider_id || profile?.provider_id
+      const provider = providers.providers().find(item => item.id === providerId)
+      if (providerId) {
+        const providerBadge = document.createElement('span')
+        providerBadge.className = 'node-badge'
+        providerBadge.textContent = provider?.name ?? providerId
+        badges.append(providerBadge)
+      }
+      const classification = node.agent?.routing_classification || profile?.routing_classification || provider?.classification
+      if (classification) {
+        const tag = document.createElement('span')
+        tag.className = `node-badge node-badge-${classification}`
+        tag.textContent = classification
+        badges.append(tag)
+      }
     }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
@@ -412,6 +438,23 @@ function renderInspector() {
   byId('node-permission-control').hidden = !selected
   byId('node-permission-mode').value = selected?.permission_mode ?? ''
   byId('llm-fields').hidden = selected?.kind !== 'llm'
+  byId('agent-fields').hidden = selected?.kind !== 'agent'
+  if (selected?.kind === 'agent') {
+    fillAgentSelects()
+    const binding = selected.agent ?? {}
+    byId('agent-node-profile').value = binding.profile_id ?? selected.agent_id ?? ''
+    byId('agent-node-harness').value = binding.harness ?? ''
+    byId('agent-node-provider').value = binding.provider_id ?? ''
+    byId('agent-node-fallback').value = binding.fallback_provider_id ?? ''
+    byId('agent-node-class').value = binding.routing_classification ?? ''
+    byId('agent-node-locality').value = binding.routing_locality ?? ''
+    byId('agent-node-skills').value = (binding.skill_ids ?? []).join(', ')
+    byId('agent-node-instructions').value = binding.system_instructions ?? ''
+    byId('agent-node-prompt').value = binding.prompt ?? ''
+    byId('agent-node-depth').value = binding.max_depth ?? ''
+    byId('agent-node-output').value = binding.output_field ?? 'reply'
+    renderAgentTrace(selected.id, state.traces)
+  }
   if (selected?.kind === 'llm') {
     const binding = selected.model ?? {}
     byId('llm-provider').value = binding.provider_id ?? ''
@@ -434,6 +477,7 @@ function renderInspector() {
   byId('add-join-node').hidden = state.doc.schema_version === 2
   byId('add-batch-node').hidden = state.doc.schema_version === 2
   byId('add-llm-node').hidden = state.doc.schema_version === 2
+  byId('add-agent-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -551,6 +595,9 @@ function resetRun() {
   byId('events').replaceChildren()
   renderWaits([])
   renderBatches([])
+  state.traces = []
+  const traces = byId('delegation-trace-list')
+  if (traces) traces.replaceChildren()
 }
 
 function useDocument(doc, revision) {
@@ -684,6 +731,7 @@ function storeInspector() {
   storeJoinNames()
   storeBatch()
   storeLlm()
+  storeAgent()
   storeNodePermission()
 }
 
@@ -727,6 +775,93 @@ function storeLlm() {
     output_field: output,
   }
   markDirty()
+}
+
+function fillSelect(id, values, placeholder) {
+  const select = byId(id)
+  if (!select) return
+  const current = select.value
+  select.replaceChildren()
+  select.add(new Option(placeholder, ''))
+  for (const [value, label] of values) select.add(new Option(label, value))
+  if ([...select.options].some(option => option.value === current)) select.value = current
+}
+
+function fillAgentSelects() {
+  const profiles = agents.profiles().map(profile => [profile.id, `${profile.name} · ${profile.harness.replaceAll('_', ' ')}`])
+  const providerOptions = providers.providers().map(provider => [provider.id, `${provider.name} · ${provider.classification} · ${provider.locality}`])
+  fillSelect('agent-node-profile', profiles, 'Inline agent')
+  fillSelect('agent-node-provider', providerOptions, 'Profile default')
+  fillSelect('agent-node-fallback', providerOptions, 'None')
+  fillSelect('agent-create-provider', providerOptions, 'Auto route')
+  fillSelect('agent-create-fallback', providerOptions, 'None')
+}
+
+function storeAgent() {
+  const node = selectedNode()
+  if (node?.kind !== 'agent') return
+  const profile = byId('agent-node-profile').value
+  const skills = byId('agent-node-skills').value.split(',').map(item => item.trim()).filter(Boolean)
+  if (skills.some(id => !/^[A-Za-z0-9_-]{1,64}$/.test(id))) throw new Error('Use skill IDs with 1–64 letters, digits, hyphens or underscores.')
+  const output = byId('agent-node-output').value.trim() || 'reply'
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(output)) throw new Error('Use an output field with 1–64 letters, digits, hyphens or underscores.')
+  const depth = byId('agent-node-depth').value.trim()
+  const prompt = byId('agent-node-prompt').value.trim()
+  const instructions = byId('agent-node-instructions').value.trim()
+  node.agent_id = profile || undefined
+  node.agent = {
+    ...(profile ? { profile_id: profile } : {}),
+    ...(byId('agent-node-harness').value ? { harness: byId('agent-node-harness').value } : {}),
+    ...(byId('agent-node-provider').value ? { provider_id: byId('agent-node-provider').value } : {}),
+    ...(byId('agent-node-fallback').value ? { fallback_provider_id: byId('agent-node-fallback').value } : {}),
+    ...(byId('agent-node-class').value ? { routing_classification: byId('agent-node-class').value } : {}),
+    ...(byId('agent-node-locality').value ? { routing_locality: byId('agent-node-locality').value } : {}),
+    ...(skills.length ? { skill_ids: skills } : {}),
+    ...(instructions ? { system_instructions: instructions } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(depth ? { max_depth: Number(depth) } : {}),
+    output_field: output,
+  }
+  if (!node.agent.profile_id && !node.agent.provider_id && !node.agent.harness) {
+    throw new Error('Select an agent profile, harness, or provider.')
+  }
+  markDirty()
+}
+
+async function renderDelegationTraces(runId) {
+  const list = byId('delegation-trace-list')
+  if (!list) return
+  if (!runId) {
+    state.traces = []
+    list.replaceChildren()
+    return
+  }
+  const traces = await agents.traces(runId)
+  if (state.run !== runId) return
+  state.traces = traces
+  list.replaceChildren()
+  if (!traces.length) {
+    const empty = document.createElement('li')
+    empty.textContent = 'No agent steps in this run.'
+    list.append(empty)
+  } else {
+    for (const trace of traces) {
+      const item = document.createElement('li')
+      item.textContent = `${trace.node_id} · ${trace.agent_name ?? trace.agent_id ?? 'agent'} · ${trace.provider_id ?? 'unresolved'} · ${trace.permission_mode.replaceAll('_', ' ')} · ${trace.status.replaceAll('_', ' ')}`
+      if (trace.status === 'awaiting_approval') item.textContent += ' · approval gate pending'
+      list.append(item)
+    }
+  }
+  if (selectedNode()?.kind === 'agent') renderAgentTrace(selectedNode().id, traces)
+}
+
+function renderAgentTrace(nodeId, traces) {
+  const panel = byId('agent-node-trace')
+  if (!panel) return
+  const trace = (traces ?? state.traces ?? []).find(item => item.node_id === nodeId)
+  panel.textContent = trace
+    ? JSON.stringify(trace, null, 2)
+    : state.run ? 'No delegation trace for this agent yet.' : 'Select a run to inspect this agent.'
 }
 
 function storeBatch() {
@@ -792,6 +927,11 @@ async function save() {
   for (const node of state.doc.nodes.filter((node) => node.kind === 'llm')) {
     if (!node.model?.provider_id) throw new Error(`Select a model provider for ${node.id}.`)
     if (!node.model.prompt && !node.model.prompt_path) throw new Error(`Enter a prompt for ${node.id}.`)
+  }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'agent')) {
+    if (!node.agent?.profile_id && !node.agent?.provider_id && !node.agent?.harness) {
+      throw new Error(`Configure an agent profile for ${node.id}.`)
+    }
   }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
@@ -894,10 +1034,12 @@ function appendEvent(event) {
 async function updateRunEvent(id, source, event) {
   if (state.stream !== source) return
   appendEvent(event)
-  if (!event.kind.startsWith('run.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind)) return
+  if (!event.kind.startsWith('run.') && !event.kind.startsWith('step.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind)) return
   const current = await readWorkflowApi(`/api/runs/${id}`)
   if (state.stream !== source) return
   drawRun(current)
+  await refreshPermissionApprovals(id)
+  await renderDelegationTraces(id)
   if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
     stopStream()
     await refreshHistory()
@@ -949,6 +1091,7 @@ async function watch(id) {
   if (state.run !== id) return
   drawRun(run)
   await refreshPermissionApprovals(id)
+  await renderDelegationTraces(id)
   if (terminal.has(run.state)) {
     const events = await request(`/api/runs/${id}/events`)
     if (state.run === id) events.forEach(appendEvent)
@@ -1369,7 +1512,8 @@ function addNode(config) {
   if (config.kind === 'wait' && previousVersion < 4) state.doc.schema_version = 4
   if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
   if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
-  if (config.kind === 'llm') state.doc.schema_version = 7
+  if (config.kind === 'llm' && state.doc.schema_version < 7) state.doc.schema_version = 7
+  if (config.kind === 'agent') state.doc.schema_version = 8
   if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
   if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
@@ -1414,11 +1558,14 @@ function addExplorerNode(entry, position) {
       })
     }
   } else if (entry.tab === 'agents') {
+    const profile = agents.profile(entry.id)
+    const harness = profile?.harness
+      ?? (entry.agent?.kind === 'hermes_acp' ? 'hermes_acp' : 'local_llama')
     addNode({
-      kind: 'llm',
-      agent_id: entry.id,
-      model: {
-        provider_id: providers.providers().find(item => item.enabled && item.kind !== 'acp')?.id ?? 'llama-local',
+      kind: 'agent',
+      ...(profile ? { agent_id: profile.id } : {}),
+      agent: {
+        ...(profile ? { profile_id: profile.id } : { harness, provider_id: 'llama-local' }),
         prompt: `Delegate to ${entry.title} using the workflow input.`,
         output_field: 'reply',
       },
@@ -1477,6 +1624,20 @@ byId('add-batch-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   addNode({ kind: 'batch', item_path: ['items'], batch_size: 5 })
   byId('batch-path').focus()
+})
+byId('add-agent-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  const profile = agents.profiles().find(item => item.enabled) ?? { id: 'local-writer', name: 'Local writer' }
+  addNode({
+    kind: 'agent',
+    agent_id: profile.id,
+    agent: {
+      profile_id: profile.id,
+      prompt: 'Respond using the workflow input.',
+      output_field: 'reply',
+    },
+  })
+  byId('agent-node-prompt').focus()
 })
 byId('add-llm-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
@@ -1545,6 +1706,13 @@ async function previewPlan() {
   if (state.dirty || !state.revision) await save()
   const plan = await request(`/api/workflows/${state.doc.id}/plan`, { revision: state.revision })
   byId('plan-preview').textContent = JSON.stringify(plan, null, 2)
+  const list = byId('delegation-trace-list')
+  list.replaceChildren()
+  for (const node of plan.nodes.filter(item => item.kind === 'agent')) {
+    const item = document.createElement('li')
+    item.textContent = `${node.id} · ${node.agent_name ?? node.agent_id ?? 'agent'} · ${node.provider_id ?? 'unresolved'}${node.fallback_provider_id ? ` → ${node.fallback_provider_id}` : ''} · ${node.permission_mode.replaceAll('_', ' ')}${node.requires_approval ? ' · approval gate' : ''}`
+    list.append(item)
+  }
   if (views.mode() === 'canvas') views.apply('split')
   message(`Plan preview for revision ${plan.revision}.`)
   return plan
@@ -1586,6 +1754,7 @@ async function executeWorkflow() {
   if (views.mode() === 'canvas') views.apply('split')
   await watch(queued.run_id)
   await refreshPermissionApprovals(queued.run_id)
+  await renderDelegationTraces(queued.run_id)
   message(`Run #${queued.run_id} submitted.`)
 }
 byId('run').onclick = action(async () => {
@@ -1600,6 +1769,16 @@ byId('run').onclick = action(async () => {
 byId('preview-plan').onclick = action(previewPlan)
 byId('chat-run').onclick = action(async () => {
   const prompt = byId('chat-prompt').value.trim()
+  if (prompt === '/agents') {
+    await agents.refresh()
+    byId('plan-preview').textContent = agents.profiles().map(profile => `${profile.id} · ${profile.name} · ${profile.harness}`).join('\n') || 'No agent profiles.'
+    if (views.mode() === 'canvas') views.apply('split')
+    return
+  }
+  if (prompt === '/plan') {
+    await previewPlan()
+    return
+  }
   if (prompt) {
     const input = object(byId('input').value, 'Run input', workflowJson)
     input.prompt = prompt
@@ -3103,6 +3282,8 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     await providers.attach()
+    await agents.refresh()
+    fillAgentSelects()
     await explorer.refresh()
     const saved = await listWorkflows()
     const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)

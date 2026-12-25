@@ -17,12 +17,14 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, onAdd, onOpenWorkflow }) {
+export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }) {
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
   const tabList = document.getElementById('explorer-tabs')
   const list = document.getElementById('explorer-list')
   const status = document.getElementById('explorer-status')
+  const createForm = document.getElementById('agent-create')
+  const createPanel = document.getElementById('agent-create-panel')
   const state = { catalog: { providers: [], agents: [], skills: [], workflows: [] }, tab: 'providers' }
 
   function setStatus(text, error = false) {
@@ -83,9 +85,9 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow }) {
         .map(agent => ({
           tab: 'agents',
           id: agent.id,
-          kind: agent.kind === 'delegation' ? 'mcp_pure' : 'llm',
+          kind: agent.kind === 'delegation' ? 'mcp_pure' : 'agent',
           title: agent.name,
-          meta: agent.available ? agent.id : `${agent.id} · unavailable`,
+          meta: agent.available ? `${agent.id} · ${agent.kind.replaceAll('_', ' ')}` : `${agent.id} · unavailable`,
           badges: [{ text: agent.kind.replaceAll('_', ' '), kind: 'agent' }],
           agent,
         }))
@@ -129,6 +131,8 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow }) {
       }
       tabList.append(button)
     }
+    if (createPanel) createPanel.hidden = state.tab !== 'agents'
+    if (createForm) createForm.hidden = false
     list.replaceChildren()
     const items = entries()
     if (!items.length) {
@@ -152,6 +156,29 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow }) {
   }
 
   search.addEventListener('input', render)
+  if (createForm) {
+    createForm.onsubmit = async event => {
+      event.preventDefault()
+      if (!onCreateAgent) return
+      try {
+        await onCreateAgent({
+          id: document.getElementById('agent-create-id').value.trim(),
+          name: document.getElementById('agent-create-name').value.trim(),
+          harness: document.getElementById('agent-create-harness').value,
+          provider_id: document.getElementById('agent-create-provider').value || undefined,
+          fallback_provider_id: document.getElementById('agent-create-fallback').value || undefined,
+          routing_classification: document.getElementById('agent-create-class').value || undefined,
+          routing_locality: document.getElementById('agent-create-locality').value || undefined,
+          permission_mode: document.getElementById('agent-create-mode').value,
+        })
+        createForm.reset()
+        await refresh()
+        setStatus('Agent profile saved.')
+      } catch (error) {
+        setStatus(error.message, true)
+      }
+    }
+  }
   root.hidden = false
   render()
 

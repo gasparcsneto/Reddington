@@ -106,6 +106,18 @@ pub struct PlanNode {
     pub skill_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback_provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classification: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locality: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_ids: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -159,7 +171,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Wait
         | NodeKind::Join
         | NodeKind::Batch => ActionClass::Safe,
-        NodeKind::Llm => ActionClass::External,
+        NodeKind::Llm | NodeKind::Agent => ActionClass::External,
         NodeKind::McpPure => ActionClass::Mutating,
     }
 }
@@ -234,7 +246,26 @@ pub fn plan_workflow(workflow: &Workflow, revision: i64) -> Result<ExecutionPlan
                     .model
                     .as_ref()
                     .and_then(|binding| binding.skill_id.clone()),
-                agent_id: node.agent_id.clone(),
+                agent_id: node
+                    .agent
+                    .as_ref()
+                    .and_then(|binding| binding.profile_id.clone())
+                    .or_else(|| node.agent_id.clone()),
+                agent_name: None,
+                harness: node
+                    .agent
+                    .as_ref()
+                    .and_then(|binding| binding.harness.clone()),
+                fallback_provider_id: node
+                    .agent
+                    .as_ref()
+                    .and_then(|binding| binding.fallback_provider_id.clone()),
+                classification: None,
+                locality: None,
+                skill_ids: node
+                    .agent
+                    .as_ref()
+                    .and_then(|binding| binding.skill_ids.clone()),
             }
         })
         .collect();
@@ -310,6 +341,23 @@ fn planned_output(node: &Node, mut input: Payload) -> Result<Payload> {
     }
     if let Some(agent) = &node.agent_id {
         input.insert("agent_id".into(), Value::String(agent.clone()));
+    }
+    if let Some(binding) = &node.agent {
+        if let Some(profile) = &binding.profile_id {
+            input.insert("agent_id".into(), Value::String(profile.clone()));
+        }
+        if let Some(harness) = &binding.harness {
+            input.insert("harness".into(), Value::String(harness.clone()));
+        }
+        if let Some(provider) = &binding.provider_id {
+            input.insert("model_provider".into(), Value::String(provider.clone()));
+        }
+        if let Some(fallback) = &binding.fallback_provider_id {
+            input.insert("fallback_provider".into(), Value::String(fallback.clone()));
+        }
+        if let Some(skills) = &binding.skill_ids {
+            input.insert("skill_ids".into(), json!(skills));
+        }
     }
     let encoded = serde_json::to_string(&input).unwrap_or_default();
     if contains_secret_material(&encoded) {
@@ -443,7 +491,34 @@ impl SqliteStore {
             return Err(Error::Invalid("invalid workflow id".into()));
         }
         let revision = WorkflowStore::revision(self, workflow_id, revision_number)?;
-        plan_workflow(&revision.workflow, revision.revision)
+        let mut plan = plan_workflow(&revision.workflow, revision.revision)?;
+        for node in &mut plan.nodes {
+            if node.kind != NodeKind::Agent {
+                continue;
+            }
+            let Some(workflow_node) = revision.workflow.node(&node.id) else {
+                continue;
+            };
+            if let Ok(route) = self.resolve_agent_route(&revision.workflow, workflow_node) {
+                node.agent_id = route.agent_id;
+                node.agent_name = Some(route.agent_name);
+                node.harness = Some(route.harness);
+                node.provider_id = Some(route.provider_id);
+                node.fallback_provider_id = route.fallback_provider_id;
+                node.classification = Some(match route.classification {
+                    crate::model_providers::Classification::Standard => "standard".into(),
+                    crate::model_providers::Classification::Abliterated => "abliterated".into(),
+                });
+                node.locality = Some(match route.locality {
+                    crate::model_providers::Locality::Local => "local".into(),
+                    crate::model_providers::Locality::Cloud => "cloud".into(),
+                });
+                node.skill_ids = Some(route.skill_ids);
+                node.permission_mode = route.permission_mode;
+                node.requires_approval = route.requires_approval;
+            }
+        }
+        Ok(plan)
     }
 
     pub fn permission_gates(&self, run_id: i64) -> Result<Vec<PermissionGate>> {
@@ -524,6 +599,7 @@ impl SqliteStore {
         )?;
         settle_run(&tx, run_id, now)?;
         tx.commit()?;
+        self.refresh_delegation_traces(run_id, now)?;
         self.permission_gates(run_id)?
             .into_iter()
             .find(|gate| gate.node_id == node_id)
@@ -588,12 +664,24 @@ impl SqliteStore {
                 available: false,
             });
         }
+        for profile in self.list_agent_profiles()? {
+            agents.push(NavigatorAgent {
+                id: profile.id,
+                name: profile.name,
+                kind: profile.harness,
+                available: profile.enabled,
+            });
+        }
         Ok(NavigatorCatalog {
             providers,
             agents,
             skills: self.published_skill_catalog()?,
             workflows: WorkflowStore::workflows(self)?,
         })
+    }
+
+    pub fn authorize_agent_dispatch(&self, run_id: i64, node_id: &str) -> Result<()> {
+        self.authorize_llm_dispatch(run_id, node_id)
     }
 
     pub fn authorize_llm_dispatch(&self, run_id: i64, node_id: &str) -> Result<()> {
