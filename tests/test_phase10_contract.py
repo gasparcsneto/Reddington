@@ -31,6 +31,8 @@ class PhaseTenContractTests(unittest.TestCase):
         self.assertIn("focusItem", explorer)
         live = (ROOT / "web" / "studio-live.js").read_text()
         self.assertIn("openInbox", live)
+        server = (ROOT / "src" / "main.rs").read_text()
+        self.assertIn("/command-palette.js", server)
 
     def test_readme_and_guide_describe_consolidated_studio(self):
         readme = (ROOT / "README.md").read_text()

@@ -78,9 +78,15 @@ export function commandPalette({ collectItems }) {
       const title = document.createElement('strong')
       title.textContent = item.title
       const meta = document.createElement('span')
+      meta.className = 'command-palette-meta'
       meta.textContent = item.hint ?? item.group
       row.append(title, meta)
-      for (const itemBadge of item.badges ?? []) row.append(badge(itemBadge.text, itemBadge.kind))
+      if (item.badges?.length) {
+        const badges = document.createElement('div')
+        badges.className = 'command-palette-badges'
+        for (const itemBadge of item.badges) badges.append(badge(itemBadge.text, itemBadge.kind))
+        row.append(badges)
+      }
       row.onclick = () => invoke(index)
       results.append(row)
     })
