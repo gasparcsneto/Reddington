@@ -30,7 +30,8 @@ class Phase39ContractTests(unittest.TestCase):
         self.assertIn(".env_clear()", oauth)
         helper = (ROOT / "integrations" / "oauth_token.py").read_text()
         self.assertNotIn("print(", helper)
-        self.assertNotIn("open(", helper)
+        # The helper never opens a file (urlopen is the only "open").
+        self.assertNotRegex(helper, r"(?<!url)open\(")
 
     def test_plugins_are_declarative_and_wasm_is_refused(self):
         hub = (ROOT / "src" / "integrations_hub.rs").read_text()
