@@ -84,7 +84,36 @@ export function runReplay({
         meta.textContent = `${step.duration_ms} ms · retries ${step.retries}${step.pinned ? ' · PIN' : ''}`
         const io = document.createElement('pre')
         io.textContent = `in ${preview(step.input_preview)} · out ${preview(step.output_preview)}${step.error ? ` · ${step.error}` : ''}`
-        snapshot.append(title, meta, io)
+        snapshot.append(title, meta)
+        const schema = step.schema_valid ?? step.output_preview?.schema_valid
+        const schemaPanel = document.getElementById('output-schema-replay')
+        if (schema === true || schema === false) {
+          const badge = document.createElement('span')
+          badge.className = schema ? 'schema-badge-ok' : 'schema-badge-bad'
+          badge.textContent = schema ? 'JSON ✓' : 'JSON ✗'
+          snapshot.append(badge)
+          if (schemaPanel) {
+            schemaPanel.hidden = false
+            schemaPanel.replaceChildren(badge.cloneNode(true))
+          }
+        } else if (schemaPanel) {
+          schemaPanel.hidden = true
+          schemaPanel.replaceChildren()
+        }
+        snapshot.append(io)
+        const loopPanel = document.getElementById('loop-results-replay')
+        if (loopPanel) {
+          const results = step.results ?? step.output_preview?.results
+          loopPanel.hidden = !(step.node_kind === 'loop' && Array.isArray(results))
+          loopPanel.replaceChildren()
+          if (!loopPanel.hidden) {
+            for (const item of results) {
+              const row = document.createElement('pre')
+              row.textContent = `#${item.index} · ${item.status} · ${item.duration_ms ?? 0} ms\n${preview(item.output ?? item.error)}`
+              loopPanel.append(row)
+            }
+          }
+        }
       }
     }
     onStep?.(step)
@@ -118,6 +147,11 @@ export function runReplay({
     state.open = false
     state.timeline = null
     if (bar) bar.hidden = true
+    const loopPanel = document.getElementById('loop-results-replay')
+    if (loopPanel) {
+      loopPanel.hidden = true
+      loopPanel.replaceChildren()
+    }
     paint()
     if (getDoc?.()) draw?.()
   }

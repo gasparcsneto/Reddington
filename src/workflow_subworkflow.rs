@@ -275,6 +275,12 @@ fn execute_pure_graph(
                         output = crate::workflow_code::apply_code(binding, &vars, &output, plan)?;
                     }
                 }
+                NodeKind::Loop => {
+                    if let Some(binding) = &node.loop_node {
+                        let vars = store.vars_for_workflow(&workflow.id).unwrap_or_default();
+                        output = crate::workflow_loop::apply_loop(binding, &vars, &output, plan)?;
+                    }
+                }
                 NodeKind::Subworkflow => {
                     let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
                         Error::Invalid("subworkflow nodes require a binding".into())

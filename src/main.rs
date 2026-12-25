@@ -1085,6 +1085,24 @@ fn app(
             }),
         )
         .route(
+            "/loop-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/loop-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/output-schema.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/output-schema.js"),
+                )
+            }),
+        )
+        .route(
             "/canvas-annotations.js",
             get(|| async {
                 (
@@ -1310,6 +1328,8 @@ async fn work(store: Store, id: String) {
                         };
                         match reply {
                             Ok(text) => {
+                                let repaired =
+                                    repair_schema_reply(store.clone(), &claim.node, text).await;
                                 let route = dispatch.route.clone();
                                 let node = claim.node.clone();
                                 let input = claim.input.clone();
@@ -1320,7 +1340,7 @@ async fn work(store: Store, id: String) {
                                         &node,
                                         input,
                                         &route,
-                                        &text,
+                                        &repaired,
                                         used_fallback,
                                     )?;
                                     let workflow = {
@@ -1346,7 +1366,7 @@ async fn work(store: Store, id: String) {
                                             status: "succeeded",
                                             depth,
                                             duration_ms: Some(duration),
-                                            summary: Some(&text),
+                                            summary: Some(&repaired),
                                             output: Some(&output),
                                             now: now_ms(),
                                         },
@@ -1448,6 +1468,14 @@ async fn work(store: Store, id: String) {
                     continue;
                 }
                 let outcome = run_router_claim(store.clone(), &claim).await;
+                let outcome = match outcome {
+                    Ok((binding, routed_to, attempts, output)) => {
+                        let repaired =
+                            repair_schema_reply(store.clone(), &claim.node, output).await;
+                        Ok((binding, routed_to, attempts, repaired))
+                    }
+                    Err(failure) => Err(failure),
+                };
                 let finished = db(store.clone(), move |s| match outcome {
                     Ok((binding, routed_to, attempts, output)) => {
                         s.finish_router(&claim, &binding, &routed_to, attempts, &output, now_ms())
@@ -1488,6 +1516,76 @@ async fn work(store: Store, id: String) {
                 if finished.is_err() {
                     eprintln!("worker could not settle a code step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Loop => {
+                if reddington::workflow_pin::is_pinned(&claim.node) {
+                    let finished = db(store.clone(), move |s| {
+                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                        s.finish(&claim, &output, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a pinned loop step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    continue;
+                }
+                let action = claim
+                    .node
+                    .loop_node
+                    .as_ref()
+                    .map(|binding| binding.action_kind);
+                if matches!(
+                    action,
+                    Some(
+                        reddington::workflow_loop::LoopActionKind::Llm
+                            | reddington::workflow_loop::LoopActionKind::Router
+                    )
+                ) {
+                    let authorized = {
+                        let run_id = claim.run_id;
+                        let node_id = claim.node.id.clone();
+                        db(store.clone(), move |s| {
+                            s.authorize_llm_dispatch(run_id, &node_id)
+                        })
+                        .await
+                    };
+                    if authorized.is_err() {
+                        let claim_for_fail = claim.clone();
+                        let _ = db(store.clone(), move |s| {
+                            s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                        })
+                        .await;
+                        continue;
+                    }
+                    let outcome = run_loop_provider_claim(store.clone(), &claim).await;
+                    let finished = db(store.clone(), move |s| match outcome {
+                        Ok(output) => {
+                            s.record_loop_progress(
+                                claim.run_id,
+                                &claim.node.id,
+                                &output,
+                                now_ms(),
+                            )?;
+                            s.finish(&claim, &output, now_ms())
+                        }
+                        Err(failure) => s.fail(&claim, failure, now_ms()),
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a loop step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                } else {
+                    let finished = db(store.clone(), move |s| {
+                        s.execute_loop_claim(&claim, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a loop step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
                 }
             }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Http => {
@@ -1688,12 +1786,16 @@ async fn work(store: Store, id: String) {
                 };
                 let outcome = match prepared {
                     Ok(request) => match reddington::workflow_model::dispatch(&request).await {
-                        Ok(text) => reddington::workflow_model::apply_reply(
-                            &claim.node,
-                            claim.input.clone(),
-                            &text,
-                        )
-                        .map_err(|_| Failure::InvalidOutput),
+                        Ok(text) => {
+                            let repaired =
+                                repair_schema_reply(store.clone(), &claim.node, text).await;
+                            reddington::workflow_model::apply_reply(
+                                &claim.node,
+                                claim.input.clone(),
+                                &repaired,
+                            )
+                            .map_err(|_| Failure::InvalidOutput)
+                        }
                         Err(failure) => Err(failure),
                     },
                     Err(_) => Err(Failure::InvalidOutput),
@@ -1725,6 +1827,236 @@ async fn work(store: Store, id: String) {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         }
+    }
+}
+
+async fn repair_schema_reply(store: Store, node: &model::Node, reply: String) -> String {
+    let mut probe = model::Payload::new();
+    probe.insert("reply".into(), json!(reply.clone()));
+    if node.kind == NodeKind::Llm
+        && let Some(binding) = &node.model
+    {
+        probe.insert(binding.output_key().to_owned(), json!(reply.clone()));
+    }
+    if node.kind == NodeKind::Agent
+        && let Some(binding) = &node.agent
+    {
+        probe.insert(binding.output_key().to_owned(), json!(reply.clone()));
+    }
+    if reddington::workflow_output_schema::attach(node, &mut probe).is_err() {
+        return reply;
+    }
+    if !reddington::workflow_output_schema::needs_repair(node, &probe) {
+        return reply;
+    }
+    let prompt = reddington::workflow_output_schema::repair_prompt(node, &probe);
+    let provider_id = node
+        .model
+        .as_ref()
+        .map(|binding| binding.provider_id.clone())
+        .or_else(|| {
+            node.agent
+                .as_ref()
+                .and_then(|binding| binding.provider_id.clone())
+        })
+        .or_else(|| {
+            node.router
+                .as_ref()
+                .and_then(|binding| binding.provider_chain.first().cloned())
+        })
+        .unwrap_or_else(|| "llama-local".into());
+    let prepared = {
+        let provider_id = provider_id.clone();
+        let prompt = prompt.clone();
+        db(store, move |s| {
+            let provider = s.model_provider(&provider_id)?;
+            Ok(reddington::workflow_model::DispatchRequest {
+                model_id: provider.model_id.clone(),
+                provider,
+                prompt,
+                skill_markdown: None,
+            })
+        })
+        .await
+    };
+    match prepared {
+        Ok(request) => reddington::workflow_model::dispatch(&request)
+            .await
+            .unwrap_or(reply),
+        Err(_) => reply,
+    }
+}
+
+async fn run_loop_provider_claim(
+    store: Store,
+    claim: &model::Claim,
+) -> std::result::Result<model::Payload, Failure> {
+    let prepared = {
+        let node = claim.node.clone();
+        let input = claim.input.clone();
+        let run_id = claim.run_id;
+        db(store.clone(), move |s| {
+            let view = s.run(run_id)?;
+            let binding = node
+                .loop_node
+                .clone()
+                .ok_or_else(|| model::Error::Invalid("loop nodes require a loop binding".into()))?;
+            binding.validate()?;
+            let vars = s.vars_for_workflow(&view.workflow_id)?;
+            let items = reddington::workflow_loop::resolve_items(&binding, &input)?;
+            Ok((binding, vars, items))
+        })
+        .await
+        .map_err(|_| Failure::InvalidOutput)?
+    };
+    let (binding, vars, items) = prepared;
+    let items_total = items.len();
+    let cap = binding.max_iterations() as usize;
+    let truncated = items_total > cap;
+    let slice: Vec<_> = items.into_iter().take(cap).collect();
+    let total = slice.len();
+    let mut results = Vec::new();
+    for (index, item) in slice.iter().enumerate() {
+        let started = std::time::Instant::now();
+        let payload =
+            reddington::workflow_loop::item_payload(&binding, &claim.input, item, index, total);
+        let outcome = dispatch_loop_item(store.clone(), &binding, &vars, &payload).await;
+        let duration_ms = started.elapsed().as_millis() as u64;
+        match outcome {
+            Ok(output) => results.push(reddington::workflow_loop::LoopItemResult {
+                index,
+                status: "ok".into(),
+                output,
+                error: None,
+                duration_ms,
+            }),
+            Err(error) => {
+                results.push(reddington::workflow_loop::LoopItemResult {
+                    index,
+                    status: "error".into(),
+                    output: serde_json::Value::Null,
+                    error: Some(error),
+                    duration_ms,
+                });
+                if !binding.continue_on_error {
+                    return Err(Failure::InvalidOutput);
+                }
+            }
+        }
+        let preview = format!("loop item {index}");
+        let run_id = claim.run_id;
+        let node_id = claim.node.id.clone();
+        let _ = db(store.clone(), move |s| {
+            s.record_loop_progress(
+                run_id,
+                &node_id,
+                &{
+                    let mut payload = model::Payload::new();
+                    payload.insert("processed".into(), json!(index + 1));
+                    payload
+                },
+                now_ms(),
+            )
+        })
+        .await;
+        let _ = preview;
+    }
+    reddington::workflow_loop::finish_provider_loop(
+        &claim.input,
+        &binding,
+        items_total,
+        truncated,
+        results,
+    )
+    .map_err(|_| Failure::InvalidOutput)
+}
+
+async fn dispatch_loop_item(
+    store: Store,
+    binding: &reddington::workflow_loop::LoopBinding,
+    vars: &std::collections::BTreeMap<String, String>,
+    payload: &model::Payload,
+) -> std::result::Result<serde_json::Value, String> {
+    match binding.action_kind {
+        reddington::workflow_loop::LoopActionKind::Llm => {
+            let provider_id = binding
+                .provider_id
+                .clone()
+                .ok_or_else(|| "loop llm actions require a provider_id".to_string())?;
+            let prompt_template = binding.prompt.clone().unwrap_or_else(|| "{{item}}".into());
+            let prompt = reddington::workflow_loop::interpolate_loop(
+                &prompt_template,
+                vars,
+                payload,
+                binding.item_var(),
+            )
+            .map_err(|error| error.to_string())?;
+            let request = {
+                let provider_id = provider_id.clone();
+                let prompt = prompt.clone();
+                db(store, move |s| {
+                    let provider = s.model_provider(&provider_id)?;
+                    Ok(reddington::workflow_model::DispatchRequest {
+                        model_id: provider.model_id.clone(),
+                        provider,
+                        prompt,
+                        skill_markdown: None,
+                    })
+                })
+                .await
+                .map_err(|_| "provider is unreachable".to_string())?
+            };
+            let text = reddington::workflow_model::dispatch(&request)
+                .await
+                .map_err(|_| "provider dispatch failed".to_string())?;
+            Ok(reddington::workflow_loop::parse_rendered(&text))
+        }
+        reddington::workflow_loop::LoopActionKind::Router => {
+            let router = binding
+                .router
+                .clone()
+                .ok_or_else(|| "loop router actions require a router binding".to_string())?;
+            let prompt = reddington::workflow_loop::interpolate_loop(
+                &router.prompt,
+                vars,
+                payload,
+                binding.item_var(),
+            )
+            .map_err(|error| error.to_string())?;
+            let mut last_error = "router exhausted every provider".to_string();
+            for provider_id in &router.provider_chain {
+                let request = {
+                    let provider_id = provider_id.clone();
+                    let prompt = prompt.clone();
+                    db(store.clone(), move |s| {
+                        let provider = s.model_provider(&provider_id)?;
+                        Ok(reddington::workflow_model::DispatchRequest {
+                            model_id: provider.model_id.clone(),
+                            provider,
+                            prompt,
+                            skill_markdown: None,
+                        })
+                    })
+                    .await
+                };
+                match request {
+                    Ok(request) => {
+                        match reddington::workflow_router::dispatch_provider(&request).await {
+                            Ok(text) => {
+                                return Ok(json!({
+                                    "routed_to": provider_id,
+                                    "output": text,
+                                }));
+                            }
+                            Err(error) => last_error = error,
+                        }
+                    }
+                    Err(_) => last_error = "provider is unreachable".into(),
+                }
+            }
+            Err(last_error)
+        }
+        _ => Err("loop provider dispatch requires llm or router".into()),
     }
 }
 

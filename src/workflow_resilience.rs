@@ -586,6 +586,7 @@ pub fn templates() -> Vec<WorkflowTemplate> {
         crate::workflow_router::smart_fallback_template(),
         crate::workflow_human_input::human_reviewed_draft_template(),
         crate::workflow_code::data_pipeline_template(),
+        crate::workflow_loop::classifier_template(),
     ]
 }
 

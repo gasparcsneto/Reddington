@@ -41,6 +41,12 @@ pub struct TimelineStep {
     pub routed_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strategy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub results: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_valid: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub validation_errors: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -169,6 +175,19 @@ impl SqliteStore {
                     .and_then(|payload| payload.get("strategy"))
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
+                results: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("results").map(redact_value)),
+                schema_valid: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("schema_valid"))
+                    .and_then(Value::as_bool),
+                validation_errors: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("validation_errors").map(redact_value)),
             });
         }
         steps.sort_by(|left, right| {

@@ -100,7 +100,8 @@ fn settle_pinned_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
             if is_plan(mode) {
                 continue;
             }
-            let output = pinned_payload(node)?;
+            let mut output = pinned_payload(node)?;
+            crate::workflow_output_schema::attach(node, &mut output)?;
             crate::workflow_resilience::mark_started(tx, run, &node_id, now)?;
             finish_step(tx, run, &node_id, &output, now)?;
             event(tx, run, Some(&node_id), "step.pinned", now)?;

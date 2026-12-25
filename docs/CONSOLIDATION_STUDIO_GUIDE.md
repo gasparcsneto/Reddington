@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–19 landed, including sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–20 landed, including visual for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -31,12 +31,12 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
 - **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step.
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `loop`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step. **Insert Loop Node** adds a schema-20 for-each / map-over-items step.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–19 node catalog
+## Schema 1–20 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -61,8 +61,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 17 | Router (`fallback_chain` / `content_route` / `local_first`) |
 | 18 | Human input (`human_input` form and approval gate) |
 | 19 | Sandboxed Python `code` node and canvas sticky-note `annotations` |
+| 20 | For-each `loop` node and structured JSON `output_schema` on `llm` / `agent` / `router` |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19. Schema 1–19 documents remain valid. Loop nodes and `output_schema` require schema 20.
 
 ## Provider registry and secret hygiene
 
@@ -224,9 +225,9 @@ Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published*
 
 ## AI workflow generator
 
-`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-18 graph, or schema 19 when a `code` node is synthesized, with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
+`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-18 graph, schema 19 when a `code` node is synthesized, or schema 20 when a `loop` node is synthesized, with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
 
-When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-18 / schema-19 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, human input / revisão humana / aprovação humana / formulário / revisar antes, code / código / script / python / calcular / parser, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
+When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-18 / schema-19 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, human input / revisão humana / aprovação humana / formulário / revisar antes, code / código / script / python / calcular / parser, loop / para cada item / iterar / processar lista / lote / batch, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
 
 Open **Generate Workflow** in the topbar, Chat / Split **Generate**, `Cmd/Ctrl+K` → **Generate Workflow from Prompt**, or type `/generate <description>` in Chat. The modal shows the node summary and preview badges, then **Apply to Canvas** records Undo/Redo and keeps the auto-layout.
 
@@ -319,3 +320,19 @@ Schema-19 workflows may store optional `annotations`: `{ id, kind: "sticky", tit
 Sticky notes render behind nodes, follow zoom / pan, and support drag-to-move, a color picker, inline title / body edit, and delete. They participate in Undo / Redo, Workflow JSON Export / Import, Version History diff / restore, and Workspace Bundles.
 
 Add a note from the canvas toolbar **+ Note** or `Cmd/Ctrl+K` → **Add Sticky Note**.
+
+## Visual for-each loop
+
+A schema-20 `loop` node maps over items in an upstream JSON array. Config fields: `items_path` (dot-path such as `items`, `results`, or `chunks`; empty uses `items` or the single array field on the payload), optional `fallback_items` for standalone tests, `item_var` (default `item`, plus `{{index}}` and `{{total}}`), `mode` (`sequential` or `parallel`), `max_iterations` (default `25`, hard cap `100`), `action_kind` (`template`, sandboxed `code`, `llm`, or `router`), and `continue_on_error`.
+
+Live output is `{ items_total, processed, succeeded, failed, truncated, results: [{ index, status, output, error, duration_ms }] }`. Plan dry-run records planned item results with no provider calls. Pinning, retry / `on_error`, secret redaction, SSE `step.loop_item` events, `GET /api/runs/{id}/timeline`, and `POST /api/workflows/preflight` apply.
+
+The canvas card shows `FOR-EACH · SEQ · MAX 25` chips. The Inspector edits items path, mode, cap, action kind, and the template / code / provider picker with `standard` / `abliterated` badges. The Templates gallery includes **Batch Item Classifier & Summarizer Loop**. `Cmd/Ctrl+K` includes **Insert Loop Node**. Offline generate synthesizes a `loop` node when the prompt mentions para cada item, loop, iterar, processar lista, lote, or batch.
+
+## Structured JSON Schema output validator
+
+`llm`, `agent`, and `router` nodes may carry optional `output_schema` plus `repair_on_invalid`. The schema is either a field-to-type map (`"string" | "number" | "boolean" | "array" | "object"`) or a JSON Schema object `{ type: "object", required: [...], properties: {...} }`.
+
+The shared validator extracts JSON from raw or markdown-fenced output, checks required keys and types, and attaches `{ schema_valid, parsed_json, validation_errors }` to the step output. When `repair_on_invalid` is true, a live provider call retries once with a targeted JSON-repair prompt. `POST /api/workflows/preflight` flags malformed schemas before execution.
+
+The Inspector shows a **Structured JSON Output Schema** editor and repair toggle. Run Output and the Replay Scrubber show `JSON ✓` / `JSON ✗` badges.

@@ -68,6 +68,7 @@ struct Intents {
     router: bool,
     human_input: bool,
     code: bool,
+    loop_items: bool,
     memory: bool,
     checkpoint: bool,
 }
@@ -132,9 +133,9 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "You generate Reddington schema-18 or schema-19 N8N-style workflow graphs as JSON only.\n\
+        "You generate Reddington schema-18, schema-19, or schema-20 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18, or 19 when a code node or sticky annotations are present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, memory, checkpoint, set.\n
+         schema_version must be 18, 19 when a code node or sticky annotations are present, or 20 when a loop node or output_schema is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -300,7 +301,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.crew
             && !intents.router
             && !intents.human_input
-            && !intents.code)
+            && !intents.code
+            && !intents.loop_items)
     {
         chain.push(json!({
             "id": "shape",
@@ -314,6 +316,19 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
     }
     if intents.code {
         chain.push(code_node());
+    }
+    if intents.loop_items {
+        chain.push(json!({
+            "id": "seed",
+            "kind": "set",
+            "fields": {
+                "items": [
+                    {"id": "a1", "text": "Invoice 104 is overdue"},
+                    {"id": "b2", "text": "Customer asked for a refund"}
+                ]
+            }
+        }));
+        chain.push(loop_node());
     }
     if intents.router {
         chain.push(router_node(providers, prompt));
@@ -817,6 +832,20 @@ fn detect_intents(prompt: &str) -> Intents {
                 "snippet",
             ],
         ),
+        loop_items: contains_any(
+            &text,
+            &[
+                "para cada item",
+                "for each",
+                "loop",
+                "iterar",
+                "processar lista",
+                "lote",
+                "batch",
+                "map over",
+                "foreach",
+            ],
+        ),
         memory: contains_any(
             &text,
             &[
@@ -1140,6 +1169,7 @@ fn node_label(node: &crate::model::Node) -> String {
         crate::model::NodeKind::Router => "Smart model router".into(),
         crate::model::NodeKind::HumanInput => "Human input form".into(),
         crate::model::NodeKind::Code => "Sandboxed Python code".into(),
+        crate::model::NodeKind::Loop => "For-each loop".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1152,7 +1182,14 @@ fn node_label(node: &crate::model::Node) -> String {
 }
 
 fn generated_schema(workflow: &Workflow) -> u32 {
-    if workflow
+    if workflow.nodes.iter().any(|node| {
+        node.kind == crate::model::NodeKind::Loop
+            || node.loop_node.is_some()
+            || node.output_schema.is_some()
+            || node.repair_on_invalid
+    }) {
+        20
+    } else if workflow
         .nodes
         .iter()
         .any(|node| node.kind == crate::model::NodeKind::Code)
@@ -1162,6 +1199,23 @@ fn generated_schema(workflow: &Workflow) -> u32 {
     } else {
         18
     }
+}
+
+fn loop_node() -> Value {
+    json!({
+        "id": "each",
+        "kind": "loop",
+        "loop": {
+            "items_path": "items",
+            "item_var": "item",
+            "mode": "sequential",
+            "max_iterations": 25,
+            "action_kind": "template",
+            "continue_on_error": true,
+            "template": "{\"id\":\"{{item.id}}\",\"summary\":\"{{item.text}}\"}",
+            "fallback_items": [{"id": "demo", "text": "standalone item"}]
+        }
+    })
 }
 
 fn code_node() -> Value {
