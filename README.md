@@ -62,7 +62,10 @@ Open **http://127.0.0.1:3217**. SQLite defaults to `.reddington/workflows.sqlite
 ```sh
 cargo run --locked -- run --workflow tests/fixtures/workflow-headless-pipeline.json --input '{"query":"alpha","reply":"hello"}'
 cargo run --locked -- run --workflow phase35-headless --input-file input.json --timeout 120
+cargo run --locked -- run --workflow summarise-docs --attach report.pdf --attach notes.txt
 ```
+
+`--attach FILE` (up to 8, 10 MiB each) stores a local file in the workflow's workspace File Vault and lists it under `input.attachments`, where `media` nodes and multimodal models pick it up.
 
 `--workflow` takes a workflow JSON file (a bare document, a `{"workflow": ...}` publication, or a Studio **Export JSON** bundle) or the id of a stored workflow. A file is published as a new revision only when it differs from the stored one. The final run view is printed as JSON. Exit codes: `0` succeeded, `1` failed / dead-letter / cancelled, `2` timed out and cancelled, `3` paused for human input, `64` invalid invocation. Secrets are never accepted as flags; nodes keep resolving `api_key_env` names from the environment. The toolbar **Copy CLI** button copies the command for the open workflow.
 

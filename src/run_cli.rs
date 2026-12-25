@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-pub(crate) const USAGE: &str = "usage: reddington run --workflow <FILE|ID> [--input JSON | --input-file PATH] [--workspace ID] [--revision N] [--timeout SECONDS]";
+pub(crate) const USAGE: &str = "usage: reddington run --workflow <FILE|ID> [--input JSON | --input-file PATH] [--attach FILE]... [--workspace ID] [--revision N] [--timeout SECONDS]";
 pub(crate) const EXIT_SUCCEEDED: i32 = 0;
 pub(crate) const EXIT_FAILED: i32 = 1;
 pub(crate) const EXIT_TIMEOUT: i32 = 2;
@@ -23,6 +23,7 @@ const DEFAULT_TIMEOUT_SECONDS: u64 = 300;
 const MAX_TIMEOUT_SECONDS: u64 = 86_400;
 const MAX_DOCUMENT_BYTES: u64 = 2 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(40);
+const MAX_ATTACHMENTS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Options {
@@ -31,6 +32,8 @@ pub(crate) struct Options {
     pub workspace: Option<String>,
     pub revision: Option<i64>,
     pub timeout: Duration,
+    /// Local files to put in the workspace File Vault and hand to the run as `input.attachments`.
+    pub attachments: Vec<String>,
 }
 
 /// Reports an invocation or setup error without starting a run.
@@ -69,6 +72,7 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Error> {
     let mut workspace = None;
     let mut revision = None;
     let mut timeout = None;
+    let mut attachments = Vec::new();
     let mut cursor = arguments.iter();
     while let Some(flag) = cursor.next() {
         let (name, inline) = match flag.split_once('=') {
@@ -115,6 +119,16 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Error> {
                     return Err(duplicate());
                 }
             }
+            "--attach" | "-a" => {
+                let path = value()?;
+                if path.is_empty() || attachments.contains(&path) {
+                    return Err(invalid("--attach needs a file path, each given once"));
+                }
+                attachments.push(path);
+                if attachments.len() > MAX_ATTACHMENTS {
+                    return Err(invalid("at most 8 files can be attached"));
+                }
+            }
             "--timeout" => {
                 let seconds = value()?
                     .parse::<u64>()
@@ -137,7 +151,54 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Error> {
         workspace,
         revision,
         timeout: Duration::from_secs(timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS)),
+        attachments,
     })
+}
+
+/// Stores each attached file in the workspace File Vault and lists it under
+/// `input.attachments`, where `media` nodes and multimodal models find it.
+fn attach(
+    store: &mut reddington::sqlite::SqliteStore,
+    options: &Options,
+    workflow_id: &str,
+) -> Result<Payload, Error> {
+    let mut input = options.input.clone();
+    if options.attachments.is_empty() {
+        return Ok(input);
+    }
+    let mut listed = match input.remove("attachments") {
+        None => Vec::new(),
+        Some(serde_json::Value::Array(items)) => items,
+        Some(_) => return Err(invalid("input.attachments must be a list to use --attach")),
+    };
+    // The files go to the vault of the workspace the workflow lives in.
+    let workspace = store.workflow_workspace_id(workflow_id)?;
+    for path in &options.attachments {
+        let path = Path::new(path);
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| invalid(format!("cannot attach {}: no file name", path.display())))?;
+        let size = std::fs::metadata(path)
+            .map_err(|error| invalid(format!("cannot attach {}: {error}", path.display())))?
+            .len();
+        if size > reddington::workspace_files::MAX_FILE_BYTES as u64 {
+            return Err(invalid(format!(
+                "cannot attach {}: larger than 10 MiB",
+                path.display()
+            )));
+        }
+        let bytes = std::fs::read(path)
+            .map_err(|error| invalid(format!("cannot attach {}: {error}", path.display())))?;
+        let stored = store
+            .upload_workspace_file(Some(&workspace), name, None, &bytes)
+            .map_err(|error| invalid(format!("cannot attach {}: {error}", path.display())))?;
+        listed.push(
+            serde_json::json!({ "file_id": stored.file.id, "filename": stored.file.filename }),
+        );
+    }
+    input.insert("attachments".into(), serde_json::Value::Array(listed));
+    Ok(input)
 }
 
 /// Accepts a bare workflow document, a `{"workflow": ...}` publication, or a
@@ -230,10 +291,11 @@ pub(crate) async fn execute(
     let timeout = options.timeout;
     let run_id = db(store.clone(), move |s| {
         let workflow_id = resolve(s, &options)?;
+        let input = attach(s, &options, &workflow_id)?;
         let admission = s.submit(
             StartRun {
                 workflow_id,
-                input: options.input.clone(),
+                input,
                 idempotency_key: None,
                 revision: options.revision,
             },
@@ -301,6 +363,18 @@ mod tests {
         assert_eq!(options.revision, Some(3));
         assert_eq!(options.timeout, Duration::from_secs(45));
         assert_eq!(options.workspace, None);
+        assert!(options.attachments.is_empty());
+        let attached = parse(&arguments(&[
+            "-w",
+            "demo",
+            "--attach",
+            "a.pdf",
+            "-a",
+            "b.png",
+            "--attach=c.txt",
+        ]))
+        .unwrap();
+        assert_eq!(attached.attachments, ["a.pdf", "b.png", "c.txt"]);
         let defaults = parse(&arguments(&["-w", "demo"])).unwrap();
         assert!(defaults.input.is_empty());
         assert_eq!(defaults.timeout, Duration::from_secs(300));
@@ -319,6 +393,30 @@ mod tests {
             &["--workflow", "a", "--revision", "0"],
             &["--workflow", "a", "--workspace", "Bad Id!"],
             &["--workflow", "a", "--api-key", "x"],
+            &["--workflow", "a", "--attach"],
+            &["--workflow", "a", "--attach", "x.txt", "--attach", "x.txt"],
+            &[
+                "--workflow",
+                "a",
+                "-a",
+                "1",
+                "-a",
+                "2",
+                "-a",
+                "3",
+                "-a",
+                "4",
+                "-a",
+                "5",
+                "-a",
+                "6",
+                "-a",
+                "7",
+                "-a",
+                "8",
+                "-a",
+                "9",
+            ],
         ] {
             assert!(parse(&arguments(bad)).is_err(), "{bad:?}");
         }
