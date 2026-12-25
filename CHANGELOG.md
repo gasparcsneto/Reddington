@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to Reddington. The crate version is still `0.1.0`: nothing
+below has been released or tagged. Cutting a release and tagging it need the
+owner's approval (see `AGENTS.md`).
+
+## Unreleased — `consolidate/v0.1-editor`
+
+Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 58.
+Each phase landed as one pull request with its own smoke test in
+`.github/workflows/phase-0.yml`.
+
+### Release readiness (Phase 43)
+- Browser audit of the Studio's critical flows (`tests/studio_release_e2e.py`), run in CI.
+- Measured runtime figures in `docs/RELEASE_READINESS.md`, with the checklist of what is left before a release.
+
+### Sharing and teams (Phases 41–42)
+- **Packages**: export chosen workflows with their sub-workflows, prompts, skills, table schemas and variables as one `.reddington.json` file; import it elsewhere with an assistant that maps its model providers, credential profiles and MCP connectors. No secret values; SHA-256 integrity check. (#211)
+- **Optional sign-in with roles**: `owner`, `editor`, `viewer`, off by default. Audit events record who acted. (#210)
+
+### Integrations and channels (Phases 39–40)
+- **Channel gateways**: inbound and reply for Telegram, Slack, WhatsApp (Evolution API) and a Discord relay; routine results can be delivered to a channel. (#209)
+- **Worker pool**: several queue workers per process (`REDDINGTON_WORKERS`), with heartbeats and recovery of abandoned work. The server now shuts down cleanly on SIGTERM. (#209)
+- **Integrations hub**: MCP server catalog, OpenAPI/Swagger/Postman import, credential templates with OAuth2, declarative community plugins, and a best-effort n8n workflow converter. (#208)
+
+### Agents and execution (Phases 35–38)
+- **Agent tool loop**: workspace files, shell (off unless allowed), web fetch and MCP tools, with every call recorded; agent memory tools; skills an agent can create, version and roll back. (#207)
+- **Sub-workflows run for real** as child runs, and `mcp_tool` nodes call `tools/call` on the configured server. (#206)
+- **Token streaming** over SSE in Chat, Arena and `llm` nodes, with cancellation that stops the model call in flight; chat personas and image attachments. (#205)
+- **Headless runs**: `reddington run --workflow <file|id>` and a Copy CLI action in the Studio. (#203)
+- **Studio redesign**: icon rail, one-line header, wide canvas, node drawer and three-pane node editor. (#204)
+
+### Studio foundations (Phases 1–34)
+- Visual graph editor: canvas, inspector, explorer, command palette, sticky notes, groups, inline edge insert, auto-layout, minimap, undo/redo, searchable node palette. (#165–#198)
+- The 28 Studio node kinds: `trigger`, `set`, `condition`, `switch`, `wait`, `join`, `batch`, `loop`, `subworkflow`, `http`, `transform`, `code`, `mcp_pure`, `llm`, `agent`, `crew`, `router`, `compare`, `memory`, `checkpoint`, `knowledge`, `human_input`, `guardrail`, `media`, `notify`, `cache`, `web_extract`, `data_table`. Authenticated `mcp_tool` nodes run in operator-approved workflows.
+- Model providers classified as `standard` or `abliterated` and `local` or `cloud`, with discovery for Ollama, llama.cpp and OpenAI-compatible endpoints.
+- Chat: Canvas / Split / Chat views, persistent threads, forks, exports, side chat.
+- Operations: webhooks and schedules, run history and replay, visual run diff, execution profiler, dead-letter queue, approvals inbox, cost and token budgets, system health, audit log.
+- Building blocks: prompt library and eval suites, model arena, workflow tests, expression picker, data pinning, workflow versions, workspace variables, data tables, file vault, knowledge base, credential profiles, workspace bundles, published APIs and standalone apps.
+- Secrets: only environment variable names are stored; values are read at run time and kept out of SQLite, workflow JSON, logs, traces and exports.
+
+### Known limits
+- Only `llm` nodes stream tokens and stop mid-call; `agent`, `crew`, `router`, `compare` and `loop` call models without streaming.
+- OAuth2 tokens are held in memory and are lost on restart.
+- Community plugins are declarative (HTTP and MCP operations); WASM adapters are not implemented.
+- Channel gateways handle text only and were tested against local stand-in servers, not the real services.
+- Discord has no native inbound; it needs a relay bot.
+- Packages are integrity-checked but not signed.
+- ACP providers are not available in direct chat.
+- Members and roles are edited in the auth file and need a restart.

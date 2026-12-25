@@ -117,7 +117,7 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 | `POST /api/providers/discover` | Probe local/cloud model endpoints |
 | `POST /api/packages/export`, `/inspect`, `/import` | Share workflows as a `.reddington.json` package and map its providers and credentials on import |
 
-Full Studio usage is in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
+Full Studio usage is in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md). What changed is in [`CHANGELOG.md`](CHANGELOG.md); the release checklist, browser audit and measured runtime figures are in [`docs/RELEASE_READINESS.md`](docs/RELEASE_READINESS.md).
 
 ## Phase 1–35 Studio consolidation
 

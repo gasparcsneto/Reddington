@@ -155,3 +155,9 @@ jobs:
           python3 tests/studio_phase42_packages_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py
+      - name: Install the pinned browser driver
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Audit the Studio's critical flows in a browser
+        run: python3 tests/studio_release_e2e.py
