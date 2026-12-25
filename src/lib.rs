@@ -92,3 +92,4 @@ pub mod workspace_memory;
 pub mod workspace_routines;
 pub mod workspace_tables;
 pub mod workspace_vars;
+pub mod integrations_hub;
