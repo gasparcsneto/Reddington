@@ -43,6 +43,8 @@ export function modelProviders(request) {
     byId('url').value = provider?.base_url ?? ''
     byId('context').value = provider?.context_window ?? ''
     byId('secret').value = provider?.api_key_env ?? ''
+    byId('input-cost').value = provider?.input_cost_per_1m ?? 0
+    byId('output-cost').value = provider?.output_cost_per_1m ?? 0
     byId('enabled').checked = provider?.enabled ?? true
     byId('harness').value = provider?.harness ?? ''
     byId('save').textContent = provider ? 'Update provider' : 'Register provider'
@@ -118,6 +120,8 @@ export function modelProviders(request) {
     if (context) body.context_window = Number(context)
     if (secret) body.api_key_env = secret
     if (harness) body.harness = harness
+    body.input_cost_per_1m = Number(byId('input-cost').value || 0)
+    body.output_cost_per_1m = Number(byId('output-cost').value || 0)
     return body
   }
 

@@ -281,6 +281,12 @@ fn execute_pure_graph(
                         output = crate::workflow_loop::apply_loop(binding, &vars, &output, plan)?;
                     }
                 }
+                NodeKind::Guardrail => {
+                    if let Some(binding) = &node.guardrail {
+                        output =
+                            crate::workflow_guardrail::apply_guardrail(binding, &output, plan)?;
+                    }
+                }
                 NodeKind::Subworkflow => {
                     let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
                         Error::Invalid("subworkflow nodes require a binding".into())

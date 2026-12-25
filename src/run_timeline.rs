@@ -47,6 +47,16 @@ pub struct TimelineStep {
     pub schema_valid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub validation_errors: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flagged: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub violations: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,7 +83,8 @@ impl SqliteStore {
             let telemetry = self
                 .connection
                 .query_row(
-                    "SELECT status, retry_count, duration_ms, started_ms, finished_ms, error_summary
+                    "SELECT status, retry_count, duration_ms, started_ms, finished_ms, error_summary,
+                            prompt_tokens, completion_tokens, estimated_cost_usd
                      FROM workflow_node_telemetry WHERE run_id=?1 AND node_id=?2",
                     rusqlite::params![run_id, step.node_id],
                     |row| {
@@ -84,6 +95,9 @@ impl SqliteStore {
                             started_ms: row.get(3)?,
                             finished_ms: row.get(4)?,
                             error_summary: row.get(5)?,
+                            prompt_tokens: row.get::<_, i64>(6).unwrap_or(0),
+                            completion_tokens: row.get::<_, i64>(7).unwrap_or(0),
+                            estimated_cost_usd: row.get::<_, f64>(8).unwrap_or(0.0),
                         })
                     },
                 )
@@ -188,6 +202,34 @@ impl SqliteStore {
                     .output
                     .as_ref()
                     .and_then(|payload| payload.get("validation_errors").map(redact_value)),
+                prompt_tokens: telemetry
+                    .as_ref()
+                    .map(|item| item.prompt_tokens as u64)
+                    .or_else(|| {
+                        step.output.as_ref().map(|payload| {
+                            crate::studio_budget::tokens_from_value(&Value::Object(payload.clone()))
+                                .0
+                        })
+                    }),
+                completion_tokens: telemetry
+                    .as_ref()
+                    .map(|item| item.completion_tokens as u64)
+                    .or_else(|| {
+                        step.output.as_ref().map(|payload| {
+                            crate::studio_budget::tokens_from_value(&Value::Object(payload.clone()))
+                                .1
+                        })
+                    }),
+                estimated_cost_usd: telemetry.as_ref().map(|item| item.estimated_cost_usd),
+                flagged: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("flagged"))
+                    .and_then(Value::as_bool),
+                violations: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("violations").map(redact_value)),
             });
         }
         steps.sort_by(|left, right| {
@@ -234,6 +276,9 @@ struct TelemetryRow {
     started_ms: Option<i64>,
     finished_ms: Option<i64>,
     error_summary: Option<String>,
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    estimated_cost_usd: f64,
 }
 
 fn timestamps(

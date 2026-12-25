@@ -20,6 +20,8 @@ fn draft(id: &str) -> ProviderDraft {
         api_key_env: None,
         enabled: true,
         harness: None,
+        input_cost_per_1m: 0.0,
+        output_cost_per_1m: 0.0,
     }
 }
 
@@ -36,6 +38,8 @@ fn cloud() -> ProviderDraft {
         api_key_env: Some("OPENROUTER_API_KEY".into()),
         enabled: true,
         harness: None,
+        input_cost_per_1m: 0.0,
+        output_cost_per_1m: 0.0,
     }
 }
 
@@ -82,6 +86,8 @@ fn registry_seeds_local_llama_and_round_trips_providers_without_secrets() {
                 api_key_env: None,
                 enabled: true,
                 harness: None,
+                input_cost_per_1m: 0.0,
+                output_cost_per_1m: 0.0,
             },
             "local-operator",
             12,

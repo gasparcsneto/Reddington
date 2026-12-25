@@ -81,7 +81,7 @@ pub enum Locality {
     Cloud,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderDraft {
     pub id: String,
@@ -100,13 +100,17 @@ pub struct ProviderDraft {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
+    #[serde(default)]
+    pub input_cost_per_1m: f64,
+    #[serde(default)]
+    pub output_cost_per_1m: f64,
 }
 
 fn enabled_default() -> bool {
     true
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderUpdate {
     pub expected_revision: i64,
@@ -124,9 +128,13 @@ pub struct ProviderUpdate {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
+    #[serde(default)]
+    pub input_cost_per_1m: f64,
+    #[serde(default)]
+    pub output_cost_per_1m: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ModelProvider {
     pub id: String,
     pub name: String,
@@ -149,6 +157,10 @@ pub struct ModelProvider {
     pub revision: i64,
     pub created_ms: i64,
     pub updated_ms: i64,
+    #[serde(default)]
+    pub input_cost_per_1m: f64,
+    #[serde(default)]
+    pub output_cost_per_1m: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -319,7 +331,8 @@ impl ProviderDraft {
             self.context_window,
             self.api_key_env.as_deref(),
             self.harness.as_deref(),
-        )
+        )?;
+        validate_costs(self.input_cost_per_1m, self.output_cost_per_1m)
     }
 }
 
@@ -338,8 +351,22 @@ impl ProviderUpdate {
             self.context_window,
             self.api_key_env.as_deref(),
             self.harness.as_deref(),
-        )
+        )?;
+        validate_costs(self.input_cost_per_1m, self.output_cost_per_1m)
     }
+}
+
+fn validate_costs(input_cost_per_1m: f64, output_cost_per_1m: f64) -> Result<()> {
+    if !input_cost_per_1m.is_finite()
+        || !output_cost_per_1m.is_finite()
+        || input_cost_per_1m < 0.0
+        || output_cost_per_1m < 0.0
+    {
+        return Err(Error::Invalid(
+            "provider token costs must be non-negative USD amounts".into(),
+        ));
+    }
+    Ok(())
 }
 
 impl ModelBinding {
@@ -509,11 +536,14 @@ fn read_provider(row: &Row<'_>) -> rusqlite::Result<ModelProvider> {
         revision: row.get(12)?,
         created_ms: row.get(13)?,
         updated_ms: row.get(14)?,
+        input_cost_per_1m: row.get::<_, f64>(15).unwrap_or(0.0),
+        output_cost_per_1m: row.get::<_, f64>(16).unwrap_or(0.0),
     })
 }
 
 const SELECT: &str = "SELECT id,name,kind,classification,locality,model_id,base_url,context_window,
-            api_key_env,enabled,builtin,harness,revision,created_ms,updated_ms
+            api_key_env,enabled,builtin,harness,revision,created_ms,updated_ms,
+            COALESCE(input_cost_per_1m, 0), COALESCE(output_cost_per_1m, 0)
      FROM model_providers";
 
 fn load(connection: &Connection, id: &str) -> Result<ModelProvider> {
@@ -579,8 +609,8 @@ impl SqliteStore {
         tx.execute(
             "INSERT INTO model_providers(
                 id,name,kind,classification,locality,model_id,base_url,context_window,api_key_env,
-                enabled,builtin,harness,revision,created_ms,updated_ms
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,?11,1,?12,?12)",
+                enabled,builtin,harness,revision,created_ms,updated_ms,input_cost_per_1m,output_cost_per_1m
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,?11,1,?12,?12,?13,?14)",
             params![
                 draft.id,
                 draft.name,
@@ -593,7 +623,9 @@ impl SqliteStore {
                 draft.api_key_env,
                 i64::from(draft.enabled),
                 draft.harness,
-                now
+                now,
+                draft.input_cost_per_1m,
+                draft.output_cost_per_1m
             ],
         )?;
         record(&tx, &draft.id, "created", actor, now)?;
@@ -633,7 +665,7 @@ impl SqliteStore {
         tx.execute(
             "UPDATE model_providers SET name=?2,kind=?3,classification=?4,locality=?5,model_id=?6,
                     base_url=?7,context_window=?8,api_key_env=?9,enabled=?10,harness=?11,
-                    revision=revision+1,updated_ms=?12
+                    revision=revision+1,updated_ms=?12,input_cost_per_1m=?13,output_cost_per_1m=?14
              WHERE id=?1",
             params![
                 id,
@@ -647,7 +679,9 @@ impl SqliteStore {
                 update.api_key_env,
                 i64::from(update.enabled),
                 update.harness,
-                now
+                now,
+                update.input_cost_per_1m,
+                update.output_cost_per_1m
             ],
         )?;
         record(&tx, id, "updated", actor, now)?;

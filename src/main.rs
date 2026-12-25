@@ -26,11 +26,13 @@ mod session_api;
 mod skill_registry_api;
 mod skills_api;
 mod studio_analytics_api;
+mod studio_budget_api;
 mod studio_live_api;
 mod supervision_cadence;
 mod workflow_code_api;
 mod workflow_compare_api;
 mod workflow_generate_api;
+mod workflow_guardrail_api;
 mod workflow_human_input_api;
 mod workflow_preflight_api;
 mod workflow_resilience_api;
@@ -1094,6 +1096,15 @@ fn app(
             }),
         )
         .route(
+            "/guardrail-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/guardrail-studio.js"),
+                )
+            }),
+        )
+        .route(
             "/output-schema.js",
             get(|| async {
                 (
@@ -1147,6 +1158,7 @@ fn app(
         .merge(model_providers_api::routes())
         .merge(model_discovery_api::routes())
         .merge(studio_analytics_api::routes())
+        .merge(studio_budget_api::routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
         .merge(workspace_api::routes())
@@ -1164,6 +1176,7 @@ fn app(
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
         .merge(workflow_code_api::routes())
+        .merge(workflow_guardrail_api::routes())
         .merge(workflow_preflight_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
@@ -1515,6 +1528,16 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle a code step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Guardrail => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_guardrail_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a guardrail step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }

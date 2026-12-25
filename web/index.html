@@ -233,6 +233,21 @@
     </div>
     <p id="analytics-status" role="status"></p>
     <div id="analytics-kpis" class="analytics-kpis" aria-label="Workspace KPI cards"></div>
+    <section id="analytics-costs" class="analytics-costs" aria-label="Costs and budget">
+      <h3>Costs &amp; Budget</h3>
+      <div id="analytics-budget-status" class="analytics-budget-status"></div>
+      <div class="analytics-budget-bar" aria-hidden="true"><span id="analytics-budget-fill"></span></div>
+      <form id="analytics-budget-form" class="analytics-budget-form">
+        <label for="analytics-budget-limit">Monthly limit USD
+          <input id="analytics-budget-limit" type="number" min="0" step="0.01" value="0">
+        </label>
+        <label for="analytics-budget-warn">Warn at %
+          <input id="analytics-budget-warn" type="number" min="1" max="100" step="1" value="80">
+        </label>
+        <button id="analytics-budget-save" type="submit">Save budget</button>
+      </form>
+      <div id="analytics-cost-breakdown" class="analytics-bars" aria-label="Local vs cloud cost breakdown"></div>
+    </section>
     <h3>Providers and models</h3>
     <div id="analytics-providers" class="analytics-bars" aria-label="Provider and model breakdown"></div>
     <h3>Node kinds</h3>
@@ -678,6 +693,7 @@
           <button id="add-human-input-node" type="button" data-kind="human_input">＋ Human input</button>
           <button id="add-code-node" type="button" data-kind="code">＋ Code</button>
           <button id="add-loop-node" type="button" data-kind="loop">＋ Loop</button>
+          <button id="add-guardrail-node" type="button" data-kind="guardrail">＋ Guardrail</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -716,6 +732,7 @@
           <div id="router-attempts-replay" class="router-attempts" hidden aria-label="Replay router attempts"></div>
           <div id="human-input-form-replay" class="human-input-forms" hidden aria-label="Replay human input"></div>
           <div id="loop-results-replay" class="loop-results" hidden aria-label="Replay loop item results"></div>
+          <div id="guardrail-replay" class="guardrail-replay" hidden aria-label="Replay guardrail policy"></div>
           <div id="output-schema-replay" class="output-schema-replay" hidden aria-label="Replay JSON schema badges"></div>
         </div>
       </div>
@@ -961,6 +978,12 @@
             </label>
             <label for="provider-context">Context window
               <input id="provider-context" type="number" min="1" max="10000000" step="1">
+            </label>
+            <label for="provider-input-cost">Input cost / 1M tokens (USD)
+              <input id="provider-input-cost" type="number" min="0" step="0.0001" value="0">
+            </label>
+            <label for="provider-output-cost">Output cost / 1M tokens (USD)
+              <input id="provider-output-cost" type="number" min="0" step="0.0001" value="0">
             </label>
             <label for="provider-secret">API key environment variable
               <input id="provider-secret" maxlength="64" spellcheck="false" placeholder="OPENROUTER_API_KEY" autocomplete="off">
@@ -1579,6 +1602,33 @@
           Repair once when the live provider output is invalid
         </label>
         <div id="output-schema-run" hidden aria-label="Structured JSON validation results"></div>
+      </section>
+      <section id="guardrail-fields" hidden>
+        <label class="checkbox-row" for="guardrail-redact-pii">
+          <input id="guardrail-redact-pii" type="checkbox" checked>
+          Redact PII (email, phone, CPF/SSN, cards, secrets)
+        </label>
+        <label for="guardrail-action">Action
+          <select id="guardrail-action">
+            <option value="redact">redact</option>
+            <option value="flag">flag</option>
+            <option value="block">block</option>
+          </select>
+        </label>
+        <label for="guardrail-blocked">Blocked patterns (one keyword or regex per line)
+          <textarea id="guardrail-blocked" rows="4" spellcheck="false" placeholder="password&#10;secret-\\d+"></textarea>
+        </label>
+        <label for="guardrail-required">Required patterns (one keyword or regex per line)
+          <textarea id="guardrail-required" rows="3" spellcheck="false"></textarea>
+        </label>
+        <label for="guardrail-max-length">Max length
+          <input id="guardrail-max-length" type="number" min="1" max="65536" placeholder="optional">
+        </label>
+        <label for="guardrail-sample">Sample text
+          <textarea id="guardrail-sample" rows="4" spellcheck="false"></textarea>
+        </label>
+        <button id="guardrail-test-policy" type="button">Test Policy</button>
+        <pre id="guardrail-test-result" class="code-test-result" aria-label="Guardrail policy test result">Test a policy against sample text to preview redaction, flags, or blocks.</pre>
       </section>
       <section id="code-fields" hidden>
         <label for="code-timeout">Timeout (ms)

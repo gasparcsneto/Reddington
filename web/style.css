@@ -31,6 +31,7 @@
   --node-human-input: #be185d;
   --node-code: #0f766e;
   --node-loop: #4338ca;
+  --node-guardrail: #0e7490;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100vh; max-width: 100%; overflow-x: hidden; }
@@ -89,6 +90,7 @@ button:hover:enabled { border-color: #ad3523; }
 .explorer-item[data-kind="human_input"] { border-left: 3px solid var(--node-human-input); }
 .explorer-item[data-kind="code"] { border-left: 3px solid var(--node-code); }
 .explorer-item[data-kind="loop"] { border-left: 3px solid var(--node-loop); }
+.explorer-item[data-kind="guardrail"] { border-left: 3px solid var(--node-guardrail); }
 .explorer-item[data-kind="mcp_tool"] { border-left: 3px solid var(--node-mcp); }
 .explorer-badge { display: inline-block; margin: 2px 4px 0 0; padding: 1px 6px; border-radius: 999px; font-size: .68rem; background: #efeae2; color: #3d3a36; }
 .explorer-badge-abliterated, .node-badge-abliterated { background: #f3d7c8; }
@@ -155,6 +157,7 @@ h1 { font-size: 1rem; }
 .node-palette button[data-kind="human_input"] { border-left: 3px solid var(--node-human-input); }
 .node-palette button[data-kind="code"] { border-left: 3px solid var(--node-code); }
 .node-palette button[data-kind="loop"] { border-left: 3px solid var(--node-loop); }
+.node-palette button[data-kind="guardrail"] { border-left: 3px solid var(--node-guardrail); }
 label { display: block; min-width: 0; font-size: .8rem; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px; color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; background: #fffdfa; }
 label > input, label > textarea, label > select { margin-top: 4px; }
@@ -210,6 +213,12 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="code"] { border-left-color: var(--node-code); width: 200px; }
 .graph-node[data-kind="code"] .node-badge { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .graph-node[data-kind="loop"] { border-left-color: var(--node-loop); width: 220px; }
+.graph-node[data-kind="guardrail"] { border-left-color: var(--node-guardrail); width: 220px; }
+.analytics-costs { display: grid; gap: 8px; margin: 12px 0 18px; }
+.analytics-budget-bar { height: 10px; border-radius: 999px; background: #e7e1d6; overflow: hidden; }
+.analytics-budget-bar span { display: block; height: 100%; width: 0; background: #0e7490; }
+.analytics-budget-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.cost-pill { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #ecfeff; color: #155e75; font-size: .78rem; }
 .loop-results, .output-schema-replay { display: grid; gap: 6px; margin-top: 8px; max-height: 96px; overflow: auto; }
 .loop-results pre, .output-schema-replay pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #loop-results-inspector { max-height: 220px; }
@@ -230,7 +239,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .canvas-sticky-delete { grid-area: delete; padding: 1px 6px; font-size: .68rem; }
 .canvas-sticky-body { width: 100%; height: 100%; resize: none; border: 0; background: transparent; }
 .code-editor { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78rem; }
-.code-test-result { min-height: 72px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: #17181b; color: #eeeae3; font-size: .75rem; }
+.code-test-result { min-height: 72px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: #17181b; color: #eeeae3; font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .graph-node.human-waiting { animation: node-pulse 1.1s ease-in-out infinite; box-shadow: 0 0 0 3px #be185d88, 0 2px 6px #32201518; }
 .human-input-field-card, .human-input-form-card { display: grid; gap: 6px; margin: 8px 0; padding: 10px; border: 1px solid var(--edge); border-left: 4px solid var(--node-human-input); border-radius: 8px; background: #fffdfa; }
 .human-input-forms { display: grid; gap: 8px; margin: 10px 0; }

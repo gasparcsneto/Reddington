@@ -69,6 +69,7 @@ struct Intents {
     human_input: bool,
     code: bool,
     loop_items: bool,
+    guardrail: bool,
     memory: bool,
     checkpoint: bool,
 }
@@ -135,7 +136,7 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
     format!(
         "You generate Reddington schema-18, schema-19, or schema-20 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18, 19 when a code node or sticky annotations are present, or 20 when a loop node or output_schema is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, memory, checkpoint, set.\n
+         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, or 21 when a guardrail node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -302,7 +303,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.router
             && !intents.human_input
             && !intents.code
-            && !intents.loop_items)
+            && !intents.loop_items
+            && !intents.guardrail)
     {
         chain.push(json!({
             "id": "shape",
@@ -329,6 +331,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             }
         }));
         chain.push(loop_node());
+    }
+    if intents.guardrail {
+        chain.push(guardrail_node());
     }
     if intents.router {
         chain.push(router_node(providers, prompt));
@@ -846,6 +851,20 @@ fn detect_intents(prompt: &str) -> Intents {
                 "foreach",
             ],
         ),
+        guardrail: contains_any(
+            &text,
+            &[
+                "guardrail",
+                "pii",
+                "mascarar",
+                "filtrar",
+                "politica",
+                "privacidade",
+                "privacy",
+                "redact",
+                "policy filter",
+            ],
+        ),
         memory: contains_any(
             &text,
             &[
@@ -1170,6 +1189,7 @@ fn node_label(node: &crate::model::Node) -> String {
         crate::model::NodeKind::HumanInput => "Human input form".into(),
         crate::model::NodeKind::Code => "Sandboxed Python code".into(),
         crate::model::NodeKind::Loop => "For-each loop".into(),
+        crate::model::NodeKind::Guardrail => "Policy and PII guardrail".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1182,7 +1202,13 @@ fn node_label(node: &crate::model::Node) -> String {
 }
 
 fn generated_schema(workflow: &Workflow) -> u32 {
-    if workflow.nodes.iter().any(|node| {
+    if workflow
+        .nodes
+        .iter()
+        .any(|node| node.kind == crate::model::NodeKind::Guardrail || node.guardrail.is_some())
+    {
+        21
+    } else if workflow.nodes.iter().any(|node| {
         node.kind == crate::model::NodeKind::Loop
             || node.loop_node.is_some()
             || node.output_schema.is_some()
@@ -1199,6 +1225,19 @@ fn generated_schema(workflow: &Workflow) -> u32 {
     } else {
         18
     }
+}
+
+fn guardrail_node() -> Value {
+    json!({
+        "id": "filter",
+        "kind": "guardrail",
+        "guardrail": {
+            "redact_pii": true,
+            "blocked_patterns": [],
+            "required_patterns": [],
+            "action": "redact"
+        }
+    })
 }
 
 fn loop_node() -> Value {
@@ -1265,6 +1304,8 @@ mod tests {
             revision: 1,
             created_ms: 0,
             updated_ms: 0,
+            input_cost_per_1m: 0.0,
+            output_cost_per_1m: 0.0,
         }
     }
 
