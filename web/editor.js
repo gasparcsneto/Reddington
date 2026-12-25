@@ -27,6 +27,7 @@ import { promptLibrary } from './prompt-library.js'
 import { evalSuites } from './eval-suites.js'
 import { workspaceVariables } from './workspace-variables.js'
 import { knowledgeBase } from './knowledge-base.js'
+import { publishedApps } from './published-apps.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -57,6 +58,7 @@ let prompts
 let evals
 let variables
 let knowledge
+let published
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -158,6 +160,8 @@ const explorer = visualExplorer({
   renderVariables: host => variables?.renderExplorer(host),
   onOpenKnowledge: () => knowledge?.open(),
   renderKnowledge: host => knowledge?.renderExplorer(host),
+  onOpenPublished: () => published?.refresh(),
+  renderPublished: host => published?.renderExplorer(host),
   onOpenEvals: () => evals?.open(),
   onUsePrompt: (template) => {
     prompts?.select(template.id)
@@ -247,6 +251,15 @@ variables = workspaceVariables({ request, scoped, message })
 byId('chat-open-variables')?.addEventListener('click', () => variables.open())
 knowledge = knowledgeBase({ request, scoped, message })
 byId('chat-open-knowledge')?.addEventListener('click', () => knowledge.open())
+published = publishedApps({
+  request,
+  scoped,
+  message,
+  getWorkflow: () => state.doc,
+  saveWorkflow: async () => {
+    if (state.dirty || !state.revision) await save()
+  },
+})
 let inference
 let effect
 let effectRequest
@@ -2569,6 +2582,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Eval Suites', hint: 'Build and run multi-model evaluation matrices', keywords: ['eval', 'suite', 'matrix', 'score'], run: () => { explorer.showTab('evals'); return evals.open() } },
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
+    { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
+    { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
     { group: 'Add Nodes', title: 'Insert Knowledge Node', hint: 'Search or ingest the workspace knowledge base', keywords: ['knowledge', 'rag', 'insert'], run: () => insertStudioNode('knowledge') },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },

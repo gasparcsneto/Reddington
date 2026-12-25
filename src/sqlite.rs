@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workspace_knowledge::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::published_apps::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -286,6 +286,10 @@ impl SqliteStore {
             crate::workspace_knowledge::migrate(&tx)?;
         }
         crate::workspace_knowledge::migrate(&tx)?;
+        if version < crate::published_apps::SCHEMA_VERSION {
+            crate::published_apps::migrate(&tx)?;
+        }
+        crate::published_apps::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;

@@ -44,6 +44,7 @@
       <button id="eval-suites-open" type="button">Evals</button>
       <button id="variables-open" type="button">Variables</button>
       <button id="knowledge-open" type="button">Knowledge</button>
+      <button id="publish-open" type="button">Publish</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -63,6 +64,51 @@
     </label>
     <div id="command-palette-results" class="command-palette-results" role="listbox" aria-label="Command palette results"></div>
     <p class="command-palette-help">Arrow keys to move · Enter to run · Esc to close</p>
+  </dialog>
+  <dialog id="publish-workflow" class="publish-workflow" aria-labelledby="publish-workflow-title">
+    <form id="publish-workflow-form">
+      <h2 id="publish-workflow-title">Publish Workflow</h2>
+      <p>Expose this saved workflow as a standalone runner, REST webhook, and OpenAI-compatible model. Secrets are referenced only through <code>auth_env_var</code>.</p>
+      <label for="publish-slug">Slug
+        <input id="publish-slug" maxlength="64" required spellcheck="false" placeholder="rag-qa">
+      </label>
+      <label for="publish-title">Title
+        <input id="publish-title" maxlength="160" required>
+      </label>
+      <label for="publish-description">Description
+        <textarea id="publish-description" rows="2" maxlength="512"></textarea>
+      </label>
+      <label for="publish-mode">Mode
+        <select id="publish-mode">
+          <option value="chat">Chat</option>
+          <option value="form">Form</option>
+        </select>
+      </label>
+      <label for="publish-auth-env">Auth environment variable
+        <input id="publish-auth-env" maxlength="64" spellcheck="false" placeholder="REDDINGTON_APP_TOKEN" autocomplete="off">
+      </label>
+      <label for="publish-schema">Input schema JSON
+        <textarea id="publish-schema" rows="3" maxlength="16384" spellcheck="false" placeholder='{"fields":[{"name":"prompt","label":"Prompt"}]}'></textarea>
+      </label>
+      <div class="chat-actions">
+        <button class="primary" type="submit">Publish</button>
+        <button id="publish-close" type="button">Close</button>
+      </div>
+      <p id="publish-status" role="status"></p>
+      <p><a id="publish-runner-link" href="/app/workflow" target="_blank" rel="noopener">Open Runner App</a></p>
+      <div class="publish-curl">
+        <div class="output-header">
+          <strong>POST /api/run/{slug}</strong>
+          <button id="publish-copy-run" type="button">Copy</button>
+        </div>
+        <pre id="publish-curl-run"></pre>
+        <div class="output-header">
+          <strong>POST /v1/chat/completions</strong>
+          <button id="publish-copy-chat" type="button">Copy</button>
+        </div>
+        <pre id="publish-curl-chat"></pre>
+      </div>
+    </form>
   </dialog>
   <dialog id="discover-models" class="discover-models" aria-labelledby="discover-models-title">
     <form id="discover-models-form">
@@ -592,6 +638,7 @@
             <button id="chat-open-evals" type="button">Evals</button>
             <button id="chat-open-variables" type="button">Variables</button>
             <button id="chat-open-knowledge" type="button">Knowledge</button>
+            <button id="chat-open-publish" type="button">Publish</button>
           </div>
         </div>
         <aside id="side-chat-drawer" class="side-chat-drawer" hidden aria-label="Side Chat">

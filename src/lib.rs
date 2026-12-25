@@ -23,6 +23,7 @@ pub mod profile_routine_delivery;
 pub mod profile_routines;
 pub mod profile_scope;
 pub mod prompt_library;
+pub mod published_apps;
 pub mod run_events;
 pub mod session_checkpoints;
 pub mod shared_model_turns;

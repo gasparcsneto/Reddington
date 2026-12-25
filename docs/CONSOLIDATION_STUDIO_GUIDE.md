@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–15 landed. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–15 landed and published workflow apps. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,7 +30,7 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
 - **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
@@ -203,3 +203,17 @@ Workspace documents live in `knowledge_documents` and `knowledge_chunks`. Ingest
 Schema-15 `knowledge` nodes support `search` (interpolates `query` with `{{input.*}}` / `{{vars.*}}` and outputs `{ query, count, chunks, context_text }`) and `ingest` (`title`, `content_template`, `tags`). Search is a safe read. Ingest is mutating: `manual` waits for approval, and `plan` returns a preview without writing SQLite. Pinning, retry / `on_error`, and canvas telemetry apply.
 
 Open the Explorer **Knowledge** tab to paste or upload `.md` / `.txt` documents, inspect tag chips and chunk counts, delete documents, and run the live search tester. Split / Chat shows RAG citation cards with document titles and scores. The Templates gallery includes **RAG Q&A: Knowledge → Compare Arena**. `Cmd/Ctrl+K` includes **Open Knowledge Base** and **Insert Knowledge Node**.
+
+## Published workflow APIs and runner apps
+
+Saved workflows can be published as workspace-scoped apps in `published_apps` (`id`, `workflow_id`, `workspace_id`, unique kebab-case `slug`, `title`, `description`, `mode` `chat` / `form`, `input_schema_json`, optional `auth_env_var`, `enabled`, `invocation_count`, `last_invoked_at`, timestamps). `auth_env_var` stores only an environment variable name. Raw tokens and secrets are rejected and never returned.
+
+- `GET /api/published?workspace_id=...`
+- `POST /api/workflows/{id}/publish` — create or update the published app
+- `DELETE /api/workflows/{id}/publish` — unpublish / disable
+- `POST /api/run/{slug}` — invoke with JSON or `{ prompt / input }`; optional `Authorization: Bearer <env>` when `auth_env_var` is set; returns `{ ok, slug, run_id, status, output, duration_ms }`
+- `POST /v1/chat/completions` — OpenAI-compatible chat with `model: "reddington/{slug}"` (or `{slug}`) and `messages`; returns a `chat.completion` object plus `reddington_run_id`
+- `GET /v1/models` — lists enabled published workflows as `{ id: "reddington/{slug}", object: "model", owned_by: "reddington" }`
+- `GET /app/{slug}` — standalone dark-theme runner (Chat or Form) backed by `POST /api/run/{slug}`
+
+Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published** tab, or `Cmd/Ctrl+K` → **Publish Current Workflow** / **Open Published Apps**.

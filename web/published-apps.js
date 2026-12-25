@@ -1,0 +1,223 @@
+function copyText(value) {
+  return navigator.clipboard?.writeText(value).catch(() => {})
+}
+
+function slugFromTitle(title) {
+  return String(title ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || 'workflow'
+}
+
+function curlExamples(origin, slug, authEnv) {
+  const auth = authEnv ? ` \\\n  -H "Authorization: Bearer $${authEnv}"` : ''
+  return {
+    run: `curl -sS ${origin}/api/run/${slug} \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"prompt":"Hello from Reddington"}'`,
+    chat: `curl -sS ${origin}/v1/chat/completions \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"model":"reddington/${slug}","messages":[{"role":"user","content":"Hello from Reddington"}]}'`,
+  }
+}
+
+export function publishedApps({ request, scoped = path => path, message, getWorkflow, saveWorkflow }) {
+  const dialog = document.getElementById('publish-workflow')
+  const form = document.getElementById('publish-workflow-form')
+  const status = document.getElementById('publish-status')
+  const explorerStatus = document.getElementById('published-status')
+  const state = { apps: [], current: null }
+
+  function setStatus(text, error = false) {
+    if (status) {
+      status.textContent = text
+      status.dataset.error = String(error)
+    }
+  }
+
+  function origin() {
+    return window.location.origin
+  }
+
+  function fillExamples() {
+    const slug = document.getElementById('publish-slug')?.value.trim() || 'workflow'
+    const authEnv = document.getElementById('publish-auth-env')?.value.trim()
+    const examples = curlExamples(origin(), slug, authEnv)
+    const run = document.getElementById('publish-curl-run')
+    const chat = document.getElementById('publish-curl-chat')
+    const link = document.getElementById('publish-runner-link')
+    if (run) run.textContent = examples.run
+    if (chat) chat.textContent = examples.chat
+    if (link) {
+      link.href = `/app/${encodeURIComponent(slug)}`
+      link.textContent = `Open Runner App · /app/${slug}`
+    }
+  }
+
+  async function refresh() {
+    state.apps = await request(scoped('/api/published'), undefined, 'GET')
+    return state.apps
+  }
+
+  async function loadCurrent() {
+    const workflow = getWorkflow?.()
+    if (!workflow?.id) {
+      state.current = null
+      return null
+    }
+    try {
+      state.current = await request(scoped(`/api/workflows/${encodeURIComponent(workflow.id)}/publish`), undefined, 'GET')
+    } catch {
+      state.current = null
+    }
+    return state.current
+  }
+
+  function fillForm(workflow, app) {
+    document.getElementById('publish-slug').value = app?.slug || slugFromTitle(workflow?.name || workflow?.id)
+    document.getElementById('publish-title').value = app?.title || workflow?.name || workflow?.id || ''
+    document.getElementById('publish-description').value = app?.description || ''
+    document.getElementById('publish-mode').value = app?.mode || 'chat'
+    document.getElementById('publish-auth-env').value = app?.auth_env_var || ''
+    document.getElementById('publish-schema').value = app?.input_schema && Object.keys(app.input_schema).length
+      ? JSON.stringify(app.input_schema, null, 2)
+      : ''
+    fillExamples()
+  }
+
+  async function open() {
+    const workflow = getWorkflow?.()
+    if (!workflow?.id) throw new Error('Save the workflow before publishing.')
+    if (saveWorkflow) await saveWorkflow()
+    const current = await loadCurrent()
+    fillForm(getWorkflow?.() ?? workflow, current)
+    setStatus(current ? `Published as /app/${current.slug}` : 'Publish this saved workflow as a chat or form app.')
+    dialog?.showModal()
+  }
+
+  function close() {
+    dialog?.close()
+  }
+
+  async function publish(event) {
+    event.preventDefault()
+    const workflow = getWorkflow?.()
+    if (!workflow?.id) throw new Error('Save the workflow before publishing.')
+    const authEnv = document.getElementById('publish-auth-env').value.trim()
+    if (authEnv && (!/^[A-Z_][A-Z0-9_]*$/.test(authEnv) || /sk-|Bearer |api_key=/i.test(authEnv))) {
+      throw new Error('auth_env_var must be an environment variable name, not a raw token.')
+    }
+    let inputSchema
+    const schemaText = document.getElementById('publish-schema').value.trim()
+    if (schemaText) inputSchema = JSON.parse(schemaText)
+    const payload = {
+      slug: document.getElementById('publish-slug').value.trim(),
+      title: document.getElementById('publish-title').value.trim(),
+      description: document.getElementById('publish-description').value.trim(),
+      mode: document.getElementById('publish-mode').value,
+      auth_env_var: authEnv || null,
+      enabled: true,
+    }
+    if (inputSchema) payload.input_schema = inputSchema
+    const saved = await request(
+      scoped(`/api/workflows/${encodeURIComponent(workflow.id)}/publish`),
+      payload,
+      'POST',
+    )
+    state.current = saved
+    fillExamples()
+    setStatus(`Published ${saved.title} at /app/${saved.slug}`)
+    message?.(`Published ${saved.title} as /app/${saved.slug}.`)
+    await refresh()
+    return saved
+  }
+
+  async function unpublish(workflowId) {
+    await request(scoped(`/api/workflows/${encodeURIComponent(workflowId)}/publish`), undefined, 'DELETE')
+    if (state.current?.workflow_id === workflowId) state.current = null
+    await refresh()
+    message?.('Workflow unpublished.')
+  }
+
+  function paintExplorer(host) {
+    host.replaceChildren()
+    const intro = document.createElement('p')
+    intro.className = 'explorer-empty'
+    intro.textContent = 'Published workflows expose /api/run/{slug}, /v1/chat/completions, and /app/{slug}.'
+    host.append(intro)
+    if (!state.apps.length) {
+      const empty = document.createElement('p')
+      empty.className = 'explorer-empty'
+      empty.textContent = 'No published workflows in this workspace.'
+      host.append(empty)
+    }
+    for (const app of state.apps) {
+      const card = document.createElement('article')
+      card.className = 'explorer-item'
+      card.dataset.kind = 'published'
+      card.dataset.tab = 'published'
+      card.dataset.id = app.slug
+      const title = document.createElement('strong')
+      title.textContent = app.title
+      const meta = document.createElement('span')
+      meta.textContent = `${app.slug} · ${app.invocation_count} invocations`
+      const badge = document.createElement('span')
+      badge.className = `explorer-badge explorer-badge-${app.mode === 'form' ? 'skill' : 'workflow'}`
+      badge.textContent = app.mode
+      card.append(title, meta, badge)
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const openRunner = document.createElement('button')
+      openRunner.type = 'button'
+      openRunner.textContent = 'Open Runner'
+      openRunner.onclick = event => {
+        event.stopPropagation()
+        window.open(`/app/${encodeURIComponent(app.slug)}`, '_blank', 'noopener')
+      }
+      const copyApi = document.createElement('button')
+      copyApi.type = 'button'
+      copyApi.textContent = 'Copy API'
+      copyApi.onclick = async event => {
+        event.stopPropagation()
+        const examples = curlExamples(origin(), app.slug, app.auth_env_var)
+        await copyText(`${examples.run}\n\n${examples.chat}`)
+        message?.(`Copied API examples for ${app.slug}.`)
+      }
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = 'Unpublish'
+      remove.onclick = async event => {
+        event.stopPropagation()
+        try {
+          await unpublish(app.workflow_id)
+          renderExplorer(host)
+        } catch (error) {
+          if (explorerStatus) {
+            explorerStatus.textContent = error.message
+            explorerStatus.dataset.error = 'true'
+          }
+        }
+      }
+      actions.append(openRunner, copyApi, remove)
+      card.append(actions)
+      host.append(card)
+    }
+  }
+
+  function renderExplorer(host) {
+    paintExplorer(host)
+    const token = (state.renderToken = (state.renderToken ?? 0) + 1)
+    refresh().then(() => {
+      if (token === state.renderToken) paintExplorer(host)
+    }).catch(() => {})
+  }
+
+  document.getElementById('publish-open')?.addEventListener('click', () => open().catch(error => setStatus(error.message, true)))
+  document.getElementById('chat-open-publish')?.addEventListener('click', () => open().catch(error => setStatus(error.message, true)))
+  document.getElementById('publish-close')?.addEventListener('click', close)
+  document.getElementById('publish-copy-run')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-run').textContent))
+  document.getElementById('publish-copy-chat')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-chat').textContent))
+  form?.addEventListener('submit', event => publish(event).catch(error => setStatus(error.message, true)))
+  for (const id of ['publish-slug', 'publish-auth-env']) {
+    document.getElementById(id)?.addEventListener('input', fillExamples)
+  }
+
+  return { open, close, refresh, renderExplorer, unpublish, apps: () => state.apps }
+}

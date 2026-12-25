@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{TITLE}} · Reddington</title>
+  <link rel="icon" href="/brand.png">
+  <link rel="stylesheet" href="/app-runner.css">
+  <script type="module" src="/app-runner.js"></script>
+</head>
+<body data-slug="{{SLUG}}" data-mode="{{MODE}}" data-auth="{{AUTH}}" data-schema="{{SCHEMA}}">
+  <main class="runner">
+    <header class="runner-header">
+      <img src="/brand.png" width="118" height="39" alt="Reddington">
+      <div>
+        <p class="runner-kicker">Published workflow</p>
+        <h1 id="runner-title">{{TITLE}}</h1>
+        <p id="runner-description">{{DESCRIPTION}}</p>
+      </div>
+    </header>
+    <p class="runner-meta">Mode <strong id="runner-mode">{{MODE}}</strong> · <code>/api/run/{{SLUG}}</code></p>
+    <label id="runner-token-wrap" hidden>Access token
+      <input id="runner-token" type="password" autocomplete="off" spellcheck="false" placeholder="Token from the configured environment variable">
+    </label>
+    <section id="runner-chat" class="runner-panel" hidden>
+      <ol id="runner-messages" class="runner-messages" aria-label="Conversation"></ol>
+      <form id="runner-chat-form">
+        <label for="runner-prompt">Message
+          <textarea id="runner-prompt" rows="3" maxlength="8192" required placeholder="Ask the published workflow"></textarea>
+        </label>
+        <button class="primary" type="submit">Send</button>
+      </form>
+    </section>
+    <section id="runner-form" class="runner-panel" hidden>
+      <form id="runner-form-fields"></form>
+    </section>
+    <pre id="runner-output" aria-label="Workflow output">Run the app to see output.</pre>
+    <p id="runner-status" role="status"></p>
+  </main>
+</body>
+</html>

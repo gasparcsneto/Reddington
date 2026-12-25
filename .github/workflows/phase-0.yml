@@ -52,6 +52,8 @@ jobs:
           node --input-type=module --check < web/eval-suites.js
           node --input-type=module --check < web/workspace-variables.js
           node --input-type=module --check < web/knowledge-base.js
+          node --input-type=module --check < web/published-apps.js
+          node --input-type=module --check < web/app-runner.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust
@@ -100,5 +102,6 @@ jobs:
           python3 tests/studio_phase13_api_smoke.py
           python3 tests/studio_phase14_api_smoke.py
           python3 tests/studio_phase15_api_smoke.py
+          python3 tests/studio_phase16_api_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py

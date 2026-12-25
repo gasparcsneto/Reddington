@@ -1,0 +1,823 @@
+//! Workspace-scoped published workflow apps, OpenAI-compatible invocation, and secret hygiene.
+use crate::model::{Error, Payload, Result, RunView, valid_id, valid_text, validate_payload};
+use crate::model_providers::{contains_secret_material, valid_env_name};
+use crate::ports::{ExecutionQueue, WorkflowStore};
+use crate::sqlite::{SqliteStore, decode, encode};
+use crate::studio_workspaces::resolve_workspace_id;
+use crate::workspace_knowledge::redact_secrets;
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+pub(crate) const SCHEMA_VERSION: i64 = 39;
+const _: () = assert!(SCHEMA_VERSION > crate::workspace_knowledge::SCHEMA_VERSION);
+pub const MAX_APPS: i64 = 128;
+const MAX_SLUG: usize = 64;
+const MAX_TITLE: usize = 160;
+const MAX_DESCRIPTION: usize = 512;
+const MAX_SCHEMA: usize = 16_384;
+const MAX_OUTPUT: usize = 24_000;
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS published_apps (
+    id TEXT PRIMARY KEY,
+    workflow_id TEXT NOT NULL UNIQUE,
+    workspace_id TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('chat','form')),
+    input_schema_json TEXT NOT NULL,
+    auth_env_var TEXT,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    invocation_count INTEGER NOT NULL CHECK(invocation_count >= 0),
+    last_invoked_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL CHECK(updated_at >= created_at)
+);
+CREATE INDEX IF NOT EXISTS published_apps_workspace
+    ON published_apps(workspace_id, updated_at DESC, slug);
+CREATE INDEX IF NOT EXISTS published_apps_slug
+    ON published_apps(slug, enabled);
+PRAGMA user_version=39;
+";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishDraft {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub input_schema: Option<Value>,
+    #[serde(default)]
+    pub auth_env_var: Option<String>,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_mode() -> String {
+    "chat".into()
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PublishedApp {
+    pub id: String,
+    pub workflow_id: String,
+    pub workspace_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub mode: String,
+    pub input_schema: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_env_var: Option<String>,
+    pub auth_required: bool,
+    pub enabled: bool,
+    pub invocation_count: i64,
+    pub last_invoked_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PublishedAppPublic {
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub mode: String,
+    pub input_schema: Value,
+    pub auth_required: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RunAppResponse {
+    pub ok: bool,
+    pub slug: String,
+    pub run_id: i64,
+    pub status: String,
+    pub output: Value,
+    pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ChatCompletionsRequest {
+    pub model: String,
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub stream: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ChatMessage {
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub content: Value,
+}
+
+const APP_SELECT: &str = "SELECT id,workflow_id,workspace_id,slug,title,description,mode,input_schema_json,auth_env_var,enabled,invocation_count,last_invoked_at,created_at,updated_at FROM published_apps";
+
+pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+pub fn valid_slug(slug: &str) -> bool {
+    let bytes = slug.as_bytes();
+    (1..=MAX_SLUG).contains(&bytes.len())
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && (bytes[bytes.len() - 1].is_ascii_lowercase() || bytes[bytes.len() - 1].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+        && !slug.contains("--")
+}
+
+fn reject_secret_text(value: &str, field: &str) -> Result<()> {
+    if contains_secret_material(value) {
+        return Err(Error::Invalid(format!(
+            "{field} cannot contain raw secret material"
+        )));
+    }
+    Ok(())
+}
+
+fn normalize_auth_env(value: Option<String>) -> Result<Option<String>> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let name = raw.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if contains_secret_material(name) || name.contains(' ') || name.contains('=') {
+        return Err(Error::Invalid(
+            "auth_env_var must be an environment variable name, not a raw token".into(),
+        ));
+    }
+    if !valid_env_name(name) {
+        return Err(Error::Invalid(
+            "auth_env_var must be an uppercase environment variable name".into(),
+        ));
+    }
+    Ok(Some(name.to_owned()))
+}
+
+fn normalize_mode(mode: &str) -> Result<String> {
+    match mode.trim() {
+        "chat" | "form" => Ok(mode.trim().to_owned()),
+        _ => Err(Error::Invalid("mode must be chat or form".into())),
+    }
+}
+
+fn normalize_schema(schema: Option<Value>) -> Result<String> {
+    let value = schema.unwrap_or_else(|| json!({}));
+    if !value.is_object() && !value.is_array() {
+        return Err(Error::Invalid(
+            "input_schema must be a JSON object or array".into(),
+        ));
+    }
+    let encoded = encode(&value)?;
+    if encoded.len() > MAX_SCHEMA {
+        return Err(Error::Invalid("input_schema is too large".into()));
+    }
+    reject_secret_text(&encoded, "input_schema")?;
+    Ok(encoded)
+}
+
+fn validate_draft(
+    draft: &PublishDraft,
+) -> Result<(String, String, String, String, String, Option<String>)> {
+    let slug = draft.slug.trim().to_ascii_lowercase();
+    if !valid_slug(&slug) {
+        return Err(Error::Invalid(
+            "slug must be unique URL-safe kebab-case".into(),
+        ));
+    }
+    if !valid_text(draft.title.trim(), MAX_TITLE, false) {
+        return Err(Error::Invalid("title is required".into()));
+    }
+    reject_secret_text(draft.title.trim(), "title")?;
+    if draft.description.len() > MAX_DESCRIPTION {
+        return Err(Error::Invalid("description is too large".into()));
+    }
+    reject_secret_text(&draft.description, "description")?;
+    let mode = normalize_mode(&draft.mode)?;
+    let schema = normalize_schema(draft.input_schema.clone())?;
+    let auth = normalize_auth_env(draft.auth_env_var.clone())?;
+    Ok((
+        slug,
+        draft.title.trim().to_owned(),
+        draft.description.trim().to_owned(),
+        mode,
+        schema,
+        auth,
+    ))
+}
+
+fn row_app(row: &Row<'_>) -> rusqlite::Result<PublishedApp> {
+    let schema_json: String = row.get(7)?;
+    let auth_env_var: Option<String> = row.get(8)?;
+    Ok(PublishedApp {
+        id: row.get(0)?,
+        workflow_id: row.get(1)?,
+        workspace_id: row.get(2)?,
+        slug: row.get(3)?,
+        title: row.get(4)?,
+        description: row.get(5)?,
+        mode: row.get(6)?,
+        input_schema: decode(&schema_json).unwrap_or_else(|_| json!({})),
+        auth_required: auth_env_var.as_ref().is_some_and(|name| !name.is_empty()),
+        auth_env_var,
+        enabled: row.get::<_, i64>(9)? == 1,
+        invocation_count: row.get(10)?,
+        last_invoked_at: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+    })
+}
+
+impl PublishedApp {
+    pub fn public_view(&self) -> PublishedAppPublic {
+        PublishedAppPublic {
+            slug: self.slug.clone(),
+            title: self.title.clone(),
+            description: self.description.clone(),
+            mode: self.mode.clone(),
+            input_schema: self.input_schema.clone(),
+            auth_required: self.auth_required,
+        }
+    }
+}
+
+impl SqliteStore {
+    pub fn list_published_apps(&self, workspace_id: &str) -> Result<Vec<PublishedApp>> {
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
+        let mut statement = self.connection.prepare(&format!(
+            "{APP_SELECT} WHERE workspace_id=?1 AND enabled=1 ORDER BY updated_at DESC, slug"
+        ))?;
+        let rows = statement.query_map([&workspace_id], row_app)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn list_enabled_published_apps(&self) -> Result<Vec<PublishedApp>> {
+        let mut statement = self
+            .connection
+            .prepare(&format!("{APP_SELECT} WHERE enabled=1 ORDER BY slug"))?;
+        let rows = statement.query_map([], row_app)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn published_app_for_workflow(
+        &self,
+        workflow_id: &str,
+        workspace_id: &str,
+    ) -> Result<PublishedApp> {
+        if !valid_id(workflow_id) {
+            return Err(Error::Invalid("invalid workflow id".into()));
+        }
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        self.connection
+            .query_row(
+                &format!("{APP_SELECT} WHERE workflow_id=?1 AND workspace_id=?2"),
+                params![workflow_id, workspace_id],
+                row_app,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    pub fn enabled_published_app_by_slug(&self, slug: &str) -> Result<PublishedApp> {
+        let slug = slug.trim().to_ascii_lowercase();
+        if !valid_slug(&slug) {
+            return Err(Error::NotFound);
+        }
+        self.connection
+            .query_row(
+                &format!("{APP_SELECT} WHERE slug=?1 AND enabled=1"),
+                [&slug],
+                row_app,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    pub fn publish_workflow_app(
+        &mut self,
+        workflow_id: &str,
+        draft: PublishDraft,
+        now: i64,
+    ) -> Result<PublishedApp> {
+        if !valid_id(workflow_id) {
+            return Err(Error::Invalid("invalid workflow id".into()));
+        }
+        let workspace_id = resolve_workspace_id(draft.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
+        let assigned = self.workflow_workspace_id(workflow_id)?;
+        if assigned != workspace_id {
+            return Err(Error::NotFound);
+        }
+        let _ = self.revision(workflow_id, None)?;
+        let (slug, title, description, mode, schema, auth) = validate_draft(&draft)?;
+        let tx = self.write()?;
+        if let Some(existing) = tx
+            .query_row(
+                &format!("{APP_SELECT} WHERE workflow_id=?1"),
+                [workflow_id],
+                row_app,
+            )
+            .optional()?
+        {
+            if existing.workspace_id != workspace_id {
+                return Err(Error::NotFound);
+            }
+            let taken: Option<String> = tx
+                .query_row(
+                    "SELECT workflow_id FROM published_apps WHERE slug=?1 AND workflow_id!=?2",
+                    params![slug, workflow_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if taken.is_some() {
+                return Err(Error::Conflict("slug is already published".into()));
+            }
+            tx.execute(
+                "UPDATE published_apps SET slug=?2, title=?3, description=?4, mode=?5,
+                 input_schema_json=?6, auth_env_var=?7, enabled=?8, updated_at=?9
+                 WHERE workflow_id=?1",
+                params![
+                    workflow_id,
+                    slug,
+                    title,
+                    description,
+                    mode,
+                    schema,
+                    auth,
+                    i64::from(draft.enabled),
+                    now.max(existing.created_at)
+                ],
+            )?;
+            tx.commit()?;
+            return self.published_app_for_workflow(workflow_id, &workspace_id);
+        }
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM published_apps WHERE workspace_id=?1",
+            [&workspace_id],
+            |row| row.get(0),
+        )?;
+        if count >= MAX_APPS {
+            return Err(Error::Invalid("published app limit reached".into()));
+        }
+        let taken: Option<String> = tx
+            .query_row(
+                "SELECT workflow_id FROM published_apps WHERE slug=?1",
+                [&slug],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if taken.is_some() {
+            return Err(Error::Conflict("slug is already published".into()));
+        }
+        let id = format!("app-{slug}");
+        let id = if valid_id(&id) {
+            id
+        } else {
+            format!("app-{}", &slug[..slug.len().min(60)])
+        };
+        tx.execute(
+            "INSERT INTO published_apps(
+                id,workflow_id,workspace_id,slug,title,description,mode,input_schema_json,
+                auth_env_var,enabled,invocation_count,last_invoked_at,created_at,updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,NULL,?11,?11)",
+            params![
+                id,
+                workflow_id,
+                workspace_id,
+                slug,
+                title,
+                description,
+                mode,
+                schema,
+                auth,
+                i64::from(draft.enabled),
+                now
+            ],
+        )?;
+        tx.commit()?;
+        self.published_app_for_workflow(workflow_id, &workspace_id)
+    }
+
+    pub fn unpublish_workflow_app(
+        &mut self,
+        workflow_id: &str,
+        workspace_id: &str,
+        now: i64,
+    ) -> Result<()> {
+        if !valid_id(workflow_id) {
+            return Err(Error::Invalid("invalid workflow id".into()));
+        }
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        let existing = self.published_app_for_workflow(workflow_id, &workspace_id)?;
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE published_apps SET enabled=0, updated_at=?2 WHERE workflow_id=?1 AND workspace_id=?3",
+            params![workflow_id, now.max(existing.created_at), workspace_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn record_published_invocation(&mut self, slug: &str, now: i64) -> Result<PublishedApp> {
+        let app = self.enabled_published_app_by_slug(slug)?;
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE published_apps SET invocation_count=invocation_count+1, last_invoked_at=?2, updated_at=?2
+             WHERE slug=?1 AND enabled=1",
+            params![app.slug, now.max(app.created_at)],
+        )?;
+        tx.commit()?;
+        self.enabled_published_app_by_slug(slug)
+    }
+
+    pub fn submit_published_run(
+        &mut self,
+        app: &PublishedApp,
+        input: Payload,
+        now: i64,
+    ) -> Result<crate::model::Admission> {
+        validate_payload(&input)?;
+        self.submit(
+            crate::model::StartRun {
+                workflow_id: app.workflow_id.clone(),
+                input,
+                idempotency_key: None,
+                revision: None,
+            },
+            now,
+        )
+    }
+}
+
+pub fn tokens_match(expected: &str, provided: &str) -> bool {
+    let left = Sha256::digest(expected.as_bytes());
+    let right = Sha256::digest(provided.as_bytes());
+    bool::from(left.ct_eq(&right))
+}
+
+pub fn bearer_token(header: Option<&str>) -> Option<&str> {
+    let value = header?.trim();
+    value
+        .strip_prefix("Bearer ")
+        .or_else(|| value.strip_prefix("bearer "))
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+}
+
+pub fn authorize_published_app(app: &PublishedApp, authorization: Option<&str>) -> Result<()> {
+    let Some(name) = app.auth_env_var.as_deref().filter(|name| !name.is_empty()) else {
+        return Ok(());
+    };
+    let expected = std::env::var(name).unwrap_or_default();
+    if expected.is_empty() {
+        return Err(Error::Forbidden);
+    }
+    let Some(provided) = bearer_token(authorization) else {
+        return Err(Error::Forbidden);
+    };
+    if tokens_match(&expected, provided) {
+        Ok(())
+    } else {
+        Err(Error::Forbidden)
+    }
+}
+
+fn value_as_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+pub fn message_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| {
+                part.get("text")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .or_else(|| part.as_str().map(ToOwned::to_owned))
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => value_as_text(other),
+    }
+}
+
+pub fn normalize_run_payload(value: Value) -> Result<Payload> {
+    let mut payload = match value {
+        Value::Object(map) => map,
+        Value::String(text) => {
+            let mut map = Map::new();
+            map.insert("prompt".into(), Value::String(text.clone()));
+            map.insert("input".into(), Value::String(text));
+            map
+        }
+        other => {
+            let mut map = Map::new();
+            map.insert("input".into(), other);
+            map
+        }
+    };
+    if let Some(prompt) = payload.get("prompt").cloned()
+        && !payload.contains_key("input")
+    {
+        payload.insert("input".into(), prompt);
+    }
+    if let Some(input) = payload.get("input").cloned()
+        && !payload.contains_key("prompt")
+        && input.is_string()
+    {
+        payload.insert("prompt".into(), input);
+    }
+    validate_payload(&payload)?;
+    Ok(payload)
+}
+
+pub fn chat_payload(messages: &[ChatMessage]) -> Result<Payload> {
+    let mut prompt = String::new();
+    let mut transcript = Vec::new();
+    for message in messages {
+        let text = message_text(&message.content);
+        transcript.push(json!({
+            "role": message.role,
+            "content": text,
+        }));
+        if message.role == "user" && !text.is_empty() {
+            prompt = text;
+        }
+    }
+    if prompt.is_empty() {
+        return Err(Error::Invalid("messages must include a user prompt".into()));
+    }
+    let context = transcript
+        .iter()
+        .map(|item| {
+            format!(
+                "{}: {}",
+                item.get("role").and_then(Value::as_str).unwrap_or("user"),
+                item.get("content").and_then(Value::as_str).unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut payload = Map::new();
+    payload.insert("prompt".into(), Value::String(prompt.clone()));
+    payload.insert("input".into(), Value::String(prompt));
+    payload.insert("messages".into(), Value::Array(transcript));
+    payload.insert("conversation".into(), Value::String(context));
+    validate_payload(&payload)?;
+    Ok(payload)
+}
+
+pub fn resolve_model_slug(model: &str) -> Result<String> {
+    let trimmed = model.trim();
+    let slug = trimmed
+        .strip_prefix("reddington/")
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase();
+    if !valid_slug(&slug) {
+        return Err(Error::Invalid(
+            "model must be reddington/{slug} or a published slug".into(),
+        ));
+    }
+    Ok(slug)
+}
+
+fn preferred_text(output: &Payload) -> Option<String> {
+    for key in [
+        "transformed",
+        "text",
+        "content",
+        "output",
+        "message",
+        "context_text",
+        "prompt",
+        "result",
+    ] {
+        if let Some(Value::String(text)) = output.get(key)
+            && !text.is_empty()
+        {
+            return Some(text.clone());
+        }
+    }
+    None
+}
+
+pub fn run_output_value(run: &RunView) -> Value {
+    if let Some((_, payload)) = run.output.iter().next_back()
+        && let Some(text) = preferred_text(payload)
+    {
+        return Value::String(redact_secrets(&text));
+    }
+    if run.output.len() == 1
+        && let Some(payload) = run.output.values().next()
+    {
+        if let Some(text) = preferred_text(payload) {
+            return Value::String(redact_secrets(&text));
+        }
+        return redact_json(&Value::Object(payload.clone()));
+    }
+    let mut combined = Map::new();
+    for (node, payload) in &run.output {
+        combined.insert(node.clone(), Value::Object(payload.clone()));
+    }
+    if combined.is_empty() {
+        Value::Object(run.input.clone())
+    } else {
+        redact_json(&Value::Object(combined))
+    }
+}
+
+pub fn run_output_text(run: &RunView) -> String {
+    match run_output_value(run) {
+        Value::String(text) => text,
+        other => {
+            let encoded = other.to_string();
+            if encoded.len() > MAX_OUTPUT {
+                encoded.chars().take(MAX_OUTPUT).collect()
+            } else {
+                encoded
+            }
+        }
+    }
+}
+
+fn redact_json(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact_secrets(text)),
+        Value::Array(items) => Value::Array(items.iter().map(redact_json).collect()),
+        Value::Object(map) => {
+            let mut next = Map::new();
+            for (key, item) in map {
+                if crate::workspace_vars::looks_like_secret_key(key) {
+                    next.insert(key.clone(), Value::String("[redacted]".into()));
+                } else {
+                    next.insert(key.clone(), redact_json(item));
+                }
+            }
+            Value::Object(next)
+        }
+        other => other.clone(),
+    }
+}
+
+pub fn duration_ms(run: &RunView, started_ms: i64) -> i64 {
+    run.finished_ms
+        .unwrap_or(started_ms)
+        .saturating_sub(run.created_ms)
+        .max(0)
+}
+
+pub fn openai_models(apps: &[PublishedApp]) -> Value {
+    json!({
+        "object": "list",
+        "data": apps.iter().map(|app| json!({
+            "id": format!("reddington/{}", app.slug),
+            "object": "model",
+            "created": app.created_at / 1000,
+            "owned_by": "reddington",
+        })).collect::<Vec<_>>(),
+    })
+}
+
+pub fn openai_completion(app: &PublishedApp, run: &RunView, started_ms: i64) -> Value {
+    json!({
+        "id": format!("chatcmpl-reddington-{}", run.id),
+        "object": "chat.completion",
+        "created": started_ms / 1000,
+        "model": format!("reddington/{}", app.slug),
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": run_output_text(run),
+            },
+            "finish_reason": "stop",
+        }],
+        "reddington_run_id": run.id,
+        "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
+    })
+}
+
+pub fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+pub fn terminal_state(state: &str) -> bool {
+    matches!(state, "succeeded" | "dead_letter" | "cancelled")
+}
+
+pub fn slug_from_title(title: &str) -> String {
+    let mut slug: String = title
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    slug = slug.trim_matches('-').chars().take(MAX_SLUG).collect();
+    if slug.is_empty() {
+        "workflow".into()
+    } else {
+        slug
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_kebab_slugs_and_rejects_secrets() {
+        assert!(valid_slug("rag-qa"));
+        assert!(!valid_slug("RAG_QA"));
+        assert!(!valid_slug("-bad"));
+        let draft = PublishDraft {
+            workspace_id: Some("default".into()),
+            slug: "demo-app".into(),
+            title: "Demo".into(),
+            description: String::new(),
+            mode: "chat".into(),
+            input_schema: None,
+            auth_env_var: Some("sk-raw-secret-token".into()),
+            enabled: true,
+        };
+        assert!(validate_draft(&draft).is_err());
+        let env = PublishDraft {
+            auth_env_var: Some("REDDINGTON_APP_TOKEN".into()),
+            ..draft
+        };
+        assert!(validate_draft(&env).is_ok());
+    }
+
+    #[test]
+    fn extracts_latest_user_prompt() {
+        let payload = chat_payload(&[
+            ChatMessage {
+                role: "system".into(),
+                content: json!("You are helpful."),
+            },
+            ChatMessage {
+                role: "user".into(),
+                content: json!("first"),
+            },
+            ChatMessage {
+                role: "assistant".into(),
+                content: json!("ok"),
+            },
+            ChatMessage {
+                role: "user".into(),
+                content: json!("latest prompt"),
+            },
+        ])
+        .unwrap();
+        assert_eq!(payload["prompt"], json!("latest prompt"));
+        assert_eq!(
+            resolve_model_slug("reddington/demo-app").unwrap(),
+            "demo-app"
+        );
+    }
+}
