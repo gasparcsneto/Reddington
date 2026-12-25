@@ -40,11 +40,8 @@ export function auditFeed({ request, scoped = path => path }) {
     params.set('limit', '100')
     params.set('format', format)
     const path = scoped(`/api/audit?${params.toString()}`)
-    if (format === 'csv') {
-      const response = await fetch(path)
-      if (!response.ok) throw new Error('Could not export audit CSV.')
-      return response.text()
-    }
+    // `request` carries the session when sign-in is on; the CSV is returned as text.
+    if (format === 'csv') return request(path, undefined, 'GET', undefined, text => text)
     return request(path, undefined, 'GET')
   }
 
