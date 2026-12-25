@@ -1,0 +1,13 @@
+.git
+.github
+.rades
+.reddington
+target
+data
+audit
+docs
+tests
+rades
+**/*.sqlite
+**/*.pyc
+__pycache__

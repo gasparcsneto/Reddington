@@ -6,127 +6,105 @@
 
 **High-performance visual orchestration platform** for autonomous AI agents, intelligent workflows, persistent memory, continuous learning and multi-agent collaboration.
 
-Reddington combines the visual workflow model of **n8n** with the agent capabilities of **Hermes** (Nous Research):
-
-- Visual workflow editor (canvas, nodes, edges, revisions)
-- Durable execution engine (Rust + SQLite)
-- Local operator identity & profiles
-- Persistent memory, skills, goals, Kanban and routines
-- MCP tool approval and workflow steps
-- Hermes ACP integration (local models, broker, supervision)
-- Schedules and webhooks
-
----
+Reddington combines an **N8N-style node graph** with a **Cloudroom-style Chat / Split studio**. Every capability is visually navigable, inspectable, and composable on the canvas as well as from Chat / Split. Workflows stay on **schema-26**.
 
 ## Consolidated Visual Studio (N8N Graph + Cloudroom Chat)
 
-The Studio on `consolidate/v0.1-editor` is one workspace with two equally complete surfaces:
+The Studio on `consolidate/v0.1-editor` is the recommended entry point. `main` still holds only the initial commit.
 
-- **N8N-style canvas** — every capability is a visual node you can add, wire, inspect, auto-layout, and run
-- **Cloudroom-style Chat / Split** — the same workflows, plans, comparisons, Side Chat, and approvals from a prompt panel
+## Architecture
 
-`Cmd/Ctrl+K` opens the unified command palette for actions, node insert, model discovery, analytics, prompt libraries, eval suites, live triggers, run history, and jumping to providers, agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces.
+```
+N8N canvas / Cloudroom Chat+Split
+        ↓
+Studio UI + REST + published apps
+        ↓
+Rust runtime + local worker + SQLite
+        ↓
+Policy / approvals / node executors
+        ↓
+Models (standard/abliterated, local/cloud) · MCP · files · tables · cache
+```
 
-### Quickstart
+- Visual workflow editor: searchable categorized palette, nodes, edges, groups, inspector, replay, profiler
+- Durable execution engine (Rust + SQLite)
+- Multi-model provider registry with env-var-only secrets (`api_key_env`)
+- Published APIs, live webhooks, cron schedules, and workspace data
+
+`Cmd/Ctrl+K` opens the command palette. `/` focuses **Search Nodes** when you are not typing in a field.
+
+## Schema-26 node catalog
+
+| Category | Nodes |
+|---|---|
+| Triggers & I/O | `trigger`, `media`, `web_extract`, `http`, `mcp_pure`, `notify` |
+| AI & Agents | `llm`, `agent`, `crew`, `router`, `compare` |
+| Data & Memory | `data_table`, `knowledge`, `memory`, `cache`, `set`, `transform`, `code` |
+| Flow & Control | `condition`, `switch`, `loop`, `wait`, `join`, `batch`, `subworkflow` |
+| Safety & Ops | `guardrail`, `checkpoint`, `human_input` |
+
+Saving a newer node can bump `schema_version` up to 26. Older revisions keep their original schema.
+
+## Quickstart (local)
+
+Requires Rust (`rustup`) and `python3`.
 
 ```sh
 cargo run --locked
 ```
 
-Open **http://127.0.0.1:3217**. Full Studio usage, schema 1–15 nodes, permission modes, teleport, the compare arena, and the workspace knowledge base are in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
+Open **http://127.0.0.1:3217**. SQLite defaults to `.reddington/workflows.sqlite`.
 
----
+| Variable | Purpose |
+|---|---|
+| `REDDINGTON_ADDR` | Bind address. Loopback unless `REDDINGTON_CONTAINER=1`. |
+| `REDDINGTON_DB` | SQLite path |
+| `REDDINGTON_DATA_DIR` | Data directory; used when `REDDINGTON_DB` is unset (`$REDDINGTON_DATA_DIR/workflows.sqlite`) |
+| `REDDINGTON_LLAMA_PORT` | Optional local llama.cpp port for `llama-local` |
+| `OLLAMA_BASE_URL` | Optional Ollama origin for discovery (`http://localhost:11434`) |
 
-## Current consolidation status
-
-This branch (`consolidate/v0.1-editor`) is the **recommended entry point** as of December 2026.
-
-It brings together the most advanced workflow + Studio work from the feature branches:
-
-- Workflow IR with conditions, timed waits, joins and durable batches
-- Browser Studio with visual editor
-- Schedules and webhooks
-- Identity, memory, skills, profile inference, MCP and agent features
-
-The original `main` branch only contains the initial README commit. All real progress lives in the feature branches and is now consolidated here.
-
-### Run locally
-
-```sh
-# Requires Rust (rustup)
-cargo run --locked
-```
-
-Then open **http://127.0.0.1:3217**
-
-- Edit the sample workflow
-- Save a revision
-- Run it with a JSON object
-- The editor shows node outputs, execution events and saved runs
-
-SQLite persists revisions and checkpoints in `.reddington/workflows.sqlite` by default.
-
-Environment variables:
-- `REDDINGTON_ADDR` — change address/port
-- `REDDINGTON_DB` — change database file
+Copy [`.env.example`](.env.example) for optional names. Values stay empty in git. Secrets are referenced only through environment variable names.
 
 The local development server assumes a **single trusted local operator**.
 
----
+## Quickstart (Docker + optional Ollama)
 
-## Architecture (high level)
-
-```
-Editor (web)  →  API + Authorization  →  SQLite (definitions, runs, outbox)
-                                          ↓
-                                    Runtime + Workers
-                                          ↓
-                              Policy / Approvals / Executors
-                                          ↓
-                         Models · MCP · Hermes ACP · Connectors
+```sh
+docker compose up --build
 ```
 
-See `docs/architecture/README.md` and the many ADRs under `docs/decisions/`.
+Studio: **http://127.0.0.1:3217**. SQLite and workspace files persist in the `reddington-data` volume (`/data`).
 
----
+Local standard / abliterated Ollama models:
 
-## Editor & Workflows — improvement roadmap (this branch)
+```sh
+docker compose --profile local-ai up --build
+```
 
-### Already working
-- Canvas with draggable nodes
-- Node types: Manual trigger, Set fields, Condition, Timed wait, Join, Batch, MCP pure
-- Wire drawing with branch ports (true/false)
-- Inspector for node configuration
-- Run history + live events
-- Schedules and Webhooks panels
+Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker.internal:11434/v1`. Pull models with `docker compose --profile local-ai exec ollama ollama pull llama3.2`.
 
-### Planned / in progress improvements on this consolidate branch
-1. **Visual polish** — clearer node colors by kind, better selection feedback, improved grid
-2. **Node palette** — more discoverable and consistent
-3. **Connection UX** — easier wiring (click-to-connect improvements)
-4. **Zoom / pan** on the canvas
-5. **Better mobile / keyboard support**
-6. **More node kinds** exposed in the Studio as they become stable in the engine
+## Key API endpoints
 
----
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/system/health` | Read-only readiness: schema 26, node kinds, templates, providers, DB counts, runtime. Env **names** and `configured` only. |
+| `POST /api/system/self-check` | In-process DB read/write, starter-template validation, node registry check |
+| `POST /api/run/{slug}` | Run a published workflow |
+| `POST /v1/chat/completions` | OpenAI-compatible published chat |
+| `GET /app/{slug}` | Standalone published runner |
+| `POST /api/webhooks/{path}` | Live webhook trigger |
+| `GET /api/runs/history` | Run history for replay and diffs |
+| `GET /api/runs/{id}/timeline` | Visual replay timeline |
+| `GET /api/runs/{id}/profile` | Canvas execution profiler |
+| `POST /api/workflows/preflight` | Workflow preflight health check |
+| `POST /api/providers/discover` | Probe local/cloud model endpoints |
 
-## Development process
+Full Studio usage is in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
 
-The project uses a strict **RADES** claim-based workflow with many small, focused feature branches (`feat/f1-*` and `rades/claims/*`). Each feature has contracts, acceptance tests and evidence.
+## Phase 1–30 Studio consolidation
 
-See `ROADMAP.md` for the full phase plan.
-
----
+Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema.
 
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
----
-
-**Next steps for contributors / agents**
-
-1. Prefer working on top of `consolidate/v0.1-editor`
-2. Keep changes focused (one concern per PR when possible)
-3. Respect the existing contracts in `docs/phase-1/` and the ADRs
-4. When improving the editor, prioritize UX parity with n8n while keeping the Rust runtime contracts intact

@@ -1,0 +1,55 @@
+//! HTTP admission for Studio system health and self-check.
+use crate::identity::{self, Access};
+use crate::studio_triggers_api;
+use crate::{ApiResult, Store, db};
+use axum::extract::State;
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use reddington::model::Error;
+use reddington::studio_system::{SelfCheckReport, SystemHealth};
+
+pub fn routes() -> Router<Store> {
+    Router::new()
+        .route("/api/system/health", get(system_health))
+        .route("/api/system/self-check", post(system_self_check))
+}
+
+fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
+    if identity.is_some() && !access.authenticated_operator() {
+        return Err(Error::Forbidden);
+    }
+    if !access.operator() {
+        return Err(Error::Forbidden);
+    }
+    let actor = access.actor();
+    if !reddington::model::valid_id(actor) {
+        return Err(Error::Forbidden);
+    }
+    Ok(())
+}
+
+async fn system_health(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+) -> ApiResult<Json<SystemHealth>> {
+    operator(&access, &identity)?;
+    let scheduler_active = studio_triggers_api::scheduler_enabled();
+    Ok(Json(
+        db(store, move |store| {
+            reddington::studio_system::health(store, scheduler_active)
+        })
+        .await?,
+    ))
+}
+
+async fn system_self_check(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+) -> ApiResult<Json<SelfCheckReport>> {
+    operator(&access, &identity)?;
+    Ok(Json(
+        db(store, reddington::studio_system::self_check).await?,
+    ))
+}

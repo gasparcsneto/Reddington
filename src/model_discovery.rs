@@ -217,11 +217,27 @@ pub fn classify_model_id(model_id: &str) -> Classification {
 }
 
 pub fn infer_locality(url: &str) -> Locality {
-    if loopback_url(url) {
+    if loopback_url(url) || docker_local_url(url) {
         Locality::Local
     } else {
         Locality::Cloud
     }
+}
+
+fn docker_local_url(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let host = rest.split('/').next().unwrap_or("");
+    let hostname = host
+        .rsplit_once(':')
+        .filter(|(name, port)| {
+            !name.is_empty() && !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .map(|(name, _)| name)
+        .unwrap_or(host);
+    matches!(hostname, "host.docker.internal" | "ollama")
 }
 
 pub fn local_defaults() -> Vec<(&'static str, &'static str)> {
@@ -612,6 +628,15 @@ pub async fn discover(
     if request.scan_local {
         for (_, url) in local_defaults() {
             targets.push(url.to_owned());
+        }
+        if let Ok(url) = std::env::var("OLLAMA_BASE_URL") {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() {
+                let origin = origin_url(trimmed);
+                if !targets.iter().any(|item| origin_url(item) == origin) {
+                    targets.push(trimmed.to_owned());
+                }
+            }
         }
     }
     if let Some(url) = &request.base_url {

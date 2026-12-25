@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 landed, including workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–30 landed, including the searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
 ## Launch locally
 
@@ -12,9 +12,20 @@ Open **http://127.0.0.1:3217**. The process serves the Studio UI, REST API, and 
 
 | Variable | Purpose |
 |---|---|
-| `REDDINGTON_ADDR` | Bind address. Loopback only. |
+| `REDDINGTON_ADDR` | Bind address. Loopback only, unless `REDDINGTON_CONTAINER=1` for Docker. |
 | `REDDINGTON_DB` | SQLite path |
+| `REDDINGTON_DATA_DIR` | Data directory used when `REDDINGTON_DB` is unset |
 | `REDDINGTON_LLAMA_PORT` | Optional local llama.cpp port for `llama-local` |
+| `OLLAMA_BASE_URL` | Optional Ollama origin for Discover Models |
+
+### Docker and optional Ollama
+
+```sh
+docker compose up --build
+docker compose --profile local-ai up --build
+```
+
+The image serves Studio on port `3217` and stores SQLite plus workspace files on the `/data` volume. `.env.example` lists optional env var names with empty values.
 
 The development server assumes a single trusted local operator unless identity is configured.
 
@@ -30,11 +41,21 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Triggers & Run History, Register Active Workflow Triggers, Open Notifications Feed, Compare Recent Runs, Toggle Execution Profiler, Open Workspace Cache, Open Data Tables, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Open Workspace Files, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note, Add Canvas Group Frame
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Triggers & Run History, Register Active Workflow Triggers, Open Notifications Feed, Compare Recent Runs, Toggle Execution Profiler, Open Workspace Cache, Open Data Tables, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Open Workspace Files, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Open System Health Dashboard, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note, Add Canvas Group Frame
 - **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `loop`, `guardrail`, `media`, `notify`, `cache`, `web_extract`, `data_table`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step. **Insert Loop Node** adds a schema-20 for-each / map-over-items step. **Insert Guardrail Node** adds a schema-21 policy and PII filter. **Insert Media Node** adds a schema-22 document and vision extractor. **Insert Notify Node** adds a schema-23 outbound alert. **Insert Cache Node** adds a schema-24 TTL cache step. **Add Web Extract Node** adds a schema-25 web reader. **Insert Data Table Node** adds a schema-26 structured table step. Hover a canvas wire and click **+** to open **Quick Insert Node** and splice a step between two nodes.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
+
+## Searchable categorized node palette
+
+The canvas **Search Nodes** field filters the 28 Studio node kinds. Press `/` to focus it when you are not typing in another field. Category pills: **All**, **Triggers & I/O** (`trigger`, `media`, `web_extract`, `http`, `mcp_pure`, `notify`), **AI & Agents** (`llm`, `agent`, `crew`, `router`, `compare`), **Data & Memory** (`data_table`, `knowledge`, `memory`, `cache`, `set`, `transform`, `code`), **Flow & Control** (`condition`, `switch`, `loop`, `wait`, `join`, `batch`, `subworkflow`), **Safety & Ops** (`guardrail`, `checkpoint`, `human_input`). Each button keeps its `data-kind` and shows a one-line subtitle plus a tooltip of key outputs.
+
+## System Health and readiness
+
+The Studio header **System Status** pill (`● Healthy • 28 Nodes`) and `Cmd/Ctrl+K` **Open System Health Dashboard** open live runtime, SQLite, and provider stats. **Run Self-Check** calls `POST /api/system/self-check`.
+
+`GET /api/system/health` is read-only and non-secret. It returns `status`, `schema_version: 26`, `studio_phase: 30`, sorted `node_kinds`, `templates_count`, provider class/locality counts, database counts, and runtime (`python_version`, `rust_binary_present`, `scheduler_active`). Environment reporting lists names and `configured: true/false` only.
 
 ## Schema 1–26 node catalog
 
@@ -68,6 +89,39 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 24 | SQLite TTL `cache` node |
 | 25 | Visual `web_extract` web reader and scraper node |
 | 26 | Workspace `data_table` nodes and canvas group frames |
+
+### Full schema-26 node catalog
+
+| Node | Role | Key outputs |
+|---|---|---|
+| `trigger` | Manual, schedule, or webhook start | trigger context |
+| `media` | Document, table, and vision extract | `text`, `records` |
+| `web_extract` | URL or inline HTML reader | `markdown`, `links`, `title` |
+| `http` | HTTP request with env-only auth | status, body |
+| `mcp_pure` | Pure MCP fixture preview | catalog preview |
+| `notify` | In-app or outbound alert | delivery receipt |
+| `llm` | Registered provider call | `reply` |
+| `agent` | Agent profile delegation | `reply`, traces |
+| `crew` | Sequential, parallel, or debate team | crew replies |
+| `router` | Standard/abliterated and local/cloud routing | `reply` |
+| `compare` | Multi-candidate arena | cards, winner |
+| `data_table` | Workspace table insert/upsert/query/count/delete | `rows`, `count` |
+| `knowledge` | Search or ingest documents | hits, doc id |
+| `memory` | Workspace notes | note or matches |
+| `cache` | SQLite TTL cache | hit/miss/stored value |
+| `set` | Write JSON fields | updated payload |
+| `transform` | Pick, rename, filter, merge | transformed object |
+| `code` | Sandboxed Python | `result`, stdout |
+| `condition` | True / false branch | chosen port |
+| `switch` | Named branch routing | chosen branch |
+| `loop` | For-each / map | collected results |
+| `wait` | Timed pause | same payload |
+| `join` | Named fan-in | joined fields |
+| `batch` | Chunk an array | batch slices |
+| `subworkflow` | Invoke another workflow | child result |
+| `guardrail` | Policy and PII filter | redacted text or flags |
+| `checkpoint` | Session snapshot | checkpoint id |
+| `human_input` | Form and approval gate | submitted fields |
 
 Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19. Schema 1–19 documents remain valid. Loop nodes and `output_schema` require schema 20. Schema 1–20 documents remain valid. Guardrail nodes require schema 21. Schema 1–21 documents remain valid. Media nodes require schema 22. Schema 1–22 documents remain valid. Notify nodes require schema 23. Schema 1–23 documents remain valid. Cache nodes require schema 24. Schema 1–24 documents remain valid. Web extract nodes require schema 25. Schema 1–25 documents remain valid. Data table nodes and canvas group frames require schema 26.
 
@@ -408,3 +462,7 @@ The canvas card shows `TABLE • INSERT`, `TABLE • QUERY`, `TABLE • UPSERT`,
 Workflow JSON can include optional `groups: [{ id, title, color, x, y, width, height }]`. Frames render behind wires and nodes with an editable title, color swatches (`indigo`, `emerald`, `amber`, `rose`, `slate`), a resize handle, and Delete. Dragging a frame header moves the frame and every node inside its bounds as one Undo/Redo snapshot. **+ Group** and `Cmd/Ctrl+G` wrap the selected node or place a default frame. Groups persist through Undo/Redo, JSON export/import, Version History, and Workspace Bundles.
 
 The Templates gallery includes **Web Research → Data Table CRM** (`trigger` → `web_extract` → `router` → `data_table` upsert → `notify`) with two group frames, **1. Web Ingestion & AI** and **2. Storage & Alerts**. `Cmd/Ctrl+K` includes **Open Data Tables**, **Insert Data Table Node**, and **Add Canvas Group Frame**. Offline generate synthesizes a `data_table` node when the prompt mentions tabela, banco de dados, salvar registros, crm, data_table, or planilha.
+
+## Phase 30 consolidation
+
+Phase 30 keeps schema-26 and adds Studio navigation, readiness, and deploy docs: searchable categorized palette, `GET /api/system/health`, `POST /api/system/self-check`, the header System Status pill, Docker Compose on port `3217` with a `/data` volume, and an optional `local-ai` Ollama profile. Published APIs remain `/api/run/{slug}`, `/v1/chat/completions`, `/app/{slug}`, and `/api/webhooks/{path}`.
