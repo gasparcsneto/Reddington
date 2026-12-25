@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–18 landed, including human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–19 landed, including sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,13 +30,13 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form.
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–18 node catalog
+## Schema 1–19 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -60,8 +60,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 16 | Crew (`sequential` / `parallel_merge` / `debate`) |
 | 17 | Router (`fallback_chain` / `content_route` / `local_first`) |
 | 18 | Human input (`human_input` form and approval gate) |
+| 19 | Sandboxed Python `code` node and canvas sticky-note `annotations` |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19.
 
 ## Provider registry and secret hygiene
 
@@ -223,9 +224,9 @@ Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published*
 
 ## AI workflow generator
 
-`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-18 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
+`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-18 graph, or schema 19 when a `code` node is synthesized, with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
 
-When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-18 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, human input / revisão humana / aprovação humana / formulário / revisar antes, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
+When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-18 / schema-19 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, human input / revisão humana / aprovação humana / formulário / revisar antes, code / código / script / python / calcular / parser, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
 
 Open **Generate Workflow** in the topbar, Chat / Split **Generate**, `Cmd/Ctrl+K` → **Generate Workflow from Prompt**, or type `/generate <description>` in Chat. The modal shows the node summary and preview badges, then **Apply to Canvas** records Undo/Redo and keeps the auto-layout.
 
@@ -291,4 +292,30 @@ Checks cover:
 - every `{{vars.<name>}}` template reference against `workspace_variables`
 - graph topology (cycles, missing edges / orphans, empty crew members, empty router chain, empty `human_input` fields)
 
-Open **Preflight** in the Studio topbar or `Cmd/Ctrl+K` → **Run Workflow Preflight Check**. The Preflight Health Modal shows Pass / Warn / Fail badges and **Jump to Node**, which selects and centers the problematic node on the N8N canvas.
+Open **Preflight** in the Studio topbar or `Cmd/Ctrl+K` → **Run Workflow Preflight Check**. The Preflight Health Modal shows Pass / Warn / Fail badges and **Jump to Node**, which selects and centers the problematic node on the N8N canvas. Schema-19 `code` nodes are AST-validated during preflight so blocked imports, dunder traversal, and dangerous calls fail before a live run.
+
+## Sandboxed Python code node
+
+A schema-19 `code` node runs a restricted Python snippet. Config fields: `language` (`python`), `script`, and `timeout_ms` (default `2000`, max `5000`).
+
+The engine AST-validates the script before execution:
+
+- imports are limited to `json`, `math`, `re`, `datetime`, `statistics`, `collections`, and `itertools`
+- dunder attribute traversal (`__class__`, `__subclasses__`, `__globals__`, `__builtins__`, and similar) is blocked
+- dangerous calls (`open`, `eval`, `exec`, `compile`, `__import__`, `getattr`, `setattr`, `delattr`, `globals`, `locals`, `vars`, `input`, `breakpoint`) are blocked
+
+The snippet receives read-only `input` (upstream payload) and `vars` (non-secret workspace variables), plus pre-imported `json`, `math`, `re`, and `datetime`. The script must assign `result` or define `run(input, vars)`. Live output keeps upstream fields and adds `result`, `kind: "code"`, and `duration_ms`. Output is size-capped and secret-redacted.
+
+`plan` dry-run AST-validates and returns a deterministic preview without executing. `pin_enabled` / `pinned_output`, `retry`, `on_error`, SSE events, and `GET /api/runs/{id}/timeline` apply.
+
+`POST /api/nodes/code/test` runs **Test Snippet** against sample JSON and returns live output, timing, or the exact AST / runtime error.
+
+The canvas card shows a compact Python preview badge. The Inspector is a monospace editor with sample input JSON, **Test Snippet**, and a live result pane. The Templates gallery includes **Data Pipeline: Code Transform → Smart Router**. `Cmd/Ctrl+K` includes **Insert Code Node**. Offline generate synthesizes a `code` node when the prompt mentions código, script, python, calcular, or parser.
+
+## Canvas sticky notes
+
+Schema-19 workflows may store optional `annotations`: `{ id, kind: "sticky", title, body, color: "amber" | "blue" | "purple" | "emerald", x, y, width, height }`. Graphs without `annotations` stay valid.
+
+Sticky notes render behind nodes, follow zoom / pan, and support drag-to-move, a color picker, inline title / body edit, and delete. They participate in Undo / Redo, Workflow JSON Export / Import, Version History diff / restore, and Workspace Bundles.
+
+Add a note from the canvas toolbar **+ Note** or `Cmd/Ctrl+K` → **Add Sticky Note**.

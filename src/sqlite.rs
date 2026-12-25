@@ -376,6 +376,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_crew(&publication.workflow)?;
         self.validate_workflow_router(&publication.workflow)?;
         self.validate_workflow_human_input(&publication.workflow)?;
+        self.validate_workflow_code(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -667,7 +668,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=18, _) => Ok(()),
+        (1 | 3..=19, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -906,6 +907,13 @@ impl ExecutionQueue for SqliteStore {
                 .unwrap_or(crate::workflow_http::DEFAULT_TIMEOUT_MS as i64)
                 .saturating_add(2_000)
                 .max(LEASE_MS)
+        } else if node.kind == NodeKind::Code {
+            node.code
+                .as_ref()
+                .map(|binding| binding.timeout_ms() as i64)
+                .unwrap_or(crate::workflow_code::DEFAULT_TIMEOUT_MS as i64)
+                .saturating_add(2_000)
+                .max(LEASE_MS)
         } else {
             LEASE_MS
         };
@@ -962,6 +970,15 @@ impl ExecutionQueue for SqliteStore {
                     .unwrap_or(1)
                     .max(1),
             )
+        } else if claim.node.kind == NodeKind::Code {
+            claim
+                .node
+                .code
+                .as_ref()
+                .map(|binding| binding.timeout_ms() as i64)
+                .unwrap_or(crate::workflow_code::DEFAULT_TIMEOUT_MS as i64)
+                .saturating_add(2_000)
+                .max(LEASE_MS)
         } else if claim.node.kind == NodeKind::Http {
             claim
                 .node

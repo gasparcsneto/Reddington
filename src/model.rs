@@ -59,6 +59,8 @@ pub struct Workflow {
     pub edges: Vec<Edge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<crate::permission::PermissionMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<crate::workflow_annotations::Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -115,6 +117,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_input: Option<crate::workflow_human_input::HumanInputBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::workflow_code::CodeBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<crate::workflow_resilience::RetryPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_error: Option<crate::workflow_resilience::OnError>,
@@ -151,6 +155,7 @@ pub enum NodeKind {
     Crew,
     Router,
     HumanInput,
+    Code,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,7 +217,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=18 => self.schema_version,
+            3..=19 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -324,6 +329,11 @@ impl Workflow {
             if node.kind != NodeKind::HumanInput && node.human_input.is_some() {
                 return Err(Error::Invalid(
                     "human_input configuration requires a human_input node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Code && node.code.is_some() {
+                return Err(Error::Invalid(
+                    "code configuration requires a code node".into(),
                 ));
             }
             if node
@@ -499,6 +509,12 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Code, None, None, None, None, None) if expected_version >= 19 => {
+                    node.code
+                        .as_ref()
+                        .ok_or_else(|| Error::Invalid("code nodes require a code binding".into()))?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -509,6 +525,7 @@ impl Workflow {
         if fixture.is_some() && !has_preview {
             return Err(Error::Invalid("expected one MCP preview node".into()));
         }
+        crate::workflow_annotations::validate_workflow(self)?;
         let root =
             root.ok_or_else(|| Error::Invalid("manual or trigger root is required".into()))?;
         let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -523,9 +540,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=18, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=19, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=18,
+                    3..=19,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -541,13 +558,14 @@ impl Workflow {
                     | NodeKind::Knowledge
                     | NodeKind::Crew
                     | NodeKind::Router
-                    | NodeKind::HumanInput,
+                    | NodeKind::HumanInput
+                    | NodeKind::Code,
                     Some(Port::Main),
                 ) => true,
-                (4..=18, NodeKind::Wait, Some(Port::Main))
-                | (5..=18, NodeKind::Join, Some(Port::Main))
-                | (6..=18, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=18, NodeKind::Switch, Some(port)) => {
+                (4..=19, NodeKind::Wait, Some(Port::Main))
+                | (5..=19, NodeKind::Join, Some(Port::Main))
+                | (6..=19, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=19, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -555,7 +573,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=18, _, Some(port))
+                (12..=19, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -569,10 +587,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=18, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=19, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=18, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=19, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -1027,6 +1045,47 @@ mod tests {
                 }}
             ],
             "edges":[{"from":"start","from_port":"main","to":"router","to_port":"main"}]
+        }))
+        .unwrap();
+        previous.validate_manual().unwrap();
+    }
+
+    #[test]
+    fn code_nodes_require_schema_nineteen() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":19,"id":"script","name":"Script",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"shape","kind":"code","code":{
+                    "language":"python",
+                    "script":"result = {'ok': True}",
+                    "timeout_ms":2000
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"shape","to_port":"main"}],
+            "annotations":[{
+                "id":"note-1","kind":"sticky","title":"Transform",
+                "body":"Sandboxed Python","color":"amber",
+                "x":40,"y":220,"width":220,"height":120
+            }]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut legacy = workflow.clone();
+        legacy.schema_version = 18;
+        assert!(legacy.validate_manual().is_err());
+        let previous: Workflow = serde_json::from_value(json!({
+            "schema_version":18,"id":"review","name":"Review",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"review","kind":"human_input","human_input":{
+                    "title":"Review draft",
+                    "instructions":"Check {{input}}",
+                    "require_decision":true,
+                    "fields":[{"key":"notes","label":"Notes","field_type":"textarea","required":true}]
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"review","to_port":"main"}]
         }))
         .unwrap();
         previous.validate_manual().unwrap();

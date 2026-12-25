@@ -257,6 +257,7 @@ mod tests {
             crew: None,
             router: None,
             human_input: None,
+            code: None,
             retry: None,
             on_error: None,
             pin_enabled: false,

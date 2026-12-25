@@ -28,6 +28,7 @@ mod skills_api;
 mod studio_analytics_api;
 mod studio_live_api;
 mod supervision_cadence;
+mod workflow_code_api;
 mod workflow_compare_api;
 mod workflow_generate_api;
 mod workflow_human_input_api;
@@ -1075,6 +1076,24 @@ fn app(
             }),
         )
         .route(
+            "/code-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/code-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/canvas-annotations.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/canvas-annotations.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1126,6 +1145,7 @@ fn app(
         .merge(published_apps_api::management_routes())
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
+        .merge(workflow_code_api::routes())
         .merge(workflow_preflight_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
@@ -1457,6 +1477,16 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle a transform step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Code => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_code_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a code step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }

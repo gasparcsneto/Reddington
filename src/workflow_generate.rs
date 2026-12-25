@@ -67,6 +67,7 @@ struct Intents {
     crew: bool,
     router: bool,
     human_input: bool,
+    code: bool,
     memory: bool,
     checkpoint: bool,
 }
@@ -108,11 +109,12 @@ pub fn planner_response(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 18;
+    workflow.schema_version = generated_schema(&workflow);
     workflow.validate_manual()?;
+    let schema_version = workflow.schema_version;
     Ok(response_from(
         workflow,
-        planner_summary(&request.prompt),
+        planner_summary(&request.prompt, schema_version),
         "planner",
     ))
 }
@@ -130,9 +132,9 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "You generate Reddington schema-18 N8N-style workflow graphs as JSON only.\n\
+        "You generate Reddington schema-18 or schema-19 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, memory, checkpoint, set.\n
+         schema_version must be 18, or 19 when a code node or sticky annotations are present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -171,7 +173,7 @@ pub fn normalize_provider_graph(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 18;
+    workflow.schema_version = generated_schema(&workflow);
     workflow.validate_manual()?;
     Ok(response_from(
         workflow,
@@ -297,7 +299,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.compare
             && !intents.crew
             && !intents.router
-            && !intents.human_input)
+            && !intents.human_input
+            && !intents.code)
     {
         chain.push(json!({
             "id": "shape",
@@ -308,6 +311,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
                 "output_field": "transformed"
             }
         }));
+    }
+    if intents.code {
+        chain.push(code_node());
     }
     if intents.router {
         chain.push(router_node(providers, prompt));
@@ -799,6 +805,18 @@ fn detect_intents(prompt: &str) -> Intents {
                 "approve before",
             ],
         ),
+        code: contains_any(
+            &text,
+            &[
+                "codigo",
+                "script",
+                "python",
+                "calcular",
+                "parser",
+                "code node",
+                "snippet",
+            ],
+        ),
         memory: contains_any(
             &text,
             &[
@@ -971,7 +989,7 @@ fn patch_graph(current: Option<&Value>, generated: Workflow) -> Result<Workflow>
             });
         }
     }
-    base.schema_version = 18;
+    base.schema_version = generated_schema(&base);
     Ok(base)
 }
 
@@ -1121,6 +1139,7 @@ fn node_label(node: &crate::model::Node) -> String {
         crate::model::NodeKind::Crew => "Multi-agent crew".into(),
         crate::model::NodeKind::Router => "Smart model router".into(),
         crate::model::NodeKind::HumanInput => "Human input form".into(),
+        crate::model::NodeKind::Code => "Sandboxed Python code".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1132,9 +1151,34 @@ fn node_label(node: &crate::model::Node) -> String {
     }
 }
 
-fn planner_summary(prompt: &str) -> String {
+fn generated_schema(workflow: &Workflow) -> u32 {
+    if workflow
+        .nodes
+        .iter()
+        .any(|node| node.kind == crate::model::NodeKind::Code)
+        || !workflow.annotations.is_empty()
+    {
+        19
+    } else {
+        18
+    }
+}
+
+fn code_node() -> Value {
+    json!({
+        "id": "script",
+        "kind": "code",
+        "code": {
+            "language": "python",
+            "timeout_ms": 2000,
+            "script": "payload = dict(input)\nresult = {\n    'prompt': payload.get('prompt', ''),\n    'keys': sorted(payload.keys())\n}\n"
+        }
+    })
+}
+
+fn planner_summary(prompt: &str, schema_version: u32) -> String {
     format!(
-        "Offline planner wired a schema-18 graph for: {}",
+        "Offline planner wired a schema-{schema_version} graph for: {}",
         truncate(prompt, 140)
     )
 }

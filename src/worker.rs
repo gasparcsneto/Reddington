@@ -36,7 +36,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Transform
             | NodeKind::Knowledge
             | NodeKind::Crew
-            | NodeKind::Router => {
+            | NodeKind::Router
+            | NodeKind::Code => {
                 return Err(Failure::InvalidOutput);
             }
         }

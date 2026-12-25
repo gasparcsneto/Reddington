@@ -676,6 +676,7 @@
           <button id="add-crew-node" type="button" data-kind="crew">＋ Crew</button>
           <button id="add-router-node" type="button" data-kind="router">＋ Router</button>
           <button id="add-human-input-node" type="button" data-kind="human_input">＋ Human input</button>
+          <button id="add-code-node" type="button" data-kind="code">＋ Code</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -687,10 +688,12 @@
           <button id="zoom-reset" type="button">Reset view</button>
           <button id="fit-view" type="button">Fit to view</button>
           <button id="auto-layout" type="button">Auto-Layout</button>
+          <button id="add-sticky-note" type="button">+ Note</button>
           <button id="canvas-undo" type="button" disabled>Undo</button>
           <button id="canvas-redo" type="button" disabled>Redo</button>
         </div>
         <div id="canvas">
+          <div id="annotations" aria-label="Canvas sticky notes"></div>
           <svg id="wires" aria-hidden="true"></svg>
           <div id="nodes"></div>
         </div>
@@ -1517,6 +1520,21 @@
           <button id="router-add-rule" type="button">Add rule</button>
         </div>
         <div id="router-attempts-inspector" class="router-attempts" hidden aria-label="Inspector router attempts"></div>
+      </section>
+      <section id="code-fields" hidden>
+        <label for="code-timeout">Timeout (ms)
+          <input id="code-timeout" type="number" min="100" max="5000" step="100" value="2000">
+        </label>
+        <label for="code-script">Python script
+          <textarea id="code-script" class="code-editor" rows="12" maxlength="16384" spellcheck="false" placeholder="result = dict(input)"></textarea>
+        </label>
+        <label for="code-sample-input">Sample input JSON
+          <textarea id="code-sample-input" class="code-editor" rows="5" spellcheck="false">{
+  "prompt": "hello studio"
+}</textarea>
+        </label>
+        <button id="code-test-snippet" type="button">Test Snippet</button>
+        <pre id="code-test-result" class="code-test-result" aria-label="Code snippet test result">Test a snippet to see live output, timing, or AST errors.</pre>
       </section>
       <section id="human-input-fields" hidden>
         <label for="human-input-title">Title
