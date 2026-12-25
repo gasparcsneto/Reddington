@@ -107,9 +107,9 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 
 Full Studio usage is in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
 
-## Phase 1–34 Studio consolidation
+## Phase 1–35 Studio consolidation
 
-Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows. Phase 32 adds persistent multi-thread Cloudroom chat with canvas node-trace links and env-only credential profiles. Phase 33 adds the visual multi-model Arena with 1-click Apply to Canvas Node, plus workflow test cases and a regression runner. Phase 34 adds the visual Agent Step Trace inspector, workspace audit log, and activity feed.
+Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows. Phase 32 adds persistent multi-thread Cloudroom chat with canvas node-trace links and env-only credential profiles. Phase 33 adds the visual multi-model Arena with 1-click Apply to Canvas Node, plus workflow test cases and a regression runner. Phase 34 adds the visual Agent Step Trace inspector, workspace audit log, and activity feed. Phase 35 declutters the desktop Studio into a clean N8N-style shell: slim icon rail, single-row header, spacious dotted canvas, on-demand **What happens next?** node drawer, and a 3-pane node editor.
 
 ## License
 

@@ -64,6 +64,7 @@ import { modelArena } from './model-arena.js'
 import { workflowTests } from './workflow-tests.js'
 import { agentTrace } from './agent-trace.js'
 import { auditFeed } from './audit-feed.js'
+import { n8nShell } from './n8n-shell.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -414,6 +415,13 @@ generator = workflowGenerate({
   applyWorkflow: (workflow) => applyGeneratedWorkflow(workflow),
 })
 nodePalette()
+n8nShell({
+  request,
+  getWorkflow: () => state.doc,
+  getSelected: () => selectedNode(),
+  getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
+  views,
+})
 studioHealth = systemHealth({ request, message })
 mapper = expressionPicker({
   request,
@@ -4164,7 +4172,7 @@ for (const id of ['node-max-retries', 'node-backoff-ms', 'node-on-error']) {
 }
 function syncRunLabel() {
   const plan = (byId('permission-mode').value || 'auto') === 'plan'
-  byId('run').textContent = plan ? 'Preview plan' : 'Run workflow'
+  byId('run').textContent = plan ? 'Preview plan' : '▶ Execute workflow'
 }
 byId('permission-mode').onchange = action(() => {
   if (!state.doc) return
@@ -4180,6 +4188,7 @@ byId('node-permission-mode').onchange = action(() => {
 byId('toggle-explorer').onclick = () => {
   const closed = byId('workspace').dataset.explorer === 'closed'
   byId('workspace').dataset.explorer = closed ? 'open' : 'closed'
+  byId('workspace').dataset.panel = closed ? 'ai' : ''
   byId('toggle-explorer').setAttribute('aria-pressed', String(closed))
 }
 async function previewPlan() {

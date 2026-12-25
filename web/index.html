@@ -6,78 +6,92 @@
   <title>Reddington</title>
   <link rel="icon" href="/brand.png">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/n8n-shell.css">
   <script type="module" src="/editor.js"></script>
 </head>
 <body>
-  <header class="masthead">
-    <img src="/brand.png" width="118" height="39" alt="Reddington">
-    <div class="toolbar" id="workflow-actions">
+  <header class="masthead n8n-header">
+    <div class="n8n-header-left">
+      <div class="n8n-breadcrumb">
+        <label class="toolbar-field" for="workspace-switcher">Workspace
+          <select id="workspace-switcher" aria-label="Workspace switcher"></select>
+        </label>
+        <span id="n8n-workspace-label" class="n8n-hidden-compat">Default</span>
+        <span class="n8n-breadcrumb-sep">/</span>
+        <label class="n8n-hidden-compat" for="workflow-name">Workflow name</label>
+        <input id="workflow-name" maxlength="120" aria-label="Workflow name" placeholder="Untitled workflow">
+      </div>
       <span id="revision-label">Draft</span>
       <button id="system-health-open" class="system-health-pill" type="button" aria-haspopup="dialog" aria-controls="system-health-dialog" title="Open System Health Dashboard">
         <span class="system-health-dot">●</span> Healthy • 28 Nodes
       </button>
-      <label class="toolbar-field" for="workspace-switcher">Workspace
-        <select id="workspace-switcher" aria-label="Workspace switcher"></select>
-      </label>
-      <button id="workspace-create" type="button">New workspace</button>
-      <button id="export-bundle" type="button">Export Bundle</button>
-      <button id="import-bundle" type="button">Import Bundle</button>
-      <button id="toggle-approvals" type="button" aria-pressed="false">
-        Approvals
-        <span id="approvals-badge" class="approvals-badge" hidden>0</span>
-      </button>
-      <label class="toolbar-field" for="error-workflow-id">Error Fallback Workflow
-        <select id="error-workflow-id" aria-label="Error fallback workflow"></select>
-      </label>
-      <label class="toolbar-field" for="permission-mode">Permission
-        <select id="permission-mode">
+    </div>
+    <div class="n8n-header-center">
+      <div class="view-toggle n8n-view-tabs" role="group" aria-label="Studio view">
+        <button type="button" data-studio-view="canvas" aria-pressed="true">Editor</button>
+        <button type="button" id="header-executions" aria-pressed="false">Executions</button>
+        <button type="button" data-studio-view="chat" aria-pressed="false">Chat</button>
+        <button type="button" data-studio-view="split" aria-pressed="false">Split</button>
+        <button type="button" id="header-arena" aria-pressed="false">Arena</button>
+      </div>
+    </div>
+    <div class="toolbar n8n-header-right" id="workflow-actions">
+      <label class="toolbar-field n8n-active-toggle" for="permission-mode">Active
+        <select id="permission-mode" aria-label="Permission">
           <option value="manual">Manual</option>
           <option value="auto" selected>Auto</option>
           <option value="plan">Plan</option>
           <option value="full_access">Full access</option>
         </select>
       </label>
-      <div class="view-toggle" role="group" aria-label="Studio view">
-        <button type="button" data-studio-view="canvas" aria-pressed="true">Canvas</button>
-        <button type="button" data-studio-view="split" aria-pressed="false">Split</button>
-        <button type="button" data-studio-view="chat" aria-pressed="false">Chat</button>
+      <button id="save" class="n8n-save" type="button" aria-label="Save revision">Save</button>
+      <button id="version-history-open" type="button" title="Version History" aria-label="Version History">↺</button>
+      <button id="header-overflow-toggle" type="button" aria-haspopup="true" aria-controls="header-overflow-menu" title="More actions">•••</button>
+      <div id="header-overflow-menu" role="menu" aria-label="Studio overflow actions">
+        <button id="command-palette-trigger" type="button" aria-haspopup="dialog" aria-controls="command-palette" aria-expanded="false" title="Command palette (Ctrl+K)">
+          Command Search Ctrl+K
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button id="generate-open" type="button">Generate Workflow (AI)</button>
+        <button id="preflight-open" type="button">Preflight Check</button>
+        <button id="publish-open" type="button">Publish API / App</button>
+        <button id="workflow-tests-open" type="button">Tests</button>
+        <button id="variables-open" type="button">Variables</button>
+        <button id="prompt-library-open" type="button">Prompts &amp; Evals</button>
+        <button id="eval-suites-open" type="button">Evals</button>
+        <button id="triggers-history-open" type="button">Triggers</button>
+        <button id="dlq-open" type="button" aria-haspopup="dialog" aria-controls="dlq-drawer">
+          DLQ
+          <span id="dlq-badge" class="approvals-badge" hidden>0</span>
+        </button>
+        <button id="toggle-profiler" type="button" aria-pressed="false">⏱ Profiler</button>
+        <button id="export-workflow" type="button">Export JSON</button>
+        <button id="import-workflow" type="button">Import JSON</button>
+        <button id="export-bundle" type="button">Export Workspace Bundle</button>
+        <button id="import-bundle" type="button">Import Workspace Bundle</button>
+        <button id="toggle-approvals" type="button" aria-pressed="false">
+          Approvals
+          <span id="approvals-badge" class="approvals-badge" hidden>0</span>
+        </button>
+        <button id="notifications-open" type="button" aria-haspopup="dialog" aria-controls="notifications-drawer">
+          Notifications
+          <span id="notifications-badge" class="approvals-badge" hidden>0</span>
+        </button>
+        <button id="knowledge-open" type="button">Knowledge</button>
+        <button id="cache-manager-open" type="button" aria-haspopup="dialog" aria-controls="cache-manager-drawer">Cache</button>
+        <button id="tables-manager-open" type="button" aria-haspopup="dialog" aria-controls="tables-manager-drawer">Tables</button>
+        <button id="workspace-create" type="button">New workspace</button>
+        <button id="toggle-explorer" type="button" aria-pressed="false">Explorer</button>
+        <button id="toggle-run-overlay" type="button" aria-pressed="true">Run overlay</button>
+        <button id="model-arena-open" type="button">Arena</button>
+        <label class="toolbar-field" for="error-workflow-id">Error Fallback Workflow
+          <select id="error-workflow-id" aria-label="Error fallback workflow"></select>
+        </label>
+        <label class="toolbar-field" for="version-note">Note
+          <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
+        </label>
+        <button id="clear-run-overlay" type="button">Clear execution</button>
       </div>
-      <button id="toggle-explorer" type="button" aria-pressed="true">Explorer</button>
-      <button id="command-palette-trigger" type="button" aria-haspopup="dialog" aria-controls="command-palette" aria-expanded="false" title="Command palette (Ctrl+K)">
-        Search
-        <kbd>Ctrl K</kbd>
-      </button>
-      <button id="version-history-open" type="button">Version History</button>
-      <button id="prompt-library-open" type="button">Prompts</button>
-      <button id="eval-suites-open" type="button">Evals</button>
-      <button id="model-arena-open" type="button">Arena</button>
-      <button id="workflow-tests-open" type="button">Tests</button>
-      <button id="variables-open" type="button">Variables</button>
-      <button id="knowledge-open" type="button">Knowledge</button>
-      <button id="publish-open" type="button">Publish</button>
-      <button id="generate-open" type="button">Generate Workflow</button>
-      <button id="preflight-open" type="button">Preflight</button>
-      <button id="triggers-history-open" type="button">Triggers</button>
-      <button id="notifications-open" type="button" aria-haspopup="dialog" aria-controls="notifications-drawer">
-        Notifications
-        <span id="notifications-badge" class="approvals-badge" hidden>0</span>
-      </button>
-      <button id="cache-manager-open" type="button" aria-haspopup="dialog" aria-controls="cache-manager-drawer">Cache</button>
-      <button id="tables-manager-open" type="button" aria-haspopup="dialog" aria-controls="tables-manager-drawer">Tables</button>
-      <button id="dlq-open" type="button" aria-haspopup="dialog" aria-controls="dlq-drawer">
-        DLQ
-        <span id="dlq-badge" class="approvals-badge" hidden>0</span>
-      </button>
-      <button id="toggle-profiler" type="button" aria-pressed="false">⏱ Profiler</button>
-      <label class="toolbar-field" for="version-note">Note
-        <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
-      </label>
-      <button id="save" type="button">Save revision</button>
-      <button id="export-workflow" type="button">Export JSON</button>
-      <button id="import-workflow" type="button">Import JSON</button>
-      <button id="toggle-run-overlay" type="button" aria-pressed="true">Run overlay</button>
-      <button id="clear-run-overlay" type="button">Clear overlay</button>
-      <button id="run" class="primary" type="button">Run workflow</button>
     </div>
     <button id="sign-out" type="button" hidden>Sign out</button>
   </header>
@@ -646,7 +660,19 @@
       <button id="sign-in" type="submit">Sign in</button>
     </form>
   </section>
-  <main class="layout" id="workspace" hidden data-view="canvas">
+  <main class="layout n8n-layout" id="workspace" hidden data-view="canvas" data-explorer="closed" data-panel="">
+    <nav class="studio-rail" id="studio-rail" aria-label="Studio">
+      <img class="rail-brand" src="/brand.png" width="32" height="32" alt="Reddington">
+      <button id="rail-create" class="rail-create" type="button" title="New workflow" aria-label="New workflow">+</button>
+      <button class="rail-icon" type="button" data-rail-panel="workflows" title="Workflows / Overview" aria-pressed="false">⌂</button>
+      <button class="rail-icon" type="button" data-rail-panel="ai" title="AI &amp; Models" aria-pressed="false">✦</button>
+      <button class="rail-icon" type="button" data-rail-panel="ops" title="Executions &amp; Ops" aria-pressed="false">▶</button>
+      <button class="rail-icon" type="button" data-rail-panel="data" title="Data &amp; Knowledge" aria-pressed="false">▦</button>
+      <button class="rail-icon" type="button" data-rail-panel="credentials" title="Credentials" aria-pressed="false">🔑</button>
+      <button class="rail-icon" type="button" data-rail-panel="system" title="System" aria-pressed="false">⚙</button>
+      <span class="rail-spacer"></span>
+      <button id="rail-collapse" class="rail-icon" type="button" title="Collapse rail">⟨</button>
+    </nav>
     <aside class="explorer" id="visual-explorer" aria-label="Visual explorer">
       <div class="line">
         <h1>Explorer</h1>
@@ -858,15 +884,24 @@
       </section>
     </aside>
     <section class="workbench" aria-label="Workflow editor">
-      <header class="workbench-header">
-        <label for="workflow-name">Workflow name
-          <input id="workflow-name" maxlength="120">
+      <header class="workbench-header n8n-legacy-header" hidden></header>
+      <aside id="node-drawer" class="node-drawer" hidden data-open="false" aria-label="What happens next?">
+        <div class="node-drawer-head">
+          <h2>What happens next?</h2>
+          <button id="node-drawer-close" type="button" aria-label="Close node drawer">✕</button>
+        </div>
+        <label class="node-palette-search" for="node-palette-search">Search Nodes
+          <input id="node-palette-search" type="search" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Search nodes  /">
         </label>
+        <div id="node-drawer-categories" class="node-drawer-categories">
+          <button type="button" data-palette-category="ai"><span>✦</span><span><strong>AI &amp; Agents</strong><span>Models, agents, crews, routers</span></span><span>→</span></button>
+          <button type="button" data-palette-category="io"><span>▶</span><span><strong>Triggers &amp; I/O</strong><span>Starts, HTTP, files, alerts</span></span><span>→</span></button>
+          <button type="button" data-palette-category="data"><span>▦</span><span><strong>Data &amp; Memory</strong><span>Tables, knowledge, cache, code</span></span><span>→</span></button>
+          <button type="button" data-palette-category="flow"><span>⎇</span><span><strong>Flow &amp; Control</strong><span>Branches, loops, waits, joins</span></span><span>→</span></button>
+          <button type="button" data-palette-category="safety"><span>⛨</span><span><strong>Safety &amp; Ops</strong><span>Guardrails, checkpoints, human input</span></span><span>→</span></button>
+        </div>
         <div class="node-palette" role="group" aria-label="Add a node">
           <div class="node-palette-toolbar">
-            <label class="node-palette-search" for="node-palette-search">Search Nodes
-              <input id="node-palette-search" type="search" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Search nodes  /">
-            </label>
             <div class="node-palette-categories" role="group" aria-label="Node categories">
               <button type="button" data-palette-category="all" aria-pressed="true">All</button>
               <button type="button" data-palette-category="io" aria-pressed="false">Triggers &amp; I/O</button>
@@ -907,9 +942,16 @@
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" data-category="io" hidden title="Pure MCP fixture preview. Output: catalog preview.">＋ MCP preview<span class="node-palette-hint">Pure MCP fixture preview</span></button>
           </div>
         </div>
-      </header>
+      </aside>
+
       <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
-        <div class="canvas-controls" role="group" aria-label="Canvas zoom">
+        <div class="canvas-mini-stack" role="group" aria-label="Canvas tools">
+          <button id="canvas-add-node" type="button" title="What happens next?">+</button>
+          <button id="canvas-search" type="button" title="Search">🔍</button>
+          <button id="canvas-add-note" type="button" title="Add Sticky Note">📝</button>
+          <button id="canvas-add-group" type="button" title="Add Group Frame">▢</button>
+        </div>
+        <div class="canvas-controls n8n-canvas-controls" role="group" aria-label="Canvas zoom">
           <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
           <span id="zoom-level" aria-live="polite">100%</span>
           <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
@@ -921,7 +963,10 @@
           <button id="canvas-undo" type="button" disabled>Undo</button>
           <button id="canvas-redo" type="button" disabled>Redo</button>
           <button id="workflow-tests-pill" class="workflow-tests-pill" type="button" hidden>Tests</button>
+          <button id="minimap-toggle" type="button">Minimap</button>
         </div>
+        <button id="run" class="primary" type="button" aria-label="Run workflow">▶ Execute workflow</button>
+        <button id="node-editor-open" type="button" class="n8n-hidden-compat">Open Editor</button>
         <div id="profiler-summary-bar" class="profiler-summary-bar" hidden aria-live="polite"></div>
         <div id="canvas">
           <div id="groups" aria-label="Canvas group frames"></div>
@@ -1575,7 +1620,31 @@
         </details>
       </section>
     </details>
-    <aside class="inspector" aria-label="Node inspector">
+    <aside class="inspector node-editor-modal" id="node-editor-modal" aria-label="Node inspector" data-open="false">
+      <div class="node-editor-backbar">
+        <button id="node-editor-back" type="button">← Back to canvas</button>
+        <strong id="node-editor-center-title">Node</strong>
+        <button id="node-editor-execute-step" type="button">Execute step</button>
+      </div>
+      <section class="node-editor-pane" data-pane="input" aria-label="INPUT">
+        <h3>INPUT</h3>
+        <div class="node-editor-tabs" role="tablist">
+          <button type="button" data-input-tab="schema" aria-pressed="true">Schema</button>
+          <button type="button" data-input-tab="table" aria-pressed="false">Table</button>
+          <button type="button" data-input-tab="json" aria-pressed="false">JSON</button>
+        </div>
+        <label for="node-editor-input-search">Search fields
+          <input id="node-editor-input-search" maxlength="80" placeholder="Search input fields">
+        </label>
+        <div id="node-editor-input-fields"></div>
+      </section>
+      <section class="node-editor-pane" data-pane="center" aria-label="Node configuration">
+      <div class="node-editor-tabs" role="tablist">
+        <button type="button" data-node-editor-tab="parameters" aria-pressed="true">Parameters</button>
+        <button type="button" data-node-editor-tab="settings" aria-pressed="false">Settings</button>
+      </div>
+      <div id="node-editor-parameters">
+      <pre id="node-editor-expression-preview" aria-live="polite">Result preview appears when a parameter uses {{ ... }}.</pre>
       <div id="node-controls">
       <h2 id="node-title">Inspector</h2>
       <label id="previous-control" for="previous">Previous node
@@ -2439,6 +2508,20 @@
         </label>
       </section>
       </div>
+      </div>
+      <div id="node-editor-settings" hidden>
+        <p>Retry, On Error, Output Pin, and Notes live in the node settings fields above when a node is selected.</p>
+      </div>
+      </section>
+      <section class="node-editor-pane" data-pane="output" aria-label="OUTPUT">
+        <h3>OUTPUT</h3>
+        <button id="node-editor-pin-mock" type="button" title="Pin or edit mock data">📌</button>
+        <div id="node-editor-output-body">Execute this node to view data or set mock data</div>
+        <details>
+          <summary>Agent Step Trace</summary>
+          <div id="node-editor-agent-trace-slot"></div>
+        </details>
+      </section>
       <details class="agent-panel" id="profile-goals" hidden>
         <summary>Profile goals</summary>
         <p id="goal-status" role="status"></p>
@@ -2874,6 +2957,13 @@
       </details>
     </aside>
   </main>
+  <div id="canvas-logs-bar" data-open="false">
+    <button id="logs-toggle" type="button">Logs</button>
+    <button id="logs-clear" type="button">Clear execution</button>
+  </div>
+  <div id="canvas-logs-panel">
+    <pre id="canvas-logs-body">No execution logs yet.</pre>
+  </div>
   <footer id="status" role="status" aria-live="polite">Loading local workspace</footer>
 </body>
 </html>
