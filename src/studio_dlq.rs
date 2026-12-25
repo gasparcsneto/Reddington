@@ -229,7 +229,23 @@ impl SqliteStore {
             "UPDATE dlq_entries SET status='dismissed', updated_at=?2 WHERE id=?1",
             params![id, now.max(entry.created_at)],
         )?;
-        self.dlq_entry(id)
+        let dismissed = self.dlq_entry(id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &dismissed.workspace_id,
+                entity_type: "dlq",
+                entity_id: &dismissed.id,
+                entity_name: &dismissed.workflow_name,
+                action: "dismiss",
+                summary: "Dismissed dead-letter entry",
+                metadata: serde_json::json!({
+                    "workflow_id": dismissed.workflow_id,
+                    "run_id": dismissed.run_id,
+                }),
+            },
+            now,
+        );
+        Ok(dismissed)
     }
 
     pub fn delete_dlq(&mut self, id: &str) -> Result<()> {
@@ -275,6 +291,21 @@ impl SqliteStore {
                 now,
             )?
         };
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &entry.workspace_id,
+                entity_type: "dlq",
+                entity_id: &entry.id,
+                entity_name: &entry.workflow_name,
+                action: "replay",
+                summary: "Replayed dead-letter entry",
+                metadata: serde_json::json!({
+                    "workflow_id": entry.workflow_id,
+                    "run_id": admission.run_id,
+                }),
+            },
+            now,
+        );
         Ok((
             ReplayResponse {
                 ok: false,

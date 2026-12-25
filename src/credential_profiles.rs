@@ -494,7 +494,23 @@ impl SqliteStore {
             }
         })?;
         tx.commit()?;
-        self.credential_profile(&id)
+        let profile = self.credential_profile(&id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &profile.workspace_id,
+                entity_type: "credential",
+                entity_id: &profile.id,
+                entity_name: &profile.name,
+                action: "create",
+                summary: "Created credential profile",
+                metadata: serde_json::json!({
+                    "kind": profile.kind,
+                    "env_var_name": profile.env_var_name,
+                }),
+            },
+            crate::studio_audit::now_ms(),
+        );
+        Ok(profile)
     }
 
     pub fn update_credential_profile(
@@ -577,13 +593,44 @@ impl SqliteStore {
                 now
             ],
         )?;
-        self.credential_profile(id)
+        let profile = self.credential_profile(id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &profile.workspace_id,
+                entity_type: "credential",
+                entity_id: &profile.id,
+                entity_name: &profile.name,
+                action: "update",
+                summary: "Updated credential profile",
+                metadata: serde_json::json!({
+                    "kind": profile.kind,
+                    "env_var_name": profile.env_var_name,
+                }),
+            },
+            crate::studio_audit::now_ms(),
+        );
+        Ok(profile)
     }
 
     pub fn delete_credential_profile(&mut self, id: &str) -> Result<()> {
-        load_profile(self, id)?;
+        let profile = load_profile(self, id)?;
         self.connection
             .execute("DELETE FROM credential_profiles WHERE id=?1", [id])?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &profile.workspace_id,
+                entity_type: "credential",
+                entity_id: &profile.id,
+                entity_name: &profile.name,
+                action: "delete",
+                summary: "Deleted credential profile",
+                metadata: serde_json::json!({
+                    "kind": profile.kind,
+                    "env_var_name": profile.env_var_name,
+                }),
+            },
+            crate::studio_audit::now_ms(),
+        );
         Ok(())
     }
 

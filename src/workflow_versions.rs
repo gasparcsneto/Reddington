@@ -520,6 +520,24 @@ impl SqliteStore {
             },
         )?;
         let meta = self.workflow_version_meta(workflow_id, revision.revision)?;
+        let workspace_id = self
+            .workflow_workspace_id(workflow_id)
+            .unwrap_or_else(|_| "default".into());
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &workspace_id,
+                entity_type: "workflow",
+                entity_id: workflow_id,
+                entity_name: &revision.workflow.name,
+                action: "restore",
+                summary: &format!("Restored workflow from version {version}"),
+                metadata: serde_json::json!({
+                    "restored_from": version,
+                    "revision": revision.revision,
+                }),
+            },
+            crate::studio_audit::now_ms(),
+        );
         Ok(RestoreResult {
             restored_from: version,
             revision,

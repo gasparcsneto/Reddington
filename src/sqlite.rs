@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::studio_arena::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::studio_audit::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -333,6 +333,14 @@ impl SqliteStore {
             crate::studio_arena::migrate(&tx)?;
         }
         crate::studio_arena::migrate(&tx)?;
+        if version < crate::run_agent_steps::SCHEMA_VERSION {
+            crate::run_agent_steps::migrate(&tx)?;
+        }
+        crate::run_agent_steps::migrate(&tx)?;
+        if version < crate::studio_audit::SCHEMA_VERSION {
+            crate::studio_audit::migrate(&tx)?;
+        }
+        crate::studio_audit::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -406,6 +414,25 @@ impl SqliteStore {
             revision,
             note.as_deref().or(Some(default_note.as_str())),
         )?;
+        let workspace_id = self
+            .workflow_workspace_id(&saved.workflow.id)
+            .unwrap_or_else(|_| "default".into());
+        let action = if revision == 1 { "create" } else { "update" };
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &workspace_id,
+                entity_type: "workflow",
+                entity_id: &saved.workflow.id,
+                entity_name: &saved.workflow.name,
+                action,
+                summary: &format!("Saved workflow revision {revision}"),
+                metadata: serde_json::json!({
+                    "revision": revision,
+                    "schema_version": saved.workflow.schema_version,
+                }),
+            },
+            crate::studio_audit::now_ms(),
+        );
         Ok(saved)
     }
 }

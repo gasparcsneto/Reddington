@@ -439,7 +439,20 @@ impl SqliteStore {
             Err(error) => return Err(error.into()),
         }
         tx.commit()?;
-        self.workspace_variable(&draft.id, &workspace_id)
+        let variable = self.workspace_variable(&draft.id, &workspace_id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &variable.workspace_id,
+                entity_type: "variable",
+                entity_id: &variable.id,
+                entity_name: &variable.key,
+                action: "create",
+                summary: "Created workspace variable",
+                metadata: serde_json::json!({ "key": variable.key }),
+            },
+            crate::studio_audit::now_ms(),
+        );
+        Ok(variable)
     }
 
     pub fn update_workspace_variable(
@@ -478,18 +491,43 @@ impl SqliteStore {
             Err(error) => return Err(error.into()),
         }
         tx.commit()?;
-        self.workspace_variable(id, &workspace_id)
+        let variable = self.workspace_variable(id, &workspace_id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &variable.workspace_id,
+                entity_type: "variable",
+                entity_id: &variable.id,
+                entity_name: &variable.key,
+                action: "update",
+                summary: "Updated workspace variable",
+                metadata: serde_json::json!({ "key": variable.key }),
+            },
+            crate::studio_audit::now_ms(),
+        );
+        Ok(variable)
     }
 
     pub fn delete_workspace_variable(&mut self, id: &str, workspace_id: &str) -> Result<()> {
         let workspace_id = resolve_workspace_id(Some(workspace_id))?;
-        self.workspace_variable(id, &workspace_id)?;
+        let variable = self.workspace_variable(id, &workspace_id)?;
         let tx = self.write()?;
         tx.execute(
             "DELETE FROM workspace_variables WHERE id=?1 AND workspace_id=?2",
             params![id, workspace_id],
         )?;
         tx.commit()?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &variable.workspace_id,
+                entity_type: "variable",
+                entity_id: &variable.id,
+                entity_name: &variable.key,
+                action: "delete",
+                summary: "Deleted workspace variable",
+                metadata: serde_json::json!({ "key": variable.key }),
+            },
+            crate::studio_audit::now_ms(),
+        );
         Ok(())
     }
 

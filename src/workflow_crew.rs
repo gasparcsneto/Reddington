@@ -653,6 +653,9 @@ impl SqliteStore {
             final_output,
             false,
         )?;
+        if let Ok(steps) = self.list_agent_steps(claim.run_id, Some(&claim.node.id)) {
+            let _ = crate::sqlite::SqliteStore::attach_agent_steps(&mut output, &steps.steps);
+        }
         self.finish(claim, &output, now)
     }
 }

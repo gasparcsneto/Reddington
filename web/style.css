@@ -671,3 +671,24 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .credential-badge-missing, .credential-inline-status[data-state="missing"] { background: #f3e0b8; color: #9a5b00; }
 .credential-create-form { display: grid; gap: 6px; margin: 8px 0; }
 .credential-card { display: grid; gap: 4px; }
+.agent-step-trace { display: grid; gap: 8px; margin: 10px 0; }
+.agent-step-trace[hidden] { display: none !important; }
+.agent-step-summary, .agent-step-empty { margin: 0; color: var(--muted); font-size: .78rem; }
+.agent-step-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.agent-step-card { border: 1px solid var(--edge); border-radius: 10px; padding: 8px; background: #fff; }
+.agent-step-error { border-color: #c46b3a; background: #fff6f1; }
+.agent-step-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.agent-step-index, .agent-step-duration, .agent-step-status, .agent-step-kind, .agent-step-actor, .agent-step-tool { font-size: .72rem; padding: 1px 7px; border-radius: 999px; background: #efeae2; }
+.agent-step-kind-thought { background: #dce8ef; }
+.agent-step-kind-tool_call, .agent-step-kind-mcp_call { background: #eadcf0; }
+.agent-step-kind-skill_call { background: #dcead8; }
+.agent-step-kind-handoff { background: #f3e0b8; }
+.agent-step-kind-final_answer { background: #d7ead3; }
+.agent-step-status-error { background: #f3d7c8; }
+.agent-step-card pre { margin: 6px 0 0; white-space: pre-wrap; font-size: .75rem; }
+.audit-toolbar { display: grid; gap: 8px; margin-bottom: 8px; }
+.audit-pills, .audit-exports { display: flex; flex-wrap: wrap; gap: 6px; }
+.audit-pills button[aria-pressed="true"] { background: #1c2225; color: #fff; }
+.audit-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.audit-row { display: grid; gap: 2px; border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fff; }
+.audit-summary { color: var(--muted); font-size: .78rem; }
