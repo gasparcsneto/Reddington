@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_subworkflow::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::agent_memory::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -343,6 +343,7 @@ impl SqliteStore {
         crate::studio_audit::migrate(&tx)?;
         crate::studio_chat::migrate_persona(&tx)?;
         crate::workflow_subworkflow::migrate(&tx)?;
+        crate::agent_memory::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -974,6 +975,19 @@ impl ExecutionQueue for SqliteStore {
         } else if node.kind == NodeKind::Router {
             crate::model_providers::MODEL_LEASE_MS
                 .saturating_mul(crate::workflow_router::lease_calls(&node))
+        } else if node.kind == NodeKind::Agent
+            && node.agent.as_ref().is_some_and(|binding| {
+                binding.allowed_tools.is_some() || binding.profile_id.is_some()
+            })
+        {
+            // A tool loop makes one model call per iteration plus the final answer.
+            let turns = node
+                .agent
+                .as_ref()
+                .and_then(|binding| binding.max_tool_iterations)
+                .unwrap_or(crate::agent_tools::DEFAULT_ITERATIONS)
+                .min(crate::agent_tools::MAX_ITERATIONS);
+            crate::model_providers::MODEL_LEASE_MS.saturating_mul(i64::from(turns) + 1)
         } else if matches!(
             node.kind,
             NodeKind::Llm | NodeKind::Agent | NodeKind::Compare

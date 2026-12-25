@@ -133,6 +133,9 @@ pub struct AgentBinding {
     pub allowed_skills: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_tools: Option<Vec<String>>,
+    /// Upper bound of tool calls in one agent step (1–16, default 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tool_iterations: Option<u32>,
 }
 
 impl AgentBinding {
@@ -156,6 +159,14 @@ impl AgentBinding {
         validate_id_list(self.skill_ids.as_deref(), "skill")?;
         validate_id_list(self.allowed_skills.as_deref(), "allowed skill")?;
         validate_id_list(self.allowed_tools.as_deref(), "allowed tool")?;
+        if self
+            .max_tool_iterations
+            .is_some_and(|turns| !(1..=crate::agent_tools::MAX_ITERATIONS).contains(&turns))
+        {
+            return Err(Error::Invalid(
+                "max_tool_iterations must be between 1 and 16".into(),
+            ));
+        }
         if let Some(text) = &self.system_instructions
             && !valid_text(text, MAX_INSTRUCTIONS, true)
         {
@@ -373,6 +384,8 @@ pub struct AgentDispatch {
     pub prompt: String,
     pub timeout_ms: i64,
     pub images: Vec<String>,
+    /// Tool protocol and agent memories, set when the step runs a tool loop.
+    pub system_prompt: Option<String>,
 }
 
 pub fn validate_harness(harness: &str) -> Result<()> {
@@ -1061,6 +1074,7 @@ impl SqliteStore {
             fallback,
             prompt,
             images,
+            system_prompt: None,
         })
     }
 
@@ -1434,7 +1448,7 @@ pub fn dispatch_request(
         dispatch.provider.clone()
     };
     crate::workflow_model::DispatchRequest {
-        system_prompt: None,
+        system_prompt: dispatch.system_prompt.clone(),
         model_id: provider.model_id.clone(),
         provider,
         prompt: dispatch.prompt.clone(),

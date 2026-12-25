@@ -87,10 +87,12 @@ async fn create(
     Extension(access): Extension<Access>,
     Json(draft): Json<SkillDraft>,
 ) -> ApiResult<(StatusCode, Json<StudioSkill>)> {
-    operator(&access, &identity)?;
+    let actor = operator(&access, &identity)?;
     draft.validate()?;
     let skill = db(store, move |store| {
-        store.create_studio_skill(draft, now_ms())
+        let skill = store.create_studio_skill(draft, now_ms())?;
+        store.snapshot_skill_version(&skill.id, &actor, None, now_ms())?;
+        Ok(skill)
     })
     .await?;
     Ok((StatusCode::CREATED, Json(skill)))
@@ -103,11 +105,13 @@ async fn update(
     Path(id): Path<String>,
     Json(update): Json<SkillUpdate>,
 ) -> ApiResult<Json<StudioSkill>> {
-    operator(&access, &identity)?;
+    let actor = operator(&access, &identity)?;
     update.validate()?;
     Ok(Json(
         db(store, move |store| {
-            store.update_studio_skill(&id, update, now_ms())
+            let skill = store.update_studio_skill(&id, update, now_ms())?;
+            store.snapshot_skill_version(&id, &actor, None, now_ms())?;
+            Ok(skill)
         })
         .await?,
     ))

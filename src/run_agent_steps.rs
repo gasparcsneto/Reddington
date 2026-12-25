@@ -102,6 +102,8 @@ pub struct AgentNodeTrace<'a> {
     pub duration_ms: i64,
     pub status: &'a str,
     pub now: i64,
+    /// Tools the agent really ran, in order.
+    pub tool_calls: &'a [crate::agent_tools::Invocation],
 }
 
 pub struct CrewNodeTrace<'a> {
@@ -323,6 +325,7 @@ impl SqliteStore {
             duration_ms,
             status,
             now,
+            tool_calls,
         } = trace;
         let mut drafts = Vec::new();
         drafts.push(AgentStepDraft {
@@ -354,10 +357,37 @@ impl SqliteStore {
                 status: "ok".into(),
             });
         }
+        for call in tool_calls {
+            drafts.push(AgentStepDraft {
+                step_type: if call.tool.starts_with("mcp_") {
+                    "mcp_call".into()
+                } else {
+                    "tool_call".into()
+                },
+                actor_name: route.agent_name.clone(),
+                tool_name: Some(call.tool.clone()),
+                input_summary: json!({ "tool": call.tool, "arguments": sanitize_summary(&call.arguments) }),
+                output_summary: json!({
+                    "invoked": true,
+                    "ok": call.ok,
+                    "result": sanitize_summary(&call.result),
+                }),
+                provider_id: Some(route.provider_id.clone()),
+                model_id: Some(route.model_id.clone()),
+                duration_ms: call.duration_ms,
+                status: if call.ok { "ok" } else { "error" }.into(),
+            });
+        }
         if let Some(profile_id) = route.agent_id.as_deref()
             && let Ok(profile) = self.agent_profile(profile_id)
         {
             for tool in profile.allowed_tools {
+                if drafts
+                    .iter()
+                    .any(|draft| draft.tool_name.as_deref() == Some(tool.as_str()))
+                {
+                    continue;
+                }
                 let step_type = if tool.contains("mcp") {
                     "mcp_call"
                 } else {

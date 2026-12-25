@@ -358,7 +358,7 @@ def main():
             assert STATS["http_finished"] == 0, STATS
 
             version = sqlite3.connect(Path(tmp) / "phase36.sqlite").execute("PRAGMA user_version").fetchone()[0]
-            assert version == 53, version
+            assert version == 54, version
     finally:
         mock.shutdown()
 
