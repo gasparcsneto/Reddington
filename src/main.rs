@@ -16,6 +16,7 @@ mod profile_resource_api;
 mod profile_routine_delivery_api;
 mod profile_routines_api;
 mod profile_routines_supervisor;
+mod session_api;
 mod skills_api;
 mod supervision_cadence;
 mod workflow_schedule_api;
@@ -764,6 +765,24 @@ fn app(
             }),
         )
         .route(
+            "/checkpoints.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/checkpoints.js"),
+                )
+            }),
+        )
+        .route(
+            "/side-chat.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/side-chat.js"),
+                )
+            }),
+        )
+        .route(
             "/agent-profiles.js",
             get(|| async {
                 (
@@ -808,6 +827,7 @@ fn app(
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
         .merge(workspace_api::routes())
+        .merge(session_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -1036,6 +1056,16 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle a memory step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Checkpoint => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_checkpoint_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a checkpoint step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }

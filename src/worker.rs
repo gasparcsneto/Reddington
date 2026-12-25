@@ -19,7 +19,11 @@ impl NodeExecutor for PureExecutor {
                 let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
                 input.extend(fields.clone());
             }
-            NodeKind::McpPure | NodeKind::Llm | NodeKind::Agent | NodeKind::Memory => {
+            NodeKind::McpPure
+            | NodeKind::Llm
+            | NodeKind::Agent
+            | NodeKind::Memory
+            | NodeKind::Checkpoint => {
                 return Err(Failure::InvalidOutput);
             }
         }

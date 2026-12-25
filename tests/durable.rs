@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 29;
+const CURRENT_SCHEMA_VERSION: i64 = 30;
 
 struct Database(PathBuf);
 
@@ -34,7 +34,16 @@ impl Drop for Database {
     }
 }
 
+fn remove_session_schema(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TABLE side_chat_messages; DROP TABLE side_chat_threads; DROP TABLE session_checkpoints;",
+        )
+        .unwrap();
+}
+
 fn remove_workspace_schema(connection: &rusqlite::Connection) {
+    remove_session_schema(connection);
     connection
         .execute_batch(
             "DROP TABLE workspace_routine_runs; DROP TABLE workspace_routines; DROP TABLE workspace_memory;",
@@ -797,3 +806,6 @@ mod agent_profiles;
 
 #[path = "durable/workspace.rs"]
 mod workspace;
+
+#[path = "durable/session.rs"]
+mod session;

@@ -246,6 +246,7 @@ mod tests {
             agent: None,
             trigger: None,
             memory: None,
+            checkpoint: None,
             position: None,
         };
         let input = json!({"text":"hello world"}).as_object().unwrap().clone();

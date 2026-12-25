@@ -32,6 +32,9 @@ jobs:
           node --input-type=module --check < web/visual-explorer.js
           node --input-type=module --check < web/studio-views.js
           node --input-type=module --check < web/agent-profiles.js
+          node --input-type=module --check < web/workspace.js
+          node --input-type=module --check < web/checkpoints.js
+          node --input-type=module --check < web/side-chat.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust

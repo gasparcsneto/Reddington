@@ -5,6 +5,7 @@ const tabs = [
   { id: 'workflows', label: 'Workflows' },
   { id: 'routines', label: 'Routines' },
   { id: 'memory', label: 'Memory' },
+  { id: 'checkpoints', label: 'Checkpoints' },
 ]
 
 function badge(text, kind) {
@@ -19,7 +20,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onRunRoutine, onPlanRoutine }) {
+export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine }) {
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
   const tabList = document.getElementById('explorer-tabs')
@@ -31,7 +32,10 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
   const routineForm = document.getElementById('routine-create')
   const memoryPanel = document.getElementById('memory-create-panel')
   const memoryForm = document.getElementById('memory-create')
-  const state = { catalog: { providers: [], agents: [], skills: [], workflows: [], routines: [], memory: [] }, tab: 'providers' }
+  const checkpointPanel = document.getElementById('checkpoint-create-panel')
+  const checkpointForm = document.getElementById('checkpoint-create')
+  const checkpointImport = document.getElementById('checkpoint-import')
+  const state = { catalog: { providers: [], agents: [], skills: [], workflows: [], routines: [], memory: [], checkpoints: [] }, tab: 'providers' }
 
   function setStatus(text, error = false) {
     status.textContent = text
@@ -52,6 +56,26 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
     meta.textContent = entry.meta
     button.append(title, meta)
     for (const item of entry.badges ?? []) button.append(badge(item.text, item.kind))
+    if (entry.tab === 'checkpoints') {
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const teleport = document.createElement('button')
+      teleport.type = 'button'
+      teleport.textContent = 'Teleport'
+      teleport.onclick = event => {
+        event.stopPropagation()
+        onTeleportCheckpoint?.(entry.checkpoint)
+      }
+      const exportButton = document.createElement('button')
+      exportButton.type = 'button'
+      exportButton.textContent = 'Export'
+      exportButton.onclick = event => {
+        event.stopPropagation()
+        onExportCheckpoint?.(entry.checkpoint)
+      }
+      actions.append(teleport, exportButton)
+      button.append(actions)
+    }
     if (entry.tab === 'routines') {
       const actions = document.createElement('span')
       actions.className = 'explorer-actions'
@@ -147,6 +171,23 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
           routine,
         }))
     }
+    if (state.tab === 'checkpoints') {
+      return (state.catalog.checkpoints ?? [])
+        .filter(checkpoint => matches(query, [checkpoint.id, checkpoint.label, checkpoint.workflow_id, checkpoint.provider_id, checkpoint.agent_profile_id, checkpoint.classification, checkpoint.locality]))
+        .map(checkpoint => ({
+          tab: 'checkpoints',
+          id: checkpoint.id,
+          kind: 'checkpoint',
+          title: checkpoint.label,
+          meta: `${checkpoint.provider_id ?? 'unbound'} · ${checkpoint.agent_profile_id ?? 'no agent'}`,
+          badges: [
+            { text: checkpoint.classification ?? 'standard', kind: checkpoint.classification ?? 'standard' },
+            { text: checkpoint.locality ?? 'local', kind: checkpoint.locality ?? 'local' },
+            { text: checkpoint.permission_mode.replaceAll('_', ' '), kind: 'workflow' },
+          ],
+          checkpoint,
+        }))
+    }
     if (state.tab === 'memory') {
       return (state.catalog.memory ?? [])
         .filter(entry => matches(query, [entry.id, entry.namespace, entry.key, entry.scope, ...(entry.tags ?? [])]))
@@ -190,6 +231,7 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
     if (createForm) createForm.hidden = false
     if (routinePanel) routinePanel.hidden = state.tab !== 'routines'
     if (memoryPanel) memoryPanel.hidden = state.tab !== 'memory'
+    if (checkpointPanel) checkpointPanel.hidden = state.tab !== 'checkpoints'
     list.replaceChildren()
     const items = entries()
     if (!items.length) {
@@ -205,12 +247,35 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
   async function refresh() {
     try {
       state.catalog = await request('/api/navigator', undefined, 'GET')
+      fillCheckpointSelects()
       const routines = state.catalog.routines?.length ?? 0
       const memory = state.catalog.memory?.length ?? 0
-      setStatus(`${state.catalog.providers.length} AIs · ${state.catalog.agents.length} agents · ${state.catalog.skills.length} skills · ${routines} routines · ${memory} memory`)
+      const checkpoints = state.catalog.checkpoints?.length ?? 0
+      setStatus(`${state.catalog.providers.length} AIs · ${state.catalog.agents.length} agents · ${state.catalog.skills.length} skills · ${routines} routines · ${memory} memory · ${checkpoints} checkpoints`)
       render()
     } catch (error) {
       setStatus(error.message, true)
+    }
+  }
+
+  function fillCheckpointSelects() {
+    const providerSelect = document.getElementById('checkpoint-create-provider')
+    const agentSelect = document.getElementById('checkpoint-create-agent')
+    if (providerSelect) {
+      const current = providerSelect.value
+      providerSelect.replaceChildren(new Option('Keep unbound', ''))
+      for (const provider of state.catalog.providers ?? []) {
+        providerSelect.add(new Option(`${provider.name} · ${provider.classification} · ${provider.locality}`, provider.id))
+      }
+      if ([...providerSelect.options].some(option => option.value === current)) providerSelect.value = current
+    }
+    if (agentSelect) {
+      const current = agentSelect.value
+      agentSelect.replaceChildren(new Option('Keep unbound', ''))
+      for (const agent of state.catalog.agents ?? []) {
+        agentSelect.add(new Option(agent.name, agent.id))
+      }
+      if ([...agentSelect.options].some(option => option.value === current)) agentSelect.value = current
     }
   }
 
@@ -286,6 +351,39 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
         document.getElementById('memory-create-namespace').value = 'studio'
         await refresh()
         setStatus('Memory entry saved.')
+      } catch (error) {
+        setStatus(error.message, true)
+      }
+    }
+  }
+  if (checkpointForm) {
+    checkpointForm.onsubmit = async event => {
+      event.preventDefault()
+      if (!onCreateCheckpoint) return
+      try {
+        await onCreateCheckpoint({
+          label: document.getElementById('checkpoint-create-label').value.trim(),
+          provider_id: document.getElementById('checkpoint-create-provider').value || undefined,
+          agent_profile_id: document.getElementById('checkpoint-create-agent').value || undefined,
+        })
+        checkpointForm.reset()
+        await refresh()
+        setStatus('Checkpoint saved.')
+      } catch (error) {
+        setStatus(error.message, true)
+      }
+    }
+  }
+  if (checkpointImport) {
+    checkpointImport.onsubmit = async event => {
+      event.preventDefault()
+      if (!onImportCheckpoint) return
+      try {
+        const bundle = JSON.parse(document.getElementById('checkpoint-import-json').value)
+        await onImportCheckpoint(bundle)
+        checkpointImport.reset()
+        await refresh()
+        setStatus('Teleport bundle imported.')
       } catch (error) {
         setStatus(error.message, true)
       }
