@@ -308,6 +308,23 @@ fn execute_pure_graph(
                         output.insert("planned".into(), Value::Bool(true));
                     }
                 }
+                NodeKind::Cache => {
+                    if let Some(binding) = &node.cache {
+                        let workspace_id = store
+                            .workflow_workspace_id(&workflow.id)
+                            .unwrap_or_else(|_| {
+                                crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
+                            });
+                        output = crate::workflow_cache::apply_cache(
+                            store,
+                            binding,
+                            &output,
+                            &workspace_id,
+                            Some(&workflow.id),
+                            plan,
+                        )?;
+                    }
+                }
                 NodeKind::Subworkflow => {
                     let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
                         Error::Invalid("subworkflow nodes require a binding".into())

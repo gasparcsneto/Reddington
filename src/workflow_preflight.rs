@@ -53,6 +53,7 @@ impl SqliteStore {
         check_guardrail_nodes(&request.graph, &mut checks);
         check_media_nodes(&request.graph, &mut checks);
         check_notify_nodes(&request.graph, &mut checks);
+        check_cache_nodes(&request.graph, &mut checks);
         check_output_schemas(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
@@ -285,6 +286,17 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                         Some(node.id.clone()),
                         format!("Notify node {} has no notify binding.", node.id),
                         "Choose a channel, title, message, and dry-run setting in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::Cache => {
+                let empty = node.cache.is_none();
+                if empty {
+                    checks.push(fail(
+                        "empty_cache_binding",
+                        Some(node.id.clone()),
+                        format!("Cache node {} has no cache binding.", node.id),
+                        "Choose a cache mode, namespace, key template, and TTL in the inspector.",
                     ));
                 }
             }
@@ -747,6 +759,31 @@ fn check_notify_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                 ),
                 "Set the named environment variable, or keep dry_run enabled until the destination is configured.",
             ));
+        }
+    }
+}
+
+fn check_cache_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::Cache {
+            continue;
+        }
+        let Some(binding) = node.cache.as_ref() else {
+            continue;
+        };
+        match binding.validate() {
+            Ok(()) => checks.push(pass(
+                "cache_ok",
+                Some(node.id.clone()),
+                format!("Cache node {} passed namespace and TTL validation.", node.id),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "invalid_cache",
+                Some(node.id.clone()),
+                format!("Cache node {} is invalid: {error}", node.id),
+                "Fix mode, namespace, key_template, value_template, and ttl_seconds in the inspector.",
+            )),
         }
     }
 }

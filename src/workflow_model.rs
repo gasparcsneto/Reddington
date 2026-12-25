@@ -272,6 +272,7 @@ mod tests {
             guardrail: None,
             media: None,
             notify: None,
+            cache: None,
             output_schema: None,
             repair_on_invalid: false,
             retry: None,

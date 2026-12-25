@@ -54,6 +54,8 @@
         Notifications
         <span id="notifications-badge" class="approvals-badge" hidden>0</span>
       </button>
+      <button id="cache-manager-open" type="button" aria-haspopup="dialog" aria-controls="cache-manager-drawer">Cache</button>
+      <button id="toggle-profiler" type="button" aria-pressed="false">⏱ Profiler</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -295,6 +297,23 @@
     </div>
     <p>In-app alerts and outbound Slack, Discord, Telegram, and webhook deliveries. Secrets stay in environment variables.</p>
     <div id="notifications-feed-list" class="notifications-feed-list" aria-label="Recent notifications"></div>
+  </aside>
+  <aside id="cache-manager-drawer" class="triggers-drawer" hidden aria-label="Workspace cache manager">
+    <div class="output-header">
+      <h2 id="cache-manager-title">Workspace Cache</h2>
+      <div class="chat-actions">
+        <button id="cache-clear-workspace" type="button">Clear Workspace Cache</button>
+        <button id="cache-manager-close" type="button">Close</button>
+      </div>
+    </div>
+    <p id="cache-drawer-summary">SQLite TTL cache entries for the active workspace. Repeat hits cost $0.</p>
+    <label for="cache-manager-namespace">Namespace
+      <input id="cache-manager-namespace" maxlength="64" spellcheck="false" placeholder="default">
+    </label>
+    <label for="cache-manager-search">Search
+      <input id="cache-manager-search" maxlength="120" spellcheck="false" placeholder="key, namespace, or value">
+    </label>
+    <div id="cache-manager-list" class="notifications-feed-list" aria-label="Cached entries"></div>
   </aside>
   <aside id="run-diff-modal" class="run-diff-modal" hidden aria-labelledby="run-diff-title">
     <h2 id="run-diff-title">Visual Run Diff</h2>
@@ -746,6 +765,7 @@
           <button id="add-guardrail-node" type="button" data-kind="guardrail">＋ Guardrail</button>
           <button id="add-media-node" type="button" data-kind="media">＋ Media / File</button>
           <button id="add-notify-node" type="button" data-kind="notify">＋ Notify / Alert</button>
+          <button id="add-cache-node" type="button" data-kind="cache">＋ Cache / TTL</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -761,6 +781,7 @@
           <button id="canvas-undo" type="button" disabled>Undo</button>
           <button id="canvas-redo" type="button" disabled>Redo</button>
         </div>
+        <div id="profiler-summary-bar" class="profiler-summary-bar" hidden aria-live="polite"></div>
         <div id="canvas">
           <div id="annotations" aria-label="Canvas sticky notes"></div>
           <svg id="wires" aria-hidden="true"></svg>
@@ -1768,6 +1789,45 @@
         <button id="notify-test-payload" type="button">Test / Preview Payload</button>
         <article id="notify-preview-card" class="notify-preview-card" hidden></article>
         <pre id="notify-test-result" class="code-test-result" aria-label="Notify payload preview">Test / Preview Payload to inspect the formatted channel card and JSON.</pre>
+      </section>
+      <section id="cache-fields" hidden>
+        <label for="cache-mode">Mode
+          <select id="cache-mode">
+            <option value="get">Get / Lookup</option>
+            <option value="get_or_pass">Get or pass</option>
+            <option value="set">Set / Store</option>
+            <option value="invalidate">Invalidate</option>
+          </select>
+        </label>
+        <label for="cache-namespace">Namespace
+          <input id="cache-namespace" maxlength="64" spellcheck="false" placeholder="default">
+        </label>
+        <label for="cache-key-template">Key template
+          <input id="cache-key-template" maxlength="4096" spellcheck="false" placeholder="{{input.query}}">
+        </label>
+        <div id="cache-value-fields" hidden>
+          <label for="cache-value-template">Value template
+            <textarea id="cache-value-template" rows="3" maxlength="4096" spellcheck="false" placeholder="{{input.reply}}"></textarea>
+          </label>
+        </div>
+        <label for="cache-ttl-seconds">TTL seconds
+          <input id="cache-ttl-seconds" type="number" min="0" max="31536000" step="1" value="3600">
+        </label>
+        <div class="file-chips" role="group" aria-label="TTL presets">
+          <button type="button" data-cache-ttl="5m">5m</button>
+          <button type="button" data-cache-ttl="1h">1h</button>
+          <button type="button" data-cache-ttl="24h">24h</button>
+          <button type="button" data-cache-ttl="none">No expiry</button>
+        </div>
+        <label for="cache-sample-input">Sample input JSON
+          <textarea id="cache-sample-input" rows="4" spellcheck="false">{
+  "query": "phase27-cache",
+  "reply": "Cached smart pipeline reply."
+}</textarea>
+        </label>
+        <button id="cache-test-action" type="button">Test Cache Action</button>
+        <article id="cache-preview-card" class="notify-preview-card" hidden></article>
+        <pre id="cache-test-result" class="code-test-result" aria-label="Cache action preview">Test Cache Action to preview HIT, MISS, STORED, or INVALIDATE.</pre>
       </section>
       <section id="code-fields" hidden>
         <label for="code-timeout">Timeout (ms)

@@ -15,6 +15,7 @@ const NODE_KINDS = [
   { kind: 'guardrail', title: 'Guardrail', hint: 'Policy and PII filter' },
   { kind: 'media', title: 'Media / File', hint: 'Extract documents, tables, and vision payloads' },
   { kind: 'notify', title: 'Notify / Alert', hint: 'Deliver in-app, Slack, Discord, Telegram, or webhook alerts' },
+  { kind: 'cache', title: 'Cache / TTL', hint: 'Get, set, or invalidate a workspace SQLite TTL cache' },
   { kind: 'switch', title: 'Switch', hint: 'Route by named branches' },
   { kind: 'subworkflow', title: 'Subworkflow', hint: 'Invoke another saved workflow' },
   { kind: 'checkpoint', title: 'Checkpoint', hint: 'Save or restore a session snapshot' },
