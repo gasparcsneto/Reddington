@@ -14,6 +14,9 @@ Each phase landed as one pull request with its own smoke test in
 - Browser audit of the Studio's critical flows (`tests/studio_release_e2e.py`), run in CI.
 - Measured runtime figures in `docs/RELEASE_READINESS.md`, with the checklist of what is left before a release.
 
+### Headless attachments (Phase 45)
+- `reddington run --attach FILE` stores local files in the File Vault and passes them to the run as `input.attachments`.
+
 ### Streaming everywhere (Phase 44)
 - `agent`, `crew`, `router`, `compare` and `loop` nodes now stream every model call to the canvas, like `llm` nodes, and cancelling a run stops their call in flight.
 

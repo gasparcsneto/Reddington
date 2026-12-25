@@ -145,6 +145,29 @@ def main():
         assert media["state"] == "succeeded", media
         assert "Phase 35 headless document" in json.dumps(steps(media)["media"]["output"]), media
 
+        # --attach puts a local file in the vault and hands it to the run, with no Studio upload.
+        local = tmp / "brief.txt"
+        local.write_text("Attached straight from the terminal")
+        loose = media_workflow()
+        loose["id"] = "phase35-media-attach"
+        attached = json.loads(cli(binary, db, "--workflow", str(write(tmp / "attach.json", loose)),
+                                  "--workspace", WORKSPACE, "--attach", str(local),
+                                  "--input", '{"attachments": []}').stdout)
+        assert attached["state"] == "succeeded", attached
+        listed = attached["input"]["attachments"]
+        assert len(listed) == 1 and listed[0]["filename"] == "brief.txt" and listed[0]["file_id"], listed
+        assert "Attached straight from the terminal" in json.dumps(steps(attached)["media"]["output"]), attached
+        for bad in (["--attach", str(tmp / "no-such-file.txt")], ["--attach", str(local), "--input", '{"attachments": "x"}']):
+            refused = cli(binary, db, "--workflow", "phase35-media-attach", *bad, code=64)
+            assert refused.stdout == "" and "attach" in refused.stderr, refused
+        # Run by id: the file lands in the vault of the workflow's own workspace.
+        by_id = json.loads(cli(binary, db, "--workflow", "phase35-media-attach", "--attach", str(local)).stdout)
+        assert by_id["state"] == "succeeded", by_id
+        with launch(binary, db) as base:
+            names = [item["filename"] for item in call(base, scoped("/api/files"))]
+            assert names.count("brief.txt") == 2, names
+            assert "brief.txt" not in json.dumps(call(base, "/api/files")), "an attachment leaked into the default workspace"
+
         # Failure, pause, timeout and usage map to distinct exit codes.
         broken = media_workflow()
         broken["id"] = "phase35-media-missing"

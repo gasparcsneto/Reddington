@@ -689,3 +689,15 @@ When a node makes several calls, each one starts on its own line with `▸ provi
 **Changed behavior.** These nodes now ask the provider for a streamed reply (`stream: true`) on every call. A provider that ignores the flag still works: its whole reply arrives as one piece.
 
 Still not streamed: runs executed by an external worker (`REDDINGTON_WORKER=external`), the eval suites, the workflow generator, and the one-shot repair call that fixes a reply against a JSON schema.
+
+## Phase 45 attach local files to a headless run
+
+No schema change: SQLite `user_version` stays 58 and workflows stay on schema-26.
+
+`reddington run --workflow <FILE|ID> --attach <FILE>` stores a local file in the File Vault and hands it to the run, so a `media` node no longer needs a file uploaded through the Studio first.
+
+- Repeat `--attach` (or `-a`) for up to 8 files, 10 MiB each, the same limit as a Studio upload.
+- Each file goes to the vault of the workspace the workflow lives in and is added to `input.attachments` as `{file_id, filename}`. Entries already in `input.attachments` are kept.
+- A `media` node without a fixed `file_id` reads the attachments; a node with a `file_id` keeps using that file.
+- A missing or oversized file, or an `input.attachments` that is not a list, stops the command with exit code 64 before any run starts.
+- Every invocation stores the file again: the vault keeps one entry per attach, as it does for repeated Studio uploads.
