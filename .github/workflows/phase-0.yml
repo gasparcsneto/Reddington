@@ -50,6 +50,7 @@ jobs:
           node --input-type=module --check < web/node-pinning.js
           node --input-type=module --check < web/prompt-library.js
           node --input-type=module --check < web/eval-suites.js
+          node --input-type=module --check < web/workspace-variables.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust

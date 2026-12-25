@@ -110,6 +110,16 @@ pub fn action_preview(node: &crate::model::Node) -> String {
     if let Some(binding) = &node.mcp_tool {
         parts.push(binding.connector_id.clone());
     }
+    if let Some(binding) = &node.http {
+        parts.push(binding.method.as_str().into());
+        parts.push(binding.url.clone());
+        if let Some(name) = &binding.auth_env_var {
+            parts.push(name.clone());
+        }
+    }
+    if let Some(binding) = &node.transform {
+        parts.push(binding.operation.as_str().into());
+    }
     if let Some(id) = &node.agent_id {
         parts.push(id.clone());
     }

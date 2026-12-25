@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::prompt_library::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workspace_vars::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -278,6 +278,10 @@ impl SqliteStore {
             crate::prompt_library::migrate(&tx)?;
         }
         crate::prompt_library::migrate(&tx)?;
+        if version < crate::workspace_vars::SCHEMA_VERSION {
+            crate::workspace_vars::migrate(&tx)?;
+        }
+        crate::workspace_vars::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -647,7 +651,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=13, _) => Ok(()),
+        (1 | 3..=14, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -872,6 +876,13 @@ impl ExecutionQueue for SqliteStore {
                     .unwrap_or(1)
                     .max(1),
             )
+        } else if node.kind == NodeKind::Http {
+            node.http
+                .as_ref()
+                .map(|binding| binding.timeout_ms as i64)
+                .unwrap_or(crate::workflow_http::DEFAULT_TIMEOUT_MS as i64)
+                .saturating_add(2_000)
+                .max(LEASE_MS)
         } else {
             LEASE_MS
         };
@@ -922,6 +933,15 @@ impl ExecutionQueue for SqliteStore {
                     .unwrap_or(1)
                     .max(1),
             )
+        } else if claim.node.kind == NodeKind::Http {
+            claim
+                .node
+                .http
+                .as_ref()
+                .map(|binding| binding.timeout_ms as i64)
+                .unwrap_or(crate::workflow_http::DEFAULT_TIMEOUT_MS as i64)
+                .saturating_add(2_000)
+                .max(LEASE_MS)
         } else {
             LEASE_MS
         };

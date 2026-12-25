@@ -1050,6 +1050,7 @@ impl SqliteStore {
             None => None,
         };
         let prompt = assemble_agent_prompt(self, node, input, &route)?;
+        let prompt = self.interpolate_workflow_text(&workflow.id, &prompt, input)?;
         Ok(AgentDispatch {
             timeout_ms: route.timeout_ms,
             route,

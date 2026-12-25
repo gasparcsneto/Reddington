@@ -144,7 +144,7 @@ export function canvasErgonomics({
     }
     for (const node of doc.nodes) {
       const pos = point(node)
-      ctx.fillStyle = node.kind === 'compare' ? '#c46b3a' : '#6a5a4a'
+      ctx.fillStyle = node.kind === 'compare' ? '#c46b3a' : node.kind === 'http' ? '#0f766e' : node.kind === 'transform' ? '#a21caf' : '#6a5a4a'
       ctx.fillRect(mapX(pos.x), mapY(pos.y), Math.max(8, 160 * scale), Math.max(6, 64 * scale))
     }
     if (viewport) {

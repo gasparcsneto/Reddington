@@ -42,6 +42,7 @@
       <button id="version-history-open" type="button">Version History</button>
       <button id="prompt-library-open" type="button">Prompts</button>
       <button id="eval-suites-open" type="button">Evals</button>
+      <button id="variables-open" type="button">Variables</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -196,6 +197,35 @@
     </form>
     <div id="prompt-test-variables" class="prompt-test-variables" aria-label="Prompt test variables"></div>
     <pre id="prompt-test-output" aria-label="Rendered prompt preview">Rendered prompts appear here.</pre>
+  </aside>
+  <aside id="variables-panel" class="variables-drawer" hidden aria-label="Workspace variables">
+    <div class="output-header">
+      <h2 id="variables-title">Variables</h2>
+      <div class="chat-actions">
+        <button id="variables-refresh" type="button">Refresh</button>
+        <button id="variables-close" type="button">Close</button>
+      </div>
+    </div>
+    <p class="side-chat-note">Non-secret values referenced as <code>{{vars.KEY}}</code>. Store tokens only as environment variable names.</p>
+    <form id="variables-create">
+      <label for="variables-create-id">ID
+        <input id="variables-create-id" maxlength="64" required spellcheck="false">
+      </label>
+      <label for="variables-create-key">Key
+        <input id="variables-create-key" maxlength="64" required spellcheck="false" placeholder="API_BASE">
+      </label>
+      <label for="variables-create-value">Value
+        <input id="variables-create-value" maxlength="4096" required spellcheck="false">
+      </label>
+      <label for="variables-create-description">Description
+        <input id="variables-create-description" maxlength="512">
+      </label>
+      <button class="primary" type="submit">Save variable</button>
+    </form>
+    <div id="variables-list" aria-label="Workspace variables"></div>
+    <h3>Secret env-var status</h3>
+    <div id="variables-env-status" aria-label="Secret env-var status"></div>
+    <p id="variables-status" role="status"></p>
   </aside>
   <aside id="eval-suites" class="eval-drawer" hidden aria-label="Evaluation suites">
     <div class="output-header">
@@ -487,6 +517,8 @@
           <button id="add-switch-node" type="button" data-kind="switch">＋ Switch</button>
           <button id="add-subworkflow-node" type="button" data-kind="subworkflow">＋ Subworkflow</button>
           <button id="add-compare-node" type="button" data-kind="compare">＋ Compare / Arena</button>
+          <button id="add-http-node" type="button" data-kind="http">＋ HTTP request</button>
+          <button id="add-transform-node" type="button" data-kind="transform">＋ Transform</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -516,6 +548,7 @@
             <button id="preview-plan" type="button">Preview plan</button>
             <button id="chat-open-prompts" type="button">Prompts</button>
             <button id="chat-open-evals" type="button">Evals</button>
+            <button id="chat-open-variables" type="button">Variables</button>
           </div>
         </div>
         <aside id="side-chat-drawer" class="side-chat-drawer" hidden aria-label="Side Chat">
@@ -1142,6 +1175,86 @@
           <option value="full_access">Full access</option>
         </select>
       </label>
+      <section id="http-fields" hidden>
+        <label for="http-method">Method
+          <select id="http-method">
+            <option value="GET">GET</option>
+            <option value="POST">POST</option>
+            <option value="PUT">PUT</option>
+            <option value="PATCH">PATCH</option>
+            <option value="DELETE">DELETE</option>
+          </select>
+        </label>
+        <label for="http-url">URL
+          <input id="http-url" maxlength="2048" spellcheck="false" placeholder="{{vars.API_BASE}}/status">
+        </label>
+        <label for="http-headers">Headers JSON
+          <textarea id="http-headers" rows="3" spellcheck="false" placeholder='{"Accept":"application/json"}'></textarea>
+        </label>
+        <label for="http-query">Query params JSON
+          <textarea id="http-query" rows="2" spellcheck="false" placeholder='{"q":"{{input.q}}"}'></textarea>
+        </label>
+        <label for="http-body-json">Body JSON
+          <textarea id="http-body-json" rows="3" spellcheck="false" placeholder='{"task":"{{input.task}}"}'></textarea>
+        </label>
+        <label for="http-body-text">Body text
+          <textarea id="http-body-text" rows="2" maxlength="32768" spellcheck="false"></textarea>
+        </label>
+        <label for="http-auth-env">Auth env var
+          <input id="http-auth-env" maxlength="64" spellcheck="false" placeholder="HTTP_API_TOKEN" autocomplete="off">
+        </label>
+        <label for="http-timeout">Timeout ms
+          <input id="http-timeout" type="number" min="100" max="30000" step="100" value="10000">
+        </label>
+        <label class="checkbox-row" for="http-allow-private">
+          <input id="http-allow-private" type="checkbox">
+          Allow private hosts
+        </label>
+        <pre id="http-node-trace" aria-label="Selected HTTP trace">Select a run to inspect this HTTP node.</pre>
+      </section>
+      <section id="transform-fields" hidden>
+        <label for="transform-operation">Operation
+          <select id="transform-operation">
+            <option value="pick">pick</option>
+            <option value="rename">rename</option>
+            <option value="template">template</option>
+            <option value="filter_array">filter_array</option>
+            <option value="merge">merge</option>
+          </select>
+        </label>
+        <label for="transform-keys">Pick keys JSON
+          <input id="transform-keys" spellcheck="false" placeholder='["status","body_json_or_text"]'>
+        </label>
+        <label for="transform-mapping">Rename mapping JSON
+          <textarea id="transform-mapping" rows="2" spellcheck="false" placeholder='{"status":"code"}'></textarea>
+        </label>
+        <label for="transform-template">Template
+          <textarea id="transform-template" rows="3" maxlength="8192" spellcheck="false" placeholder='{"ok":"{{input.ok}}","base":"{{vars.API_BASE}}"}'></textarea>
+        </label>
+        <label for="transform-array-path">Array path JSON
+          <input id="transform-array-path" spellcheck="false" placeholder='["items"]'>
+        </label>
+        <label for="transform-field">Filter field
+          <input id="transform-field" maxlength="64" spellcheck="false">
+        </label>
+        <label for="transform-matcher">Filter matcher
+          <select id="transform-matcher">
+            <option value="equals">equals</option>
+            <option value="contains">contains</option>
+            <option value="exists">exists</option>
+          </select>
+        </label>
+        <label for="transform-value">Filter value JSON
+          <input id="transform-value" spellcheck="false" placeholder='"ok"'>
+        </label>
+        <label for="transform-defaults">Merge defaults JSON
+          <textarea id="transform-defaults" rows="2" spellcheck="false" placeholder='{"source":"studio"}'></textarea>
+        </label>
+        <label for="transform-output">Output field
+          <input id="transform-output" maxlength="64" spellcheck="false" value="transformed">
+        </label>
+        <pre id="transform-node-trace" aria-label="Selected transform trace">Select a run to inspect this transform node.</pre>
+      </section>
       <section id="compare-fields" hidden>
         <label for="compare-prompt-picker">Prompt Picker
           <select id="compare-prompt-picker"></select>

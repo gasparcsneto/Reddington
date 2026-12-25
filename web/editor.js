@@ -25,6 +25,7 @@ import { workflowHistory } from './workflow-history.js'
 import { nodePinning } from './node-pinning.js'
 import { promptLibrary } from './prompt-library.js'
 import { evalSuites } from './eval-suites.js'
+import { workspaceVariables } from './workspace-variables.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -53,6 +54,7 @@ let history
 let pinning
 let prompts
 let evals
+let variables
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -150,6 +152,8 @@ const explorer = visualExplorer({
     await history.open()
   },
   onOpenPrompts: () => prompts?.open(),
+  onOpenVariables: () => variables?.open(),
+  renderVariables: host => variables?.renderExplorer(host),
   onOpenEvals: () => evals?.open(),
   onUsePrompt: (template) => {
     prompts?.select(template.id)
@@ -235,6 +239,8 @@ evals = evalSuites({
 })
 byId('chat-open-prompts')?.addEventListener('click', () => prompts.open())
 byId('chat-open-evals')?.addEventListener('click', () => evals.open())
+variables = workspaceVariables({ request, scoped, message })
+byId('chat-open-variables')?.addEventListener('click', () => variables.open())
 let inference
 let effect
 let effectRequest
@@ -573,7 +579,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -684,6 +690,18 @@ function draw() {
         badge.textContent = text
         badges.append(badge)
       }
+    }
+    if (node.kind === 'http') {
+      const httpBadge = document.createElement('span')
+      httpBadge.className = 'node-badge'
+      httpBadge.textContent = `${node.http?.method ?? 'GET'} · ${node.http?.url ?? 'url'}`
+      badges.append(httpBadge)
+    }
+    if (node.kind === 'transform') {
+      const transformBadge = document.createElement('span')
+      transformBadge.className = 'node-badge'
+      transformBadge.textContent = node.transform?.operation ?? 'pick'
+      badges.append(transformBadge)
     }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
@@ -807,6 +825,12 @@ function renderInspector() {
   byId('mcp-tool-fields').hidden = selected?.kind !== 'mcp_tool'
   compare.fillInspector(selected)
   pinning.fillInspector(selected)
+  byId('http-fields').hidden = selected?.kind !== 'http'
+  byId('transform-fields').hidden = selected?.kind !== 'transform'
+  if (selected?.kind === 'http') fillHttpInspector(selected)
+  if (selected?.kind === 'transform') fillTransformInspector(selected)
+  renderHttpTrace(selected)
+  renderTransformTrace(selected)
   byId('routine-inspector').hidden = !(selected?.kind === 'trigger' || selected?.kind === 'memory')
   byId('resilience-fields').hidden = !selected || selected.kind === 'manual' || selected.kind === 'trigger'
   byId('node-max-retries').value = selected?.retry?.max_retries ?? ''
@@ -909,6 +933,8 @@ function renderInspector() {
   byId('add-switch-node').hidden = state.doc.schema_version === 2
   byId('add-subworkflow-node').hidden = state.doc.schema_version === 2
   byId('add-compare-node').hidden = state.doc.schema_version === 2
+  byId('add-http-node').hidden = state.doc.schema_version === 2
+  byId('add-transform-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1195,6 +1221,8 @@ function storeInspector() {
   storeSubworkflow()
   storeMcpTool()
   storeCompare()
+  storeHttp()
+  storeTransform()
   storeResilience()
   storeNodePermission()
   pinning.storeInspector()
@@ -1208,6 +1236,114 @@ function storeCompare() {
   node.compare = next
   bumpSchema(13)
   markDirty()
+}
+
+function readJsonField(id, fallback) {
+  const raw = byId(id)?.value.trim()
+  if (!raw) return fallback
+  return JSON.parse(raw)
+}
+
+function fillHttpInspector(node) {
+  const binding = node.http ?? {}
+  byId('http-method').value = binding.method ?? 'GET'
+  byId('http-url').value = binding.url ?? ''
+  byId('http-headers').value = JSON.stringify(binding.headers ?? {}, null, 2)
+  byId('http-query').value = JSON.stringify(binding.query_params ?? {}, null, 2)
+  byId('http-body-json').value = binding.body_json ? JSON.stringify(binding.body_json, null, 2) : ''
+  byId('http-body-text').value = binding.body_text ?? ''
+  byId('http-auth-env').value = binding.auth_env_var ?? ''
+  byId('http-timeout').value = binding.timeout_ms ?? 10000
+  byId('http-allow-private').checked = Boolean(binding.allow_private_hosts)
+}
+
+function storeHttp() {
+  const node = selectedNode()
+  if (node?.kind !== 'http') return
+  const next = {
+    method: byId('http-method').value,
+    url: byId('http-url').value.trim(),
+    timeout_ms: Number(byId('http-timeout').value || 10000),
+    allow_private_hosts: byId('http-allow-private').checked,
+  }
+  const headers = readJsonField('http-headers', {})
+  const query = readJsonField('http-query', {})
+  if (headers && Object.keys(headers).length) next.headers = headers
+  if (query && Object.keys(query).length) next.query_params = query
+  const bodyJson = byId('http-body-json').value.trim()
+  const bodyText = byId('http-body-text').value
+  if (bodyJson) next.body_json = JSON.parse(bodyJson)
+  else if (bodyText) next.body_text = bodyText
+  const auth = byId('http-auth-env').value.trim()
+  if (auth) next.auth_env_var = auth
+  if (JSON.stringify(node.http) !== JSON.stringify(next)) ergonomics?.record()
+  node.http = next
+  bumpSchema(14)
+  markDirty()
+}
+
+function fillTransformInspector(node) {
+  const binding = node.transform ?? {}
+  byId('transform-operation').value = binding.operation ?? 'pick'
+  byId('transform-keys').value = binding.keys ? JSON.stringify(binding.keys) : ''
+  byId('transform-mapping').value = binding.mapping ? JSON.stringify(binding.mapping, null, 2) : ''
+  byId('transform-template').value = binding.template ?? ''
+  byId('transform-array-path').value = binding.array_path ? JSON.stringify(binding.array_path) : ''
+  byId('transform-field').value = binding.field ?? ''
+  byId('transform-matcher').value = binding.matcher ?? 'equals'
+  byId('transform-value').value = binding.value === undefined ? '' : JSON.stringify(binding.value)
+  byId('transform-defaults').value = binding.defaults ? JSON.stringify(binding.defaults, null, 2) : ''
+  byId('transform-output').value = binding.output_field ?? 'transformed'
+}
+
+function storeTransform() {
+  const node = selectedNode()
+  if (node?.kind !== 'transform') return
+  const operation = byId('transform-operation').value
+  const next = { operation }
+  if (operation === 'pick') next.keys = readJsonField('transform-keys', [])
+  if (operation === 'rename') next.mapping = readJsonField('transform-mapping', {})
+  if (operation === 'template') next.template = byId('transform-template').value
+  if (operation === 'filter_array') {
+    next.array_path = readJsonField('transform-array-path', ['items'])
+    next.field = byId('transform-field').value.trim()
+    next.matcher = byId('transform-matcher').value
+    const value = byId('transform-value').value.trim()
+    if (value) next.value = JSON.parse(value)
+  }
+  if (operation === 'merge') next.defaults = readJsonField('transform-defaults', {})
+  const output = byId('transform-output').value.trim()
+  if (output) next.output_field = output
+  if (JSON.stringify(node.transform) !== JSON.stringify(next)) ergonomics?.record()
+  node.transform = next
+  bumpSchema(14)
+  markDirty()
+}
+
+function renderHttpTrace(node) {
+  const panel = byId('http-node-trace')
+  if (!panel) return
+  if (node?.kind !== 'http') {
+    panel.textContent = 'Select a run to inspect this HTTP node.'
+    return
+  }
+  const step = state.runView?.steps?.find(item => item.node_id === node.id)
+  panel.textContent = step
+    ? JSON.stringify({ state: step.state, output: step.output, failure: step.failure }, null, 2)
+    : 'Select a run to inspect this HTTP node.'
+}
+
+function renderTransformTrace(node) {
+  const panel = byId('transform-node-trace')
+  if (!panel) return
+  if (node?.kind !== 'transform') {
+    panel.textContent = 'Select a run to inspect this transform node.'
+    return
+  }
+  const step = state.runView?.steps?.find(item => item.node_id === node.id)
+  panel.textContent = step
+    ? JSON.stringify({ state: step.state, output: step.output, failure: step.failure }, null, 2)
+    : 'Select a run to inspect this transform node.'
 }
 
 function storeResilience() {
@@ -1736,6 +1872,12 @@ async function save() {
   for (const node of state.doc.nodes.filter((node) => node.kind === 'compare')) {
     if ((node.compare?.candidates ?? []).length < 2) throw new Error(`Add at least two candidates for ${node.id}.`)
     if (!node.compare?.prompt && !node.compare?.prompt_path) throw new Error(`Enter a prompt for ${node.id}.`)
+  }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'http')) {
+    if (!node.http?.url) throw new Error(`Enter a URL for ${node.id}.`)
+  }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'transform')) {
+    if (!node.transform?.operation) throw new Error(`Choose a transform operation for ${node.id}.`)
   }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
@@ -2333,6 +2475,8 @@ const NODE_BUTTONS = {
   llm: 'add-llm-node',
   agent: 'add-agent-node',
   compare: 'add-compare-node',
+  http: 'add-http-node',
+  transform: 'add-transform-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2388,6 +2532,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Version History', hint: 'Inspect diffs and restore a saved revision', keywords: ['version', 'history', 'diff', 'restore'], run: () => history.open() },
     { group: 'Actions', title: 'Open Prompt Library', hint: 'Browse, create, and test reusable prompts', keywords: ['prompt', 'template', 'library'], run: () => { explorer.showTab('prompts'); return prompts.open() } },
     { group: 'Actions', title: 'Open Eval Suites', hint: 'Build and run multi-model evaluation matrices', keywords: ['eval', 'suite', 'matrix', 'score'], run: () => { explorer.showTab('evals'); return evals.open() } },
+    { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
@@ -2551,6 +2696,7 @@ function addNode(config) {
   if (config.kind === 'agent' && state.doc.schema_version < 8) state.doc.schema_version = 8
   if (state.doc.schema_version < 12 && (config.retry || config.on_error)) bumpSchema(12)
   if (config.kind === 'compare' && state.doc.schema_version < 13) bumpSchema(13)
+  if ((config.kind === 'http' || config.kind === 'transform') && state.doc.schema_version < 14) bumpSchema(14)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -2790,6 +2936,22 @@ byId('add-compare-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   addNode({ kind: 'compare', compare: compare.defaultBinding() })
   byId('compare-prompt').focus()
+})
+byId('add-http-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'http',
+    http: { method: 'GET', url: '{{vars.API_BASE}}/status', timeout_ms: 10000, allow_private_hosts: false },
+  })
+  byId('http-url').focus()
+})
+byId('add-transform-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'transform',
+    transform: { operation: 'pick', keys: ['status', 'ok', 'body_json_or_text'] },
+  })
+  byId('transform-operation').focus()
 })
 byId('compare-add-candidate')?.addEventListener('click', action(() => {
   const node = selectedNode()

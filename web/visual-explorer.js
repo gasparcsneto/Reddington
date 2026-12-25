@@ -10,6 +10,7 @@ const tabs = [
   { id: 'templates', label: 'Templates' },
   { id: 'prompts', label: 'Prompts' },
   { id: 'evals', label: 'Evals' },
+  { id: 'variables', label: 'Variables' },
   { id: 'analytics', label: 'Analytics' },
 ]
 
@@ -25,7 +26,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onUsePrompt }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -364,6 +365,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         if (tab.id === 'analytics') onOpenAnalytics?.()
         if (tab.id === 'prompts') onOpenPrompts?.()
         if (tab.id === 'evals') onOpenEvals?.()
+        if (tab.id === 'variables') onOpenVariables?.()
         render()
       }
       tabList.append(button)
@@ -388,6 +390,10 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
       hint.className = 'explorer-empty'
       hint.textContent = 'Evaluation suites open in the Evals drawer. Build a suite, pick providers, and run the matrix.'
       list.append(hint)
+      return
+    }
+    if (state.tab === 'variables') {
+      renderVariables?.(list)
       return
     }
     const items = entries()

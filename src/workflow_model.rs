@@ -251,6 +251,8 @@ mod tests {
             subworkflow: None,
             mcp_tool: None,
             compare: None,
+            http: None,
+            transform: None,
             retry: None,
             on_error: None,
             pin_enabled: false,

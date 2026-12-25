@@ -30,7 +30,9 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Checkpoint
             | NodeKind::Subworkflow
             | NodeKind::McpTool
-            | NodeKind::Compare => {
+            | NodeKind::Compare
+            | NodeKind::Http
+            | NodeKind::Transform => {
                 return Err(Failure::InvalidOutput);
             }
         }
