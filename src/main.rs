@@ -33,6 +33,7 @@ mod workflow_schedule_supervisor;
 mod workflow_versions_api;
 mod workflow_webhook_http;
 mod workspace_api;
+mod workspace_knowledge_api;
 mod workspace_supervisor;
 mod workspace_vars_api;
 
@@ -987,6 +988,15 @@ fn app(
             }),
         )
         .route(
+            "/knowledge-base.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/knowledge-base.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1033,6 +1043,7 @@ fn app(
         .merge(prompt_library_api::routes())
         .merge(eval_suites_api::routes())
         .merge(workspace_vars_api::routes())
+        .merge(workspace_knowledge_api::routes())
         .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
@@ -1252,6 +1263,16 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle an agent step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Knowledge => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_knowledge_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a knowledge step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }

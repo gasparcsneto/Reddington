@@ -572,6 +572,7 @@ pub fn templates() -> Vec<WorkflowTemplate> {
         research_routine(),
         resilient_pipeline(),
         crate::workflow_compare::arena_template(),
+        crate::workflow_knowledge::rag_template(),
     ]
 }
 

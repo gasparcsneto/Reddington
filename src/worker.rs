@@ -32,7 +32,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::McpTool
             | NodeKind::Compare
             | NodeKind::Http
-            | NodeKind::Transform => {
+            | NodeKind::Transform
+            | NodeKind::Knowledge => {
                 return Err(Failure::InvalidOutput);
             }
         }

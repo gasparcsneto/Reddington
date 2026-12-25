@@ -253,6 +253,7 @@ mod tests {
             compare: None,
             http: None,
             transform: None,
+            knowledge: None,
             retry: None,
             on_error: None,
             pin_enabled: false,

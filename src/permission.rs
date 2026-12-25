@@ -200,6 +200,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         }
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
+        NodeKind::Knowledge => ActionClass::Mutating,
         NodeKind::McpPure | NodeKind::McpTool => ActionClass::Mutating,
         NodeKind::Memory | NodeKind::Checkpoint => ActionClass::Mutating,
     }
@@ -218,6 +219,12 @@ pub fn action_class_for(node: &Node) -> ActionClass {
         return match node.http.as_ref().map(|binding| binding.method.mutating()) {
             Some(true) => ActionClass::Mutating,
             _ => ActionClass::Safe,
+        };
+    }
+    if node.kind == NodeKind::Knowledge {
+        return match node.knowledge.as_ref().map(|binding| binding.operation) {
+            Some(crate::workflow_knowledge::KnowledgeOp::Search) => ActionClass::Safe,
+            _ => ActionClass::Mutating,
         };
     }
     action_class(node.kind)
@@ -506,6 +513,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_http::planned_http_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::Transform {
                     crate::workflow_transform::planned_transform_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Knowledge {
+                    crate::workflow_knowledge::planned_knowledge_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };

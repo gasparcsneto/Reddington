@@ -259,6 +259,11 @@ fn execute_pure_graph(
                         output.insert("planned".into(), Value::Bool(true));
                     }
                 }
+                NodeKind::Knowledge => {
+                    if plan {
+                        output.insert("planned".into(), Value::Bool(true));
+                    }
+                }
                 NodeKind::Subworkflow => {
                     let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
                         Error::Invalid("subworkflow nodes require a binding".into())
