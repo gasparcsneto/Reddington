@@ -14,6 +14,9 @@ Each phase landed as one pull request with its own smoke test in
 - Browser audit of the Studio's critical flows (`tests/studio_release_e2e.py`), run in CI.
 - Measured runtime figures in `docs/RELEASE_READINESS.md`, with the checklist of what is left before a release.
 
+### Streaming everywhere (Phase 44)
+- `agent`, `crew`, `router`, `compare` and `loop` nodes now stream every model call to the canvas, like `llm` nodes, and cancelling a run stops their call in flight.
+
 ### Sharing and teams (Phases 41–42)
 - **Packages**: export chosen workflows with their sub-workflows, prompts, skills, table schemas and variables as one `.reddington.json` file; import it elsewhere with an assistant that maps its model providers, credential profiles and MCP connectors. No secret values; SHA-256 integrity check. (#211)
 - **Optional sign-in with roles**: `owner`, `editor`, `viewer`, off by default. Audit events record who acted. (#210)
@@ -40,7 +43,7 @@ Each phase landed as one pull request with its own smoke test in
 - Secrets: only environment variable names are stored; values are read at run time and kept out of SQLite, workflow JSON, logs, traces and exports.
 
 ### Known limits
-- Only `llm` nodes stream tokens and stop mid-call; `agent`, `crew`, `router`, `compare` and `loop` call models without streaming.
+- With `REDDINGTON_WORKER=external`, node tokens are not streamed to the Studio; only the final output arrives.
 - OAuth2 tokens are held in memory and are lost on restart.
 - Community plugins are declarative (HTTP and MCP operations); WASM adapters are not implemented.
 - Channel gateways handle text only and were tested against local stand-in servers, not the real services.

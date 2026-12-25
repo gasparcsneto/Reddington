@@ -666,3 +666,26 @@ Import rules:
 - `dry_run: true` reports what would be created and changes nothing.
 
 In the Studio: Explorer > Integrations > Packages. Export by listing workflow ids; import by pasting or choosing a file, pressing **Inspect package**, picking a local provider and credential for each need, then **Preview import** or **Import**. With sign-in on, viewers can list packages and editors can export and import.
+
+## Phase 44 token streaming for every model node
+
+No schema change: SQLite `user_version` stays 58 and workflows stay on schema-26.
+
+Until now only `llm` nodes showed their text while the model was still writing. Now every node that calls a model does:
+
+| Node | What streams into its canvas preview |
+| --- | --- |
+| `llm` | The reply (unchanged) |
+| `agent` | Each model turn of the tool loop |
+| `crew` | Each member's turn, in order |
+| `router` | Each provider attempt, including fallbacks |
+| `compare` | Each candidate, one after the other |
+| `loop` with an `llm` or `router` action | Each item's call |
+
+When a node makes several calls, each one starts on its own line with `▸ provider · model`, so the preview shows who is answering. The events are the same as before: `GET /api/runs/{id}/tokens/stream` sends `snapshot`, `token` (`node_id`, `delta`), `node_done` and `end`. Workflow-mode chat relays them too.
+
+**Cancelling.** `POST /api/runs/{id}/cancel` (or **Cancel run**) stops the provider call in flight for all of these nodes, not only `llm`.
+
+**Changed behavior.** These nodes now ask the provider for a streamed reply (`stream: true`) on every call. A provider that ignores the flag still works: its whole reply arrives as one piece.
+
+Still not streamed: runs executed by an external worker (`REDDINGTON_WORKER=external`), the eval suites, the workflow generator, and the one-shot repair call that fixes a reply against a JSON schema.

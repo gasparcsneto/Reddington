@@ -1639,8 +1639,40 @@ async fn work(store: Store, id: String) {
         };
         // Cancelling the run drops the step future, which kills any model,
         // HTTP or sandbox helper process the step still has in flight.
+        // Nodes that call models through their own logic stream each call's text
+        // to the canvas, as `llm` nodes do.
+        let live_node = match &claimed {
+            Ok(Some(claim))
+                if matches!(
+                    claim.node.kind,
+                    NodeKind::Agent
+                        | NodeKind::Crew
+                        | NodeKind::Router
+                        | NodeKind::Compare
+                        | NodeKind::Loop
+                ) =>
+            {
+                Some(claim.node.id.clone())
+            }
+            _ => None,
+        };
+        // The step future is large: it lives on the heap so wrapping it stays cheap.
+        let settle = Box::pin(settle_claim(store.clone(), claimed));
+        let step = async move {
+            let Some(node_id) = live_node else {
+                return settle.await;
+            };
+            token_streams::begin_run_node(run_id, &node_id);
+            let target = node_id.clone();
+            reddington::workflow_model::with_live_tokens(
+                move |delta| token_streams::publish_run(run_id, &target, delta),
+                settle,
+            )
+            .await;
+            token_streams::finish_run_node(run_id, &node_id);
+        };
         tokio::select! {
-            _ = settle_claim(store.clone(), claimed) => {}
+            _ = step => {}
             _ = token_streams::run_cancelled(store.clone(), run_id) => {
                 token_streams::abandon_run(run_id);
             }

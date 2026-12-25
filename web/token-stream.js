@@ -62,7 +62,7 @@ export function tokenStreams({ apiFetch, request }) {
     }
   }
 
-  // Live llm tokens of one run, drawn as a small preview inside the canvas node.
+  // Live model tokens of one run, drawn as a small preview inside each canvas node that calls a model.
   let watching = null
   function clearPreviews() {
     document.querySelectorAll('.node-live-tokens').forEach(item => item.remove())
