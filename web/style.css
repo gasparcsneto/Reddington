@@ -27,6 +27,7 @@
   --node-transform: #a21caf;
   --node-knowledge: #1d4ed8;
   --node-crew: #0f766e;
+  --node-router: #b45309;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100vh; max-width: 100%; overflow-x: hidden; }
@@ -80,6 +81,8 @@ button:hover:enabled { border-color: #ad3523; }
 .explorer-item[data-kind="http"] { border-left: 3px solid var(--node-http); }
 .explorer-item[data-kind="transform"] { border-left: 3px solid var(--node-transform); }
 .explorer-item[data-kind="knowledge"] { border-left: 3px solid var(--node-knowledge); }
+.explorer-item[data-kind="crew"] { border-left: 3px solid var(--node-crew); }
+.explorer-item[data-kind="router"] { border-left: 3px solid var(--node-router); }
 .explorer-item[data-kind="mcp_tool"] { border-left: 3px solid var(--node-mcp); }
 .explorer-badge { display: inline-block; margin: 2px 4px 0 0; padding: 1px 6px; border-radius: 999px; font-size: .68rem; background: #efeae2; color: #3d3a36; }
 .explorer-badge-abliterated, .node-badge-abliterated { background: #f3d7c8; }
@@ -142,6 +145,7 @@ h1 { font-size: 1rem; }
 .node-palette button[data-kind="transform"] { border-left: 3px solid var(--node-transform); }
 .node-palette button[data-kind="knowledge"] { border-left: 3px solid var(--node-knowledge); }
 .node-palette button[data-kind="crew"] { border-left: 3px solid var(--node-crew); }
+.node-palette button[data-kind="router"] { border-left: 3px solid var(--node-router); }
 label { display: block; min-width: 0; font-size: .8rem; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px; color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; background: #fffdfa; }
 label > input, label > textarea, label > select { margin-top: 4px; }
@@ -192,6 +196,12 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="transform"] { border-left-color: var(--node-transform); width: 180px; }
 .graph-node[data-kind="knowledge"] { border-left-color: var(--node-knowledge); width: 188px; }
 .graph-node[data-kind="crew"] { border-left-color: var(--node-crew); width: 210px; }
+.graph-node[data-kind="router"] { border-left-color: var(--node-router); width: 220px; }
+.router-chain-card, .router-rule-card, .router-attempt { display: grid; gap: 6px; margin: 8px 0; padding: 8px; border: 1px solid var(--edge); border-left: 4px solid var(--node-router); border-radius: 7px; background: #fffdfa; }
+.router-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.router-attempts { display: grid; gap: 8px; margin: 10px 0; }
+.checkbox-row { display: flex; align-items: center; gap: 8px; }
+.checkbox-row input { width: auto; }
 .graph-node[data-kind="mcp_tool"] { border-left-color: var(--node-mcp); }
 .graph-node.run-running { box-shadow: 0 0 0 3px #3d6f8a88, 0 2px 6px #32201518; animation: node-pulse 1.1s ease-in-out infinite; }
 .graph-node.run-awaiting { box-shadow: 0 0 0 3px #c4922acc, 0 2px 6px #32201518; }

@@ -153,7 +153,7 @@ pub struct SkillUpdate {
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudioSkill {
     pub id: String,
     pub name: String,

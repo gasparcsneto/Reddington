@@ -34,7 +34,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Http
             | NodeKind::Transform
             | NodeKind::Knowledge
-            | NodeKind::Crew => {
+            | NodeKind::Crew
+            | NodeKind::Router => {
                 return Err(Failure::InvalidOutput);
             }
         }

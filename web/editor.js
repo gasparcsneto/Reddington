@@ -31,6 +31,8 @@ import { publishedApps } from './published-apps.js'
 import { workflowGenerate } from './workflow-generate.js'
 import { runReplay } from './run-replay.js'
 import { crewStudio } from './crew-studio.js'
+import { routerStudio } from './router-studio.js'
+import { workspaceBundle } from './workspace-bundle.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -65,6 +67,8 @@ let published
 let generator
 let replay
 let crew
+let router
+let bundle
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -259,6 +263,7 @@ byId('chat-open-variables')?.addEventListener('click', () => variables.open())
 knowledge = knowledgeBase({ request, scoped, message })
 byId('chat-open-knowledge')?.addEventListener('click', () => knowledge.open())
 crew = crewStudio({ providers, picker, skills })
+router = routerStudio({ providers, picker })
 published = publishedApps({
   request,
   scoped,
@@ -292,7 +297,10 @@ replay = runReplay({
     views.apply('canvas')
     requestAnimationFrame(() => fitGraph())
   },
-  onStep: (step) => crew?.renderReplay(step),
+  onStep: (step) => {
+    crew?.renderReplay(step)
+    router?.renderReplay(step)
+  },
 })
 byId('chat-open-replay')?.addEventListener('click', () => replay.open())
 byId('open-visual-replay')?.addEventListener('click', () => replay.open())
@@ -324,6 +332,9 @@ const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
 const wires = byId('wires')
 const graph = byId('nodes')
+bundle = workspaceBundle({ request, live: { currentWorkspace: () => live?.currentWorkspace?.() }, message })
+byId('chat-export-bundle')?.addEventListener('click', () => bundle.exportBundle().catch(error => message(error.message, true)))
+byId('chat-import-bundle')?.addEventListener('click', () => bundle.openImport())
 live = studioLive({
   request,
   apiFetch: (...args) => apiFetch(...args),
@@ -776,6 +787,14 @@ function draw() {
         badges.append(badge)
       }
     }
+    if (node.kind === 'router') {
+      for (const text of router?.badges(node) ?? []) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
       skillBadge.className = 'node-badge'
@@ -903,6 +922,7 @@ function renderInspector() {
   byId('transform-fields').hidden = selected?.kind !== 'transform'
   knowledge?.fillInspector(selected)
   crew?.fillInspector(selected)
+  router?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
   renderHttpTrace(selected)
@@ -1013,6 +1033,7 @@ function renderInspector() {
   byId('add-transform-node').hidden = state.doc.schema_version === 2
   byId('add-knowledge-node').hidden = state.doc.schema_version === 2
   byId('add-crew-node').hidden = state.doc.schema_version === 2
+  byId('add-router-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1162,7 +1183,7 @@ function applyGeneratedWorkflow(workflow) {
   const next = {
     ...workflow,
     id: state.doc?.id ?? workflow.id,
-    schema_version: 16,
+    schema_version: 17,
     permission_mode: workflow.permission_mode ?? state.doc?.permission_mode ?? 'auto',
   }
   state.doc = next
@@ -1343,6 +1364,7 @@ function storeInspector() {
   storeTransform()
   storeKnowledge()
   storeCrew()
+  storeRouter()
   storeResilience()
   storeNodePermission()
   pinning.storeInspector()
@@ -1433,6 +1455,16 @@ function storeCrew() {
   if (JSON.stringify(node.crew) !== JSON.stringify(next)) ergonomics?.record()
   node.crew = next
   bumpSchema(16)
+  markDirty()
+}
+
+function storeRouter() {
+  const node = selectedNode()
+  if (node?.kind !== 'router') return
+  const next = router.readInspector()
+  if (JSON.stringify(node.router) !== JSON.stringify(next)) ergonomics?.record()
+  node.router = next
+  bumpSchema(17)
   markDirty()
 }
 
@@ -2028,6 +2060,12 @@ async function save() {
     if ((node.crew?.members ?? []).length < 2) throw new Error(`Add at least two crew members for ${node.id}.`)
     if (!node.crew?.task_prompt) throw new Error(`Enter a crew task prompt for ${node.id}.`)
   }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'router')) {
+    if (!(node.router?.provider_chain ?? []).length) throw new Error(`Add at least one provider for ${node.id}.`)
+    if (node.router?.strategy === 'content_route' && !(node.router?.rules ?? []).length) {
+      throw new Error(`Add at least one content-route rule for ${node.id}.`)
+    }
+  }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
     const { text, limit } = node.mcp.arguments
@@ -2081,6 +2119,7 @@ function drawRun(run) {
   compare.renderRun(run).catch(() => {})
   knowledge?.renderRun(run)
   crew?.renderRun(run)
+  router?.renderRun(run)
 }
 
 function renderWaits(steps) {
@@ -2630,6 +2669,7 @@ const NODE_BUTTONS = {
   transform: 'add-transform-node',
   knowledge: 'add-knowledge-node',
   crew: 'add-crew-node',
+  router: 'add-router-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2688,11 +2728,14 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
-    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-16 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
+    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-17 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
     { group: 'Add Nodes', title: 'Insert Knowledge Node', hint: 'Search or ingest the workspace knowledge base', keywords: ['knowledge', 'rag', 'insert'], run: () => insertStudioNode('knowledge') },
     { group: 'Add Nodes', title: 'Insert Crew Node', hint: 'Orchestrate a sequential, parallel, or debate agent team', keywords: ['crew', 'team', 'debate', 'agents', 'insert'], run: () => insertStudioNode('crew') },
+    { group: 'Add Nodes', title: 'Insert Router Node', hint: 'Fallback, content-route, or local-first model routing', keywords: ['router', 'fallback', 'route', 'insert'], run: () => insertStudioNode('router') },
+    { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
+    { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
@@ -2859,6 +2902,7 @@ function addNode(config) {
   if ((config.kind === 'http' || config.kind === 'transform') && state.doc.schema_version < 14) bumpSchema(14)
   if (config.kind === 'knowledge' && state.doc.schema_version < 15) bumpSchema(15)
   if (config.kind === 'crew' && state.doc.schema_version < 16) bumpSchema(16)
+  if (config.kind === 'router' && state.doc.schema_version < 17) bumpSchema(17)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -3131,6 +3175,29 @@ byId('add-crew-node').onclick = action(() => {
   })
   byId('crew-mode').focus()
 })
+byId('add-router-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'router',
+    router: router.defaultBinding(),
+  })
+  byId('router-strategy').focus()
+})
+for (const id of ['router-strategy', 'router-fallback-refusal', 'router-prompt', 'router-default-provider']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeRouter()
+    router?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+byId('router-chain-list')?.addEventListener('change', action(() => {
+  storeRouter()
+  draw()
+}))
+byId('router-rule-list')?.addEventListener('change', action(() => {
+  storeRouter()
+  draw()
+}))
 for (const id of ['crew-mode', 'crew-rounds', 'crew-prompt']) {
   byId(id)?.addEventListener('change', action(() => {
     storeCrew()

@@ -181,7 +181,7 @@ impl SqliteStore {
             .and_then(|id| revision.workflow.node(id));
         let (kind, kind_redacted) = redact_event_text(&event.kind);
         let node_id = event.node_id.as_ref().map(|id| redact_event_text(id).0);
-        let preview = if event.kind == "step.crew_handoff" {
+        let preview = if event.kind == "step.crew_handoff" || event.kind == "step.router_attempt" {
             event.decision.as_deref().map(redact_preview)
         } else {
             node.map(action_preview).map(|text| redact_preview(&text))

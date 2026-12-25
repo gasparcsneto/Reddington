@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–16 landed, including visual multi-agent crew orchestration. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–17 landed, including the smart model router and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,13 +30,13 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step.
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–16 node catalog
+## Schema 1–17 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -58,8 +58,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 14 | HTTP request, Transform |
 | 15 | Knowledge (`search` / `ingest`) |
 | 16 | Crew (`sequential` / `parallel_merge` / `debate`) |
+| 17 | Router (`fallback_chain` / `content_route` / `local_first`) |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17.
 
 ## Provider registry and secret hygiene
 
@@ -221,9 +222,9 @@ Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published*
 
 ## AI workflow generator
 
-`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-16 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
+`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-17 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
 
-When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-16 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
+When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-17 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
 
 Open **Generate Workflow** in the topbar, Chat / Split **Generate**, `Cmd/Ctrl+K` → **Generate Workflow from Prompt**, or type `/generate <description>` in Chat. The modal shows the node summary and preview badges, then **Apply to Canvas** records Undo/Redo and keeps the auto-layout.
 
@@ -244,3 +245,23 @@ A schema-16 `crew` node orchestrates an ordered team. Config fields: `mode` (`se
 Plan mode returns a deterministic crew execution plan with no network calls. Pinning, retry / `on_error`, permission modes, and secret redaction apply. Unreachable providers record structured error turns and still emit `transcript`, `final_output`, `mode`, `members_ran`, and `handoffs`. Live SSE emits `step.crew_handoff` events for each member turn.
 
 The canvas card shows a mode badge (`SEQUENTIAL` / `PARALLEL` / `DEBATE`) and member role chips. The Inspector edits mode, rounds, task prompt, and the member list with the Model Picker (`standard` / `abliterated`, `local` / `cloud`). Run Output, Split / Chat, and the Replay Scrubber render the Team Transcript / Handoff Viewer. The Templates gallery includes **Multi-Agent Research & Critique Crew**. `Cmd/Ctrl+K` includes **Insert Crew Node** and **Add Crew**.
+
+## Smart model router
+
+A schema-17 `router` node chooses a provider at runtime. Config fields: `strategy` (`fallback_chain`, `content_route`, or `local_first`), ordered `provider_chain`, `fallback_on_refusal`, optional `default_provider_id`, `prompt`, and content-route `rules` (`match_type` `contains` / `regex`, `pattern`, `provider_id`, `label`).
+
+- `fallback_chain` — tries `provider_chain` in order. Provider error or timeout fails over to the next provider. When `fallback_on_refusal` is true, a refusal on a `standard` model also fails over, typically to an `abliterated` local or cloud model.
+- `content_route` — evaluates ordered rules against the rendered prompt and routes to the first match, otherwise `default_provider_id` or `provider_chain[0]`.
+- `local_first` — prefers `local` providers in `provider_chain` and escalates to `cloud` providers on failure.
+
+Live output is `{ routed_to, strategy, attempts: [{ provider_id, model_class, status, duration_ms, fallback_reason }], output }`. Plan mode records planned attempts with no provider calls. Pinning, retry / `on_error`, permission modes, secret redaction, SSE `step.router_attempt` events, and `GET /api/runs/{id}/timeline` apply.
+
+The canvas card shows a strategy badge (`FALLBACK` / `CONTENT ROUTE` / `LOCAL→CLOUD`) and ordered provider-chain chips. The Inspector edits strategy, refusal fallback, the Model Picker chain, and content-route rules. The Templates gallery includes **Smart Standard→Abliterated Fallback Router**. `Cmd/Ctrl+K` includes **Insert Router Node** and **Add Router**. Offline generate synthesizes a router when the prompt mentions fallback, router, rotear modelos, recusa, or local primeiro.
+
+## Workspace portable bundles
+
+`GET /api/workspaces/{id}/bundle` exports `bundle_version: 1` with `exported_at`, `workspace`, `providers`, `workflows`, `prompt_templates`, `variables`, `skills`, `mcp_connectors`, `eval_suites`, and `knowledge_documents`. Raw API keys, tokens, and env values are never exported — only `api_key_env` / `auth_env_var` names and non-secret metadata.
+
+`POST /api/workspaces/{id}/bundle/import` accepts `{ bundle, mode: "skip_existing" | "overwrite", dry_run }` and returns `{ created, skipped, updated, warnings }`. Dry-run validates the bundle and reports counts without writing.
+
+Open **Export Bundle** / **Import Bundle** from the Workspace Switcher topbar, Chat / Split, or `Cmd/Ctrl+K`. Import accepts a file upload or pasted JSON, shows a dry-run preview, and applies the selected mode in one click. Downloads use the `.reddington.json` suffix.

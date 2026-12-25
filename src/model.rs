@@ -111,6 +111,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew: Option<crate::workflow_crew::CrewBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router: Option<crate::workflow_router::RouterBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<crate::workflow_resilience::RetryPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_error: Option<crate::workflow_resilience::OnError>,
@@ -145,6 +147,7 @@ pub enum NodeKind {
     Transform,
     Knowledge,
     Crew,
+    Router,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,7 +209,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=16 => self.schema_version,
+            3..=17 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -308,6 +311,11 @@ impl Workflow {
             if node.kind != NodeKind::Crew && node.crew.is_some() {
                 return Err(Error::Invalid(
                     "crew configuration requires a crew node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Router && node.router.is_some() {
+                return Err(Error::Invalid(
+                    "router configuration requires a router node".into(),
                 ));
             }
             if node
@@ -467,6 +475,14 @@ impl Workflow {
                         .ok_or_else(|| Error::Invalid("crew nodes require a crew binding".into()))?
                         .validate()?;
                 }
+                (NodeKind::Router, None, None, None, None, None) if expected_version >= 17 => {
+                    node.router
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("router nodes require a router binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -491,9 +507,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=16, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=17, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=16,
+                    3..=17,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -507,13 +523,14 @@ impl Workflow {
                     | NodeKind::Http
                     | NodeKind::Transform
                     | NodeKind::Knowledge
-                    | NodeKind::Crew,
+                    | NodeKind::Crew
+                    | NodeKind::Router,
                     Some(Port::Main),
                 ) => true,
-                (4..=16, NodeKind::Wait, Some(Port::Main))
-                | (5..=16, NodeKind::Join, Some(Port::Main))
-                | (6..=16, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=16, NodeKind::Switch, Some(port)) => {
+                (4..=17, NodeKind::Wait, Some(Port::Main))
+                | (5..=17, NodeKind::Join, Some(Port::Main))
+                | (6..=17, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=17, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -521,7 +538,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=16, _, Some(port))
+                (12..=17, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -535,10 +552,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=16, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=17, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=16, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=17, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -917,6 +934,45 @@ mod tests {
                 }}
             ],
             "edges":[{"from":"start","from_port":"main","to":"lookup","to_port":"main"}]
+        }))
+        .unwrap();
+        previous.validate_manual().unwrap();
+    }
+
+    #[test]
+    fn router_nodes_require_schema_seventeen() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":17,"id":"route","name":"Route",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"router","kind":"router","router":{
+                    "strategy":"fallback_chain",
+                    "provider_chain":["llama-local"],
+                    "fallback_on_refusal":true,
+                    "prompt":"{{input.prompt}}"
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"router","to_port":"main"}]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut legacy = workflow.clone();
+        legacy.schema_version = 16;
+        assert!(legacy.validate_manual().is_err());
+        let previous: Workflow = serde_json::from_value(json!({
+            "schema_version":16,"id":"team","name":"Team",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"crew","kind":"crew","crew":{
+                    "mode":"sequential",
+                    "task_prompt":"{{input.prompt}}",
+                    "members":[
+                        {"id":"researcher","name":"Researcher","role":"Researcher","provider_id":"llama-local","system_prompt":"Research."},
+                        {"id":"critic","name":"Critic","role":"Critic","provider_id":"llama-local","system_prompt":"Critique."}
+                    ]
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"crew","to_port":"main"}]
         }))
         .unwrap();
         previous.validate_manual().unwrap();

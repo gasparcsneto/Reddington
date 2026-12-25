@@ -255,6 +255,7 @@ mod tests {
             transform: None,
             knowledge: None,
             crew: None,
+            router: None,
             retry: None,
             on_error: None,
             pin_enabled: false,

@@ -53,15 +53,15 @@ pub struct WorkspaceUpdate {
     pub default_agent_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceView {
     pub id: String,
     pub name: String,
     pub description: String,
     pub default_permission_mode: PermissionMode,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_provider_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_agent_id: Option<String>,
     pub created_at: i64,
 }
