@@ -306,3 +306,24 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .command-palette-badge-cloud { background: #43324c; }
 .command-palette-empty, .command-palette-help { margin: 0; padding: 8px 16px 14px; color: #c4bdb1; font-size: .75rem; }
 .command-palette-empty { padding: 16px; }
+.explorer-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.explorer-toolbar button { font-size: .75rem; padding: 5px 8px; }
+.discover-models { width: min(640px, calc(100vw - 24px)); padding: 16px; border: 1px solid var(--edge); border-radius: 12px; background: #fffdfa; }
+.discover-models::backdrop { background: #0d0e10aa; }
+.discover-models form { display: grid; gap: 8px; }
+.discover-models-results { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
+.discover-model-row { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; border: 1px solid var(--edge); border-radius: 7px; padding: 8px; }
+.discover-model-row span { color: var(--muted); font-size: .72rem; grid-column: 2 / -1; }
+.discover-model-row .explorer-badge { grid-column: auto; color: #3d3a36; }
+.model-picker-badges { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.analytics-drawer { position: fixed; z-index: 20; top: 7.6rem; right: 0; width: min(420px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
+.analytics-drawer[hidden] { display: none !important; }
+.analytics-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.analytics-kpi { display: grid; gap: 2px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: #fbf9f5; }
+.analytics-kpi span { font-size: .68rem; color: var(--muted); }
+.analytics-kpi strong { font-size: .92rem; }
+.analytics-bar-row, .analytics-kind-row, .analytics-run { display: grid; gap: 4px; width: 100%; text-align: left; }
+.analytics-bar { height: 8px; border-radius: 999px; background: #efeae2; overflow: hidden; }
+.analytics-bar span { display: block; height: 100%; background: #3d6f8a; }
+.analytics-run { border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; padding: 6px 8px; font-size: .75rem; }
+#analytics-status[data-error="true"], #discover-models-status[data-error="true"] { color: #8a2b1d; }

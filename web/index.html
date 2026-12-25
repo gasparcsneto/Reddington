@@ -50,11 +50,34 @@
   </header>
   <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-title">
     <h2 id="command-palette-title">Studio command palette</h2>
-    <label class="command-palette-search" for="command-palette-query">Search actions, nodes, providers, agents, skills, MCP, routines, checkpoints, templates, and workspaces
+    <label class="command-palette-search" for="command-palette-query">Search actions, nodes, providers, agents, skills, MCP, routines, checkpoints, templates, workspaces, discovery, and analytics
       <input id="command-palette-query" maxlength="80" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="command-palette-results" aria-expanded="true">
     </label>
     <div id="command-palette-results" class="command-palette-results" role="listbox" aria-label="Command palette results"></div>
     <p class="command-palette-help">Arrow keys to move · Enter to run · Esc to close</p>
+  </dialog>
+  <dialog id="discover-models" class="discover-models" aria-labelledby="discover-models-title">
+    <form id="discover-models-form">
+      <h2 id="discover-models-title">Discover Models</h2>
+      <p>Probe a local or remote endpoint, review inferred <code>standard</code> / <code>abliterated</code> tags, then import selected models. Secrets are referenced only through <code>api_key_env</code>.</p>
+      <label for="discover-base-url">Base URL
+        <input id="discover-base-url" maxlength="512" spellcheck="false" placeholder="http://127.0.0.1:11434 or https://openrouter.ai/api/v1">
+      </label>
+      <label for="discover-api-key-env">API key environment variable
+        <input id="discover-api-key-env" maxlength="64" spellcheck="false" placeholder="OPENROUTER_API_KEY" autocomplete="off">
+      </label>
+      <label class="provider-enabled" for="discover-scan-local">
+        <input id="discover-scan-local" type="checkbox" checked>
+        Scan local defaults (Ollama, llama.cpp, LM Studio, vLLM)
+      </label>
+      <div class="chat-actions">
+        <button class="primary" type="submit">Probe endpoints</button>
+        <button id="discover-models-import" type="button">Import selected</button>
+        <button id="discover-models-close" type="button">Close</button>
+      </div>
+      <p id="discover-models-status" role="status"></p>
+      <div id="discover-models-results" class="discover-models-results" aria-label="Discovered models"></div>
+    </form>
   </dialog>
   <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
     <form id="workspace-form" method="dialog">
@@ -82,6 +105,23 @@
       </div>
     </form>
   </dialog>
+  <aside id="analytics-dashboard" class="analytics-drawer" hidden aria-label="Analytics dashboard">
+    <div class="output-header">
+      <h2 id="analytics-title">Analytics</h2>
+      <div class="chat-actions">
+        <button id="analytics-refresh" type="button">Refresh</button>
+        <button id="analytics-close" type="button">Close</button>
+      </div>
+    </div>
+    <p id="analytics-status" role="status"></p>
+    <div id="analytics-kpis" class="analytics-kpis" aria-label="Workspace KPI cards"></div>
+    <h3>Providers and models</h3>
+    <div id="analytics-providers" class="analytics-bars" aria-label="Provider and model breakdown"></div>
+    <h3>Node kinds</h3>
+    <div id="analytics-node-kinds" class="analytics-kinds" aria-label="Per-node-kind breakdown"></div>
+    <h3>Recent runs</h3>
+    <div id="analytics-recent-runs" class="analytics-runs" aria-label="Recent runs"></div>
+  </aside>
   <aside id="approvals-inbox" class="approvals-drawer" hidden aria-label="Approvals inbox">
     <div class="output-header">
       <h2>Approvals Inbox</h2>
@@ -110,6 +150,10 @@
       <label for="explorer-search">Search AIs, agents, skills, tools, routines, memory, checkpoints
         <input id="explorer-search" maxlength="80" spellcheck="false" autocomplete="off">
       </label>
+      <div class="explorer-toolbar">
+        <button id="discover-models-open" type="button">Discover Models</button>
+        <button id="analytics-open" type="button">Analytics</button>
+      </div>
       <details id="skill-create-panel" class="agent-create-panel" hidden>
         <summary>Create or edit skill</summary>
         <form id="skill-create" class="agent-create">
@@ -993,8 +1037,9 @@
           <select id="llm-provider"></select>
         </label>
         <label for="llm-model">Model ID override
-          <input id="llm-model" maxlength="160" spellcheck="false">
+          <input id="llm-model" maxlength="160" spellcheck="false" list="registered-model-ids">
         </label>
+        <datalist id="registered-model-ids"></datalist>
         <label for="llm-skill">Bound skill ID
           <input id="llm-skill" maxlength="64" spellcheck="false" placeholder="Optional published skill">
         </label>

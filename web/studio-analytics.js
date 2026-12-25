@@ -1,0 +1,128 @@
+function badge(text, kind) {
+  const span = document.createElement('span')
+  span.className = `explorer-badge explorer-badge-${kind}`
+  span.textContent = text
+  return span
+}
+
+function kpi(label, value) {
+  const card = document.createElement('article')
+  card.className = 'analytics-kpi'
+  const title = document.createElement('span')
+  title.textContent = label
+  const strong = document.createElement('strong')
+  strong.textContent = value
+  card.append(title, strong)
+  return card
+}
+
+function pct(value) {
+  return `${Math.round((value ?? 0) * 1000) / 10}%`
+}
+
+function ms(value) {
+  return `${Math.round(value ?? 0)} ms`
+}
+
+export function studioAnalytics({ request, scoped = path => path, onInspectRun }) {
+  const panel = document.getElementById('analytics-dashboard')
+  const kpis = document.getElementById('analytics-kpis')
+  const providers = document.getElementById('analytics-providers')
+  const kinds = document.getElementById('analytics-node-kinds')
+  const recent = document.getElementById('analytics-recent-runs')
+  const status = document.getElementById('analytics-status')
+  const state = { summary: null }
+
+  function setStatus(text, error = false) {
+    if (!status) return
+    status.textContent = text
+    status.dataset.error = String(error)
+  }
+
+  function render() {
+    const summary = state.summary
+    if (!summary || !kpis) return
+    kpis.replaceChildren(
+      kpi('Total runs', String(summary.total_runs ?? 0)),
+      kpi('Success rate', pct(summary.success_rate)),
+      kpi('Succeeded', String(summary.succeeded ?? 0)),
+      kpi('Failed', String(summary.failed ?? 0)),
+      kpi('Awaiting approval', String(summary.awaiting_approval ?? 0)),
+      kpi('Average duration', ms(summary.average_duration_ms)),
+      kpi('p95 duration', ms(summary.p95_duration_ms)),
+      kpi('Pending approvals', String(summary.approvals?.pending ?? 0)),
+    )
+    providers.replaceChildren()
+    const maxInvocations = Math.max(1, ...(summary.providers ?? []).map(item => item.invocations ?? 0))
+    if (!(summary.providers ?? []).length) {
+      const empty = document.createElement('p')
+      empty.className = 'explorer-empty'
+      empty.textContent = 'Provider usage appears after LLM, agent, or compare runs.'
+      providers.append(empty)
+    }
+    for (const item of summary.providers ?? []) {
+      const row = document.createElement('div')
+      row.className = 'analytics-bar-row'
+      const title = document.createElement('strong')
+      title.textContent = `${item.provider_id}${item.model_id ? ` · ${item.model_id}` : ''}`
+      const bar = document.createElement('div')
+      bar.className = 'analytics-bar'
+      const fill = document.createElement('span')
+      fill.style.width = `${Math.max(6, Math.round(((item.invocations ?? 0) / maxInvocations) * 100))}%`
+      bar.append(fill)
+      const meta = document.createElement('span')
+      meta.textContent = `${item.invocations} calls · ${pct(item.success_rate)} · ${ms(item.average_latency_ms)} · ${item.prompt_tokens ?? 0}/${item.completion_tokens ?? 0} tokens · ${item.arena_wins ?? 0} arena wins`
+      row.append(title, bar, meta)
+      if (item.standard) row.append(badge(`standard ${item.standard}`, 'standard'))
+      if (item.abliterated) row.append(badge(`abliterated ${item.abliterated}`, 'abliterated'))
+      providers.append(row)
+    }
+    kinds.replaceChildren()
+    for (const item of summary.node_kinds ?? []) {
+      const row = document.createElement('div')
+      row.className = 'analytics-kind-row'
+      row.textContent = `${item.kind} · ${item.invocations} · ${item.successes} ok · ${item.failures} failed · ${ms(item.average_latency_ms)}`
+      kinds.append(row)
+    }
+    recent.replaceChildren()
+    for (const run of summary.recent_runs ?? []) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'analytics-run'
+      button.textContent = `#${run.run_id} · ${run.workflow_name} · ${String(run.state).replaceAll('_', ' ')} · ${run.duration_ms == null ? 'in progress' : ms(run.duration_ms)}`
+      button.onclick = () => onInspectRun?.(run)
+      recent.append(button)
+    }
+    if (!(summary.recent_runs ?? []).length) {
+      const empty = document.createElement('p')
+      empty.className = 'explorer-empty'
+      empty.textContent = 'Recent runs appear here after you execute a workflow.'
+      recent.append(empty)
+    }
+  }
+
+  async function refresh() {
+    try {
+      state.summary = await request(scoped('/api/analytics/summary'), undefined, 'GET')
+      setStatus(`Analytics for workspace ${state.summary.workspace_id}.`)
+      render()
+    } catch (error) {
+      setStatus(error.message, true)
+    }
+  }
+
+  async function open() {
+    if (panel) panel.hidden = false
+    await refresh()
+    panel?.scrollTo({ top: 0 })
+  }
+
+  function close() {
+    if (panel) panel.hidden = true
+  }
+
+  document.getElementById('analytics-refresh')?.addEventListener('click', () => refresh())
+  document.getElementById('analytics-close')?.addEventListener('click', close)
+
+  return { open, close, refresh, summary: () => state.summary }
+}

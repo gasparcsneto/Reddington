@@ -8,6 +8,7 @@ const tabs = [
   { id: 'memory', label: 'Memory' },
   { id: 'checkpoints', label: 'Checkpoints' },
   { id: 'templates', label: 'Templates' },
+  { id: 'analytics', label: 'Analytics' },
 ]
 
 function badge(text, kind) {
@@ -22,7 +23,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -329,6 +330,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
       button.setAttribute('aria-pressed', String(state.tab === tab.id))
       button.onclick = () => {
         state.tab = tab.id
+        if (tab.id === 'analytics') onOpenAnalytics?.()
         render()
       }
       tabList.append(button)
@@ -341,6 +343,13 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     if (skillPanel) skillPanel.hidden = state.tab !== 'skills'
     if (mcpPanel) mcpPanel.hidden = state.tab !== 'tools'
     list.replaceChildren()
+    if (state.tab === 'analytics') {
+      const hint = document.createElement('p')
+      hint.className = 'explorer-empty'
+      hint.textContent = 'Workspace analytics open in the Analytics drawer. Click a recent run to inspect it on the canvas.'
+      list.append(hint)
+      return
+    }
     const items = entries()
     if (!items.length) {
       const empty = document.createElement('p')
@@ -596,6 +605,10 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     refresh,
     catalog: () => state.catalog,
     focusItem,
+    showTab(tab) {
+      if (tabs.some(item => item.id === tab)) state.tab = tab
+      render()
+    },
     parseDrop(event) {
       const raw = event.dataTransfer?.getData('application/x-reddington-explorer')
       if (!raw) return null
