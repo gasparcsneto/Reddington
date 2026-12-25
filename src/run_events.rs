@@ -32,6 +32,10 @@ pub struct LiveRunEvent {
     pub action_preview: Option<String>,
     pub time_ms: i64,
     pub redacted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
 }
 
 pub fn live_type(kind: &str) -> &'static str {
@@ -45,7 +49,7 @@ pub fn live_type(kind: &str) -> &'static str {
         | "step.approval_resolved"
         | "step.mcp_approved" => "approval_resolved",
         "step.succeeded" | "step.planned" | "step.continued" | "step.error_routed"
-        | "step.skipped" => "node_completed",
+        | "step.skipped" | "step.pinned" => "node_completed",
         "step.dead_letter" => "node_failed",
         "run.succeeded" | "run.dead_letter" | "run.cancelled" => "run_completed",
         _ => "run_event",
@@ -213,6 +217,8 @@ impl SqliteStore {
         if event.kind == "step.permission_denied" {
             status = "error".into();
         }
+        let pinned =
+            node.is_some_and(crate::workflow_pin::is_pinned) || event.kind == "step.pinned";
         let payload = LiveRunEvent {
             sequence: event.sequence,
             event_type: live_type(&event.kind).into(),
@@ -229,6 +235,8 @@ impl SqliteStore {
             action_preview: preview,
             time_ms: event.time_ms,
             redacted: kind_redacted || preview_redacted,
+            pinned,
+            duration_ms: pinned.then_some(0),
         };
         let encoded =
             serde_json::to_string(&payload).map_err(|error| Error::Storage(error.to_string()))?;

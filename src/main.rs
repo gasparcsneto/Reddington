@@ -28,6 +28,7 @@ mod workflow_compare_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
+mod workflow_versions_api;
 mod workflow_webhook_http;
 mod workspace_api;
 mod workspace_supervisor;
@@ -938,6 +939,24 @@ fn app(
             }),
         )
         .route(
+            "/workflow-history.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-history.js"),
+                )
+            }),
+        )
+        .route(
+            "/node-pinning.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/node-pinning.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -980,6 +999,7 @@ fn app(
         .merge(mcp_connectors_api::routes())
         .merge(workflow_resilience_api::routes())
         .merge(workflow_compare_api::routes())
+        .merge(workflow_versions_api::routes())
         .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))

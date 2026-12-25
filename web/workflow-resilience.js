@@ -25,7 +25,7 @@ export function workflowResilience({ request }) {
       const pill = document.createElement('span')
       pill.className = 'run-telemetry'
       const retry = record.retry_count ? ` · retry ${record.retry_count}` : ''
-      pill.textContent = `${STATUS_LABEL[record.status] ?? record.status} · ${record.duration_ms}ms${retry}`
+      pill.textContent = `${STATUS_LABEL[record.status] ?? record.status} · ${record.duration_ms}ms${retry}${record.pinned ? ' · Pinned' : ''}`
       element.append(pill)
     }
   }
@@ -45,7 +45,7 @@ export function workflowResilience({ request }) {
     const provider = record.provider_id ? ` · ${record.provider_id}` : ''
     const klass = record.model_class ? ` · ${record.model_class}` : ''
     const error = record.error_summary ? `\n${record.error_summary}` : ''
-    panel.textContent = `${record.status} · ${record.duration_ms}ms · attempts ${record.attempts}${route}${decision}${provider}${klass}${error}`
+    panel.textContent = `${record.status} · ${record.duration_ms}ms · attempts ${record.attempts}${route}${decision}${provider}${klass}${record.pinned ? ' · Pinned' : ''}${error}`
   }
 
   function renderTimeline() {
@@ -63,7 +63,7 @@ export function workflowResilience({ request }) {
       item.dataset.status = record.status
       const route = record.routed_port ? ` · ${record.routed_port}` : ''
       const retry = record.retry_count ? ` · retry ${record.retry_count}` : ''
-      item.textContent = `${record.node_id} · ${record.status} · ${record.duration_ms}ms${retry}${route}`
+      item.textContent = `${record.node_id} · ${record.status} · ${record.duration_ms}ms${retry}${route}${record.pinned ? ' · Pinned' : ''}`
       list.append(item)
     }
   }
@@ -89,6 +89,7 @@ export function workflowResilience({ request }) {
         provider_id: node.provider_id,
         model_class: node.classification,
         permission_decision: 'plan',
+        pinned: Boolean(node.pinned),
       })),
     }
     paint(graph)

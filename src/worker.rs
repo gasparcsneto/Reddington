@@ -5,6 +5,9 @@ pub struct PureExecutor;
 
 impl NodeExecutor for PureExecutor {
     fn execute(&self, node: &Node, mut input: Payload) -> std::result::Result<Payload, Failure> {
+        if crate::workflow_pin::is_pinned(node) {
+            return crate::workflow_pin::pinned_payload(node).map_err(|_| Failure::InvalidOutput);
+        }
         match node.kind {
             NodeKind::Manual
             | NodeKind::Condition

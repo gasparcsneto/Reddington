@@ -38,6 +38,7 @@ fn publish_fixture(db: &mut SqliteStore, workflow: Workflow, expected_revision: 
         Publication {
             workflow,
             expected_revision,
+            version_note: None,
         },
         FIXTURE,
     )
@@ -70,7 +71,8 @@ fn approval_uses_checkpoint_and_pinned_revision_and_requires_authenticated_serve
     assert!(
         db.publish(Publication {
             workflow: doc.clone(),
-            expected_revision: None
+            expected_revision: None,
+            version_note: None,
         })
         .is_err()
     );
@@ -78,7 +80,8 @@ fn approval_uses_checkpoint_and_pinned_revision_and_requires_authenticated_serve
         db.publish_mcp(
             Publication {
                 workflow: doc.clone(),
-                expected_revision: None
+                expected_revision: None,
+                version_note: None,
             },
             &"0".repeat(64)
         )

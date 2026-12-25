@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 34;
+const CURRENT_SCHEMA_VERSION: i64 = 35;
 
 struct Database(PathBuf);
 
@@ -37,7 +37,8 @@ impl Drop for Database {
 fn remove_resilience_schema(connection: &rusqlite::Connection) {
     connection
         .execute_batch(
-            "DROP TABLE IF EXISTS workflow_compare_picks; DROP TABLE IF EXISTS workflow_compare_results;
+            "DROP TABLE IF EXISTS workflow_versions;
+             DROP TABLE IF EXISTS workflow_compare_picks; DROP TABLE IF EXISTS workflow_compare_results;
              DROP TABLE IF EXISTS studio_workspaces; DROP TABLE workflow_node_telemetry;",
         )
         .unwrap();
@@ -235,6 +236,7 @@ fn publish(store: &mut SqliteStore, value: i64, expected_revision: Option<i64>) 
         .publish(Publication {
             workflow: workflow(value),
             expected_revision,
+            version_note: None,
         })
         .unwrap();
 }
@@ -250,7 +252,8 @@ fn restart_after_checkpoint_uses_pinned_revision_and_ordered_events() {
     assert!(matches!(
         db.publish(Publication {
             workflow: workflow(11),
-            expected_revision: Some(1)
+            expected_revision: Some(1),
+            version_note: None,
         }),
         Err(Error::Conflict(_))
     ));

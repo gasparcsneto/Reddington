@@ -11,6 +11,7 @@ fn publish(store: &mut reddington::sqlite::SqliteStore, workflow: serde_json::Va
         .publish(Publication {
             workflow: serde_json::from_value(workflow).unwrap(),
             expected_revision: None,
+            version_note: None,
         })
         .unwrap();
 }
@@ -100,6 +101,7 @@ fn schema_eleven_workflows_remain_valid_without_resilience_fields() {
         .publish(Publication {
             workflow: workflow.clone(),
             expected_revision: None,
+            version_note: None,
         })
         .unwrap();
     let mut blocked = workflow;
@@ -113,6 +115,7 @@ fn schema_eleven_workflows_remain_valid_without_resilience_fields() {
             .publish(Publication {
                 workflow: blocked,
                 expected_revision: None,
+                version_note: None,
             })
             .is_err()
     );

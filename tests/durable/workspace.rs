@@ -13,6 +13,7 @@ fn publish(store: &mut reddington::sqlite::SqliteStore, workflow: serde_json::Va
         .publish(Publication {
             workflow: serde_json::from_value(workflow).unwrap(),
             expected_revision: None,
+            version_note: None,
         })
         .unwrap();
 }
@@ -386,6 +387,7 @@ fn schedule_and_webhook_triggers_validate_and_legacy_workflows_remain_valid() {
         .publish(Publication {
             workflow: legacy,
             expected_revision: None,
+            version_note: None,
         })
         .unwrap();
     publish(

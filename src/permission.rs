@@ -128,6 +128,8 @@ pub struct PlanNode {
     pub compare_strategy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compare_candidates: Option<Vec<crate::workflow_compare::ResolvedCandidate>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -314,6 +316,7 @@ pub fn plan_workflow(workflow: &Workflow, revision: i64) -> Result<ExecutionPlan
                     .as_ref()
                     .map(|binding| binding.strategy.as_str().to_owned()),
                 compare_candidates: None,
+                pinned: crate::workflow_pin::is_pinned(node),
             }
         })
         .collect();
@@ -446,6 +449,12 @@ fn planned_output(node: &Node, mut input: Payload) -> Result<Payload> {
             "planned output cannot include secret material".into(),
         ));
     }
+    if crate::workflow_pin::is_pinned(node) {
+        let pinned = crate::workflow_pin::pinned_payload(node)?;
+        input.extend(pinned);
+        input.insert("pinned".into(), Value::Bool(true));
+        input.insert("planned".into(), Value::Bool(true));
+    }
     crate::model::validate_payload(&input)?;
     Ok(input)
 }
@@ -481,11 +490,17 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
             let class = action_class_for(node);
             if is_plan(mode) {
                 let input = parent_input(tx, run, node, parent.as_deref())?;
-                let output = if node.kind == NodeKind::Compare {
+                let mut output = if crate::workflow_pin::is_pinned(node) {
+                    crate::workflow_pin::pinned_payload(node)?
+                } else if node.kind == NodeKind::Compare {
                     crate::workflow_compare::planned_compare_tx(tx, &workflow, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };
+                if crate::workflow_pin::is_pinned(node) {
+                    output.insert("planned".into(), Value::Bool(true));
+                    output.insert("pinned".into(), Value::Bool(true));
+                }
                 finish_step(tx, run, &node_id, &output, now)?;
                 event(tx, run, Some(&node_id), "step.planned", now)?;
                 planned = true;
@@ -561,6 +576,7 @@ impl SqliteStore {
             crate::model::Publication {
                 workflow,
                 expected_revision: Some(current.revision),
+                version_note: None,
             },
         )?;
         Ok(PermissionModeView {

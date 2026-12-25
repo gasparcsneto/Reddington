@@ -19,6 +19,7 @@ fn publish(store: &mut reddington::sqlite::SqliteStore, workflow: serde_json::Va
         .publish(Publication {
             workflow: serde_json::from_value(workflow).unwrap(),
             expected_revision: None,
+            version_note: None,
         })
         .unwrap();
 }

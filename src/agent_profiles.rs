@@ -1681,6 +1681,7 @@ mod tests {
             .publish(Publication {
                 workflow,
                 expected_revision: None,
+                version_note: None,
             })
             .unwrap();
         let _ = std::fs::remove_dir_all(dir);

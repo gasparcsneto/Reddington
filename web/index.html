@@ -39,6 +39,10 @@
         Search
         <kbd>Ctrl K</kbd>
       </button>
+      <button id="version-history-open" type="button">Version History</button>
+      <label class="toolbar-field" for="version-note">Note
+        <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
+      </label>
       <button id="save" type="button">Save revision</button>
       <button id="export-workflow" type="button">Export JSON</button>
       <button id="import-workflow" type="button">Import JSON</button>
@@ -121,6 +125,24 @@
     <div id="analytics-node-kinds" class="analytics-kinds" aria-label="Per-node-kind breakdown"></div>
     <h3>Recent runs</h3>
     <div id="analytics-recent-runs" class="analytics-runs" aria-label="Recent runs"></div>
+  </aside>
+  <aside id="version-history" class="history-drawer" hidden aria-label="Workflow version history">
+    <div class="output-header">
+      <h2 id="version-history-title">Version History</h2>
+      <div class="chat-actions">
+        <button id="version-history-refresh" type="button">Refresh</button>
+        <button id="version-history-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>Immutable revisions are recorded on every save. Restore writes a new snapshot so history is never lost.</p>
+    <label for="version-history-compare">Compare selected revision to
+      <select id="version-history-compare">
+        <option value="current">Current workflow</option>
+      </select>
+    </label>
+    <p id="version-history-status" role="status"></p>
+    <ol id="version-history-list" aria-label="Workflow revisions"></ol>
+    <div id="version-history-diff" aria-label="Structured workflow diff"></div>
   </aside>
   <aside id="approvals-inbox" class="approvals-drawer" hidden aria-label="Approvals inbox">
     <div class="output-header">
@@ -984,6 +1006,21 @@
         <h3 id="join-heading">Join inputs</h3>
         <div id="join-inputs"></div>
         <button id="join-add-input" type="button">Add input</button>
+      </section>
+      <section id="pin-fields">
+        <h3>Output pin</h3>
+        <label class="provider-enabled" for="pin-enabled">
+          <input id="pin-enabled" type="checkbox">
+          Pin this node's output
+        </label>
+        <label for="pin-payload">Pinned mock payload (JSON)
+          <textarea id="pin-payload" rows="5" spellcheck="false" placeholder='{"reply":"mocked"}'></textarea>
+        </label>
+        <div class="chat-actions">
+          <button id="pin-last-output" type="button">Pin Last Output</button>
+          <button id="pin-unpin" type="button">Unpin</button>
+        </div>
+        <p id="pin-status" role="status"></p>
       </section>
       <section id="resilience-fields">
         <label for="node-max-retries">Max retries

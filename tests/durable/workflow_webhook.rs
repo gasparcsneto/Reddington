@@ -120,6 +120,7 @@ fn registration_needs_operator_live_clock_and_pure_publication() {
             Publication {
                 workflow: v2,
                 expected_revision: None,
+                version_note: None,
             },
             "350811c5637e3e11fe34efc431e75e77c53c7dbea47f0125ebea3c5934a00b2b",
         )

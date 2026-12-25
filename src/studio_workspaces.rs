@@ -390,6 +390,7 @@ impl SqliteStore {
         if changed == 0 {
             return Err(Error::NotFound);
         }
+        let _ = self.sync_workflow_version_workspace(workflow_id, &workspace_id);
         Ok(())
     }
 

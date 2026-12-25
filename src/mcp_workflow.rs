@@ -398,6 +398,7 @@ mod tests {
                 Publication {
                     workflow,
                     expected_revision: None,
+                    version_note: None,
                 },
                 FIXTURE,
             )
