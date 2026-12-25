@@ -491,6 +491,12 @@ Phase 34 keeps schema-26. Agent and crew runs persist secret-safe ReAct / tool-c
 
 Workspace mutations write `audit_events` without variable values, tokens, or env var contents. `GET /api/audit` filters by `workspace_id`, `entity_type`, `action`, and `q`, newest first, and supports `?format=json` and `?format=csv`. The Explorer **Audit** tab shows entity-type pills, search, chronological activity rows, and **Export JSON / CSV**.
 
+## Phase 35 headless `reddington run`
+
+Phase 35 keeps schema-26 and SQLite `user_version` unchanged. `reddington run --workflow <FILE|ID> [--input JSON | --input-file PATH] [--workspace ID] [--revision N] [--timeout SECONDS]` publishes (when a file changed) and executes one workflow with the same queue, worker loop, budgets, dead-letter queue, audit log, and agent step traces as the Studio, then prints the run view as JSON. It honours `REDDINGTON_DB` / `REDDINGTON_DATA_DIR`, so runs, notifications, cache entries, data-table rows, and pending human tasks produced from a terminal or CI appear in the Studio on the same database.
+
+Exit codes are `0` succeeded, `1` failed / dead-letter / cancelled, `2` timed out (the run is cancelled), `3` waiting for human input (answer it in the Approvals Inbox), and `64` for invalid invocations. `--workspace` applies when a file is first published; `--revision` applies to stored ids. Workflow v2 documents still require operator authentication and are rejected. No flag accepts a credential: nodes resolve `api_key_env` names at execution time. `tests/studio_phase35_cli_smoke.py` runs `guardrail`, `web_extract`, `cache`, `data_table`, `notify`, and `media` headlessly. In the editor, **Copy CLI** (toolbar and `Cmd/Ctrl+K`) saves the workflow and copies its command.
+
 ## Phase 35 Clean N8N-style desktop shell
 
 Phase 35 keeps schema-26 and every Phase 1–34 capability. The desktop Studio uses a slim left icon rail, a single-row header, and a spacious dotted canvas. Secondary actions live in the **•••** overflow menu. The permanent node palette is gone: **+** opens the **What happens next?** drawer with category rows and **Search Nodes**. Double-click a node to open the 3-pane editor (**INPUT** | **Parameters** | **OUTPUT**) with live `{{ ... }}` expression preview. **▶ Execute workflow** sits at the bottom-center of the canvas.

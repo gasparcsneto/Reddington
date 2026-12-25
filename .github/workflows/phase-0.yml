@@ -142,6 +142,7 @@ jobs:
           python3 tests/studio_phase32_api_smoke.py
           python3 tests/studio_phase33_api_smoke.py
           python3 tests/studio_phase34_api_smoke.py
+          python3 tests/studio_phase35_cli_smoke.py
           python3 tests/studio_phase35_ui_redesign_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py

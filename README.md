@@ -55,6 +55,17 @@ cargo run --locked
 
 Open **http://127.0.0.1:3217**. SQLite defaults to `.reddington/workflows.sqlite`.
 
+### Headless runs
+
+`reddington run` executes one workflow through the same SQLite queue and worker as the Studio, without starting the HTTP server:
+
+```sh
+cargo run --locked -- run --workflow tests/fixtures/workflow-headless-pipeline.json --input '{"query":"alpha","reply":"hello"}'
+cargo run --locked -- run --workflow phase35-headless --input-file input.json --timeout 120
+```
+
+`--workflow` takes a workflow JSON file (a bare document, a `{"workflow": ...}` publication, or a Studio **Export JSON** bundle) or the id of a stored workflow. A file is published as a new revision only when it differs from the stored one. The final run view is printed as JSON. Exit codes: `0` succeeded, `1` failed / dead-letter / cancelled, `2` timed out and cancelled, `3` paused for human input, `64` invalid invocation. Secrets are never accepted as flags; nodes keep resolving `api_key_env` names from the environment. The toolbar **Copy CLI** button copies the command for the open workflow.
+
 | Variable | Purpose |
 |---|---|
 | `REDDINGTON_ADDR` | Bind address. Loopback unless `REDDINGTON_CONTAINER=1`. |
@@ -109,7 +120,7 @@ Full Studio usage is in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATIO
 
 ## Phase 1–35 Studio consolidation
 
-Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows. Phase 32 adds persistent multi-thread Cloudroom chat with canvas node-trace links and env-only credential profiles. Phase 33 adds the visual multi-model Arena with 1-click Apply to Canvas Node, plus workflow test cases and a regression runner. Phase 34 adds the visual Agent Step Trace inspector, workspace audit log, and activity feed. Phase 35 declutters the desktop Studio into a clean N8N-style shell: slim icon rail, single-row header, spacious dotted canvas, on-demand **What happens next?** node drawer, and a 3-pane node editor.
+Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows. Phase 32 adds persistent multi-thread Cloudroom chat with canvas node-trace links and env-only credential profiles. Phase 33 adds the visual multi-model Arena with 1-click Apply to Canvas Node, plus workflow test cases and a regression runner. Phase 34 adds the visual Agent Step Trace inspector, workspace audit log, and activity feed. Phase 35 adds the headless `reddington run --workflow` command and the toolbar **Copy CLI** action, and declutters the desktop Studio into a clean N8N-style shell: slim icon rail, single-row header, spacious dotted canvas, on-demand **What happens next?** node drawer, and a 3-pane node editor.
 
 ## License
 
