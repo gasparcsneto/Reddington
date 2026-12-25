@@ -519,3 +519,32 @@ In the Studio, `web/token-stream.js` consumes these endpoints without adding hea
 
 Phase 36 also bumps SQLite `user_version` to 52: `chat_sessions.system_prompt` stores an optional persona (create, `PATCH`, fork, and the thread **Persona** action), sent as a real system message on direct-model turns and rejected when it contains secret material. `POST /api/chat/sessions/{id}/messages` streams the same events when the request carries `Accept: text/event-stream` and answers JSON otherwise. Direct-model turns now resolve File Vault attachments: images reach multimodal models as data URIs and documents join the prompt as extracted text. Cancelling a run drops the step in flight, which kills the model, HTTP, or web-extract helper process it was waiting on (the bounded `code` sandbox runs to its own timeout). ACP providers stay unavailable in direct chat: ACP harnesses are operator-run and no subprocess is exposed to the web API by design.
 
+## Phase 37 real subworkflows and MCP tool calls
+
+SQLite `user_version` is 53 (`workflow_subworkflow_children`); workflows stay on schema-26.
+
+**Subworkflow nodes start a real child run.** The parent step enqueues the child workflow on the shared queue with the mapped input, sleeps, and resumes when the child reaches a terminal state. Every child node therefore runs on the normal runtime: `llm`, `agent`, `compare`, `crew`, `router`, `http`, `mcp_tool`, and `human_input` (the child pauses in the Approvals Inbox and the parent resumes after the answer). The parent step output is its input plus the child's leaf outputs, `subworkflow_id`, and `subworkflow_run_id`; the run view's `subworkflow_traces[].child_run_id` links to the child run, which has its own steps, events, replay, and agent trace.
+
+- A child that dead-letters or is cancelled fails the parent step (the node's `on_error` policy applies).
+- Cancelling or dead-lettering a parent cancels the children it is waiting on, recursively.
+- Cycles are refused across the whole ancestry chain, and depth is bounded by the node's `max_depth` (hard cap 8).
+- Plan mode still expands the child as a dry-run preview without starting a run. A non-plan `permission_mode` on the binding is recorded in the trace; the child's own permission modes gate its nodes.
+- Credentials are never copied into the child: its nodes resolve their own `api_key_env` at run time.
+
+**`mcp_tool` nodes call the MCP server.** The step performs `initialize`, `notifications/initialized`, and `tools/call` against the connector, or `tools/list` when the node has no tool name.
+
+| Binding field | Meaning |
+| --- | --- |
+| `connector_id`, `tool_name` | Connector and tool; an empty tool lists the server tools into `mcp_tools`. |
+| `arguments` | JSON object; string values accept `{{input.field}}` and `{{vars.NAME}}`. |
+| `arguments_path` | Payload path of an object merged under `arguments`. |
+| `timeout_ms` | 100–120000, default 15000. |
+| `fail_on_error` | Fail the step when the tool reports `isError` (default: record it). |
+
+Step output adds `mcp_status: "called"`, `mcp_server`, `mcp_arguments`, `mcp_text` (joined text blocks), `mcp_content`, `mcp_structured` (`structuredContent`), `mcp_is_error`, and `mcp_duration_ms`. Timeouts and unreachable peers fail the step as `transient` (retried per the node's retry policy); protocol errors and strict tool errors fail as `invalid_output`.
+
+- **HTTP connectors** use streamable HTTP (JSON or SSE replies, `Mcp-Session-Id`). The bearer token is read from the connector's `api_key_env` at call time and never stored, logged, or returned.
+- **Stdio connectors** launch the connector command as a local process, so they only run when the server is started with `REDDINGTON_MCP_STDIO=1`; otherwise the step fails. The child process receives only `PATH`, `HOME`, and the connector's secret variable.
+- **Builtin connectors** keep recording their health status without a remote call.
+- `POST /api/mcp-connectors/{id}/tools` runs a live `tools/list`; the node editor's **Discover tools** button fills the tool-name suggestions from it, next to the new arguments, timeout, and fail-on-error fields.
+

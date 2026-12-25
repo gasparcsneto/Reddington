@@ -2238,10 +2238,40 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             }
         }
         Ok(Some(claim)) if claim.node.kind == NodeKind::McpTool => {
-            let finished = db(store.clone(), move |s| {
-                s.execute_mcp_tool_claim(&claim, now_ms())
-            })
-            .await;
+            let prepared = {
+                let claim = claim.clone();
+                db(store.clone(), move |s| {
+                    s.prepare_mcp_tool_claim(&claim, now_ms())
+                })
+                .await
+            };
+            let finished = match prepared {
+                Ok(Some((output, call, fail_on_error))) => {
+                    let outcome = match reddington::workflow_mcp_tool::dispatch(&call).await {
+                        Ok(reply) => reddington::workflow_mcp_tool::apply_reply(
+                            output,
+                            &call,
+                            &reply,
+                            fail_on_error,
+                        ),
+                        Err(failure) => Err(failure),
+                    };
+                    db(store.clone(), move |s| match outcome {
+                        Ok(output) if reddington::model::validate_payload(&output).is_ok() => {
+                            s.finish(&claim, &output, now_ms())
+                        }
+                        Ok(_) => s.fail(&claim, Failure::InvalidOutput, now_ms()),
+                        Err(failure) => {
+                            // Peer-provided text stays out of the log; only the class is recorded.
+                            eprintln!("mcp_tool step {} failed: {}", claim.node.id, failure.kind);
+                            s.fail(&claim, failure.failure(), now_ms())
+                        }
+                    })
+                    .await
+                }
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            };
             if finished.is_err() {
                 eprintln!("worker could not settle an MCP tool step");
                 tokio::time::sleep(Duration::from_millis(250)).await;

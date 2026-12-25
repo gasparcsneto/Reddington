@@ -1410,6 +1410,9 @@ function renderInspector() {
     fillSelect('mcp-tool-connector', connectors.connectors().map(item => [item.id, `${item.name} · ${item.transport}`]), 'Select a connector')
     byId('mcp-tool-connector').value = selected.mcp_tool?.connector_id ?? ''
     byId('mcp-tool-name').value = selected.mcp_tool?.tool_name ?? ''
+    byId('mcp-tool-arguments').value = selected.mcp_tool?.arguments ? JSON.stringify(selected.mcp_tool.arguments, null, 2) : ''
+    byId('mcp-tool-timeout').value = selected.mcp_tool?.timeout_ms ?? ''
+    byId('mcp-tool-fail').checked = Boolean(selected.mcp_tool?.fail_on_error)
   }
   if (selected?.kind === 'llm') {
     const binding = selected.model ?? {}
@@ -2309,8 +2312,36 @@ function storeMcpTool() {
   const connector = byId('mcp-tool-connector').value
   if (!connector) throw new Error('Select an MCP connector.')
   const tool = byId('mcp-tool-name').value.trim()
-  node.mcp_tool = { connector_id: connector, ...(tool ? { tool_name: tool } : {}) }
+  const rawArguments = byId('mcp-tool-arguments').value.trim()
+  let toolArguments = null
+  if (rawArguments) {
+    try { toolArguments = JSON.parse(rawArguments) } catch { throw new Error('MCP arguments must be valid JSON.') }
+    if (!toolArguments || typeof toolArguments !== 'object' || Array.isArray(toolArguments)) throw new Error('MCP arguments must be a JSON object.')
+  }
+  const timeout = Number(byId('mcp-tool-timeout').value)
+  node.mcp_tool = {
+    connector_id: connector,
+    ...(tool ? { tool_name: tool } : {}),
+    ...(toolArguments ? { arguments: toolArguments } : {}),
+    ...(node.mcp_tool?.arguments_path ? { arguments_path: node.mcp_tool.arguments_path } : {}),
+    ...(timeout ? { timeout_ms: timeout } : {}),
+    ...(byId('mcp-tool-fail').checked ? { fail_on_error: true } : {}),
+  }
   markDirty()
+}
+
+async function discoverMcpTools() {
+  const connector = byId('mcp-tool-connector').value
+  if (!connector) throw new Error('Select an MCP connector.')
+  const found = await request(`/api/mcp-connectors/${encodeURIComponent(connector)}/tools`, {})
+  const options = byId('mcp-tool-options')
+  options.replaceChildren(...(found.tools ?? []).map(tool => {
+    const option = document.createElement('option')
+    option.value = tool.name
+    option.label = tool.description ?? ''
+    return option
+  }))
+  message(`${found.tools?.length ?? 0} MCP tools discovered on ${connector}.`)
 }
 
 function renderSwitchTrace(nodeId) {
@@ -4165,6 +4196,7 @@ byId('export-workflow').onclick = action(async () => {
   try { await navigator.clipboard.writeText(encoded) } catch { /* clipboard may be unavailable */ }
   message(`Exported workflow ${state.doc.id}.`)
 })
+byId('mcp-tool-discover').onclick = action(discoverMcpTools)
 byId('copy-cli-command').onclick = action(async () => {
   if (!state.doc?.id) throw new Error('Save the workflow before copying its CLI command.')
   await save()

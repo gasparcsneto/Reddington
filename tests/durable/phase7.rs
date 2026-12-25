@@ -26,7 +26,12 @@ fn drain(store: &mut reddington::sqlite::SqliteStore, now: i64) {
                 store.execute_subworkflow_claim(&claim, now + step).unwrap()
             }
             reddington::model::NodeKind::McpTool => {
-                store.execute_mcp_tool_claim(&claim, now + step).unwrap()
+                assert!(
+                    store
+                        .prepare_mcp_tool_claim(&claim, now + step)
+                        .unwrap()
+                        .is_none()
+                )
             }
             reddington::model::NodeKind::Memory => {
                 store.execute_memory_claim(&claim, now + step).unwrap()

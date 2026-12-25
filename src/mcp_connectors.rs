@@ -154,6 +154,17 @@ pub struct McpToolBinding {
     pub connector_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
+    /// Static tool arguments; string values may use `{{input.x}}` / `{{vars.X}}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Payload path of an object merged under `arguments`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_path: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Fail the step when the tool reports `isError` instead of recording it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fail_on_error: bool,
 }
 
 impl McpToolBinding {
@@ -167,6 +178,30 @@ impl McpToolBinding {
             .is_some_and(|name| !valid_id(name) && !valid_text(name, 64, false))
         {
             return Err(Error::Invalid("invalid MCP tool name".into()));
+        }
+        if let Some(arguments) = &self.arguments {
+            let encoded = serde_json::to_string(arguments)
+                .map_err(|_| Error::Invalid("invalid MCP arguments".into()))?;
+            if encoded.len() > 16_384 || contains_secret_material(&encoded) {
+                return Err(Error::Invalid(
+                    "MCP arguments are too large or contain secret material".into(),
+                ));
+            }
+        }
+        if self
+            .arguments_path
+            .as_ref()
+            .is_some_and(|path| !crate::model::valid_payload_path(path))
+        {
+            return Err(Error::Invalid("invalid MCP arguments_path".into()));
+        }
+        if self
+            .timeout_ms
+            .is_some_and(|timeout| !(100..=120_000).contains(&timeout))
+        {
+            return Err(Error::Invalid(
+                "MCP timeout_ms must be between 100 and 120000".into(),
+            ));
         }
         Ok(())
     }
