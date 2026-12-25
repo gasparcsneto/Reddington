@@ -55,7 +55,7 @@ pub struct VariableUpdate {
     pub description: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceVariable {
     pub id: String,
     pub workspace_id: String,

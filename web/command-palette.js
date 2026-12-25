@@ -8,6 +8,7 @@ const NODE_KINDS = [
   { kind: 'transform', title: 'Transform', hint: 'Pick, rename, template, filter, or merge JSON' },
   { kind: 'knowledge', title: 'Knowledge', hint: 'Search or ingest workspace documents' },
   { kind: 'crew', title: 'Crew', hint: 'Orchestrate a sequential, parallel, or debate agent team' },
+  { kind: 'router', title: 'Router', hint: 'Route across standard, abliterated, local, and cloud models' },
   { kind: 'switch', title: 'Switch', hint: 'Route by named branches' },
   { kind: 'subworkflow', title: 'Subworkflow', hint: 'Invoke another saved workflow' },
   { kind: 'checkpoint', title: 'Checkpoint', hint: 'Save or restore a session snapshot' },

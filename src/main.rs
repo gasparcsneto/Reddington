@@ -36,6 +36,7 @@ mod workflow_schedule_supervisor;
 mod workflow_versions_api;
 mod workflow_webhook_http;
 mod workspace_api;
+mod workspace_bundle_api;
 mod workspace_knowledge_api;
 mod workspace_supervisor;
 mod workspace_vars_api;
@@ -1036,6 +1037,24 @@ fn app(
             }),
         )
         .route(
+            "/router-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/router-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/workspace-bundle.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workspace-bundle.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1088,6 +1107,7 @@ fn app(
         .merge(workflow_generate_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
+        .merge(workspace_bundle_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -1356,6 +1376,48 @@ async fn work(store: Store, id: String) {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Router => {
+                if reddington::workflow_pin::is_pinned(&claim.node) {
+                    let finished = db(store.clone(), move |s| {
+                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                        s.finish(&claim, &output, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a pinned router step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    continue;
+                }
+                let authorized = {
+                    let run_id = claim.run_id;
+                    let node_id = claim.node.id.clone();
+                    db(store.clone(), move |s| {
+                        s.authorize_llm_dispatch(run_id, &node_id)
+                    })
+                    .await
+                };
+                if authorized.is_err() {
+                    let claim_for_fail = claim.clone();
+                    let _ = db(store.clone(), move |s| {
+                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    continue;
+                }
+                let outcome = run_router_claim(store.clone(), &claim).await;
+                let finished = db(store.clone(), move |s| match outcome {
+                    Ok((binding, routed_to, attempts, output)) => {
+                        s.finish_router(&claim, &binding, &routed_to, attempts, &output, now_ms())
+                    }
+                    Err(failure) => s.fail(&claim, failure, now_ms()),
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a router step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Knowledge => {
                 let finished = db(store.clone(), move |s| {
                     s.execute_knowledge_claim(&claim, now_ms())
@@ -1612,6 +1674,91 @@ async fn work(store: Store, id: String) {
             }
         }
     }
+}
+
+async fn run_router_claim(
+    store: Store,
+    claim: &model::Claim,
+) -> std::result::Result<
+    (
+        reddington::workflow_router::RouterBinding,
+        String,
+        Vec<reddington::workflow_router::RouterAttempt>,
+        String,
+    ),
+    Failure,
+> {
+    let prepared = {
+        let run_id = claim.run_id;
+        let node = claim.node.clone();
+        let input = claim.input.clone();
+        db(store.clone(), move |s| {
+            let view = s.run(run_id)?;
+            let binding = node.router.clone().ok_or_else(|| {
+                model::Error::Invalid("router nodes require a router binding".into())
+            })?;
+            let prompt = s.router_prompt(&view.workflow_id, &node, &input)?;
+            let order = s.router_execution_order(&binding, &prompt)?;
+            Ok((binding, prompt, order))
+        })
+        .await
+        .map_err(|_| Failure::InvalidOutput)?
+    };
+    let (binding, prompt, order) = prepared;
+    let mut attempts = Vec::new();
+    let mut last_error = "router exhausted every provider".to_string();
+    for (index, provider) in order.iter().enumerate() {
+        let started = std::time::Instant::now();
+        let prepared = {
+            let node = claim.node.clone();
+            let input = claim.input.clone();
+            let provider_id = provider.id.clone();
+            let prompt = prompt.clone();
+            db(store.clone(), move |s| {
+                s.prepare_router_provider(&node, &provider_id, &prompt, &input)
+            })
+            .await
+        };
+        let reply = match prepared {
+            Ok(request) => reddington::workflow_router::dispatch_provider(&request).await,
+            Err(_) => Err("provider is unreachable".into()),
+        };
+        let allow_refusal = binding.fallback_on_refusal
+            && binding.strategy != reddington::workflow_router::RouterStrategy::ContentRoute;
+        let (attempt, text, failover) = reddington::workflow_router::attempt_from_result(
+            provider,
+            started,
+            reply,
+            allow_refusal,
+        );
+        let preview = format!(
+            "{} · {} · {}",
+            attempt.provider_id, attempt.status, attempt.duration_ms
+        );
+        let run_id = claim.run_id;
+        let node_id = claim.node.id.clone();
+        let provider_id = provider.id.clone();
+        let _ = db(store.clone(), move |s| {
+            s.record_router_attempt(run_id, &node_id, &provider_id, &preview, now_ms())
+        })
+        .await;
+        let can_failover = failover && index + 1 < order.len();
+        attempts.push(attempt);
+        if !failover {
+            return Ok((
+                binding,
+                provider.id.clone(),
+                attempts,
+                text.unwrap_or_default(),
+            ));
+        }
+        last_error = text.unwrap_or(last_error);
+        if !can_failover {
+            break;
+        }
+    }
+    let _ = last_error;
+    Err(Failure::Transient)
 }
 
 async fn run_crew_claim(

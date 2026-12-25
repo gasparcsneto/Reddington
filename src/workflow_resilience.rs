@@ -583,6 +583,7 @@ pub fn templates() -> Vec<WorkflowTemplate> {
         crate::workflow_compare::arena_template(),
         crate::workflow_knowledge::rag_template(),
         crate::workflow_crew::research_crew_template(),
+        crate::workflow_router::smart_fallback_template(),
     ]
 }
 
@@ -845,6 +846,7 @@ impl SqliteStore {
         }
         let mut workflow = template.workflow;
         self.bind_crew_template_providers(&mut workflow)?;
+        self.bind_router_template_providers(&mut workflow)?;
         for node in &mut workflow.nodes {
             if let Some(binding) = &mut node.subworkflow
                 && let Some((_, assigned)) =

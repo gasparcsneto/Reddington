@@ -72,7 +72,7 @@ pub struct DocumentDraft {
     pub source_type: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnowledgeDocument {
     pub id: String,
     pub workspace_id: String,

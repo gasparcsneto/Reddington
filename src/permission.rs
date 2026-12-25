@@ -199,7 +199,8 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Agent
         | NodeKind::Subworkflow
         | NodeKind::Compare
-        | NodeKind::Crew => ActionClass::External,
+        | NodeKind::Crew
+        | NodeKind::Router => ActionClass::External,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -519,6 +520,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_knowledge::planned_knowledge_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::Crew {
                     crate::workflow_crew::planned_crew_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Router {
+                    crate::workflow_router::planned_router_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };

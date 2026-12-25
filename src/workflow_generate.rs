@@ -65,6 +65,7 @@ struct Intents {
     agent: bool,
     compare: bool,
     crew: bool,
+    router: bool,
     memory: bool,
     checkpoint: bool,
 }
@@ -106,7 +107,7 @@ pub fn planner_response(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 16;
+    workflow.schema_version = 17;
     workflow.validate_manual()?;
     Ok(response_from(
         workflow,
@@ -128,9 +129,9 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "You generate Reddington schema-16 N8N-style workflow graphs as JSON only.\n\
+        "You generate Reddington schema-17 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 16. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, memory, checkpoint, set.\n\
+         schema_version must be 17. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, memory, checkpoint, set.\n\
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -169,7 +170,7 @@ pub fn normalize_provider_graph(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 16;
+    workflow.schema_version = 17;
     workflow.validate_manual()?;
     Ok(response_from(
         workflow,
@@ -289,7 +290,12 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
         }));
     }
     if intents.transform
-        || (chain.is_empty() && !intents.llm && !intents.agent && !intents.compare && !intents.crew)
+        || (chain.is_empty()
+            && !intents.llm
+            && !intents.agent
+            && !intents.compare
+            && !intents.crew
+            && !intents.router)
     {
         chain.push(json!({
             "id": "shape",
@@ -301,7 +307,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             }
         }));
     }
-    if intents.crew {
+    if intents.router {
+        chain.push(router_node(providers, prompt));
+    } else if intents.crew {
         chain.push(crew_node(providers, &request_prompt_mode(&intents, prompt)));
     } else if intents.compare {
         chain.push(compare_node(providers));
@@ -417,7 +425,7 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
     }
 
     serde_json::from_value(json!({
-        "schema_version": 16,
+        "schema_version": 17,
         "id": "generated-workflow",
         "name": workflow_name(prompt),
         "permission_mode": "auto",
@@ -436,6 +444,80 @@ fn request_prompt_mode(_intents: &Intents, prompt: &str) -> String {
     } else {
         "sequential".into()
     }
+}
+
+fn router_node(providers: &[ModelProvider], prompt: &str) -> Value {
+    let (standard, abliterated) = pick_providers(providers);
+    let text = fold(prompt);
+    let local_first = contains_any(
+        &text,
+        &[
+            "local primeiro",
+            "local first",
+            "local→cloud",
+            "local to cloud",
+        ],
+    );
+    let content_route = contains_any(
+        &text,
+        &[
+            "content route",
+            "content_route",
+            "rotear modelos",
+            "route models",
+        ],
+    );
+    let strategy = if local_first {
+        "local_first"
+    } else if content_route {
+        "content_route"
+    } else {
+        "fallback_chain"
+    };
+    let locality_local = providers
+        .iter()
+        .find(|provider| {
+            provider.enabled && provider.locality == crate::model_providers::Locality::Local
+        })
+        .map(|provider| provider.id.clone())
+        .unwrap_or_else(|| standard.clone());
+    let locality_cloud = providers
+        .iter()
+        .find(|provider| {
+            provider.enabled && provider.locality == crate::model_providers::Locality::Cloud
+        })
+        .map(|provider| provider.id.clone())
+        .unwrap_or_else(|| abliterated.clone());
+    let chain = if local_first {
+        vec![locality_local.clone(), locality_cloud]
+    } else {
+        vec![standard.clone(), abliterated.clone()]
+    };
+    json!({
+        "id": "router",
+        "kind": "router",
+        "router": {
+            "strategy": strategy,
+            "fallback_on_refusal": true,
+            "provider_chain": chain,
+            "default_provider_id": if local_first { locality_local } else { standard.clone() },
+            "prompt": "{{input.prompt}}",
+            "rules": [
+                {
+                    "match_type": "contains",
+                    "pattern": "recusa",
+                    "provider_id": abliterated,
+                    "label": "abliterated fallback"
+                },
+                {
+                    "match_type": "contains",
+                    "pattern": "creative",
+                    "provider_id": standard,
+                    "label": "standard"
+                }
+            ]
+        }
+    })
 }
 
 fn crew_node(providers: &[ModelProvider], mode: &str) -> Value {
@@ -612,10 +694,21 @@ fn detect_intents(prompt: &str) -> Intents {
                 "normalizar",
             ],
         ),
-        switch: contains_any(
-            &text,
-            &["switch", "rotear", "route", "branch", "roteamento"],
-        ),
+        switch: contains_any(&text, &["switch", "branch", "roteamento"])
+            || (contains_any(&text, &["rotear", "route"])
+                && !contains_any(
+                    &text,
+                    &[
+                        "fallback",
+                        "router",
+                        "rotear modelos",
+                        "route models",
+                        "recusa",
+                        "refusal",
+                        "local primeiro",
+                        "local first",
+                    ],
+                )),
         condition: contains_any(&text, &["condition", " se ", " if ", "quando", "when "]),
         llm: contains_any(&text, &[" llm", "llm ", "modelo", "model "]),
         agent: contains_any(&text, &["agent", "agente"]),
@@ -645,6 +738,19 @@ fn detect_intents(prompt: &str) -> Intents {
                 "multiagente",
             ],
         ),
+        router: contains_any(
+            &text,
+            &[
+                "fallback",
+                "router",
+                "rotear modelos",
+                "route models",
+                "recusa",
+                "refusal",
+                "local primeiro",
+                "local first",
+            ],
+        ),
         memory: contains_any(
             &text,
             &[
@@ -653,6 +759,12 @@ fn detect_intents(prompt: &str) -> Intents {
         ),
         checkpoint: contains_any(&text, &["checkpoint", "ponto de controle", "snapshot"]),
     };
+    if intents.router {
+        intents.compare = false;
+        intents.agent = false;
+        intents.llm = false;
+        intents.switch = false;
+    }
     if intents.crew {
         intents.compare = false;
         intents.agent = false;
@@ -811,7 +923,7 @@ fn patch_graph(current: Option<&Value>, generated: Workflow) -> Result<Workflow>
             });
         }
     }
-    base.schema_version = 16;
+    base.schema_version = 17;
     Ok(base)
 }
 
@@ -833,6 +945,25 @@ fn bind_providers(workflow: &mut Workflow, providers: &[ModelProvider]) {
             && (binding.provider_id.is_empty() || !valid_id(&binding.provider_id))
         {
             binding.provider_id = standard.clone();
+        }
+        if node.kind == crate::model::NodeKind::Router
+            && let Some(binding) = node.router.as_mut()
+        {
+            if binding.provider_chain.is_empty() {
+                binding.provider_chain = vec![standard.clone(), abliterated.clone()];
+            }
+            if binding.default_provider_id.is_none() {
+                binding.default_provider_id = Some(standard.clone());
+            }
+            for rule in &mut binding.rules {
+                if rule.provider_id.is_empty() || !valid_id(&rule.provider_id) {
+                    rule.provider_id = if rule.label.to_ascii_lowercase().contains("abliter") {
+                        abliterated.clone()
+                    } else {
+                        standard.clone()
+                    };
+                }
+            }
         }
         if node.kind == crate::model::NodeKind::Crew
             && let Some(binding) = node.crew.as_mut()
@@ -940,6 +1071,7 @@ fn node_label(node: &crate::model::Node) -> String {
             .map(|binding| format!("{} {}", binding.method.as_str(), binding.url))
             .unwrap_or_else(|| "HTTP request".into()),
         crate::model::NodeKind::Crew => "Multi-agent crew".into(),
+        crate::model::NodeKind::Router => "Smart model router".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -953,7 +1085,7 @@ fn node_label(node: &crate::model::Node) -> String {
 
 fn planner_summary(prompt: &str) -> String {
     format!(
-        "Offline planner wired a schema-16 graph for: {}",
+        "Offline planner wired a schema-17 graph for: {}",
         truncate(prompt, 140)
     )
 }
@@ -1006,7 +1138,7 @@ mod tests {
             provider("studio-abliterated", Classification::Abliterated, false),
         ];
         let generated = planner_response(&request, &providers).unwrap();
-        assert_eq!(generated.workflow.schema_version, 16);
+        assert_eq!(generated.workflow.schema_version, 17);
         assert_eq!(generated.source, "planner");
         let kinds: Vec<_> = generated
             .workflow

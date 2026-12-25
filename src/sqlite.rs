@@ -370,6 +370,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_agents(&publication.workflow)?;
         self.validate_workflow_compare(&publication.workflow)?;
         self.validate_workflow_crew(&publication.workflow)?;
+        self.validate_workflow_router(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -660,7 +661,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=16, _) => Ok(()),
+        (1 | 3..=17, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -877,6 +878,9 @@ impl ExecutionQueue for SqliteStore {
         let lease_ms = if node.kind == NodeKind::Crew {
             crate::model_providers::MODEL_LEASE_MS
                 .saturating_mul(crate::workflow_crew::lease_calls(&node))
+        } else if node.kind == NodeKind::Router {
+            crate::model_providers::MODEL_LEASE_MS
+                .saturating_mul(crate::workflow_router::lease_calls(&node))
         } else if matches!(
             node.kind,
             NodeKind::Llm | NodeKind::Agent | NodeKind::Compare
@@ -935,6 +939,9 @@ impl ExecutionQueue for SqliteStore {
         let lease_ms = if claim.node.kind == NodeKind::Crew {
             crate::model_providers::MODEL_LEASE_MS
                 .saturating_mul(crate::workflow_crew::lease_calls(&claim.node))
+        } else if claim.node.kind == NodeKind::Router {
+            crate::model_providers::MODEL_LEASE_MS
+                .saturating_mul(crate::workflow_router::lease_calls(&claim.node))
         } else if matches!(
             claim.node.kind,
             NodeKind::Llm | NodeKind::Agent | NodeKind::Compare

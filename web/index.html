@@ -17,6 +17,8 @@
         <select id="workspace-switcher" aria-label="Workspace switcher"></select>
       </label>
       <button id="workspace-create" type="button">New workspace</button>
+      <button id="export-bundle" type="button">Export Bundle</button>
+      <button id="import-bundle" type="button">Import Bundle</button>
       <button id="toggle-approvals" type="button" aria-pressed="false">
         Approvals
         <span id="approvals-badge" class="approvals-badge" hidden>0</span>
@@ -65,6 +67,29 @@
     </label>
     <div id="command-palette-results" class="command-palette-results" role="listbox" aria-label="Command palette results"></div>
     <p class="command-palette-help">Arrow keys to move · Enter to run · Esc to close</p>
+  </dialog>
+  <dialog id="workspace-bundle-dialog" class="publish-workflow" aria-labelledby="workspace-bundle-title">
+    <h2 id="workspace-bundle-title">Import Workspace Bundle</h2>
+    <p>Import a portable <code>.reddington.json</code> bundle. Secrets stay as <code>api_key_env</code> / <code>auth_env_var</code> names only.</p>
+    <label for="bundle-import-file">Upload bundle
+      <input id="bundle-import-file" type="file" accept=".json,application/json">
+    </label>
+    <label for="bundle-import-json">Or paste JSON
+      <textarea id="bundle-import-json" rows="8" spellcheck="false" placeholder='{"bundle_version":1,...}'></textarea>
+    </label>
+    <label for="bundle-import-mode">Import mode
+      <select id="bundle-import-mode">
+        <option value="skip_existing">skip_existing</option>
+        <option value="overwrite">overwrite</option>
+      </select>
+    </label>
+    <div class="chat-actions">
+      <button id="bundle-preview" type="button">Dry-run preview</button>
+      <button id="bundle-import-run" class="primary" type="button">Import</button>
+      <button id="bundle-import-close" type="button">Close</button>
+    </div>
+    <pre id="bundle-import-preview" aria-label="Bundle import preview">Upload a .reddington.json file or paste a bundle to preview counts.</pre>
+    <p id="bundle-import-status" role="status"></p>
   </dialog>
   <dialog id="publish-workflow" class="publish-workflow" aria-labelledby="publish-workflow-title">
     <form id="publish-workflow-form">
@@ -635,6 +660,7 @@
           <button id="add-transform-node" type="button" data-kind="transform">＋ Transform</button>
           <button id="add-knowledge-node" type="button" data-kind="knowledge">＋ Knowledge</button>
           <button id="add-crew-node" type="button" data-kind="crew">＋ Crew</button>
+          <button id="add-router-node" type="button" data-kind="router">＋ Router</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -668,6 +694,7 @@
           </div>
           <div id="replay-snapshot" class="replay-snapshot" aria-live="polite">Scrub a run to inspect each node.</div>
           <div id="crew-transcript-replay" class="crew-transcript" hidden aria-label="Replay crew handoff transcript"></div>
+          <div id="router-attempts-replay" class="router-attempts" hidden aria-label="Replay router attempts"></div>
         </div>
       </div>
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
@@ -684,6 +711,8 @@
             <button id="chat-open-publish" type="button">Publish</button>
             <button id="chat-open-generate" type="button">Generate</button>
             <button id="chat-open-replay" type="button">Replay</button>
+            <button id="chat-export-bundle" type="button">Export Bundle</button>
+            <button id="chat-import-bundle" type="button">Import Bundle</button>
           </div>
         </div>
         <aside id="side-chat-drawer" class="side-chat-drawer" hidden aria-label="Side Chat">
@@ -716,6 +745,7 @@
         <div id="compare-cards-chat" class="compare-cards" hidden aria-label="Side-by-side comparison cards"></div>
         <div id="knowledge-citations-chat" class="knowledge-citations" hidden aria-label="Knowledge retrieval citations"></div>
         <div id="crew-transcript-chat" class="crew-transcript" hidden aria-label="Chat team transcript"></div>
+        <div id="router-attempts-chat" class="router-attempts" hidden aria-label="Chat router attempts"></div>
         <section id="delegation-traces" aria-labelledby="delegation-traces-title">
           <h3 id="delegation-traces-title">Delegation traces</h3>
           <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
@@ -779,6 +809,7 @@
       <div class="output">
         <pre id="result" aria-label="Run result">Select a run or execute the workflow.</pre>
         <div id="crew-transcript-output" class="crew-transcript" hidden aria-label="Run output team transcript"></div>
+        <div id="router-attempts-output" class="router-attempts" hidden aria-label="Run output router attempts"></div>
         <ol id="events" aria-label="Execution events"></ol>
       </div>
       </section>
@@ -1442,6 +1473,32 @@
         <div id="crew-member-list" aria-label="Crew members"></div>
         <button id="crew-add-member" type="button">Add member</button>
         <div id="crew-transcript-inspector" class="crew-transcript" hidden aria-label="Inspector team transcript"></div>
+      </section>
+      <section id="router-fields" hidden>
+        <label for="router-strategy">Routing strategy
+          <select id="router-strategy">
+            <option value="fallback_chain">fallback_chain</option>
+            <option value="content_route">content_route</option>
+            <option value="local_first">local_first</option>
+          </select>
+        </label>
+        <label id="router-refusal-control" class="checkbox-row" for="router-fallback-refusal">
+          <input id="router-fallback-refusal" type="checkbox" checked>
+          Fall back when a standard model refuses
+        </label>
+        <label for="router-prompt">Prompt
+          <textarea id="router-prompt" rows="3" maxlength="4096" spellcheck="false" placeholder="{{input.prompt}}"></textarea>
+        </label>
+        <label for="router-default-provider">Default provider
+          <select id="router-default-provider"></select>
+        </label>
+        <div id="router-chain-list" aria-label="Ordered provider chain"></div>
+        <button id="router-add-provider" type="button">Add provider</button>
+        <div id="router-rules-panel">
+          <div id="router-rule-list" aria-label="Content route rules"></div>
+          <button id="router-add-rule" type="button">Add rule</button>
+        </div>
+        <div id="router-attempts-inspector" class="router-attempts" hidden aria-label="Inspector router attempts"></div>
       </section>
       <section id="compare-fields" hidden>
         <label for="compare-prompt-picker">Prompt Picker
