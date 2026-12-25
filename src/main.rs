@@ -23,6 +23,7 @@ mod profile_routines_supervisor;
 mod prompt_library_api;
 mod published_apps_api;
 mod run_agent_steps_api;
+mod run_cli;
 mod run_compare_api;
 mod run_profile_api;
 mod run_timeline_api;
@@ -2914,9 +2915,14 @@ async fn collect_memory(store: Store, period: Duration) {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     let path = database_path();
+    let mut headless = None;
     let worker_only = match arguments.as_slice() {
         [] => false,
         [command] if command == "worker" => true,
+        [command, rest @ ..] if command == "run" => {
+            headless = Some(run_cli::parse(rest).unwrap_or_else(|error| run_cli::abort(&error)));
+            false
+        }
         [command, mode] if command == "hermes-handshake" && mode == "request" => {
             println!("{}", reddington::hermes::initialize());
             return Ok(());
@@ -2940,7 +2946,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string(&report)?);
             return Ok(());
         }
-        _ => return Err("usage: reddington [worker|backup PATH|verify-backup PATH|hermes-handshake request|response]".into()),
+        _ => return Err("usage: reddington [worker|run --workflow FILE_OR_ID|backup PATH|verify-backup PATH|hermes-handshake request|response]".into()),
     };
     let address: SocketAddr = std::env::var("REDDINGTON_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:3217".into())
@@ -2963,6 +2969,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut database = SqliteStore::open(path)?;
     let worker_id = format!("local-{}", std::process::id());
+    if let Some(options) = headless {
+        let store = Arc::new(Mutex::new(database));
+        let worker = format!("cli-{}", std::process::id());
+        let code = run_cli::execute(store, options, worker)
+            .await
+            .unwrap_or_else(|error| run_cli::abort(&error));
+        std::process::exit(code);
+    }
     if worker_only {
         let store = Arc::new(Mutex::new(database));
         println!("Reddington worker {worker_id}");

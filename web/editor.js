@@ -3394,6 +3394,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
     { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
+    { group: 'Actions', title: 'Copy Headless CLI Command', hint: 'reddington run --workflow for terminals and CI', keywords: ['cli', 'headless', 'terminal', 'run'], run: () => byId('copy-cli-command')?.click() },
     { group: 'Actions', title: 'Import Workflow JSON', hint: 'Import the bundle in the JSON field', keywords: ['import'], run: () => byId('import-workflow')?.click() },
   ]
   for (const node of NODE_KINDS) {
@@ -4147,6 +4148,14 @@ byId('export-workflow').onclick = action(async () => {
   byId('workflow-import-json').value = encoded
   try { await navigator.clipboard.writeText(encoded) } catch { /* clipboard may be unavailable */ }
   message(`Exported workflow ${state.doc.id}.`)
+})
+byId('copy-cli-command').onclick = action(async () => {
+  if (!state.doc?.id) throw new Error('Save the workflow before copying its CLI command.')
+  await save()
+  const command = `reddington run --workflow ${state.doc.id} --input '{}'`
+  byId('workflow-import-json').value = command
+  try { await navigator.clipboard.writeText(command) } catch { /* clipboard may be unavailable */ }
+  message(`Headless command ready: ${command}`)
 })
 byId('import-workflow').onclick = action(async () => {
   const bundle = object(byId('workflow-import-json').value, 'Workflow JSON bundle', workflowJson)

@@ -1,0 +1,100 @@
+{
+  "workflow": {
+    "schema_version": 26,
+    "id": "phase35-headless",
+    "name": "Phase 35 headless pipeline",
+    "permission_mode": "full_access",
+    "nodes": [
+      {
+        "id": "start",
+        "kind": "trigger",
+        "trigger": {
+          "trigger_type": "manual"
+        }
+      },
+      {
+        "id": "filter",
+        "kind": "guardrail",
+        "guardrail": {
+          "redact_pii": true,
+          "action": "redact"
+        }
+      },
+      {
+        "id": "reader",
+        "kind": "web_extract",
+        "web_extract": {
+          "html_input": "<html><title>Hi</title><p>Hello headless</p></html>",
+          "mode": "markdown"
+        }
+      },
+      {
+        "id": "store",
+        "kind": "cache",
+        "cache": {
+          "mode": "set",
+          "namespace": "phase35",
+          "key_template": "{{input.query}}",
+          "value_template": "{{input.reply}}",
+          "ttl_seconds": 3600
+        }
+      },
+      {
+        "id": "crm",
+        "kind": "data_table",
+        "data_table": {
+          "table_name": "phase35_runs",
+          "operation": "upsert",
+          "key_field": "query",
+          "record_template": {
+            "query": "{{input.query}}",
+            "reply": "{{input.reply}}"
+          }
+        }
+      },
+      {
+        "id": "alert",
+        "kind": "notify",
+        "notify": {
+          "channel": "in_app",
+          "title": "Headless",
+          "message": "run {{input.query}} done",
+          "severity": "info"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "start",
+        "from_port": "main",
+        "to": "filter",
+        "to_port": "main"
+      },
+      {
+        "from": "filter",
+        "from_port": "main",
+        "to": "reader",
+        "to_port": "main"
+      },
+      {
+        "from": "reader",
+        "from_port": "main",
+        "to": "store",
+        "to_port": "main"
+      },
+      {
+        "from": "store",
+        "from_port": "main",
+        "to": "crm",
+        "to_port": "main"
+      },
+      {
+        "from": "crm",
+        "from_port": "main",
+        "to": "alert",
+        "to_port": "main"
+      }
+    ]
+  },
+  "expected_revision": null
+}
