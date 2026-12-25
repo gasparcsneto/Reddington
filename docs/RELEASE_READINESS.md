@@ -25,7 +25,7 @@ endpoint, then drives Chromium through `tests/e2e/release_audit.cjs`:
 2. Canvas: open a workflow, execute it, the run succeeds.
 3. Chat: a direct-model thread streams a reply.
 4. Arena: two candidates answer side by side.
-5. Integrations: every hub section renders; a package from another instance is inspected, mapped to a local provider and imported.
+5. Packages and integrations: a workflow is picked from the checklist and exported; every hub section renders; a package from another instance is inspected, mapped to a local provider and imported.
 6. Audit: the log lists what happened.
 7. Sign-in on: a viewer cannot save, an owner sees the members, a wrong token is refused.
 

@@ -14,7 +14,7 @@ class Phase43ContractTests(unittest.TestCase):
         self.assertLess(workflow.index("cargo build --locked"), workflow.index("tests/studio_release_e2e.py"))
         audit = (ROOT / "tests" / "e2e" / "release_audit.cjs").read_text()
         # Every step is recorded, and page errors or unexpected HTTP errors fail the audit.
-        self.assertGreaterEqual(len(re.findall(r"await step\(", audit)), 8)
+        self.assertGreaterEqual(len(re.findall(r"await step\(", audit)), 9)
         self.assertIn("page.on('pageerror'", audit)
         self.assertIn("response.status() >= 400", audit)
         self.assertIn("failed.length || problems.length ? 1 : 0", audit)
