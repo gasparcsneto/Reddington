@@ -20,6 +20,7 @@ mod profile_routine_delivery_api;
 mod profile_routines_api;
 mod profile_routines_supervisor;
 mod prompt_library_api;
+mod published_apps_api;
 mod session_api;
 mod skill_registry_api;
 mod skills_api;
@@ -997,6 +998,15 @@ fn app(
             }),
         )
         .route(
+            "/published-apps.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/published-apps.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1015,7 +1025,8 @@ fn app(
 
     let public = public
         .merge(workflow_webhook_http::delivery_routes(webhooks))
-        .merge(workspace_api::webhook_routes());
+        .merge(workspace_api::webhook_routes())
+        .merge(published_apps_api::public_routes());
     let protected = Router::new()
         .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
@@ -1044,6 +1055,7 @@ fn app(
         .merge(eval_suites_api::routes())
         .merge(workspace_vars_api::routes())
         .merge(workspace_knowledge_api::routes())
+        .merge(published_apps_api::management_routes())
         .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
