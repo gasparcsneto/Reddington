@@ -1,4 +1,5 @@
 mod agent_profiles_api;
+mod credential_profiles_api;
 mod delegation_api;
 mod eval_suites_api;
 mod identity;
@@ -29,6 +30,7 @@ mod skill_registry_api;
 mod skills_api;
 mod studio_analytics_api;
 mod studio_budget_api;
+mod studio_chat_api;
 mod studio_dlq_api;
 mod studio_expressions_api;
 mod studio_live_api;
@@ -1315,6 +1317,24 @@ fn app(
             }),
         )
         .route(
+            "/cloudroom-chat.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/cloudroom-chat.js"),
+                )
+            }),
+        )
+        .route(
+            "/credential-profiles.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/credential-profiles.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1384,6 +1404,8 @@ fn app(
         .merge(studio_system_api::routes())
         .merge(studio_expressions_api::routes())
         .merge(studio_dlq_api::routes())
+        .merge(studio_chat_api::routes())
+        .merge(credential_profiles_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
         .merge(workspace_bundle_api::routes())

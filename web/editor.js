@@ -58,6 +58,8 @@ import { nodePalette } from './node-palette.js'
 import { systemHealth } from './system-health.js'
 import { expressionPicker } from './expression-picker.js'
 import { dlqStudio } from './dlq-studio.js'
+import { cloudroomChat } from './cloudroom-chat.js'
+import { credentialProfiles } from './credential-profiles.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -119,6 +121,8 @@ let bundle
 let ergonomics
 let mapper
 let dlq
+let credentials
+let cloudroom
 let workflowCatalog = []
 let failedNodeHalo = null
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
@@ -240,6 +244,10 @@ const explorer = visualExplorer({
   },
   onOpenPublished: () => published?.refresh(),
   renderPublished: host => published?.renderExplorer(host),
+  onOpenCredentials: () => credentials?.refresh(),
+  renderCredentials: host => {
+    credentials?.refresh().then(() => credentials.renderExplorer(host)).catch(() => credentials?.renderExplorer(host))
+  },
   onOpenEvals: () => evals?.open(),
   onUsePrompt: (template) => {
     prompts?.select(template.id)
@@ -420,6 +428,18 @@ dlq = dlqStudio({
   markDirty,
 })
 dlq.refresh().catch(() => {})
+credentials = credentialProfiles({ request, scoped, message })
+cloudroom = cloudroomChat({
+  request,
+  scoped,
+  message,
+  getWorkflowId: () => state.doc?.id,
+  getProviders: () => providers.providers().filter(item => item.enabled && item.kind !== 'acp'),
+  onTraceNode: (nodeId) => focusTraceNode(nodeId),
+  onOpenWorkflow: (id) => openWorkflow(id),
+})
+credentials.refresh().catch(() => {})
+cloudroom.refresh().catch(() => {})
 preflight = preflightHealth({
   request,
   scoped,
@@ -687,6 +707,21 @@ function jumpToNode(id) {
   view.x = rect.width / 2 - (pos.x + 100) * view.scale
   view.y = rect.height / 2 - (pos.y + 40) * view.scale
   applyView()
+}
+
+function focusTraceNode(id) {
+  const node = state.doc?.nodes.find(item => item.id === id)
+  if (!node) return
+  if (views.mode() === 'chat') views.apply('split')
+  if (state.selected !== node.id) select(node)
+  else renderInspector()
+  const pos = point(node)
+  const rect = viewport.getBoundingClientRect()
+  view.x = rect.width / 2 - (pos.x + 100) * view.scale
+  view.y = rect.height / 2 - (pos.y + 40) * view.scale
+  applyView()
+  viewport?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  document.querySelector('.inspector')?.scrollIntoView({ block: 'nearest' })
 }
 
 function fitGraph() {
@@ -1196,8 +1231,10 @@ function renderInspector() {
   guardrailNode?.fillInspector(selected)
   mediaNode?.fillInspector(selected)
   notifyNode?.fillInspector(selected)
+  if (selected?.kind === 'notify') credentials?.fillInspector('notify', selected.notify?.credential_profile_id)
   cacheNode?.fillInspector(selected)
   webExtractNode?.fillInspector(selected)
+  if (selected?.kind === 'web_extract') credentials?.fillInspector('web_extract', selected.web_extract?.credential_profile_id)
   dataTableNode?.fillInspector(selected)
   outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
@@ -1548,6 +1585,18 @@ async function listWorkflows() {
   const entries = await request(scoped('/api/workflows'), undefined, 'GET')
   workflowCatalog = entries
   dlq?.fillErrorWorkflowSelect()
+  const workflowSelect = byId('cloudroom-workflow')
+  if (workflowSelect) {
+    const current = workflowSelect.value || state.doc?.id || ''
+    workflowSelect.replaceChildren()
+    for (const entry of entries) {
+      const option = document.createElement('option')
+      option.value = entry.id
+      option.textContent = entry.name
+      workflowSelect.append(option)
+    }
+    if ([...workflowSelect.options].some(option => option.value === current)) workflowSelect.value = current
+  }
   const nav = byId('workflows')
   nav.replaceChildren()
   for (const entry of entries) {
@@ -1698,6 +1747,7 @@ function fillHttpInspector(node) {
   byId('http-auth-env').value = binding.auth_env_var ?? ''
   byId('http-timeout').value = binding.timeout_ms ?? 10000
   byId('http-allow-private').checked = Boolean(binding.allow_private_hosts)
+  credentials?.fillInspector('http', binding.credential_profile_id)
 }
 
 function storeHttp() {
@@ -1719,6 +1769,8 @@ function storeHttp() {
   else if (bodyText) next.body_text = bodyText
   const auth = byId('http-auth-env').value.trim()
   if (auth) next.auth_env_var = auth
+  const credential = byId('http-credential-profile')?.value.trim()
+  if (credential) next.credential_profile_id = credential
   if (JSON.stringify(node.http) !== JSON.stringify(next)) ergonomics?.record()
   node.http = next
   bumpSchema(14)
@@ -3228,6 +3280,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Workspace Cache', hint: 'Inspect SQLite TTL cache entries, hit counts, and remaining TTL', keywords: ['cache', 'ttl', 'hits', 'memorizar'], run: () => { explorer.showTab('cache'); return cacheStore.open() } },
     { group: 'Actions', title: 'Open Data Tables', hint: 'Browse workspace structured tables, rows, and CSV export', keywords: ['tables', 'data_table', 'crm', 'tabela', 'planilha'], run: () => { explorer.showTab('tables'); return tablesStore.open() } },
     { group: 'Actions', title: 'Open Dead-Letter Queue', hint: 'Inspect, replay, or dismiss failed workflow runs', keywords: ['dlq', 'dead letter', 'replay', 'error', 'recovery'], run: () => dlq.open() },
+    { group: 'Actions', title: 'Open Cloudroom Threads', hint: 'Open persisted Chat threads, forks, and node traces', keywords: ['chat', 'thread', 'cloudroom', 'fork'], run: () => { views.apply('chat'); return cloudroom.refresh() } },
+    { group: 'Actions', title: 'Open Credentials', hint: 'Manage env-only credential profiles and .env templates', keywords: ['credentials', 'api_key_env', 'secret', 'profile'], run: () => { explorer.showTab('credentials'); return credentials.refresh() } },
     { group: 'Actions', title: 'Map Data Expression', hint: 'Insert upstream, variable, or trigger tokens into the selected field', keywords: ['expression', 'mapper', 'template', 'upstream'], run: () => mapper.attach() },
     { group: 'Actions', title: 'Compare Recent Runs', hint: 'Open Triggers & Run History and compare two runs side by side', keywords: ['compare', 'runs', 'diff', 'history'], run: async () => { await triggerNode.open(); message('Select two runs, then click Compare Runs.') } },
     { group: 'Actions', title: 'Register Active Workflow Triggers', hint: 'Sync canvas trigger nodes into the live webhook and schedule runtime', keywords: ['register', 'sync', 'trigger', 'webhook'], run: () => triggerNode.syncActiveWorkflow() },
@@ -3801,7 +3855,7 @@ for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-m
 byId('guardrail-test-policy')?.addEventListener('click', action(() => guardrailNode.testPolicy()))
 byId('media-test-extract')?.addEventListener('click', action(() => mediaNode.testExtract()))
 byId('notify-test-payload')?.addEventListener('click', action(() => notifyNode.testPayload()))
-for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-message', 'notify-webhook-env', 'notify-bot-token-env', 'notify-chat-id', 'notify-dry-run']) {
+for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-message', 'notify-webhook-env', 'notify-bot-token-env', 'notify-chat-id', 'notify-dry-run', 'notify-credential-profile']) {
   byId(id)?.addEventListener('change', action(() => {
     storeNotify()
     notifyNode?.fillInspector(selectedNode())
@@ -3822,7 +3876,14 @@ byId('web-extract-html-toggle')?.addEventListener('change', action(() => {
   webExtractNode.syncHtmlFields()
   storeWebExtract()
 }))
-for (const id of ['web-extract-url', 'web-extract-html', 'web-extract-mode', 'web-extract-selector', 'web-extract-max-chars', 'web-extract-timeout', 'web-extract-auto-ingest', 'web-extract-collection']) {
+for (const id of ['http-credential-profile', 'web-extract-credential-profile', 'notify-credential-profile']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeInspector()
+    renderInspector()
+    draw()
+  }))
+}
+for (const id of ['web-extract-url', 'web-extract-html', 'web-extract-mode', 'web-extract-selector', 'web-extract-max-chars', 'web-extract-timeout', 'web-extract-auto-ingest', 'web-extract-collection', 'web-extract-credential-profile']) {
   byId(id)?.addEventListener('change', action(() => {
     storeWebExtract()
     webExtractNode?.fillInspector(selectedNode())
@@ -5755,6 +5816,8 @@ async function startWorkspace() {
     await workspace.refresh()
     await checkpoints.refresh()
     await refreshSideChat()
+    await credentials?.refresh()
+    await cloudroom?.refresh()
     await renderWorkspacePanels()
     await triggerNode?.refresh()
     const saved = await listWorkflows()

@@ -122,13 +122,17 @@ button:hover:enabled { border-color: #ad3523; }
 .workbench[data-view="split"] { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(240px, .85fr); grid-template-rows: auto minmax(280px, 1fr) auto; align-items: stretch; }
 .workbench[data-view="split"] > * { min-width: 0; }
 .workbench[data-view="split"] .workbench-header { grid-column: 1 / -1; }
-.workbench[data-view="split"] .canvas-viewport { grid-column: 1; grid-row: 2; min-height: 62vh; height: auto; overflow: hidden; }
-.workbench[data-view="split"] .studio-chat { grid-column: 2; grid-row: 2; overflow: auto; max-height: 72vh; position: relative; z-index: 1; min-width: 0; background: var(--paper); }
+.workbench[data-view="split"] .canvas-viewport { grid-column: 1; grid-row: 2; min-height: 42vh; height: 62vh; max-height: 62vh; overflow: hidden; }
+.workbench[data-view="split"] .studio-chat { grid-column: 2; grid-row: 2; overflow: auto; max-height: 62vh; position: relative; z-index: 1; min-width: 0; background: var(--paper); }
 .workbench[data-view="split"] .workflow-schedules,
 .workbench[data-view="split"] .workflow-webhooks,
 .workbench[data-view="split"] .model-providers { grid-column: 1 / -1; }
 .workbench[data-view="chat"] .canvas-viewport { display: none; }
+.workbench[data-view="chat"] .node-palette { display: none; }
 .workbench[data-view="chat"] .studio-chat { min-height: 62vh; }
+.workbench[data-view="split"] .cloudroom-shell { grid-template-columns: 1fr; }
+.workbench[data-view="chat"] .cloudroom-messages,
+.workbench[data-view="split"] .cloudroom-messages { max-height: 36vh; }
 .inspector { border-left: 1px solid var(--edge); min-width: 0; overflow: auto; }
 h1, h2 { font-size: .94rem; margin: 0; font-weight: 650; }
 h1 { font-size: 1rem; }
@@ -629,3 +633,22 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .dlq-node-badge { display: inline-block; width: fit-content; font-size: .72rem; padding: 1px 7px; border-radius: 999px; background: #f3d0c8; color: #8a2b1d; }
 .dlq-input-editor { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
 .graph-node.dlq-failed { box-shadow: 0 0 0 3px #c2410c80, 0 0 0 7px #c2410c33; border-color: #c2410c; }
+.cloudroom-shell { display: grid; grid-template-columns: minmax(140px, 180px) minmax(0, 1fr); gap: 8px; min-width: 0; }
+.cloudroom-threads { border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fffdfa; min-width: 0; }
+.cloudroom-threads[hidden] { display: none; }
+.cloudroom-thread-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; }
+.cloudroom-thread { display: grid; gap: 3px; border: 1px solid var(--edge); border-radius: 7px; padding: 6px; background: #fff; }
+.cloudroom-thread[aria-pressed="true"] { border-color: #3d5a40; box-shadow: 0 0 0 2px #3d5a4033; }
+.cloudroom-thread-title { text-align: left; }
+.cloudroom-thread-actions, .credential-toolbar, .cloudroom-thread-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cloudroom-thread-heading { margin: 4px 0 0; font-size: .72rem; color: var(--muted); }
+.cloudroom-messages { display: grid; gap: 8px; max-height: 42vh; overflow: auto; }
+.cloudroom-message { border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fff; }
+.cloudroom-message-assistant { background: #f7f3ea; }
+.cloudroom-trace-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.cloudroom-trace-pill { font-size: .72rem; padding: 2px 7px; border-radius: 999px; background: #dcead8; color: #215c2e; }
+.credential-badge, .credential-inline-status { display: inline-block; width: fit-content; font-size: .7rem; padding: 1px 7px; border-radius: 999px; }
+.credential-badge-set, .credential-inline-status[data-state="set"] { background: #dcead8; color: #215c2e; }
+.credential-badge-missing, .credential-inline-status[data-state="missing"] { background: #f3e0b8; color: #9a5b00; }
+.credential-create-form { display: grid; gap: 6px; margin: 8px 0; }
+.credential-card { display: grid; gap: 4px; }

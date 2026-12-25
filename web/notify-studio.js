@@ -43,6 +43,7 @@ export function notifyStudio({ request, scoped, message }) {
     byId('notify-bot-token-env').value = binding.bot_token_env ?? ''
     byId('notify-chat-id').value = binding.chat_id ?? ''
     byId('notify-dry-run').checked = binding.dry_run !== false
+    if (byId('notify-credential-profile')) byId('notify-credential-profile').value = binding.credential_profile_id ?? ''
     syncCredentialFields()
   }
 
@@ -60,6 +61,8 @@ export function notifyStudio({ request, scoped, message }) {
     if (webhook) next.webhook_url_env = webhook
     if (token) next.bot_token_env = token
     if (chatId) next.chat_id = chatId
+    const credential = byId('notify-credential-profile')?.value.trim()
+    if (credential) next.credential_profile_id = credential
     return next
   }
 

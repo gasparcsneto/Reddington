@@ -90,6 +90,29 @@ def decode_body(raw, content_type):
         return text
 
 
+def apply_credential_auth(outbound, spec):
+    if not isinstance(spec, dict):
+        return "invalid credential profile"
+    kind = str(spec.get("kind") or "")
+    header_name = str(spec.get("header_name") or "Authorization")
+    prefix = str(spec.get("prefix") or "")
+    env_name = spec.get("env_var_name")
+    secondary = spec.get("secondary_env_var_name")
+    if not isinstance(env_name, str) or env_name not in os.environ or not os.environ[env_name]:
+        return "referenced credential environment variable is not configured"
+    if kind == "basic_auth":
+        if not isinstance(secondary, str) or secondary not in os.environ or not os.environ[secondary]:
+            return "referenced credential environment variable is not configured"
+        import base64
+        token = base64.b64encode(
+            f"{os.environ[env_name]}:{os.environ[secondary]}".encode("utf-8")
+        ).decode("ascii")
+        outbound[header_name] = f"{prefix}{token}" if prefix else f"Basic {token}"
+        return None
+    outbound[header_name] = f"{prefix}{os.environ[env_name]}"
+    return None
+
+
 def main():
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if len(raw) > MAX_REQUEST:
@@ -105,6 +128,7 @@ def main():
     headers = request.get("headers") or {}
     body = request.get("body")
     env_name = request.get("auth_env_var")
+    credential_auth = request.get("credential_auth")
     timeout_ms = request.get("timeout_ms", 10_000)
     allow_private = bool(request.get("allow_private_hosts"))
     if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
@@ -134,6 +158,10 @@ def main():
         if not isinstance(env_name, str) or env_name not in os.environ or not os.environ[env_name]:
             return fail("referenced secret is not configured")
         outbound["Authorization"] = f"Bearer {os.environ[env_name]}"
+    if credential_auth is not None:
+        applied = apply_credential_auth(outbound, credential_auth)
+        if applied:
+            return fail(applied)
     data = None
     if body is not None:
         if not isinstance(body, str):

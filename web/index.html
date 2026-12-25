@@ -898,6 +898,48 @@
         </div>
       </div>
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
+        <div class="cloudroom-shell">
+          <aside id="cloudroom-threads" class="cloudroom-threads" aria-label="Chat threads">
+            <div class="output-header">
+              <h3>Threads</h3>
+              <button id="cloudroom-new-thread" type="button">+ New Thread</button>
+            </div>
+            <label for="cloudroom-thread-search">Search threads
+              <input id="cloudroom-thread-search" maxlength="80" placeholder="Search threads">
+            </label>
+            <div id="cloudroom-thread-list" class="cloudroom-thread-list"></div>
+          </aside>
+          <div class="cloudroom-main">
+            <div class="cloudroom-thread-bar">
+              <button id="cloudroom-threads-toggle" type="button" aria-pressed="true">Threads</button>
+              <strong id="cloudroom-thread-title">No thread selected</strong>
+              <label for="cloudroom-mode">Mode
+                <select id="cloudroom-mode">
+                  <option value="workflow">Workflow</option>
+                  <option value="direct_model">Direct Model</option>
+                </select>
+              </label>
+              <label for="cloudroom-workflow">Workflow
+                <select id="cloudroom-workflow"></select>
+              </label>
+              <label for="cloudroom-provider">Provider
+                <select id="cloudroom-provider"></select>
+              </label>
+              <label for="cloudroom-model">Model
+                <input id="cloudroom-model" maxlength="160" placeholder="model id">
+              </label>
+              <button id="cloudroom-export-md" type="button">Export MD</button>
+              <button id="cloudroom-export-json" type="button">Export JSON</button>
+            </div>
+            <div id="cloudroom-messages" class="cloudroom-messages" aria-label="Thread messages"></div>
+            <label for="cloudroom-prompt">Thread message
+              <textarea id="cloudroom-prompt" rows="2" maxlength="8192" placeholder="Send a persisted Cloudroom message."></textarea>
+            </label>
+            <div class="chat-actions">
+              <button id="cloudroom-send" class="primary" type="button">Send Thread</button>
+            </div>
+          </div>
+        </div>
         <div class="output-header">
           <h2>Chat / command</h2>
           <div class="chat-actions">
@@ -1587,6 +1629,10 @@
         <label for="http-auth-env">Auth env var
           <input id="http-auth-env" maxlength="64" spellcheck="false" placeholder="HTTP_API_TOKEN" autocomplete="off">
         </label>
+        <label for="http-credential-profile">Credential Profile
+          <select id="http-credential-profile"></select>
+          <span id="http-credential-profile-status" class="credential-inline-status"></span>
+        </label>
         <label for="http-timeout">Timeout ms
           <input id="http-timeout" type="number" min="100" max="30000" step="100" value="10000">
         </label>
@@ -1863,6 +1909,10 @@
             <input id="notify-chat-id" maxlength="64" spellcheck="false" placeholder="123456789">
           </label>
         </div>
+        <label for="notify-credential-profile">Credential Profile
+          <select id="notify-credential-profile"></select>
+          <span id="notify-credential-profile-status" class="credential-inline-status"></span>
+        </label>
         <label class="checkbox-row" for="notify-dry-run">
           <input id="notify-dry-run" type="checkbox" checked>
           Dry Run (preview external payloads without dispatching)
@@ -1920,6 +1970,10 @@
       <section id="web-extract-fields" hidden>
         <label for="web-extract-url">URL template
           <input id="web-extract-url" maxlength="2048" spellcheck="false" placeholder="{{input.url}}">
+        </label>
+        <label for="web-extract-credential-profile">Credential Profile
+          <select id="web-extract-credential-profile"></select>
+          <span id="web-extract-credential-profile-status" class="credential-inline-status"></span>
         </label>
         <label class="checkbox-row" for="web-extract-html-toggle">
           <input id="web-extract-html-toggle" type="checkbox">

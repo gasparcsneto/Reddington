@@ -1,0 +1,657 @@
+//! Persistent Cloudroom chat sessions, messages, forks, and transcript export.
+use crate::model::{Error, Payload, Result, RunView, valid_id, valid_text};
+use crate::model_providers::contains_secret_material;
+use crate::ports::WorkflowStore;
+use crate::sqlite::SqliteStore;
+use crate::studio_workspaces::resolve_workspace_id;
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_TITLE: usize = 120;
+const MAX_CONTENT: usize = 16_384;
+const MAX_LIST: usize = 200;
+const MAX_QUERY: usize = 80;
+const UNTITLED: &str = "Untitled thread";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatSession {
+    pub id: String,
+    pub workspace_id: String,
+    pub title: String,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    pub pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forked_from_message_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TraceNode {
+    pub node_id: String,
+    pub label: String,
+    pub kind: String,
+    pub status: String,
+    pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub id: String,
+    pub session_id: String,
+    pub role: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<i64>,
+    pub trace_nodes: Vec<TraceNode>,
+    pub attachments: Value,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ChatSessionDetail {
+    #[serde(flatten)]
+    pub session: ChatSession,
+    pub messages: Vec<ChatMessage>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatSessionDraft {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub workflow_id: Option<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatSessionUpdate {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub workflow_id: Option<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatMessageDraft {
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatForkRequest {
+    pub from_message_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatMessageInsert {
+    pub role: String,
+    pub content: String,
+    pub provider_id: Option<String>,
+    pub model_id: Option<String>,
+    pub run_id: Option<i64>,
+    pub trace_nodes: Vec<TraceNode>,
+    pub attachments: Value,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn new_id(tx: &Transaction<'_>, prefix: &str) -> Result<String> {
+    let hex: String = tx.query_row("SELECT lower(hex(randomblob(8)))", [], |row| row.get(0))?;
+    Ok(format!("{prefix}-{hex}"))
+}
+
+fn valid_mode(mode: &str) -> Result<()> {
+    if matches!(mode, "workflow" | "direct_model") {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            "chat mode must be workflow or direct_model".into(),
+        ))
+    }
+}
+
+fn valid_optional_id(value: &Option<String>, label: &str) -> Result<()> {
+    if let Some(id) = value
+        && !valid_id(id)
+    {
+        return Err(Error::Invalid(format!("invalid {label}")));
+    }
+    Ok(())
+}
+
+fn read_session(row: &Row<'_>) -> rusqlite::Result<ChatSession> {
+    Ok(ChatSession {
+        id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        title: row.get(2)?,
+        mode: row.get(3)?,
+        workflow_id: row.get(4)?,
+        provider_id: row.get(5)?,
+        model_id: row.get(6)?,
+        pinned: row.get::<_, i64>(7)? == 1,
+        parent_session_id: row.get(8)?,
+        forked_from_message_id: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+    })
+}
+
+fn read_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
+    let trace_nodes_json: String = row.get(8)?;
+    let attachments_json: String = row.get(9)?;
+    Ok(ChatMessage {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        role: row.get(2)?,
+        content: row.get(3)?,
+        provider_id: row.get(4)?,
+        model_id: row.get(5)?,
+        run_id: row.get(6)?,
+        trace_nodes: serde_json::from_str(&trace_nodes_json).unwrap_or_default(),
+        attachments: serde_json::from_str(&attachments_json).unwrap_or_else(|_| json!([])),
+        created_at: row.get(7)?,
+    })
+}
+
+const SESSION_SELECT: &str =
+    "SELECT id, workspace_id, title, mode, workflow_id, provider_id, model_id,
+        pinned, parent_session_id, forked_from_message_id, created_at, updated_at
+ FROM chat_sessions";
+
+const MESSAGE_SELECT: &str = "SELECT id, session_id, role, content, provider_id, model_id, run_id,
+        created_at, trace_nodes_json, attachments_json
+ FROM chat_messages";
+
+fn load_session(store: &SqliteStore, id: &str) -> Result<ChatSession> {
+    if !valid_id(id) {
+        return Err(Error::Invalid("invalid chat session id".into()));
+    }
+    store
+        .connection
+        .query_row(&format!("{SESSION_SELECT} WHERE id=?1"), [id], read_session)
+        .optional()?
+        .ok_or(Error::NotFound)
+}
+
+impl SqliteStore {
+    pub fn list_chat_sessions(
+        &self,
+        workspace_id: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<Vec<ChatSession>> {
+        let workspace_id = resolve_workspace_id(workspace_id)?;
+        self.require_workspace(&workspace_id)?;
+        let search = query
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("");
+        if search.len() > MAX_QUERY {
+            return Err(Error::Invalid("chat search query is too large".into()));
+        }
+        let like = format!("%{search}%");
+        let mut statement = self.connection.prepare(&format!(
+            "{SESSION_SELECT}
+             WHERE workspace_id=?1
+               AND (?2 = '' OR title LIKE ?3 OR id IN (
+                    SELECT session_id FROM chat_messages WHERE content LIKE ?3
+               ))
+             ORDER BY pinned DESC, updated_at DESC, id
+             LIMIT ?4"
+        ))?;
+        let rows = statement.query_map(
+            params![workspace_id, search, like, MAX_LIST as i64],
+            read_session,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn chat_session(&self, id: &str) -> Result<ChatSession> {
+        load_session(self, id)
+    }
+
+    pub fn chat_session_detail(&self, id: &str) -> Result<ChatSessionDetail> {
+        Ok(ChatSessionDetail {
+            session: load_session(self, id)?,
+            messages: self.list_chat_messages(id)?,
+        })
+    }
+
+    pub fn create_chat_session(&mut self, draft: ChatSessionDraft) -> Result<ChatSession> {
+        let workspace_id = resolve_workspace_id(draft.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
+        let mode = draft
+            .mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(if draft.workflow_id.is_some() {
+                "workflow"
+            } else {
+                "direct_model"
+            });
+        valid_mode(mode)?;
+        valid_optional_id(&draft.workflow_id, "workflow_id")?;
+        valid_optional_id(&draft.provider_id, "provider_id")?;
+        if let Some(model_id) = draft.model_id.as_deref()
+            && (!valid_text(model_id, 160, false) || contains_secret_material(model_id))
+        {
+            return Err(Error::Invalid("invalid model_id".into()));
+        }
+        let title = draft
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(UNTITLED);
+        if !valid_text(title, MAX_TITLE, false) || contains_secret_material(title) {
+            return Err(Error::Invalid("invalid chat session title".into()));
+        }
+        if let Some(workflow_id) = draft.workflow_id.as_deref() {
+            WorkflowStore::revision(self, workflow_id, None)?;
+        }
+        if let Some(provider_id) = draft.provider_id.as_deref() {
+            self.model_provider(provider_id)?;
+        }
+        let now = now_ms();
+        let tx = self.write()?;
+        let id = new_id(&tx, "chat")?;
+        tx.execute(
+            "INSERT INTO chat_sessions(
+                id, workspace_id, title, mode, workflow_id, provider_id, model_id, pinned,
+                parent_session_id, forked_from_message_id, created_at, updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,NULL,?9,?9)",
+            params![
+                id,
+                workspace_id,
+                title,
+                mode,
+                draft.workflow_id,
+                draft.provider_id,
+                draft.model_id,
+                i64::from(draft.pinned.unwrap_or(false)),
+                now
+            ],
+        )?;
+        tx.commit()?;
+        self.chat_session(&id)
+    }
+
+    pub fn update_chat_session(
+        &mut self,
+        id: &str,
+        update: ChatSessionUpdate,
+    ) -> Result<ChatSession> {
+        let current = load_session(self, id)?;
+        let title = update
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&current.title);
+        if !valid_text(title, MAX_TITLE, false) || contains_secret_material(title) {
+            return Err(Error::Invalid("invalid chat session title".into()));
+        }
+        let mode = update.mode.as_deref().unwrap_or(&current.mode);
+        valid_mode(mode)?;
+        let workflow_id = match update.workflow_id {
+            Some(value) if value.trim().is_empty() => None,
+            Some(value) => {
+                if !valid_id(value.trim()) {
+                    return Err(Error::Invalid("invalid workflow_id".into()));
+                }
+                WorkflowStore::revision(self, value.trim(), None)?;
+                Some(value.trim().to_owned())
+            }
+            None => current.workflow_id.clone(),
+        };
+        let provider_id = match update.provider_id {
+            Some(value) if value.trim().is_empty() => None,
+            Some(value) => {
+                if !valid_id(value.trim()) {
+                    return Err(Error::Invalid("invalid provider_id".into()));
+                }
+                self.model_provider(value.trim())?;
+                Some(value.trim().to_owned())
+            }
+            None => current.provider_id.clone(),
+        };
+        let model_id = match update.model_id {
+            Some(value) if value.trim().is_empty() => None,
+            Some(value) => {
+                if !valid_text(value.trim(), 160, false) || contains_secret_material(value.trim()) {
+                    return Err(Error::Invalid("invalid model_id".into()));
+                }
+                Some(value.trim().to_owned())
+            }
+            None => current.model_id.clone(),
+        };
+        let pinned = update.pinned.unwrap_or(current.pinned);
+        let now = now_ms().max(current.updated_at);
+        self.connection.execute(
+            "UPDATE chat_sessions SET title=?2, mode=?3, workflow_id=?4, provider_id=?5,
+                    model_id=?6, pinned=?7, updated_at=?8 WHERE id=?1",
+            params![
+                id,
+                title,
+                mode,
+                workflow_id,
+                provider_id,
+                model_id,
+                i64::from(pinned),
+                now
+            ],
+        )?;
+        self.chat_session(id)
+    }
+
+    pub fn delete_chat_session(&mut self, id: &str) -> Result<()> {
+        load_session(self, id)?;
+        self.connection
+            .execute("DELETE FROM chat_messages WHERE session_id=?1", [id])?;
+        self.connection
+            .execute("DELETE FROM chat_sessions WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn list_chat_messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
+        load_session(self, session_id)?;
+        let mut statement = self.connection.prepare(&format!(
+            "{MESSAGE_SELECT} WHERE session_id=?1 ORDER BY created_at, id"
+        ))?;
+        let rows = statement.query_map([session_id], read_message)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn insert_chat_message(
+        &mut self,
+        session_id: &str,
+        insert: ChatMessageInsert,
+    ) -> Result<ChatMessage> {
+        let session = load_session(self, session_id)?;
+        if !matches!(insert.role.as_str(), "user" | "assistant" | "system") {
+            return Err(Error::Invalid("invalid chat message role".into()));
+        }
+        if !valid_text(&insert.content, MAX_CONTENT, true)
+            || contains_secret_material(&insert.content)
+        {
+            return Err(Error::Invalid(
+                "chat message is empty, too large, or contains secret material".into(),
+            ));
+        }
+        let now = now_ms().max(session.updated_at);
+        let tx = self.write()?;
+        let id = new_id(&tx, "cmsg")?;
+        let trace = serde_json::to_string(&insert.trace_nodes)
+            .map_err(|error| Error::Storage(error.to_string()))?;
+        let attachments = serde_json::to_string(&insert.attachments)
+            .map_err(|error| Error::Storage(error.to_string()))?;
+        tx.execute(
+            "INSERT INTO chat_messages(
+                id, session_id, role, content, provider_id, model_id, run_id,
+                trace_nodes_json, attachments_json, created_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                id,
+                session_id,
+                insert.role,
+                insert.content,
+                insert.provider_id,
+                insert.model_id,
+                insert.run_id,
+                trace,
+                attachments,
+                now
+            ],
+        )?;
+        tx.execute(
+            "UPDATE chat_sessions SET updated_at=?2 WHERE id=?1",
+            params![session_id, now],
+        )?;
+        tx.commit()?;
+        self.chat_message(&id)
+    }
+
+    pub fn chat_message(&self, id: &str) -> Result<ChatMessage> {
+        if !valid_id(id) {
+            return Err(Error::Invalid("invalid chat message id".into()));
+        }
+        self.connection
+            .query_row(&format!("{MESSAGE_SELECT} WHERE id=?1"), [id], read_message)
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    pub fn maybe_autotitle_chat_session(&mut self, session_id: &str, content: &str) -> Result<()> {
+        let session = load_session(self, session_id)?;
+        if session.title != UNTITLED {
+            return Ok(());
+        }
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM chat_messages WHERE session_id=?1 AND role='user'",
+            [session_id],
+            |row| row.get(0),
+        )?;
+        if count != 1 {
+            return Ok(());
+        }
+        let mut title: String = content.chars().take(48).collect();
+        if title.trim().is_empty() {
+            title = UNTITLED.into();
+        }
+        if contains_secret_material(&title) {
+            title = UNTITLED.into();
+        }
+        let now = now_ms().max(session.updated_at);
+        self.connection.execute(
+            "UPDATE chat_sessions SET title=?2, updated_at=?3 WHERE id=?1",
+            params![session_id, title.trim(), now],
+        )?;
+        Ok(())
+    }
+
+    pub fn fork_chat_session(
+        &mut self,
+        session_id: &str,
+        from_message_id: &str,
+    ) -> Result<ChatSessionDetail> {
+        let source = load_session(self, session_id)?;
+        let messages = self.list_chat_messages(session_id)?;
+        let end = messages
+            .iter()
+            .position(|message| message.id == from_message_id)
+            .ok_or_else(|| Error::Invalid("from_message_id is not in this session".into()))?;
+        let now = now_ms();
+        let tx = self.write()?;
+        let id = new_id(&tx, "chat")?;
+        let title = format!("{} (fork)", source.title);
+        tx.execute(
+            "INSERT INTO chat_sessions(
+                id, workspace_id, title, mode, workflow_id, provider_id, model_id, pinned,
+                parent_session_id, forked_from_message_id, created_at, updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10,?10)",
+            params![
+                id,
+                source.workspace_id,
+                title.chars().take(MAX_TITLE).collect::<String>(),
+                source.mode,
+                source.workflow_id,
+                source.provider_id,
+                source.model_id,
+                source.id,
+                from_message_id,
+                now
+            ],
+        )?;
+        for message in messages.into_iter().take(end + 1) {
+            let message_id = new_id(&tx, "cmsg")?;
+            let trace = serde_json::to_string(&message.trace_nodes)
+                .map_err(|error| Error::Storage(error.to_string()))?;
+            let attachments = serde_json::to_string(&message.attachments)
+                .map_err(|error| Error::Storage(error.to_string()))?;
+            tx.execute(
+                "INSERT INTO chat_messages(
+                    id, session_id, role, content, provider_id, model_id, run_id,
+                    trace_nodes_json, attachments_json, created_at
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![
+                    message_id,
+                    id,
+                    message.role,
+                    message.content,
+                    message.provider_id,
+                    message.model_id,
+                    message.run_id,
+                    trace,
+                    attachments,
+                    message.created_at
+                ],
+            )?;
+        }
+        tx.commit()?;
+        self.chat_session_detail(&id)
+    }
+
+    pub fn export_chat_session(&self, id: &str, format: &str) -> Result<(String, String)> {
+        let detail = self.chat_session_detail(id)?;
+        match format {
+            "json" => {
+                let body = serde_json::to_string_pretty(&detail)
+                    .map_err(|error| Error::Storage(error.to_string()))?;
+                Ok(("application/json; charset=utf-8".into(), body))
+            }
+            "markdown" | "" => {
+                let mut body = format!("# {}\n\n", detail.session.title);
+                body.push_str(&format!(
+                    "- session: `{}`\n- mode: `{}`\n- workspace: `{}`\n\n",
+                    detail.session.id, detail.session.mode, detail.session.workspace_id
+                ));
+                for message in &detail.messages {
+                    body.push_str(&format!("## {}\n\n{}\n\n", message.role, message.content));
+                    if !message.trace_nodes.is_empty() {
+                        body.push_str("Trace:\n");
+                        for node in &message.trace_nodes {
+                            body.push_str(&format!(
+                                "- {} {} · {} · {}ms\n",
+                                node.status, node.label, node.kind, node.duration_ms
+                            ));
+                        }
+                        body.push('\n');
+                    }
+                }
+                Ok(("text/markdown; charset=utf-8".into(), body))
+            }
+            _ => Err(Error::Invalid("format must be markdown or json".into())),
+        }
+    }
+
+    pub fn chat_trace_from_run(&self, run_id: i64) -> Result<Vec<TraceNode>> {
+        let timeline = self.run_timeline(run_id)?;
+        Ok(timeline
+            .steps
+            .into_iter()
+            .map(|step| TraceNode {
+                label: step.node_id.clone(),
+                node_id: step.node_id,
+                kind: step.node_kind,
+                status: if step.status == "ok" {
+                    "succeeded".into()
+                } else {
+                    step.status
+                },
+                duration_ms: step.duration_ms,
+            })
+            .collect())
+    }
+
+    pub fn chat_reply_from_run(&self, view: &RunView) -> String {
+        if view.state != "succeeded" {
+            return format!("Workflow run {} {}.", view.id, view.state);
+        }
+        for step in view.steps.iter().rev() {
+            let Some(output) = step.output.as_ref() else {
+                continue;
+            };
+            if let Some(text) = reply_text(output) {
+                return text;
+            }
+        }
+        format!("Workflow {} completed.", view.workflow_id)
+    }
+}
+
+fn reply_text(output: &Payload) -> Option<String> {
+    for key in [
+        "reply",
+        "text",
+        "markdown",
+        "transformed",
+        "message",
+        "body_json_or_text",
+        "prompt",
+    ] {
+        match output.get(key) {
+            Some(Value::String(text)) if !text.trim().is_empty() => return Some(text.clone()),
+            Some(other) if !other.is_null() && key == "body_json_or_text" => {
+                return Some(other.to_string());
+            }
+            _ => {}
+        }
+    }
+    serde_json::to_string(output).ok()
+}
+
+pub fn chat_now_ms() -> i64 {
+    now_ms()
+}
+
+pub fn workflow_input_from_message(content: &str, attachments: &Value) -> Payload {
+    let mut input = Payload::new();
+    input.insert("prompt".into(), Value::String(content.to_owned()));
+    input.insert("chat".into(), Value::Bool(true));
+    if !attachments.is_null() {
+        input.insert("attachments".into(), attachments.clone());
+    }
+    input
+}
