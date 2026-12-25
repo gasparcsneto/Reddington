@@ -41,7 +41,7 @@ pub struct LiveRunEvent {
 pub fn live_type(kind: &str) -> &'static str {
     match kind {
         "run.queued" | "run.started" | "run.replayed" => "run_started",
-        "step.claimed" => "node_started",
+        "step.claimed" | "step.crew_handoff" => "node_started",
         "step.retry_scheduled" => "node_retried",
         "step.approval_required" => "approval_required",
         "step.permission_approved"
@@ -181,7 +181,11 @@ impl SqliteStore {
             .and_then(|id| revision.workflow.node(id));
         let (kind, kind_redacted) = redact_event_text(&event.kind);
         let node_id = event.node_id.as_ref().map(|id| redact_event_text(id).0);
-        let preview = node.map(action_preview).map(|text| redact_preview(&text));
+        let preview = if event.kind == "step.crew_handoff" {
+            event.decision.as_deref().map(redact_preview)
+        } else {
+            node.map(action_preview).map(|text| redact_preview(&text))
+        };
         let preview_redacted = preview.as_deref() == Some("[redacted]");
         let (provider_id, model_class, permission_mode) = if let Some(node) = node {
             let mode = crate::permission::effective_mode(&revision.workflow, node);

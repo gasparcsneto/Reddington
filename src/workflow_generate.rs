@@ -64,6 +64,7 @@ struct Intents {
     llm: bool,
     agent: bool,
     compare: bool,
+    crew: bool,
     memory: bool,
     checkpoint: bool,
 }
@@ -105,7 +106,7 @@ pub fn planner_response(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 15;
+    workflow.schema_version = 16;
     workflow.validate_manual()?;
     Ok(response_from(
         workflow,
@@ -127,9 +128,9 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "You generate Reddington schema-15 N8N-style workflow graphs as JSON only.\n\
+        "You generate Reddington schema-16 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 15. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, memory, checkpoint, set.\n\
+         schema_version must be 16. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, memory, checkpoint, set.\n\
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -168,7 +169,7 @@ pub fn normalize_provider_graph(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 15;
+    workflow.schema_version = 16;
     workflow.validate_manual()?;
     Ok(response_from(
         workflow,
@@ -287,7 +288,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             }
         }));
     }
-    if intents.transform || (chain.is_empty() && !intents.llm && !intents.agent && !intents.compare)
+    if intents.transform
+        || (chain.is_empty() && !intents.llm && !intents.agent && !intents.compare && !intents.crew)
     {
         chain.push(json!({
             "id": "shape",
@@ -299,7 +301,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             }
         }));
     }
-    if intents.compare {
+    if intents.crew {
+        chain.push(crew_node(providers, &request_prompt_mode(&intents, prompt)));
+    } else if intents.compare {
         chain.push(compare_node(providers));
     } else if intents.agent {
         chain.push(agent_node(providers));
@@ -413,7 +417,7 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
     }
 
     serde_json::from_value(json!({
-        "schema_version": 15,
+        "schema_version": 16,
         "id": "generated-workflow",
         "name": workflow_name(prompt),
         "permission_mode": "auto",
@@ -421,6 +425,53 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
         "edges": edges
     }))
     .map_err(|_| Error::Invalid("planner produced an invalid workflow".into()))
+}
+
+fn request_prompt_mode(_intents: &Intents, prompt: &str) -> String {
+    let text = fold(prompt);
+    if contains_any(&text, &["debate", "critico", "red team", "red-team"]) {
+        "debate".into()
+    } else if contains_any(&text, &["parallel", "paralelo", "merge"]) {
+        "parallel_merge".into()
+    } else {
+        "sequential".into()
+    }
+}
+
+fn crew_node(providers: &[ModelProvider], mode: &str) -> Value {
+    let (standard, abliterated) = pick_providers(providers);
+    json!({
+        "id": "crew",
+        "kind": "crew",
+        "crew": {
+            "mode": mode,
+            "rounds": 2,
+            "task_prompt": "{{input.prompt}}",
+            "members": [
+                {
+                    "id": "researcher",
+                    "name": "Researcher",
+                    "role": "Researcher",
+                    "provider_id": standard,
+                    "system_prompt": "Gather facts and write a structured brief."
+                },
+                {
+                    "id": "critic",
+                    "name": "Red-Team Critic",
+                    "role": "Critic",
+                    "provider_id": abliterated,
+                    "system_prompt": "Challenge assumptions and red-team the brief."
+                },
+                {
+                    "id": "synthesizer",
+                    "name": "Synthesizer",
+                    "role": "Synthesizer",
+                    "provider_id": standard,
+                    "system_prompt": "Merge the research and critique into a final answer."
+                }
+            ]
+        }
+    })
 }
 
 fn compare_node(providers: &[ModelProvider]) -> Value {
@@ -580,6 +631,20 @@ fn detect_intents(prompt: &str) -> Intents {
                 "abliterated",
             ],
         ),
+        crew: contains_any(
+            &text,
+            &[
+                "crew",
+                "equipe",
+                "time de agentes",
+                "debate",
+                "critico",
+                "red team",
+                "red-team",
+                "multi-agent",
+                "multiagente",
+            ],
+        ),
         memory: contains_any(
             &text,
             &[
@@ -588,6 +653,11 @@ fn detect_intents(prompt: &str) -> Intents {
         ),
         checkpoint: contains_any(&text, &["checkpoint", "ponto de controle", "snapshot"]),
     };
+    if intents.crew {
+        intents.compare = false;
+        intents.agent = false;
+        intents.llm = false;
+    }
     if intents.compare {
         intents.llm = false;
     }
@@ -741,7 +811,7 @@ fn patch_graph(current: Option<&Value>, generated: Workflow) -> Result<Workflow>
             });
         }
     }
-    base.schema_version = 15;
+    base.schema_version = 16;
     Ok(base)
 }
 
@@ -763,6 +833,20 @@ fn bind_providers(workflow: &mut Workflow, providers: &[ModelProvider]) {
             && (binding.provider_id.is_empty() || !valid_id(&binding.provider_id))
         {
             binding.provider_id = standard.clone();
+        }
+        if node.kind == crate::model::NodeKind::Crew
+            && let Some(binding) = node.crew.as_mut()
+        {
+            for member in &mut binding.members {
+                if member.provider_id.is_empty() || !valid_id(&member.provider_id) {
+                    let role = member.role.to_ascii_lowercase();
+                    member.provider_id = if role.contains("critic") || role.contains("red") {
+                        abliterated.clone()
+                    } else {
+                        standard.clone()
+                    };
+                }
+            }
         }
         if node.kind == crate::model::NodeKind::Compare
             && let Some(binding) = node.compare.as_mut()
@@ -855,6 +939,7 @@ fn node_label(node: &crate::model::Node) -> String {
             .as_ref()
             .map(|binding| format!("{} {}", binding.method.as_str(), binding.url))
             .unwrap_or_else(|| "HTTP request".into()),
+        crate::model::NodeKind::Crew => "Multi-agent crew".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -868,7 +953,7 @@ fn node_label(node: &crate::model::Node) -> String {
 
 fn planner_summary(prompt: &str) -> String {
     format!(
-        "Offline planner wired a schema-15 graph for: {}",
+        "Offline planner wired a schema-16 graph for: {}",
         truncate(prompt, 140)
     )
 }
@@ -921,7 +1006,7 @@ mod tests {
             provider("studio-abliterated", Classification::Abliterated, false),
         ];
         let generated = planner_response(&request, &providers).unwrap();
-        assert_eq!(generated.workflow.schema_version, 15);
+        assert_eq!(generated.workflow.schema_version, 16);
         assert_eq!(generated.source, "planner");
         let kinds: Vec<_> = generated
             .workflow

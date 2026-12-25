@@ -22,6 +22,7 @@ export function runReplay({
   draw,
   message,
   onOpen,
+  onStep,
 }) {
   const bar = document.getElementById('replay-bar')
   const slider = document.getElementById('replay-slider')
@@ -86,6 +87,7 @@ export function runReplay({
         snapshot.append(title, meta, io)
       }
     }
+    onStep?.(step)
     paint()
     if (step) selectNode?.(step.node_id)
   }

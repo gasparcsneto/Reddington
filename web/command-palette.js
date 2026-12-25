@@ -7,6 +7,7 @@ const NODE_KINDS = [
   { kind: 'http', title: 'HTTP request', hint: 'Call an HTTP endpoint with env-only auth' },
   { kind: 'transform', title: 'Transform', hint: 'Pick, rename, template, filter, or merge JSON' },
   { kind: 'knowledge', title: 'Knowledge', hint: 'Search or ingest workspace documents' },
+  { kind: 'crew', title: 'Crew', hint: 'Orchestrate a sequential, parallel, or debate agent team' },
   { kind: 'switch', title: 'Switch', hint: 'Route by named branches' },
   { kind: 'subworkflow', title: 'Subworkflow', hint: 'Invoke another saved workflow' },
   { kind: 'checkpoint', title: 'Checkpoint', hint: 'Save or restore a session snapshot' },

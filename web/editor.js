@@ -30,6 +30,7 @@ import { knowledgeBase } from './knowledge-base.js'
 import { publishedApps } from './published-apps.js'
 import { workflowGenerate } from './workflow-generate.js'
 import { runReplay } from './run-replay.js'
+import { crewStudio } from './crew-studio.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -63,6 +64,7 @@ let knowledge
 let published
 let generator
 let replay
+let crew
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -256,6 +258,7 @@ variables = workspaceVariables({ request, scoped, message })
 byId('chat-open-variables')?.addEventListener('click', () => variables.open())
 knowledge = knowledgeBase({ request, scoped, message })
 byId('chat-open-knowledge')?.addEventListener('click', () => knowledge.open())
+crew = crewStudio({ providers, picker, skills })
 published = publishedApps({
   request,
   scoped,
@@ -289,6 +292,7 @@ replay = runReplay({
     views.apply('canvas')
     requestAnimationFrame(() => fitGraph())
   },
+  onStep: (step) => crew?.renderReplay(step),
 })
 byId('chat-open-replay')?.addEventListener('click', () => replay.open())
 byId('open-visual-replay')?.addEventListener('click', () => replay.open())
@@ -631,7 +635,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -764,6 +768,14 @@ function draw() {
         : `search · top ${binding.top_k ?? 5}`
       badges.append(knowledgeBadge)
     }
+    if (node.kind === 'crew') {
+      for (const text of crew?.badges(node) ?? []) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
       skillBadge.className = 'node-badge'
@@ -890,6 +902,7 @@ function renderInspector() {
   byId('http-fields').hidden = selected?.kind !== 'http'
   byId('transform-fields').hidden = selected?.kind !== 'transform'
   knowledge?.fillInspector(selected)
+  crew?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
   renderHttpTrace(selected)
@@ -999,6 +1012,7 @@ function renderInspector() {
   byId('add-http-node').hidden = state.doc.schema_version === 2
   byId('add-transform-node').hidden = state.doc.schema_version === 2
   byId('add-knowledge-node').hidden = state.doc.schema_version === 2
+  byId('add-crew-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1148,7 +1162,7 @@ function applyGeneratedWorkflow(workflow) {
   const next = {
     ...workflow,
     id: state.doc?.id ?? workflow.id,
-    schema_version: 15,
+    schema_version: 16,
     permission_mode: workflow.permission_mode ?? state.doc?.permission_mode ?? 'auto',
   }
   state.doc = next
@@ -1328,6 +1342,7 @@ function storeInspector() {
   storeHttp()
   storeTransform()
   storeKnowledge()
+  storeCrew()
   storeResilience()
   storeNodePermission()
   pinning.storeInspector()
@@ -1408,6 +1423,16 @@ function storeKnowledge() {
   if (JSON.stringify(node.knowledge) !== JSON.stringify(next)) ergonomics?.record()
   node.knowledge = next
   bumpSchema(15)
+  markDirty()
+}
+
+function storeCrew() {
+  const node = selectedNode()
+  if (node?.kind !== 'crew') return
+  const next = crew.readInspector()
+  if (JSON.stringify(node.crew) !== JSON.stringify(next)) ergonomics?.record()
+  node.crew = next
+  bumpSchema(16)
   markDirty()
 }
 
@@ -1999,6 +2024,10 @@ async function save() {
     if (node.knowledge.operation === 'search' && !node.knowledge.query) throw new Error(`Enter a knowledge query for ${node.id}.`)
     if (node.knowledge.operation === 'ingest' && !node.knowledge.title) throw new Error(`Enter a knowledge title for ${node.id}.`)
   }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'crew')) {
+    if ((node.crew?.members ?? []).length < 2) throw new Error(`Add at least two crew members for ${node.id}.`)
+    if (!node.crew?.task_prompt) throw new Error(`Enter a crew task prompt for ${node.id}.`)
+  }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
     const { text, limit } = node.mcp.arguments
@@ -2051,6 +2080,7 @@ function drawRun(run) {
   resilience.load(run.id, graph).then(() => resilience.renderInspector(state.selected)).catch(() => {})
   compare.renderRun(run).catch(() => {})
   knowledge?.renderRun(run)
+  crew?.renderRun(run)
 }
 
 function renderWaits(steps) {
@@ -2599,6 +2629,7 @@ const NODE_BUTTONS = {
   http: 'add-http-node',
   transform: 'add-transform-node',
   knowledge: 'add-knowledge-node',
+  crew: 'add-crew-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2657,10 +2688,11 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
-    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-15 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
+    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-16 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
     { group: 'Add Nodes', title: 'Insert Knowledge Node', hint: 'Search or ingest the workspace knowledge base', keywords: ['knowledge', 'rag', 'insert'], run: () => insertStudioNode('knowledge') },
+    { group: 'Add Nodes', title: 'Insert Crew Node', hint: 'Orchestrate a sequential, parallel, or debate agent team', keywords: ['crew', 'team', 'debate', 'agents', 'insert'], run: () => insertStudioNode('crew') },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
@@ -2826,6 +2858,7 @@ function addNode(config) {
   if (config.kind === 'compare' && state.doc.schema_version < 13) bumpSchema(13)
   if ((config.kind === 'http' || config.kind === 'transform') && state.doc.schema_version < 14) bumpSchema(14)
   if (config.kind === 'knowledge' && state.doc.schema_version < 15) bumpSchema(15)
+  if (config.kind === 'crew' && state.doc.schema_version < 16) bumpSchema(16)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -3090,6 +3123,25 @@ byId('add-knowledge-node').onclick = action(() => {
   })
   byId('knowledge-query').focus()
 })
+byId('add-crew-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'crew',
+    crew: crew.defaultBinding(),
+  })
+  byId('crew-mode').focus()
+})
+for (const id of ['crew-mode', 'crew-rounds', 'crew-prompt']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeCrew()
+    crew?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+byId('crew-member-list')?.addEventListener('change', action(() => {
+  storeCrew()
+  draw()
+}))
 for (const id of ['knowledge-operation', 'knowledge-query', 'knowledge-top-k', 'knowledge-tag', 'knowledge-ingest-title', 'knowledge-content-template', 'knowledge-tags']) {
   byId(id)?.addEventListener('change', action(() => {
     storeKnowledge()

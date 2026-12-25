@@ -254,6 +254,7 @@ mod tests {
             http: None,
             transform: None,
             knowledge: None,
+            crew: None,
             retry: None,
             on_error: None,
             pin_enabled: false,

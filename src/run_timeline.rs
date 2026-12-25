@@ -29,6 +29,12 @@ pub struct TimelineStep {
     pub started_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crew_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_output: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -127,6 +133,20 @@ impl SqliteStore {
                 error,
                 started_at,
                 completed_at,
+                transcript: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("transcript").map(redact_transcript)),
+                crew_mode: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("mode"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                final_output: step
+                    .output
+                    .as_ref()
+                    .and_then(|payload| payload.get("final_output").map(redact_value)),
             });
         }
         steps.sort_by(|left, right| {
@@ -239,6 +259,39 @@ fn reconstruct_input(view: &RunView, workflow: &crate::model::Workflow, node_id:
 
 fn preview_payload(payload: &Payload) -> Value {
     redact_value(&Value::Object(payload.clone()))
+}
+
+fn redact_transcript(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(redact_turn).collect()),
+        other => redact_value(other),
+    }
+}
+
+fn redact_turn(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (key, item) in map {
+                if secret_key(key) {
+                    out.insert(key.clone(), Value::String("[redacted]".into()));
+                } else if let Value::String(text) = item {
+                    if contains_secret_material(text) {
+                        out.insert(key.clone(), Value::String("[redacted]".into()));
+                    } else {
+                        out.insert(
+                            key.clone(),
+                            Value::String(text.chars().take(MAX_PREVIEW_CHARS).collect()),
+                        );
+                    }
+                } else {
+                    out.insert(key.clone(), item.clone());
+                }
+            }
+            Value::Object(out)
+        }
+        other => redact_value(other),
+    }
 }
 
 fn redact_value(value: &Value) -> Value {
