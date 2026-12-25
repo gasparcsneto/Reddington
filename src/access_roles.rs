@@ -82,6 +82,8 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/files", Viewer, Editor),
     ("/api/knowledge", Viewer, Editor),
     ("/api/variables", Viewer, Editor),
+    // Packages bring workflows and data; they map onto existing configuration only.
+    ("/api/packages", Viewer, Editor),
     // Instance configuration: readable (it holds names of environment variables,
     // never their values) so nodes can be configured; only the owner changes it.
     ("/api/models", Viewer, Owner),

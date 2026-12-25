@@ -628,3 +628,41 @@ The existing `profile` role (one agent profile's goals, routines and memory) is 
 
 **Audit actor.** Every audit event now records who made the change: the member id and role, `local-operator` / `owner` when sign-in is off, or `system` for changes made by workers, schedules and inbound webhooks. Events written before this version are attributed to `local-operator`. `GET /api/audit` accepts `actor=<id>`, free-text search covers the actor, and the CSV export ends with `actor,actor_role`. In the Studio the sign-out button shows the member and role, a viewer's Save and Execute controls are inactive, and **Explorer > Audit** shows the actor on each event and, for the owner, the member list.
 
+## Phase 42 shareable packages
+
+SQLite `user_version` is 58 (new table `studio_packages`); workflows stay on schema-26.
+
+A package is one `.reddington.json` file that carries chosen workflows together with what they use, and lists what it needs from the instance that imports it.
+
+| Part | What it holds |
+| --- | --- |
+| `contents.workflows` | The chosen workflows, plus the sub-workflows and error workflows they call |
+| `contents.prompt_templates`, `contents.skills` | Chosen prompts and skills, plus skills the workflows name |
+| `contents.data_tables` | Table schemas (name, description, columns). Rows are never packed |
+| `contents.variables` | Workspace variables the workflows read as `{{vars.NAME}}` |
+| `requirements.providers` | Each model provider the workflows use: id, `model_tier` (`standard`/`abliterated`), `location` (`local`/`cloud`), model id and the name of its key variable |
+| `requirements.credentials`, `requirements.mcp_connectors` | Credential profiles and MCP connectors by id, kind and environment variable name |
+| `env_template` | A `.env` template with every variable name and no values |
+| `integrity.sha256` | Hash of the rest of the file, checked on inspect and import |
+
+A package is not a workspace bundle. The bundle (Explorer > Workspaces) copies a whole workspace as it is; a package carries a chosen part and is remapped to the providers and credentials of the instance that imports it. Each import refuses the other's file.
+
+**No secret values.** A package holds environment variable names only. Export, inspect and import all refuse a file that contains secret-looking material.
+
+**Integrity, not authorship.** The hash shows a file was not changed after export. It does not prove who made it: anyone can produce a valid package. Only import packages from people you trust, and inspect first.
+
+| Endpoint | Use |
+| --- | --- |
+| `POST /api/packages/export` | `{id, name, version?, description?, author?, workflow_ids, prompt_ids, skill_ids, table_names, include_dependencies?}` returns the package |
+| `POST /api/packages/inspect` | `{package}` returns contents, each need with `status` (`available`, `needs_mapping`, `missing`), `suggested` and `candidates`, which environment variables are set, and what already exists here |
+| `POST /api/packages/import` | `{package, provider_map, credential_map, connector_map, mode, dry_run}` rewrites the workflows to the mapped local ids and imports them |
+| `GET /api/packages`, `GET`/`DELETE /api/packages/{id}` | Installed packages. Forgetting one keeps what it imported |
+
+Import rules:
+
+- Provider suggestions keep the model tier and the location. An `abliterated` local need is never matched to a `standard` or cloud provider automatically; you may still choose any enabled provider yourself.
+- A model provider that is neither present nor mapped stops the import with a message naming it, because a workflow cannot be saved with an unknown provider. An unmapped credential profile or MCP connector is a warning: the workflow imports and that node fails until the id exists.
+- `mode` is `skip_existing` (default) or `overwrite`. Existing data tables always keep their columns and rows.
+- `dry_run: true` reports what would be created and changes nothing.
+
+In the Studio: Explorer > Integrations > Packages. Export by listing workflow ids; import by pasting or choosing a file, pressing **Inspect package**, picking a local provider and credential for each need, then **Preview import** or **Import**. With sign-in on, viewers can list packages and editors can export and import.
