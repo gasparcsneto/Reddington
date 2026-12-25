@@ -123,29 +123,142 @@ const fn local(
     }
 }
 
-const BYO: &str = "No single reference server: supply the command or endpoint of the MCP server you use.";
+const BYO: &str =
+    "No single reference server: supply the command or endpoint of the MCP server you use.";
 const NPX: &str =
     "Runs a local MCP server with npx; needs Node.js and REDDINGTON_MCP_STDIO=1 on the server.";
 
 pub const MCP_PRESETS: &[McpPreset] = &[
-    remote("github", "GitHub", "dev", "https://api.githubcopilot.com/mcp/", "GITHUB_PERSONAL_ACCESS_TOKEN"),
-    remote("notion", "Notion", "productivity", "https://mcp.notion.com/mcp", "NOTION_TOKEN"),
-    remote("linear", "Linear", "dev", "https://mcp.linear.app/mcp", "LINEAR_API_KEY"),
-    remote("jira", "Jira (Atlassian)", "dev", "https://mcp.atlassian.com/v1/mcp", "ATLASSIAN_API_TOKEN"),
-    remote("stripe", "Stripe", "payments", "https://mcp.stripe.com", "STRIPE_SECRET_KEY"),
-    remote("hubspot", "HubSpot", "sales", "https://mcp.hubspot.com", "HUBSPOT_ACCESS_TOKEN"),
-    remote("supabase", "Supabase", "database", "https://mcp.supabase.com/mcp", "SUPABASE_ACCESS_TOKEN"),
-    local("slack", "Slack", "messaging", Some("npx -y @modelcontextprotocol/server-slack"), Some("SLACK_BOT_TOKEN"), NPX),
-    local("google-drive", "Google Drive", "google", Some("npx -y @modelcontextprotocol/server-gdrive"), None, NPX),
-    local("postgres", "Postgres", "database", Some("npx -y @modelcontextprotocol/server-postgres"), Some("DATABASE_URL"), NPX),
-    local("filesystem", "Filesystem", "local", Some("npx -y @modelcontextprotocol/server-filesystem ."), None, NPX),
-    local("gmail", "Gmail", "google", None, Some("GOOGLE_ACCESS_TOKEN"), BYO),
-    local("google-sheets", "Google Sheets", "google", None, Some("GOOGLE_ACCESS_TOKEN"), BYO),
-    local("google-calendar", "Google Calendar", "google", None, Some("GOOGLE_ACCESS_TOKEN"), BYO),
-    local("trello", "Trello", "productivity", None, Some("TRELLO_TOKEN"), BYO),
+    remote(
+        "github",
+        "GitHub",
+        "dev",
+        "https://api.githubcopilot.com/mcp/",
+        "GITHUB_PERSONAL_ACCESS_TOKEN",
+    ),
+    remote(
+        "notion",
+        "Notion",
+        "productivity",
+        "https://mcp.notion.com/mcp",
+        "NOTION_TOKEN",
+    ),
+    remote(
+        "linear",
+        "Linear",
+        "dev",
+        "https://mcp.linear.app/mcp",
+        "LINEAR_API_KEY",
+    ),
+    remote(
+        "jira",
+        "Jira (Atlassian)",
+        "dev",
+        "https://mcp.atlassian.com/v1/mcp",
+        "ATLASSIAN_API_TOKEN",
+    ),
+    remote(
+        "stripe",
+        "Stripe",
+        "payments",
+        "https://mcp.stripe.com",
+        "STRIPE_SECRET_KEY",
+    ),
+    remote(
+        "hubspot",
+        "HubSpot",
+        "sales",
+        "https://mcp.hubspot.com",
+        "HUBSPOT_ACCESS_TOKEN",
+    ),
+    remote(
+        "supabase",
+        "Supabase",
+        "database",
+        "https://mcp.supabase.com/mcp",
+        "SUPABASE_ACCESS_TOKEN",
+    ),
+    local(
+        "slack",
+        "Slack",
+        "messaging",
+        Some("npx -y @modelcontextprotocol/server-slack"),
+        Some("SLACK_BOT_TOKEN"),
+        NPX,
+    ),
+    local(
+        "google-drive",
+        "Google Drive",
+        "google",
+        Some("npx -y @modelcontextprotocol/server-gdrive"),
+        None,
+        NPX,
+    ),
+    local(
+        "postgres",
+        "Postgres",
+        "database",
+        Some("npx -y @modelcontextprotocol/server-postgres"),
+        Some("DATABASE_URL"),
+        NPX,
+    ),
+    local(
+        "filesystem",
+        "Filesystem",
+        "local",
+        Some("npx -y @modelcontextprotocol/server-filesystem ."),
+        None,
+        NPX,
+    ),
+    local(
+        "gmail",
+        "Gmail",
+        "google",
+        None,
+        Some("GOOGLE_ACCESS_TOKEN"),
+        BYO,
+    ),
+    local(
+        "google-sheets",
+        "Google Sheets",
+        "google",
+        None,
+        Some("GOOGLE_ACCESS_TOKEN"),
+        BYO,
+    ),
+    local(
+        "google-calendar",
+        "Google Calendar",
+        "google",
+        None,
+        Some("GOOGLE_ACCESS_TOKEN"),
+        BYO,
+    ),
+    local(
+        "trello",
+        "Trello",
+        "productivity",
+        None,
+        Some("TRELLO_TOKEN"),
+        BYO,
+    ),
     local("mysql", "MySQL", "database", None, Some("MYSQL_URL"), BYO),
-    local("aws-s3", "AWS S3", "cloud", None, Some("AWS_SECRET_ACCESS_KEY"), BYO),
-    local("airtable", "Airtable", "productivity", None, Some("AIRTABLE_TOKEN"), BYO),
+    local(
+        "aws-s3",
+        "AWS S3",
+        "cloud",
+        None,
+        Some("AWS_SECRET_ACCESS_KEY"),
+        BYO,
+    ),
+    local(
+        "airtable",
+        "Airtable",
+        "productivity",
+        None,
+        Some("AIRTABLE_TOKEN"),
+        BYO,
+    ),
 ];
 
 /// Authentication and base-URL template for a popular app.
@@ -208,56 +321,458 @@ const fn app(
     }
 }
 
-const fn with_oauth(mut template: CredentialTemplate, oauth: Option<OAuthTemplate>) -> CredentialTemplate {
+const fn with_oauth(
+    mut template: CredentialTemplate,
+    oauth: Option<OAuthTemplate>,
+) -> CredentialTemplate {
     template.oauth = oauth;
     template
 }
 
-const fn with_secondary(mut template: CredentialTemplate, name: &'static str) -> CredentialTemplate {
+const fn with_secondary(
+    mut template: CredentialTemplate,
+    name: &'static str,
+) -> CredentialTemplate {
     template.secondary_env_var_name = Some(name);
     template
 }
 
 const SELF_HOSTED: &str = "Self-hosted: set the base URL of your instance.";
-const VIA_MCP: &str = "Not an HTTP API: keep the connection string in this variable and use an MCP server preset.";
+const VIA_MCP: &str =
+    "Not an HTTP API: keep the connection string in this variable and use an MCP server preset.";
 
 pub const CREDENTIAL_TEMPLATES: &[CredentialTemplate] = &[
-    with_oauth(app("gmail", "Gmail", "google", "bearer_token", "Authorization", "Bearer ", "GOOGLE_ACCESS_TOKEN", Some("https://gmail.googleapis.com"), "OAuth2 scopes: gmail.*"), GOOGLE),
-    with_oauth(app("google-drive", "Google Drive", "google", "bearer_token", "Authorization", "Bearer ", "GOOGLE_ACCESS_TOKEN", Some("https://www.googleapis.com/drive/v3"), "OAuth2 scopes: drive.*"), GOOGLE),
-    with_oauth(app("google-sheets", "Google Sheets", "google", "bearer_token", "Authorization", "Bearer ", "GOOGLE_ACCESS_TOKEN", Some("https://sheets.googleapis.com/v4"), "OAuth2 scopes: spreadsheets"), GOOGLE),
-    with_oauth(app("google-calendar", "Google Calendar", "google", "bearer_token", "Authorization", "Bearer ", "GOOGLE_ACCESS_TOKEN", Some("https://www.googleapis.com/calendar/v3"), "OAuth2 scopes: calendar.*"), GOOGLE),
-    app("whatsapp-evolution", "WhatsApp (Evolution API)", "messaging", "api_key_header", "apikey", "", "EVOLUTION_API_KEY", None, SELF_HOSTED),
-    app("telegram", "Telegram Bot", "messaging", "webhook_secret", "X-Telegram-Bot-Api-Secret-Token", "", "TELEGRAM_BOT_TOKEN", Some("https://api.telegram.org"), "The bot token goes in the URL path (/bot<token>/…); keep it in the variable and use a channel gateway or notify node."),
-    with_oauth(app("slack", "Slack", "messaging", "bearer_token", "Authorization", "Bearer ", "SLACK_BOT_TOKEN", Some("https://slack.com/api"), "Bot token (xoxb-…) or OAuth2."), Some(OAuthTemplate { authorize_url: "https://slack.com/oauth/v2/authorize", token_url: "https://slack.com/api/oauth.v2.access", scopes: "chat:write" })),
-    app("discord", "Discord Bot", "messaging", "bearer_token", "Authorization", "Bot ", "DISCORD_BOT_TOKEN", Some("https://discord.com/api/v10"), "Bot tokens use the `Bot ` prefix."),
-    app("chatwoot", "Chatwoot", "messaging", "api_key_header", "api_access_token", "", "CHATWOOT_API_TOKEN", None, SELF_HOSTED),
-    with_secondary(app("twilio", "Twilio", "messaging", "basic_auth", "Authorization", "Basic ", "TWILIO_ACCOUNT_SID", Some("https://api.twilio.com/2010-04-01"), "Basic auth: account SID and auth token."), "TWILIO_AUTH_TOKEN"),
-    app("sendgrid", "SendGrid", "messaging", "bearer_token", "Authorization", "Bearer ", "SENDGRID_API_KEY", Some("https://api.sendgrid.com/v3"), ""),
-    app("notion", "Notion", "productivity", "bearer_token", "Authorization", "Bearer ", "NOTION_TOKEN", Some("https://api.notion.com/v1"), "Also send a Notion-Version header."),
-    with_oauth(app("github", "GitHub", "dev", "bearer_token", "Authorization", "Bearer ", "GITHUB_TOKEN", Some("https://api.github.com"), ""), Some(OAuthTemplate { authorize_url: "https://github.com/login/oauth/authorize", token_url: "https://github.com/login/oauth/access_token", scopes: "repo" })),
-    with_secondary(app("jira", "Jira", "dev", "basic_auth", "Authorization", "Basic ", "JIRA_EMAIL", None, "Basic auth: account email and API token. Base URL: https://<site>.atlassian.net/rest/api/3"), "JIRA_API_TOKEN"),
-    app("clickup", "ClickUp", "productivity", "api_key_header", "Authorization", "", "CLICKUP_API_TOKEN", Some("https://api.clickup.com/api/v2"), ""),
-    app("trello", "Trello", "productivity", "custom_headers", "X-Custom-Auth", "", "TRELLO_API_KEY", Some("https://api.trello.com/1"), "Trello expects key and token as query parameters."),
-    app("linear", "Linear", "dev", "api_key_header", "Authorization", "", "LINEAR_API_KEY", Some("https://api.linear.app/graphql"), ""),
-    app("todoist", "Todoist", "productivity", "bearer_token", "Authorization", "Bearer ", "TODOIST_API_TOKEN", Some("https://api.todoist.com/rest/v2"), ""),
-    app("airtable", "Airtable", "productivity", "bearer_token", "Authorization", "Bearer ", "AIRTABLE_TOKEN", Some("https://api.airtable.com/v0"), ""),
-    app("postgres", "Postgres", "database", "connection_env", "", "", "DATABASE_URL", None, VIA_MCP),
-    app("mysql", "MySQL", "database", "connection_env", "", "", "MYSQL_URL", None, VIA_MCP),
-    app("mongodb", "MongoDB", "database", "connection_env", "", "", "MONGODB_URI", None, VIA_MCP),
-    app("redis", "Redis", "database", "connection_env", "", "", "REDIS_URL", None, VIA_MCP),
-    app("supabase", "Supabase", "database", "api_key_header", "apikey", "", "SUPABASE_KEY", None, "Base URL: https://<project>.supabase.co/rest/v1"),
-    app("aws-s3", "AWS S3", "cloud", "connection_env", "", "", "AWS_SECRET_ACCESS_KEY", None, "Requests need SigV4 signing: use an MCP server preset."),
-    app("stripe", "Stripe", "payments", "bearer_token", "Authorization", "Bearer ", "STRIPE_SECRET_KEY", Some("https://api.stripe.com/v1"), ""),
-    app("hubspot", "HubSpot", "sales", "bearer_token", "Authorization", "Bearer ", "HUBSPOT_ACCESS_TOKEN", Some("https://api.hubapi.com"), ""),
-    app("pipedrive", "Pipedrive", "sales", "api_key_header", "x-api-token", "", "PIPEDRIVE_API_TOKEN", Some("https://api.pipedrive.com/v1"), ""),
-    with_secondary(app("woocommerce", "WooCommerce", "sales", "basic_auth", "Authorization", "Basic ", "WOOCOMMERCE_CONSUMER_KEY", None, "Basic auth: consumer key and secret. Base URL: https://<store>/wp-json/wc/v3"), "WOOCOMMERCE_CONSUMER_SECRET"),
-    app("elevenlabs", "ElevenLabs", "media", "api_key_header", "xi-api-key", "", "ELEVENLABS_API_KEY", Some("https://api.elevenlabs.io/v1"), ""),
-    app("apify", "Apify", "media", "bearer_token", "Authorization", "Bearer ", "APIFY_TOKEN", Some("https://api.apify.com/v2"), ""),
-    app("openai", "OpenAI", "ai", "bearer_token", "Authorization", "Bearer ", "OPENAI_API_KEY", Some("https://api.openai.com/v1"), ""),
-    app("anthropic", "Anthropic", "ai", "api_key_header", "x-api-key", "", "ANTHROPIC_API_KEY", Some("https://api.anthropic.com/v1"), "Also send an anthropic-version header."),
-    app("google-gemini", "Google Gemini", "ai", "api_key_header", "x-goog-api-key", "", "GEMINI_API_KEY", Some("https://generativelanguage.googleapis.com/v1beta"), ""),
-    app("openrouter", "OpenRouter", "ai", "bearer_token", "Authorization", "Bearer ", "OPENROUTER_API_KEY", Some("https://openrouter.ai/api/v1"), ""),
-    app("ollama", "Ollama (local)", "ai", "connection_env", "", "", "OLLAMA_HOST", Some("http://localhost:11434"), "No key needed: register it as a model provider (standard or abliterated)."),
+    with_oauth(
+        app(
+            "gmail",
+            "Gmail",
+            "google",
+            "bearer_token",
+            "Authorization",
+            "Bearer ",
+            "GOOGLE_ACCESS_TOKEN",
+            Some("https://gmail.googleapis.com"),
+            "OAuth2 scopes: gmail.*",
+        ),
+        GOOGLE,
+    ),
+    with_oauth(
+        app(
+            "google-drive",
+            "Google Drive",
+            "google",
+            "bearer_token",
+            "Authorization",
+            "Bearer ",
+            "GOOGLE_ACCESS_TOKEN",
+            Some("https://www.googleapis.com/drive/v3"),
+            "OAuth2 scopes: drive.*",
+        ),
+        GOOGLE,
+    ),
+    with_oauth(
+        app(
+            "google-sheets",
+            "Google Sheets",
+            "google",
+            "bearer_token",
+            "Authorization",
+            "Bearer ",
+            "GOOGLE_ACCESS_TOKEN",
+            Some("https://sheets.googleapis.com/v4"),
+            "OAuth2 scopes: spreadsheets",
+        ),
+        GOOGLE,
+    ),
+    with_oauth(
+        app(
+            "google-calendar",
+            "Google Calendar",
+            "google",
+            "bearer_token",
+            "Authorization",
+            "Bearer ",
+            "GOOGLE_ACCESS_TOKEN",
+            Some("https://www.googleapis.com/calendar/v3"),
+            "OAuth2 scopes: calendar.*",
+        ),
+        GOOGLE,
+    ),
+    app(
+        "whatsapp-evolution",
+        "WhatsApp (Evolution API)",
+        "messaging",
+        "api_key_header",
+        "apikey",
+        "",
+        "EVOLUTION_API_KEY",
+        None,
+        SELF_HOSTED,
+    ),
+    app(
+        "telegram",
+        "Telegram Bot",
+        "messaging",
+        "webhook_secret",
+        "X-Telegram-Bot-Api-Secret-Token",
+        "",
+        "TELEGRAM_BOT_TOKEN",
+        Some("https://api.telegram.org"),
+        "The bot token goes in the URL path (/bot<token>/…); keep it in the variable and use a channel gateway or notify node.",
+    ),
+    with_oauth(
+        app(
+            "slack",
+            "Slack",
+            "messaging",
+            "bearer_token",
+            "Authorization",
+            "Bearer ",
+            "SLACK_BOT_TOKEN",
+            Some("https://slack.com/api"),
+            "Bot token (xoxb-…) or OAuth2.",
+        ),
+        Some(OAuthTemplate {
+            authorize_url: "https://slack.com/oauth/v2/authorize",
+            token_url: "https://slack.com/api/oauth.v2.access",
+            scopes: "chat:write",
+        }),
+    ),
+    app(
+        "discord",
+        "Discord Bot",
+        "messaging",
+        "bearer_token",
+        "Authorization",
+        "Bot ",
+        "DISCORD_BOT_TOKEN",
+        Some("https://discord.com/api/v10"),
+        "Bot tokens use the `Bot ` prefix.",
+    ),
+    app(
+        "chatwoot",
+        "Chatwoot",
+        "messaging",
+        "api_key_header",
+        "api_access_token",
+        "",
+        "CHATWOOT_API_TOKEN",
+        None,
+        SELF_HOSTED,
+    ),
+    with_secondary(
+        app(
+            "twilio",
+            "Twilio",
+            "messaging",
+            "basic_auth",
+            "Authorization",
+            "Basic ",
+            "TWILIO_ACCOUNT_SID",
+            Some("https://api.twilio.com/2010-04-01"),
+            "Basic auth: account SID and auth token.",
+        ),
+        "TWILIO_AUTH_TOKEN",
+    ),
+    app(
+        "sendgrid",
+        "SendGrid",
+        "messaging",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "SENDGRID_API_KEY",
+        Some("https://api.sendgrid.com/v3"),
+        "",
+    ),
+    app(
+        "notion",
+        "Notion",
+        "productivity",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "NOTION_TOKEN",
+        Some("https://api.notion.com/v1"),
+        "Also send a Notion-Version header.",
+    ),
+    with_oauth(
+        app(
+            "github",
+            "GitHub",
+            "dev",
+            "bearer_token",
+            "Authorization",
+            "Bearer ",
+            "GITHUB_TOKEN",
+            Some("https://api.github.com"),
+            "",
+        ),
+        Some(OAuthTemplate {
+            authorize_url: "https://github.com/login/oauth/authorize",
+            token_url: "https://github.com/login/oauth/access_token",
+            scopes: "repo",
+        }),
+    ),
+    with_secondary(
+        app(
+            "jira",
+            "Jira",
+            "dev",
+            "basic_auth",
+            "Authorization",
+            "Basic ",
+            "JIRA_EMAIL",
+            None,
+            "Basic auth: account email and API token. Base URL: https://<site>.atlassian.net/rest/api/3",
+        ),
+        "JIRA_API_TOKEN",
+    ),
+    app(
+        "clickup",
+        "ClickUp",
+        "productivity",
+        "api_key_header",
+        "Authorization",
+        "",
+        "CLICKUP_API_TOKEN",
+        Some("https://api.clickup.com/api/v2"),
+        "",
+    ),
+    app(
+        "trello",
+        "Trello",
+        "productivity",
+        "custom_headers",
+        "X-Custom-Auth",
+        "",
+        "TRELLO_API_KEY",
+        Some("https://api.trello.com/1"),
+        "Trello expects key and token as query parameters.",
+    ),
+    app(
+        "linear",
+        "Linear",
+        "dev",
+        "api_key_header",
+        "Authorization",
+        "",
+        "LINEAR_API_KEY",
+        Some("https://api.linear.app/graphql"),
+        "",
+    ),
+    app(
+        "todoist",
+        "Todoist",
+        "productivity",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "TODOIST_API_TOKEN",
+        Some("https://api.todoist.com/rest/v2"),
+        "",
+    ),
+    app(
+        "airtable",
+        "Airtable",
+        "productivity",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "AIRTABLE_TOKEN",
+        Some("https://api.airtable.com/v0"),
+        "",
+    ),
+    app(
+        "postgres",
+        "Postgres",
+        "database",
+        "connection_env",
+        "",
+        "",
+        "DATABASE_URL",
+        None,
+        VIA_MCP,
+    ),
+    app(
+        "mysql",
+        "MySQL",
+        "database",
+        "connection_env",
+        "",
+        "",
+        "MYSQL_URL",
+        None,
+        VIA_MCP,
+    ),
+    app(
+        "mongodb",
+        "MongoDB",
+        "database",
+        "connection_env",
+        "",
+        "",
+        "MONGODB_URI",
+        None,
+        VIA_MCP,
+    ),
+    app(
+        "redis",
+        "Redis",
+        "database",
+        "connection_env",
+        "",
+        "",
+        "REDIS_URL",
+        None,
+        VIA_MCP,
+    ),
+    app(
+        "supabase",
+        "Supabase",
+        "database",
+        "api_key_header",
+        "apikey",
+        "",
+        "SUPABASE_KEY",
+        None,
+        "Base URL: https://<project>.supabase.co/rest/v1",
+    ),
+    app(
+        "aws-s3",
+        "AWS S3",
+        "cloud",
+        "connection_env",
+        "",
+        "",
+        "AWS_SECRET_ACCESS_KEY",
+        None,
+        "Requests need SigV4 signing: use an MCP server preset.",
+    ),
+    app(
+        "stripe",
+        "Stripe",
+        "payments",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "STRIPE_SECRET_KEY",
+        Some("https://api.stripe.com/v1"),
+        "",
+    ),
+    app(
+        "hubspot",
+        "HubSpot",
+        "sales",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "HUBSPOT_ACCESS_TOKEN",
+        Some("https://api.hubapi.com"),
+        "",
+    ),
+    app(
+        "pipedrive",
+        "Pipedrive",
+        "sales",
+        "api_key_header",
+        "x-api-token",
+        "",
+        "PIPEDRIVE_API_TOKEN",
+        Some("https://api.pipedrive.com/v1"),
+        "",
+    ),
+    with_secondary(
+        app(
+            "woocommerce",
+            "WooCommerce",
+            "sales",
+            "basic_auth",
+            "Authorization",
+            "Basic ",
+            "WOOCOMMERCE_CONSUMER_KEY",
+            None,
+            "Basic auth: consumer key and secret. Base URL: https://<store>/wp-json/wc/v3",
+        ),
+        "WOOCOMMERCE_CONSUMER_SECRET",
+    ),
+    app(
+        "elevenlabs",
+        "ElevenLabs",
+        "media",
+        "api_key_header",
+        "xi-api-key",
+        "",
+        "ELEVENLABS_API_KEY",
+        Some("https://api.elevenlabs.io/v1"),
+        "",
+    ),
+    app(
+        "apify",
+        "Apify",
+        "media",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "APIFY_TOKEN",
+        Some("https://api.apify.com/v2"),
+        "",
+    ),
+    app(
+        "openai",
+        "OpenAI",
+        "ai",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "OPENAI_API_KEY",
+        Some("https://api.openai.com/v1"),
+        "",
+    ),
+    app(
+        "anthropic",
+        "Anthropic",
+        "ai",
+        "api_key_header",
+        "x-api-key",
+        "",
+        "ANTHROPIC_API_KEY",
+        Some("https://api.anthropic.com/v1"),
+        "Also send an anthropic-version header.",
+    ),
+    app(
+        "google-gemini",
+        "Google Gemini",
+        "ai",
+        "api_key_header",
+        "x-goog-api-key",
+        "",
+        "GEMINI_API_KEY",
+        Some("https://generativelanguage.googleapis.com/v1beta"),
+        "",
+    ),
+    app(
+        "openrouter",
+        "OpenRouter",
+        "ai",
+        "bearer_token",
+        "Authorization",
+        "Bearer ",
+        "OPENROUTER_API_KEY",
+        Some("https://openrouter.ai/api/v1"),
+        "",
+    ),
+    app(
+        "ollama",
+        "Ollama (local)",
+        "ai",
+        "connection_env",
+        "",
+        "",
+        "OLLAMA_HOST",
+        Some("http://localhost:11434"),
+        "No key needed: register it as a model provider (standard or abliterated).",
+    ),
 ];
 
 pub fn mcp_preset(id: &str) -> Option<&'static McpPreset> {
@@ -265,7 +780,9 @@ pub fn mcp_preset(id: &str) -> Option<&'static McpPreset> {
 }
 
 pub fn credential_template(id: &str) -> Option<&'static CredentialTemplate> {
-    CREDENTIAL_TEMPLATES.iter().find(|template| template.id == id)
+    CREDENTIAL_TEMPLATES
+        .iter()
+        .find(|template| template.id == id)
 }
 
 /// Lower-case id made of letters, digits and dashes (max 64 bytes).
@@ -446,8 +963,13 @@ pub fn parse_yaml(text: &str) -> Result<Value> {
         .filter(|line| !line.trim().is_empty() && line.trim() != "---")
         .map(|line| (line.len() - line.trim_start().len(), line.trim()))
         .collect();
-    if lines.iter().any(|(_, line)| line.starts_with('&') || line.starts_with('*')) {
-        return Err(Error::Invalid("unsupported YAML: anchors and aliases".into()));
+    if lines
+        .iter()
+        .any(|(_, line)| line.starts_with('&') || line.starts_with('*'))
+    {
+        return Err(Error::Invalid(
+            "unsupported YAML: anchors and aliases".into(),
+        ));
     }
     let mut parser = Yaml { lines, at: 0 };
     let value = parser.block(0)?;
@@ -517,7 +1039,10 @@ fn deref<'a>(root: &'a Value, value: &'a Value) -> &'a Value {
         let Some(pointer) = current.get("$ref").and_then(Value::as_str) else {
             break;
         };
-        let Some(found) = pointer.strip_prefix('#').and_then(|path| root.pointer(path)) else {
+        let Some(found) = pointer
+            .strip_prefix('#')
+            .and_then(|path| root.pointer(path))
+        else {
             break;
         };
         current = found;
@@ -551,10 +1076,7 @@ fn http_operation(
         let token = json!(format!("{{{{input.{name}}}}}"));
         if location == "query" && required && valid_id(&name.replace('.', "_")) {
             query.insert(name.to_owned(), token);
-        } else if location == "header"
-            && required
-            && !name.eq_ignore_ascii_case("authorization")
-        {
+        } else if location == "header" && required && !name.eq_ignore_ascii_case("authorization") {
             headers.insert(name.to_owned(), token);
         }
     }
@@ -611,20 +1133,29 @@ fn openapi_operations(
             let method = method.to_ascii_lowercase();
             if !HTTP_METHODS.contains(&method.as_str()) {
                 if matches!(method.as_str(), "head" | "options" | "trace") {
-                    skipped.push(format!("{} {path}: method not supported", method.to_uppercase()));
+                    skipped.push(format!(
+                        "{} {path}: method not supported",
+                        method.to_uppercase()
+                    ));
                 }
                 continue;
             }
             if operations.len() >= MAX_OPERATIONS {
-                skipped.push(format!("{} {path}: over the 400-operation limit", method.to_uppercase()));
+                skipped.push(format!(
+                    "{} {path}: over the 400-operation limit",
+                    method.to_uppercase()
+                ));
                 continue;
             }
             let mut params = Vec::new();
             let mut body_fields = Vec::new();
-            let listed = shared
-                .into_iter()
-                .flatten()
-                .chain(operation.get("parameters").and_then(Value::as_array).into_iter().flatten());
+            let listed = shared.into_iter().flatten().chain(
+                operation
+                    .get("parameters")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten(),
+            );
             for param in listed {
                 let param = deref(root, param);
                 if param.get("in").and_then(Value::as_str) == Some("body") {
@@ -641,8 +1172,7 @@ fn openapi_operations(
                 }));
             }
             if let Some(body) = operation.get("requestBody") {
-                let schema = deref(root, body)
-                    .pointer("/content/application~1json/schema");
+                let schema = deref(root, body).pointer("/content/application~1json/schema");
                 body_fields.extend(schema_fields(root, schema));
             }
             let name = operation
@@ -700,10 +1230,17 @@ fn openapi_auth(root: &Value) -> Value {
     };
     let kind = scheme.get("type").and_then(Value::as_str).unwrap_or("");
     let style = scheme.get("scheme").and_then(Value::as_str).unwrap_or("");
-    let env = format!("{}_API_KEY", slug(name).replace('-', "_").to_ascii_uppercase());
+    let env = format!(
+        "{}_API_KEY",
+        slug(name).replace('-', "_").to_ascii_uppercase()
+    );
     match (kind, style) {
-        ("http", "basic") | ("basic", _) => json!({ "type": "basic_auth", "scheme": name, "env_var_name": env }),
-        ("http", _) => json!({ "type": "bearer_token", "scheme": name, "header_name": "Authorization", "prefix": "Bearer ", "env_var_name": env }),
+        ("http", "basic") | ("basic", _) => {
+            json!({ "type": "basic_auth", "scheme": name, "env_var_name": env })
+        }
+        ("http", _) => {
+            json!({ "type": "bearer_token", "scheme": name, "header_name": "Authorization", "prefix": "Bearer ", "env_var_name": env })
+        }
         ("apiKey", _) => json!({
             "type": "api_key_header", "scheme": name,
             "header_name": scheme.get("name").cloned().unwrap_or(json!("X-API-Key")),
@@ -766,7 +1303,10 @@ fn postman_operations(
     skipped: &mut Vec<String>,
 ) {
     for item in items {
-        let name = item.get("name").and_then(Value::as_str).unwrap_or("request");
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("request");
         let label = if prefix.is_empty() {
             name.to_owned()
         } else {
@@ -805,10 +1345,28 @@ fn postman_operations(
             .pointer("/body/raw")
             .and_then(Value::as_str)
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            .and_then(|body| body.as_object().map(|map| map.keys().filter(|key| valid_id(key)).take(32).cloned().collect()))
+            .and_then(|body| {
+                body.as_object().map(|map| {
+                    map.keys()
+                        .filter(|key| valid_id(key))
+                        .take(32)
+                        .cloned()
+                        .collect()
+                })
+            })
             .unwrap_or_default();
         let index = operations.len() + 1;
-        operations.push(http_operation(package, index, &method, "", &url, &label, "", params, body_fields));
+        operations.push(http_operation(
+            package,
+            index,
+            &method,
+            "",
+            &url,
+            &label,
+            "",
+            params,
+            body_fields,
+        ));
     }
 }
 
@@ -819,8 +1377,16 @@ pub fn import_spec(name: Option<&str>, spec: &Value) -> Result<ImportedPackage> 
     let mut skipped = Vec::new();
     let title = |fallback: &str| {
         name.map(str::to_owned)
-            .or_else(|| root.pointer("/info/title").and_then(Value::as_str).map(str::to_owned))
-            .or_else(|| root.pointer("/info/name").and_then(Value::as_str).map(str::to_owned))
+            .or_else(|| {
+                root.pointer("/info/title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                root.pointer("/info/name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .unwrap_or_else(|| fallback.to_owned())
     };
     let (source, name, base_url, auth, operations) = if root.get("openapi").is_some() {
@@ -849,15 +1415,28 @@ pub fn import_spec(name: Option<&str>, spec: &Value) -> Result<ImportedPackage> 
         };
         let operations = openapi_operations(&root, &id, &base, &mut skipped);
         ("swagger2", name, base, openapi_auth(&root), operations)
-    } else if root.pointer("/info/schema").and_then(Value::as_str).is_some_and(|schema| schema.contains("postman"))
+    } else if root
+        .pointer("/info/schema")
+        .and_then(Value::as_str)
+        .is_some_and(|schema| schema.contains("postman"))
         || (root.get("item").is_some() && root.get("info").is_some())
     {
         let name = title("Imported collection");
         let id = slug(&name);
         let mut operations = Vec::new();
-        let items = root.get("item").and_then(Value::as_array).cloned().unwrap_or_default();
+        let items = root
+            .get("item")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         postman_operations(&items, &id, "", &mut operations, &mut skipped);
-        ("postman", name, String::new(), json!({ "type": "none" }), operations)
+        (
+            "postman",
+            name,
+            String::new(),
+            json!({ "type": "none" }),
+            operations,
+        )
     } else {
         return Err(Error::Invalid(
             "spec is not OpenAPI 3, Swagger 2, or a Postman collection".into(),
@@ -886,6 +1465,61 @@ pub fn import_spec(name: Option<&str>, spec: &Value) -> Result<ImportedPackage> 
     Ok(package)
 }
 
+/// Downloads a spec document (up to 1 MiB) through the HTTP helper and its
+/// SSRF policy. Loopback hosts need `REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT=1`.
+pub async fn fetch_spec(url: &str) -> Result<Value> {
+    use tokio::io::AsyncWriteExt;
+    let allow_private = std::env::var("REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT").as_deref() == Ok("1");
+    if !valid_text(url, 2_048, false) || url.contains('@') || contains_secret_material(url) {
+        return Err(Error::Invalid("invalid spec URL".into()));
+    }
+    crate::workflow_http::enforce_host_policy(url, allow_private)?;
+    let request = json!({
+        "method": "GET", "url": url, "headers": { "Accept": "application/json, application/yaml, */*" },
+        "timeout_ms": 20_000, "allow_private_hosts": allow_private, "max_response": MAX_SPEC_BYTES,
+    });
+    let failed = |message: &str| Error::Invalid(format!("could not download the spec: {message}"));
+    let mut child = tokio::process::Command::new("/usr/bin/python3")
+        .args(["-I", "-u"])
+        .arg(crate::workflow_http::helper_path())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| failed("helper did not start"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| failed("helper did not start"))?;
+    stdin
+        .write_all(request.to_string().as_bytes())
+        .await
+        .map_err(|_| failed("helper did not start"))?;
+    drop(stdin);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
+        .await
+        .map_err(|_| failed("timed out"))?
+        .map_err(|_| failed("helper failed"))?;
+    let reply: Value =
+        serde_json::from_slice(&output.stdout).map_err(|_| failed("invalid reply"))?;
+    if reply.get("ok") != Some(&json!(true)) {
+        let status = reply.get("status").and_then(Value::as_u64);
+        return Err(failed(&match status {
+            Some(status) => format!("HTTP {status}"),
+            None => reply["error"]
+                .as_str()
+                .unwrap_or("request failed")
+                .chars()
+                .take(120)
+                .collect(),
+        }));
+    }
+    Ok(reply["body_json_or_text"].clone())
+}
+
 // ---------------------------------------------------------------------------
 // Plugins
 // ---------------------------------------------------------------------------
@@ -898,7 +1532,9 @@ pub fn validate_manifest(manifest: &Value) -> Result<Value> {
         return Err(invalid("larger than 128 KiB"));
     }
     if contains_secret_material(&encoded) {
-        return Err(invalid("contains secret material; reference env variable names instead"));
+        return Err(invalid(
+            "contains secret material; reference env variable names instead",
+        ));
     }
     if manifest.get("manifest_version").and_then(Value::as_u64) != Some(1) {
         return Err(invalid("manifest_version must be 1"));
@@ -917,9 +1553,14 @@ pub fn validate_manifest(manifest: &Value) -> Result<Value> {
     let name = text("name", 120)?;
     let version = text("version", 32)?;
     if let Some(credential) = manifest.get("credential") {
-        let env = credential.get("env_var_name").and_then(Value::as_str).unwrap_or("");
+        let env = credential
+            .get("env_var_name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if !valid_env_name(env) {
-            return Err(invalid("credential.env_var_name must be an environment variable name"));
+            return Err(invalid(
+                "credential.env_var_name must be an environment variable name",
+            ));
         }
     }
     let operations = manifest
@@ -943,21 +1584,27 @@ pub fn validate_manifest(manifest: &Value) -> Result<Value> {
             "http" => {
                 let binding: crate::workflow_http::HttpBinding =
                     serde_json::from_value(operation.get("http").cloned().unwrap_or(Value::Null))
-                        .map_err(|_| invalid(&format!("operation `{op_id}` has an invalid http block")))?;
+                        .map_err(|_| {
+                        invalid(&format!("operation `{op_id}` has an invalid http block"))
+                    })?;
                 binding.validate()?;
                 json!({ "kind": "http", "http": operation["http"] })
             }
             "mcp" => {
                 let binding: crate::mcp_connectors::McpToolBinding =
                     serde_json::from_value(operation.get("mcp").cloned().unwrap_or(Value::Null))
-                        .map_err(|_| invalid(&format!("operation `{op_id}` has an invalid mcp block")))?;
+                        .map_err(|_| {
+                            invalid(&format!("operation `{op_id}` has an invalid mcp block"))
+                        })?;
                 binding.validate()?;
                 json!({ "kind": "mcp_tool", "mcp_tool": operation["mcp"] })
             }
             "script" => {
                 let binding: crate::workflow_code::CodeBinding =
                     serde_json::from_value(operation.get("script").cloned().unwrap_or(Value::Null))
-                        .map_err(|_| invalid(&format!("operation `{op_id}` has an invalid script block")))?;
+                        .map_err(|_| {
+                            invalid(&format!("operation `{op_id}` has an invalid script block"))
+                        })?;
                 binding.validate()?;
                 json!({ "kind": "code", "code": operation["script"] })
             }
@@ -1004,9 +1651,13 @@ fn n8n_node(kind: &str, id: &str, node: &Value, pending: &mut Vec<Value>) -> Opt
             "url": url, "timeout_ms": 15_000 } })
     };
     Some(match short {
-        "manualTrigger" | "start" => json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } }),
+        "manualTrigger" | "start" => {
+            json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } })
+        }
         "webhook" | "scheduleTrigger" | "cron" | "chatTrigger" | "formTrigger" => {
-            note("trigger converted to a manual trigger; recreate the webhook or schedule in the Trigger Inspector");
+            note(
+                "trigger converted to a manual trigger; recreate the webhook or schedule in the Trigger Inspector",
+            );
             json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } })
         }
         "httpRequest" => {
@@ -1044,8 +1695,15 @@ fn n8n_node(kind: &str, id: &str, node: &Value, pending: &mut Vec<Value>) -> Opt
             json!({ "id": id, "kind": "set", "fields": fields })
         }
         "wait" => {
-            let amount = parameters.get("amount").and_then(Value::as_f64).unwrap_or(1.0);
-            let unit = match parameters.get("unit").and_then(Value::as_str).unwrap_or("seconds") {
+            let amount = parameters
+                .get("amount")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0);
+            let unit = match parameters
+                .get("unit")
+                .and_then(Value::as_str)
+                .unwrap_or("seconds")
+            {
                 "minutes" => 60_000.0,
                 "hours" => 3_600_000.0,
                 "days" => 86_400_000.0,
@@ -1059,7 +1717,9 @@ fn n8n_node(kind: &str, id: &str, node: &Value, pending: &mut Vec<Value>) -> Opt
             json!({ "id": id, "kind": "code", "code": { "language": "python", "script": "result = dict(input)" } })
         }
         "if" | "switch" | "filter" | "merge" | "splitInBatches" | "executeWorkflow" => {
-            note("flow-control node kept as a pass-through; rebuild the condition, switch, join, loop or subworkflow");
+            note(
+                "flow-control node kept as a pass-through; rebuild the condition, switch, join, loop or subworkflow",
+            );
             json!({ "id": id, "kind": "set", "fields": { "converted_from": short } })
         }
         _ if kind.contains("langchain") => {
@@ -1067,7 +1727,9 @@ fn n8n_node(kind: &str, id: &str, node: &Value, pending: &mut Vec<Value>) -> Opt
             json!({ "id": id, "kind": "set", "fields": { "converted_from": short } })
         }
         _ => {
-            note("app node has no direct equivalent; replace it with an http, mcp_tool, or imported API operation");
+            note(
+                "app node has no direct equivalent; replace it with an http, mcp_tool, or imported API operation",
+            );
             json!({ "id": id, "kind": "set", "fields": { "converted_from": short } })
         }
     })
@@ -1081,7 +1743,10 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
         .and_then(Value::as_array)
         .filter(|nodes| !nodes.is_empty() && nodes.len() <= 200)
         .ok_or_else(|| Error::Invalid("n8n export must contain 1 to 200 nodes".into()))?;
-    let name = source.get("name").and_then(Value::as_str).unwrap_or("Imported n8n workflow");
+    let name = source
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Imported n8n workflow");
     let mut pending = Vec::new();
     let mut mapped = Vec::new();
     let mut ids: std::collections::BTreeMap<String, String> = Default::default();
@@ -1089,14 +1754,19 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
     let mut dropped = std::collections::BTreeSet::new();
     for (index, node) in nodes.iter().enumerate() {
         let original = node.get("name").and_then(Value::as_str).unwrap_or("node");
-        let kind = node.get("type").and_then(Value::as_str).unwrap_or("unknown");
+        let kind = node
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
         let mut id = slug(original);
         if ids.values().any(|taken| taken == &id) {
             id = format!("{}-{index}", id.chars().take(56).collect::<String>());
         }
         match n8n_node(kind, &id, node, &mut pending) {
             Some(value) => {
-                mapped.push(json!({ "node": original, "type": kind, "id": id, "kind": value["kind"] }));
+                mapped.push(
+                    json!({ "node": original, "type": kind, "id": id, "kind": value["kind"] }),
+                );
                 ids.insert(original.to_owned(), id);
                 converted.push(value);
             }
@@ -1132,7 +1802,9 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
                         "reason": format!("extra incoming connection from `{from}` dropped; use a join node to merge branches") }));
                     continue;
                 }
-                edges.push(json!({ "from": from_id, "from_port": "main", "to": to_id, "to_port": "main" }));
+                edges.push(
+                    json!({ "from": from_id, "from_port": "main", "to": to_id, "to_port": "main" }),
+                );
             }
         }
     }
@@ -1166,8 +1838,10 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
         edges.retain(|edge| edge["from"] != json!(orphan));
         pending.push(json!({ "node": orphan, "type": "trigger", "reason": "additional trigger dropped; a workflow has one root" }));
     }
-    let known: std::collections::BTreeSet<&str> =
-        converted.iter().filter_map(|node| node["id"].as_str()).collect();
+    let known: std::collections::BTreeSet<&str> = converted
+        .iter()
+        .filter_map(|node| node["id"].as_str())
+        .collect();
     edges.retain(|edge| {
         known.contains(edge["from"].as_str().unwrap_or(""))
             && known.contains(edge["to"].as_str().unwrap_or(""))
@@ -1182,7 +1856,11 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
     });
     let validation = serde_json::from_value::<crate::model::Workflow>(workflow.clone())
         .map_err(|error| error.to_string())
-        .and_then(|parsed| parsed.validate_manual().map_err(|error| format!("{error:?}")));
+        .and_then(|parsed| {
+            parsed
+                .validate_manual()
+                .map_err(|error| format!("{error:?}"))
+        });
     Ok(json!({
         "workflow": workflow,
         "report": {
@@ -1203,17 +1881,39 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
 
 impl SqliteStore {
     /// Replaces the tools discovered for a connector (`tools/list` result).
-    pub fn save_connector_tools(&mut self, connector_id: &str, tools: &[Value], now: i64) -> Result<usize> {
+    pub fn save_connector_tools(
+        &mut self,
+        connector_id: &str,
+        tools: &[Value],
+        now: i64,
+    ) -> Result<usize> {
         self.mcp_connector(connector_id)?;
         let tx = self.write()?;
-        tx.execute("DELETE FROM mcp_connector_tools WHERE connector_id=?1", [connector_id])?;
+        tx.execute(
+            "DELETE FROM mcp_connector_tools WHERE connector_id=?1",
+            [connector_id],
+        )?;
         let mut saved = 0;
         for tool in tools.iter().take(128) {
-            let Some(name) = tool.get("name").and_then(Value::as_str).filter(|name| valid_text(name, 64, false)) else {
+            let Some(name) = tool
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| valid_text(name, 64, false))
+            else {
                 continue;
             };
-            let description: String = tool.get("description").and_then(Value::as_str).unwrap_or("").chars().take(400).collect();
-            let schema = tool.get("input_schema").cloned().unwrap_or(json!({})).to_string();
+            let description: String = tool
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(400)
+                .collect();
+            let schema = tool
+                .get("input_schema")
+                .cloned()
+                .unwrap_or(json!({}))
+                .to_string();
             tx.execute(
                 "INSERT OR REPLACE INTO mcp_connector_tools(connector_id,name,description,input_schema,discovered_ms)
                  VALUES (?1,?2,?3,?4,?5)",
@@ -1227,7 +1927,10 @@ impl SqliteStore {
 
     pub fn save_integration_package(&mut self, package: &ImportedPackage, now: i64) -> Result<()> {
         let count: i64 = self.connection.query_row(
-            "SELECT COUNT(*) FROM integration_packages WHERE id<>?1", [&package.id], |row| row.get(0))?;
+            "SELECT COUNT(*) FROM integration_packages WHERE id<>?1",
+            [&package.id],
+            |row| row.get(0),
+        )?;
         if count >= MAX_PACKAGES {
             return Err(Error::Capacity);
         }
@@ -1265,7 +1968,10 @@ impl SqliteStore {
     }
 
     pub fn delete_integration_package(&mut self, id: &str) -> Result<()> {
-        match self.connection.execute("DELETE FROM integration_packages WHERE id=?1", [id])? {
+        match self
+            .connection
+            .execute("DELETE FROM integration_packages WHERE id=?1", [id])?
+        {
             1 => Ok(()),
             _ => Err(Error::NotFound),
         }
@@ -1275,7 +1981,10 @@ impl SqliteStore {
         let manifest = validate_manifest(manifest)?;
         let id = manifest["id"].as_str().unwrap_or_default().to_owned();
         let count: i64 = self.connection.query_row(
-            "SELECT COUNT(*) FROM integration_plugins WHERE id<>?1", [&id], |row| row.get(0))?;
+            "SELECT COUNT(*) FROM integration_plugins WHERE id<>?1",
+            [&id],
+            |row| row.get(0),
+        )?;
         if count >= MAX_PLUGINS {
             return Err(Error::Capacity);
         }
@@ -1319,7 +2028,10 @@ impl SqliteStore {
     }
 
     pub fn remove_plugin(&mut self, id: &str) -> Result<()> {
-        match self.connection.execute("DELETE FROM integration_plugins WHERE id=?1", [id])? {
+        match self
+            .connection
+            .execute("DELETE FROM integration_plugins WHERE id=?1", [id])?
+        {
             1 => Ok(()),
             _ => Err(Error::NotFound),
         }
@@ -1436,29 +2148,67 @@ paths:
         let value = parse_yaml(PETSTORE_YAML).unwrap();
         assert_eq!(value["info"]["title"], json!("Pet Store"));
         assert_eq!(value["info"]["version"], json!("1.0"));
-        assert_eq!(value["servers"][0]["url"], json!("https://pets.example.com/v1"));
-        assert_eq!(value["components"]["schemas"]["NewPet"]["required"], json!(["name"]));
-        assert_eq!(value["paths"]["/pets"]["get"]["parameters"][1]["name"], json!("cursor"));
-        assert!(parse_yaml("a: &anchor\n  b: 1\nc: *anchor").is_err() || parse_yaml("&x a: 1").is_err());
-        assert_eq!(parse_yaml("text: |\n  one\n  two\nn: 3").unwrap(), json!({"text": "one\ntwo", "n": 3}));
+        assert_eq!(
+            value["servers"][0]["url"],
+            json!("https://pets.example.com/v1")
+        );
+        assert_eq!(
+            value["components"]["schemas"]["NewPet"]["required"],
+            json!(["name"])
+        );
+        assert_eq!(
+            value["paths"]["/pets"]["get"]["parameters"][1]["name"],
+            json!("cursor")
+        );
+        assert!(
+            parse_yaml("a: &anchor\n  b: 1\nc: *anchor").is_err() || parse_yaml("&x a: 1").is_err()
+        );
+        assert_eq!(
+            parse_yaml("text: |\n  one\n  two\nn: 3").unwrap(),
+            json!({"text": "one\ntwo", "n": 3})
+        );
     }
 
     #[test]
     fn openapi_yaml_becomes_http_node_operations() {
         let package = import_spec(None, &json!(PETSTORE_YAML)).unwrap();
-        assert_eq!((package.id.as_str(), package.source.as_str()), ("pet-store", "openapi3"));
+        assert_eq!(
+            (package.id.as_str(), package.source.as_str()),
+            ("pet-store", "openapi3")
+        );
         assert_eq!(package.auth["type"], json!("api_key_header"));
         assert_eq!(package.auth["header_name"], json!("X-Pet-Key"));
         assert_eq!(package.operations.len(), 3);
-        assert_eq!(package.skipped, vec!["HEAD /pets/{petId}: method not supported"]);
-        let by = |name: &str| package.operations.iter().find(|op| op["name"] == json!(name)).unwrap();
+        assert_eq!(
+            package.skipped,
+            vec!["HEAD /pets/{petId}: method not supported"]
+        );
+        let by = |name: &str| {
+            package
+                .operations
+                .iter()
+                .find(|op| op["name"] == json!(name))
+                .unwrap()
+        };
         let list = by("listPets");
-        assert_eq!(list["node"]["http"]["url"], json!("https://pets.example.com/v1/pets"));
-        assert_eq!(list["node"]["http"]["query_params"], json!({"limit": "{{input.limit}}"}));
+        assert_eq!(
+            list["node"]["http"]["url"],
+            json!("https://pets.example.com/v1/pets")
+        );
+        assert_eq!(
+            list["node"]["http"]["query_params"],
+            json!({"limit": "{{input.limit}}"})
+        );
         let create = by("createPet");
-        assert_eq!(create["node"]["http"]["body_json"], json!({"name": "{{input.name}}", "tag": "{{input.tag}}"}));
+        assert_eq!(
+            create["node"]["http"]["body_json"],
+            json!({"name": "{{input.name}}", "tag": "{{input.tag}}"})
+        );
         let delete = by("deletePet");
-        assert_eq!(delete["node"]["http"]["url"], json!("https://pets.example.com/v1/pets/{{input.petId}}"));
+        assert_eq!(
+            delete["node"]["http"]["url"],
+            json!("https://pets.example.com/v1/pets/{{input.petId}}")
+        );
         assert_eq!(delete["node"]["http"]["method"], json!("DELETE"));
         for operation in &package.operations {
             let binding: crate::workflow_http::HttpBinding =
@@ -1474,8 +2224,14 @@ paths:
             "paths": {"/orders": {"post": {"operationId": "createOrder", "parameters": [
                 {"in": "body", "name": "body", "schema": {"properties": {"sku": {}, "qty": {}}}}]}}}});
         let package = import_spec(Some("Legacy API"), &swagger).unwrap();
-        assert_eq!((package.source.as_str(), package.auth["type"].as_str()), ("swagger2", Some("basic_auth")));
-        assert_eq!(package.operations[0]["node"]["http"]["url"], json!("https://api.legacy.test/v2/orders"));
+        assert_eq!(
+            (package.source.as_str(), package.auth["type"].as_str()),
+            ("swagger2", Some("basic_auth"))
+        );
+        assert_eq!(
+            package.operations[0]["node"]["http"]["url"],
+            json!("https://api.legacy.test/v2/orders")
+        );
         assert_eq!(package.operations[0]["body_fields"], json!(["qty", "sku"]));
 
         let postman = json!({"info": {"name": "Shop", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
@@ -1484,8 +2240,14 @@ paths:
         let package = import_spec(None, &postman).unwrap();
         assert_eq!(package.source, "postman");
         assert_eq!(package.operations[0]["name"], json!("Orders / Get order"));
-        assert_eq!(package.operations[0]["node"]["http"]["url"], json!("{{input.baseUrl}}/orders/{{input.orderId}}"));
-        assert_eq!(package.operations[0]["node"]["http"]["query_params"], json!({"expand": "{{input.expand}}"}));
+        assert_eq!(
+            package.operations[0]["node"]["http"]["url"],
+            json!("{{input.baseUrl}}/orders/{{input.orderId}}")
+        );
+        assert_eq!(
+            package.operations[0]["node"]["http"]["query_params"],
+            json!({"expand": "{{input.expand}}"})
+        );
 
         assert!(import_spec(None, &json!({"hello": "world"})).is_err());
         assert!(import_spec(None, &json!({"openapi": "3.0.0", "paths": {}})).is_err());
@@ -1501,8 +2263,14 @@ paths:
                 {"id": "search", "type": "mcp", "mcp": {"connector_id": "files", "tool_name": "search"}},
                 {"id": "shape", "type": "script", "script": {"script": "result = {'ok': True}"}}]});
         let normalised = validate_manifest(&manifest).unwrap();
-        assert_eq!(normalised["operations"][0]["action_id"], json!("plugin:weather:forecast"));
-        assert_eq!(normalised["operations"][1]["node"]["kind"], json!("mcp_tool"));
+        assert_eq!(
+            normalised["operations"][0]["action_id"],
+            json!("plugin:weather:forecast")
+        );
+        assert_eq!(
+            normalised["operations"][1]["node"]["kind"],
+            json!("mcp_tool")
+        );
         assert_eq!(normalised["operations"][2]["node"]["kind"], json!("code"));
 
         let broken = |edit: fn(&mut Value)| {
@@ -1514,8 +2282,13 @@ paths:
         assert!(broken(|m| m["id"] = json!("bad id")));
         assert!(broken(|m| m["operations"][0]["type"] = json!("wasm")));
         assert!(broken(|m| m["operations"][1]["id"] = json!("forecast")));
-        assert!(broken(|m| m["credential"]["env_var_name"] = json!("not an env")));
-        assert!(broken(|m| m["operations"][0]["http"]["headers"] = json!({"Authorization": "Bearer sk-abcdefghijklmnopqrstuvwxyz123456"})));
+        assert!(broken(
+            |m| m["credential"]["env_var_name"] = json!("not an env")
+        ));
+        assert!(broken(
+            |m| m["operations"][0]["http"]["headers"] =
+                json!({"Authorization": "Bearer sk-abcdefghijklmnopqrstuvwxyz123456"})
+        ));
         assert!(broken(|m| m["operations"] = json!([])));
     }
 
@@ -1541,32 +2314,80 @@ paths:
         assert_eq!(report["mapped"].as_array().unwrap().len(), 5);
         let workflow = &converted["workflow"];
         assert_eq!(workflow["permission_mode"], json!("plan"));
-        let node = |id: &str| workflow["nodes"].as_array().unwrap().iter().find(|n| n["id"] == json!(id)).unwrap();
+        let node = |id: &str| {
+            workflow["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["id"] == json!(id))
+                .unwrap()
+        };
         assert_eq!(node("fetch-lead")["http"]["method"], json!("POST"));
         assert_eq!(node("tag")["fields"], json!({"stage": "new"}));
         assert_eq!(node("pause")["wait_ms"], json!(120_000));
         let reasons = report["pending"].to_string();
-        assert!(reasons.contains("no direct equivalent") && reasons.contains("extra incoming connection"));
+        assert!(
+            reasons.contains("no direct equivalent")
+                && reasons.contains("extra incoming connection")
+        );
         assert!(convert_n8n(&json!({"nodes": []})).is_err());
     }
 
     #[test]
     fn catalogs_cover_the_requested_apps_without_secrets() {
-        for id in ["gmail", "google-drive", "google-sheets", "google-calendar", "notion", "slack", "github",
-                   "linear", "jira", "trello", "stripe", "hubspot", "postgres", "mysql", "supabase", "aws-s3", "airtable"] {
+        for id in [
+            "gmail",
+            "google-drive",
+            "google-sheets",
+            "google-calendar",
+            "notion",
+            "slack",
+            "github",
+            "linear",
+            "jira",
+            "trello",
+            "stripe",
+            "hubspot",
+            "postgres",
+            "mysql",
+            "supabase",
+            "aws-s3",
+            "airtable",
+        ] {
             assert!(mcp_preset(id).is_some(), "{id}");
         }
-        for id in ["whatsapp-evolution", "telegram", "discord", "chatwoot", "twilio", "sendgrid", "clickup",
-                   "todoist", "mongodb", "redis", "pipedrive", "woocommerce", "elevenlabs", "apify", "openai",
-                   "anthropic", "google-gemini", "openrouter", "ollama"] {
+        for id in [
+            "whatsapp-evolution",
+            "telegram",
+            "discord",
+            "chatwoot",
+            "twilio",
+            "sendgrid",
+            "clickup",
+            "todoist",
+            "mongodb",
+            "redis",
+            "pipedrive",
+            "woocommerce",
+            "elevenlabs",
+            "apify",
+            "openai",
+            "anthropic",
+            "google-gemini",
+            "openrouter",
+            "ollama",
+        ] {
             assert!(credential_template(id).is_some(), "{id}");
         }
         for template in CREDENTIAL_TEMPLATES {
             assert!(valid_env_name(template.env_var_name), "{}", template.id);
             assert!(valid_id(template.id));
         }
-        assert!(MCP_PRESETS.iter().all(|preset| valid_id(preset.id)
-            && preset.api_key_env.is_none_or(valid_env_name)));
+        assert!(
+            MCP_PRESETS
+                .iter()
+                .all(|preset| valid_id(preset.id) && preset.api_key_env.is_none_or(valid_env_name))
+        );
         assert_eq!(slug("Pet Store (v2)!"), "pet-store-v2");
     }
 }

@@ -157,10 +157,12 @@ pub async fn dispatch(call: &McpCall) -> std::result::Result<Value, McpFailure> 
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    if let Some(name) = &call.api_key_env
-        && let Some(value) = std::env::var_os(name)
-    {
-        command.env(name, value);
+    if let Some(name) = &call.api_key_env {
+        // The bearer may be an OAuth2 connection's token (renewed on demand).
+        crate::oauth_connections::refresh_for_env(name).await;
+        if let Some(value) = crate::oauth_connections::secret_value(name) {
+            command.env(name, value);
+        }
     }
     let mut child = command.spawn().map_err(|_| transport())?;
     let mut stdin = child.stdin.take().ok_or_else(transport)?;

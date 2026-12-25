@@ -438,6 +438,13 @@ impl SqliteStore {
             .unwrap_or_else(|| kind.default_header())
             .to_owned();
         validate_header_name(&header_name)?;
+        if let Some(id) = draft.id.as_deref()
+            && self.find_oauth_connection(id)?.is_some()
+        {
+            return Err(Error::Conflict(
+                "an OAuth connection already uses this id".into(),
+            ));
+        }
         let prefix = draft
             .prefix
             .clone()
@@ -702,6 +709,22 @@ impl SqliteStore {
         workspace_id: &str,
         profile_id: &str,
     ) -> Result<CredentialAuthSpec> {
+        if let Some(oauth) = self.find_oauth_connection(profile_id)? {
+            // An OAuth2 connection is used like a bearer profile whose secret
+            // is the in-memory access token.
+            if oauth.workspace_id != workspace_id && oauth.workspace_id != DEFAULT_WORKSPACE {
+                return Err(Error::Invalid(
+                    "credential profile belongs to another workspace".into(),
+                ));
+            }
+            return Ok(CredentialAuthSpec {
+                kind: "bearer_token".into(),
+                header_name: "Authorization".into(),
+                prefix: "Bearer ".into(),
+                env_var_name: crate::oauth_connections::token_env_name(&oauth.id),
+                secondary_env_var_name: None,
+            });
+        }
         let profile = load_profile(self, profile_id)?;
         if profile.workspace_id != workspace_id && profile.workspace_id != DEFAULT_WORKSPACE {
             return Err(Error::Invalid(

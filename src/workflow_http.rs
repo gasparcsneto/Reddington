@@ -181,7 +181,7 @@ fn reject_header(name: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-fn helper_path() -> PathBuf {
+pub(crate) fn helper_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("integrations/http_request.py")
 }
 
@@ -430,7 +430,8 @@ pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpRespon
         command.env(name, value);
     }
     if let Some(auth) = &prepared.credential_auth {
-        if let Some(value) = std::env::var_os(&auth.env_var_name) {
+        crate::oauth_connections::refresh_for_env(&auth.env_var_name).await;
+        if let Some(value) = crate::oauth_connections::secret_value(&auth.env_var_name) {
             command.env(&auth.env_var_name, value);
         }
         if let Some(name) = &auth.secondary_env_var_name

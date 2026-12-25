@@ -348,6 +348,7 @@ impl SqliteStore {
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
+        crate::oauth_connections::sync_registry(&connection)?;
         std::fs::create_dir_all(&files_root).ok();
         Ok(Self {
             connection,

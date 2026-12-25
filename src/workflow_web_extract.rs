@@ -322,7 +322,8 @@ pub async fn dispatch(prepared: &PreparedExtract) -> std::result::Result<Value, 
         command.env("REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT", "1");
     }
     if let Some(auth) = &prepared.credential_auth {
-        if let Some(value) = std::env::var_os(&auth.env_var_name) {
+        crate::oauth_connections::refresh_for_env(&auth.env_var_name).await;
+        if let Some(value) = crate::oauth_connections::secret_value(&auth.env_var_name) {
             command.env(&auth.env_var_name, value);
         }
         if let Some(name) = &auth.secondary_env_var_name
