@@ -217,7 +217,7 @@ fn migrates_schema_26_by_adding_permission_gates() {
     drop(store);
     let previous = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
     previous
-        .execute_batch("DROP TABLE side_chat_messages; DROP TABLE side_chat_threads; DROP TABLE session_checkpoints; DROP TABLE workspace_routine_runs; DROP TABLE workspace_routines; DROP TABLE workspace_memory; DROP TABLE agent_delegation_traces; DROP TABLE agent_profile_events; DROP TABLE agent_profiles; DROP TABLE workflow_permission_gates; PRAGMA user_version=26;")
+        .execute_batch("DROP TABLE workflow_subworkflow_traces; DROP TABLE workflow_switch_traces; DROP TABLE mcp_connectors; DROP TABLE studio_skills; ALTER TABLE steps DROP COLUMN chosen_branch; DROP TABLE side_chat_messages; DROP TABLE side_chat_threads; DROP TABLE session_checkpoints; DROP TABLE workspace_routine_runs; DROP TABLE workspace_routines; DROP TABLE workspace_memory; DROP TABLE agent_delegation_traces; DROP TABLE agent_profile_events; DROP TABLE agent_profiles; DROP TABLE workflow_permission_gates; PRAGMA user_version=26;")
         .unwrap();
     drop(previous);
     let store = database.open();

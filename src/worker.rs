@@ -10,7 +10,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Condition
             | NodeKind::Wait
             | NodeKind::Join
-            | NodeKind::Batch => {}
+            | NodeKind::Batch
+            | NodeKind::Switch => {}
             NodeKind::Trigger => {
                 input = crate::workflow_nodes::apply_trigger_payload(node, input, 0)
                     .map_err(|_| Failure::InvalidOutput)?;
@@ -23,7 +24,9 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Llm
             | NodeKind::Agent
             | NodeKind::Memory
-            | NodeKind::Checkpoint => {
+            | NodeKind::Checkpoint
+            | NodeKind::Subworkflow
+            | NodeKind::McpTool => {
                 return Err(Failure::InvalidOutput);
             }
         }

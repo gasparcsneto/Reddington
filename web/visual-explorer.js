@@ -2,6 +2,7 @@ const tabs = [
   { id: 'providers', label: 'AIs' },
   { id: 'agents', label: 'Agents' },
   { id: 'skills', label: 'Skills' },
+  { id: 'tools', label: 'Tools / MCP' },
   { id: 'workflows', label: 'Workflows' },
   { id: 'routines', label: 'Routines' },
   { id: 'memory', label: 'Memory' },
@@ -20,7 +21,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine }) {
+export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector }) {
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
   const tabList = document.getElementById('explorer-tabs')
@@ -35,7 +36,11 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
   const checkpointPanel = document.getElementById('checkpoint-create-panel')
   const checkpointForm = document.getElementById('checkpoint-create')
   const checkpointImport = document.getElementById('checkpoint-import')
-  const state = { catalog: { providers: [], agents: [], skills: [], workflows: [], routines: [], memory: [], checkpoints: [] }, tab: 'providers' }
+  const skillPanel = document.getElementById('skill-create-panel')
+  const skillForm = document.getElementById('skill-create')
+  const mcpPanel = document.getElementById('mcp-create-panel')
+  const mcpForm = document.getElementById('mcp-create')
+  const state = { catalog: { providers: [], agents: [], skills: [], studio_skills: [], mcp_connectors: [], workflows: [], routines: [], memory: [], checkpoints: [] }, tab: 'providers', editingSkill: null }
 
   function setStatus(text, error = false) {
     status.textContent = text
@@ -56,6 +61,39 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
     meta.textContent = entry.meta
     button.append(title, meta)
     for (const item of entry.badges ?? []) button.append(badge(item.text, item.kind))
+    if (entry.tab === 'skills' && entry.skill?.prompt_template) {
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const edit = document.createElement('button')
+      edit.type = 'button'
+      edit.textContent = 'Edit'
+      edit.onclick = event => {
+        event.stopPropagation()
+        fillSkillForm(entry.skill)
+      }
+      const toggle = document.createElement('button')
+      toggle.type = 'button'
+      toggle.textContent = entry.skill.enabled ? 'Disable' : 'Enable'
+      toggle.onclick = event => {
+        event.stopPropagation()
+        onToggleSkill?.(entry.skill)
+      }
+      actions.append(edit, toggle)
+      button.append(actions)
+    }
+    if (entry.tab === 'tools') {
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const check = document.createElement('button')
+      check.type = 'button'
+      check.textContent = 'Check'
+      check.onclick = event => {
+        event.stopPropagation()
+        onCheckConnector?.(entry.connector)
+      }
+      actions.append(check)
+      button.append(actions)
+    }
     if (entry.tab === 'checkpoints') {
       const actions = document.createElement('span')
       actions.className = 'explorer-actions'
@@ -143,7 +181,21 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
         }))
     }
     if (state.tab === 'skills') {
-      return state.catalog.skills
+      const studio = (state.catalog.studio_skills ?? [])
+        .filter(skill => matches(query, [skill.id, skill.name, skill.description, ...(skill.tags ?? [])]))
+        .map(skill => ({
+          tab: 'skills',
+          id: skill.id,
+          kind: 'llm',
+          title: skill.name,
+          meta: `${skill.id} · ${skill.preferred_model_class} · ${skill.enabled ? 'enabled' : 'disabled'}`,
+          badges: [
+            { text: skill.preferred_model_class, kind: skill.preferred_model_class === 'any' ? 'skill' : skill.preferred_model_class },
+            { text: skill.enabled ? 'enabled' : 'disabled', kind: 'workflow' },
+          ],
+          skill,
+        }))
+      const published = (state.catalog.skills ?? [])
         .filter(skill => matches(query, [skill.id, skill.title]))
         .map(skill => ({
           tab: 'skills',
@@ -151,8 +203,26 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
           kind: 'llm',
           title: skill.title,
           meta: `${skill.id} · revision ${skill.revision}`,
-          badges: [{ text: 'skill', kind: 'skill' }],
+          badges: [{ text: 'published', kind: 'skill' }],
           skill,
+        }))
+      return [...studio, ...published]
+    }
+    if (state.tab === 'tools') {
+      return (state.catalog.mcp_connectors ?? [])
+        .filter(connector => matches(query, [connector.id, connector.name, connector.transport, ...(connector.tags ?? [])]))
+        .map(connector => ({
+          tab: 'tools',
+          id: connector.id,
+          kind: 'mcp_tool',
+          title: connector.name,
+          meta: `${connector.id} · ${connector.transport} · ${connector.health_status}`,
+          badges: [
+            { text: connector.transport, kind: 'skill' },
+            { text: connector.health_status, kind: connector.health_status === 'healthy' ? 'local' : 'workflow' },
+            { text: connector.enabled ? 'enabled' : 'disabled', kind: 'workflow' },
+          ],
+          connector,
         }))
     }
     if (state.tab === 'routines') {
@@ -232,6 +302,8 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
     if (routinePanel) routinePanel.hidden = state.tab !== 'routines'
     if (memoryPanel) memoryPanel.hidden = state.tab !== 'memory'
     if (checkpointPanel) checkpointPanel.hidden = state.tab !== 'checkpoints'
+    if (skillPanel) skillPanel.hidden = state.tab !== 'skills'
+    if (mcpPanel) mcpPanel.hidden = state.tab !== 'tools'
     list.replaceChildren()
     const items = entries()
     if (!items.length) {
@@ -251,7 +323,9 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
       const routines = state.catalog.routines?.length ?? 0
       const memory = state.catalog.memory?.length ?? 0
       const checkpoints = state.catalog.checkpoints?.length ?? 0
-      setStatus(`${state.catalog.providers.length} AIs · ${state.catalog.agents.length} agents · ${state.catalog.skills.length} skills · ${routines} routines · ${memory} memory · ${checkpoints} checkpoints`)
+      const skills = (state.catalog.studio_skills?.length ?? 0) + (state.catalog.skills?.length ?? 0)
+      const tools = state.catalog.mcp_connectors?.length ?? 0
+      setStatus(`${state.catalog.providers.length} AIs · ${state.catalog.agents.length} agents · ${skills} skills · ${tools} tools · ${routines} routines · ${memory} memory · ${checkpoints} checkpoints`)
       render()
     } catch (error) {
       setStatus(error.message, true)
@@ -277,6 +351,19 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
       }
       if ([...agentSelect.options].some(option => option.value === current)) agentSelect.value = current
     }
+  }
+
+  function fillSkillForm(skill) {
+    state.editingSkill = skill.id
+    document.getElementById('skill-create-id').value = skill.id
+    document.getElementById('skill-create-id').readOnly = true
+    document.getElementById('skill-create-name').value = skill.name
+    document.getElementById('skill-create-description').value = skill.description ?? ''
+    document.getElementById('skill-create-template').value = skill.prompt_template ?? ''
+    document.getElementById('skill-create-tags').value = (skill.tags ?? []).join(', ')
+    document.getElementById('skill-create-class').value = skill.preferred_model_class ?? 'any'
+    document.getElementById('skill-create-tools').value = (skill.allowed_tool_ids ?? []).join(', ')
+    if (skillPanel) skillPanel.open = true
   }
 
   search.addEventListener('input', render)
@@ -384,6 +471,60 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
         checkpointImport.reset()
         await refresh()
         setStatus('Teleport bundle imported.')
+      } catch (error) {
+        setStatus(error.message, true)
+      }
+    }
+  }
+  if (skillForm) {
+    skillForm.onsubmit = async event => {
+      event.preventDefault()
+      if (!onSaveSkill) return
+      const id = document.getElementById('skill-create-id').value.trim()
+      const draft = {
+        name: document.getElementById('skill-create-name').value.trim(),
+        description: document.getElementById('skill-create-description').value.trim(),
+        prompt_template: document.getElementById('skill-create-template').value.trim(),
+        tags: document.getElementById('skill-create-tags').value.split(',').map(item => item.trim()).filter(Boolean),
+        preferred_model_class: document.getElementById('skill-create-class').value,
+        allowed_tool_ids: document.getElementById('skill-create-tools').value.split(',').map(item => item.trim()).filter(Boolean),
+        enabled: true,
+      }
+      try {
+        await onSaveSkill({ id, ...draft, editing: Boolean(state.editingSkill) })
+        skillForm.reset()
+        document.getElementById('skill-create-id').readOnly = false
+        state.editingSkill = null
+        await refresh()
+        setStatus('Skill saved.')
+      } catch (error) {
+        setStatus(error.message, true)
+      }
+    }
+  }
+  if (mcpForm) {
+    mcpForm.onsubmit = async event => {
+      event.preventDefault()
+      if (!onSaveConnector) return
+      const transport = document.getElementById('mcp-create-transport').value
+      const draft = {
+        id: document.getElementById('mcp-create-id').value.trim(),
+        name: document.getElementById('mcp-create-name').value.trim(),
+        transport,
+        tags: document.getElementById('mcp-create-tags').value.split(',').map(item => item.trim()).filter(Boolean),
+        enabled: true,
+      }
+      const endpoint = document.getElementById('mcp-create-endpoint').value.trim()
+      const command = document.getElementById('mcp-create-command').value.trim()
+      const secret = document.getElementById('mcp-create-secret').value.trim()
+      if (transport === 'http' && endpoint) draft.endpoint = endpoint
+      if (transport === 'stdio' && command) draft.command = command
+      if (secret) draft.api_key_env = secret
+      try {
+        await onSaveConnector(draft)
+        mcpForm.reset()
+        await refresh()
+        setStatus('MCP connector saved.')
       } catch (error) {
         setStatus(error.message, true)
       }

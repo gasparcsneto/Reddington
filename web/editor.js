@@ -10,6 +10,8 @@ import { agentProfiles } from './agent-profiles.js'
 import { workspaceStudio } from './workspace.js'
 import { checkpointStudio } from './checkpoints.js'
 import { sideChatStudio } from './side-chat.js'
+import { skillRegistry } from './skill-registry.js'
+import { mcpConnectors } from './mcp-connectors.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -23,6 +25,8 @@ const agents = agentProfiles(request)
 const workspace = workspaceStudio(request)
 const checkpoints = checkpointStudio(request)
 const sideChat = sideChatStudio(request)
+const skills = skillRegistry(request)
+const connectors = mcpConnectors(request)
 const views = studioViews()
 const explorer = visualExplorer({
   request,
@@ -76,6 +80,28 @@ const explorer = visualExplorer({
   onRunRoutine: async (id) => {
     const result = await workspace.runRoutine(id)
     await inspectRoutineResult(result)
+  },
+  onSaveSkill: async (draft) => {
+    const { editing, ...payload } = draft
+    if (editing) {
+      const { id, ...update } = payload
+      await skills.update(id, update)
+    } else {
+      await skills.create(payload)
+    }
+    await explorer.refresh()
+  },
+  onToggleSkill: async (skill) => {
+    await skills.setEnabled(skill.id, !skill.enabled)
+    await explorer.refresh()
+  },
+  onSaveConnector: async (draft) => {
+    await connectors.create(draft)
+    await explorer.refresh()
+  },
+  onCheckConnector: async (connector) => {
+    await connectors.check(connector.id)
+    await explorer.refresh()
   },
   onPlanRoutine: async (id) => {
     const result = await workspace.planRoutine(id)
@@ -350,7 +376,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -432,6 +458,28 @@ function draw() {
         badges.append(targetBadge)
       }
     }
+    if (node.kind === 'switch') {
+      const binding = node.switch ?? { rules: [], default_branch: 'default' }
+      const switchBadge = document.createElement('span')
+      switchBadge.className = 'node-badge'
+      switchBadge.textContent = `${binding.rules?.length ?? 0} rules · ${(binding.rules ?? []).map(rule => rule.branch).concat(binding.default_branch ?? 'default').join(', ')}`
+      badges.append(switchBadge)
+    }
+    if (node.kind === 'subworkflow') {
+      const binding = node.subworkflow ?? {}
+      const workflow = (explorer.catalog()?.workflows ?? []).find(item => item.id === binding.workflow_id)
+      const subBadge = document.createElement('span')
+      subBadge.className = 'node-badge'
+      subBadge.textContent = `${workflow?.name ?? binding.workflow_id ?? 'workflow'} · depth ${binding.max_depth ?? 4}`
+      badges.append(subBadge)
+    }
+    if (node.kind === 'mcp_tool') {
+      const connector = connectors.connector(node.mcp_tool?.connector_id)
+      const mcpBadge = document.createElement('span')
+      mcpBadge.className = 'node-badge'
+      mcpBadge.textContent = connector?.name ?? node.mcp_tool?.connector_id ?? 'MCP'
+      badges.append(mcpBadge)
+    }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
       skillBadge.className = 'node-badge'
@@ -439,8 +487,11 @@ function draw() {
       badges.append(skillBadge)
     }
     element.append(badges)
-    const ports = { manual: ['output'], trigger: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
-    for (const port of ports[node.kind] ?? ['input', 'output']) {
+    const switchPorts = node.kind === 'switch'
+      ? ['input', ...((node.switch?.rules ?? []).map(rule => rule.branch)), node.switch?.default_branch ?? 'default']
+      : null
+    const ports = switchPorts ?? { manual: ['output'], trigger: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }[node.kind] ?? ['input', 'output']
+    for (const port of ports) {
       const role = port === 'input' ? 'input' : 'output'
       const name = port === 'input' || port === 'output' ? 'main' : port
       element.append(makePort(node, role, name, `port port-${port}`))
@@ -451,6 +502,14 @@ function draw() {
         const label = document.createElement('span')
         label.className = `branch-label branch-label-${branch}`
         label.textContent = branch === 'true' ? 'True' : 'False'
+        element.append(label)
+      }
+    }
+    if (node.kind === 'switch') {
+      for (const branch of ports.filter(port => port !== 'input')) {
+        const label = document.createElement('span')
+        label.className = 'branch-label'
+        label.textContent = branch
         element.append(label)
       }
     }
@@ -529,6 +588,9 @@ function renderInspector() {
   byId('trigger-fields').hidden = selected?.kind !== 'trigger'
   byId('memory-node-fields').hidden = selected?.kind !== 'memory'
   byId('checkpoint-fields').hidden = selected?.kind !== 'checkpoint'
+  byId('switch-fields').hidden = selected?.kind !== 'switch'
+  byId('subworkflow-fields').hidden = selected?.kind !== 'subworkflow'
+  byId('mcp-tool-fields').hidden = selected?.kind !== 'mcp_tool'
   byId('routine-inspector').hidden = !(selected?.kind === 'trigger' || selected?.kind === 'memory')
   if (selected?.kind === 'agent') {
     fillAgentSelects()
@@ -576,6 +638,25 @@ function renderInspector() {
     byId('memory-node-tags').value = (binding.tags ?? []).join(', ')
     fillRoutineSelect()
   }
+  if (selected?.kind === 'switch') {
+    const binding = selected.switch ?? { rules: [], default_branch: 'default' }
+    byId('switch-rules').value = JSON.stringify(binding.rules ?? [], null, 2)
+    byId('switch-default').value = binding.default_branch ?? 'default'
+    renderSwitchTrace(selected.id)
+  }
+  if (selected?.kind === 'subworkflow') {
+    const binding = selected.subworkflow ?? {}
+    byId('subworkflow-id').value = binding.workflow_id ?? ''
+    byId('subworkflow-map').value = binding.input_map ? JSON.stringify(binding.input_map, null, 2) : ''
+    byId('subworkflow-mode').value = binding.permission_mode ?? ''
+    byId('subworkflow-depth').value = binding.max_depth ?? 4
+    renderSubworkflowTrace(selected.id)
+  }
+  if (selected?.kind === 'mcp_tool') {
+    fillSelect('mcp-tool-connector', connectors.connectors().map(item => [item.id, `${item.name} · ${item.transport}`]), 'Select a connector')
+    byId('mcp-tool-connector').value = selected.mcp_tool?.connector_id ?? ''
+    byId('mcp-tool-name').value = selected.mcp_tool?.tool_name ?? ''
+  }
   if (selected?.kind === 'llm') {
     const binding = selected.model ?? {}
     byId('llm-provider').value = binding.provider_id ?? ''
@@ -602,6 +683,8 @@ function renderInspector() {
   byId('add-trigger-node').hidden = state.doc.schema_version === 2
   byId('add-memory-node').hidden = state.doc.schema_version === 2
   byId('add-checkpoint-node').hidden = state.doc.schema_version === 2
+  byId('add-switch-node').hidden = state.doc.schema_version === 2
+  byId('add-subworkflow-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -610,8 +693,22 @@ function renderInspector() {
   byId('port-types').textContent = isJoin ? 'Named inputs · JSON object output'
     : condition ? 'JSON object · True and False outputs' : editable ? 'Input and output · JSON object' : 'Output · JSON object'
   const incoming = state.doc.edges.find((edge) => edge.to === selected?.id)
-  byId('source-port-control').hidden = isJoin || !['true', 'false'].includes(incoming?.from_port)
-  byId('source-port').value = incoming?.from_port === 'false' ? 'false' : 'true'
+  const sourceNode = incoming ? state.doc.nodes.find(node => node.id === incoming.from) : null
+  const switchBranches = sourceNode?.kind === 'switch'
+    ? [...(sourceNode.switch?.rules ?? []).map(rule => rule.branch), sourceNode.switch?.default_branch ?? 'default']
+    : []
+  const sourcePort = byId('source-port')
+  sourcePort.replaceChildren()
+  if (switchBranches.length) {
+    for (const branch of switchBranches) sourcePort.add(new Option(branch, branch))
+    byId('source-port-control').hidden = isJoin
+    sourcePort.value = incoming?.from_port ?? switchBranches[0]
+  } else {
+    sourcePort.add(new Option('True', 'true'))
+    sourcePort.add(new Option('False', 'false'))
+    byId('source-port-control').hidden = isJoin || !['true', 'false'].includes(incoming?.from_port)
+    sourcePort.value = incoming?.from_port === 'false' ? 'false' : 'true'
+  }
   if (editable && !isJoin) {
     if (!incoming) previous.add(new Option('Select a source', ''))
     for (const node of availableSources(selected)) {
@@ -658,7 +755,7 @@ function renderJoin(node) {
     const selectSource = document.createElement('select')
     selectSource.add(new Option('Choose a source', ''))
     for (const source of sources) {
-      for (const fromPort of source.kind === 'condition' ? ['true', 'false'] : ['main']) {
+      for (const fromPort of source.kind === 'condition' ? ['true', 'false'] : source.kind === 'switch' ? [...(source.switch?.rules ?? []).map(rule => rule.branch), source.switch?.default_branch ?? 'default'] : ['main']) {
         selectSource.add(new Option(`${source.id} · ${fromPort}`, `${source.id}:${fromPort}`))
       }
     }
@@ -859,6 +956,9 @@ function storeInspector() {
   storeTrigger()
   storeMemory()
   storeCheckpoint()
+  storeSwitch()
+  storeSubworkflow()
+  storeMcpTool()
   storeNodePermission()
 }
 
@@ -1028,6 +1128,97 @@ function storeCheckpoint() {
   if (byId('checkpoint-locality').value) checkpoint.target_locality = byId('checkpoint-locality').value
   node.checkpoint = checkpoint
   markDirty()
+}
+
+function storeSwitch() {
+  const node = selectedNode()
+  if (node?.kind !== 'switch') return
+  const rules = JSON.parse(byId('switch-rules').value || '[]')
+  if (!Array.isArray(rules) || !rules.length) throw new Error('Enter at least one switch rule.')
+  const defaultBranch = byId('switch-default').value.trim() || 'default'
+  node.switch = { rules, default_branch: defaultBranch }
+  markDirty()
+}
+
+function storeSubworkflow() {
+  const node = selectedNode()
+  if (node?.kind !== 'subworkflow') return
+  const workflowId = byId('subworkflow-id').value.trim()
+  if (!workflowId) throw new Error('Enter a target workflow ID.')
+  const mapText = byId('subworkflow-map').value.trim()
+  const inputMap = mapText ? JSON.parse(mapText) : undefined
+  const mode = byId('subworkflow-mode').value
+  const depth = Number(byId('subworkflow-depth').value || 4)
+  node.subworkflow = {
+    workflow_id: workflowId,
+    ...(inputMap ? { input_map: inputMap } : {}),
+    ...(mode ? { permission_mode: mode } : {}),
+    max_depth: depth,
+  }
+  markDirty()
+}
+
+function storeMcpTool() {
+  const node = selectedNode()
+  if (node?.kind !== 'mcp_tool') return
+  const connector = byId('mcp-tool-connector').value
+  if (!connector) throw new Error('Select an MCP connector.')
+  const tool = byId('mcp-tool-name').value.trim()
+  node.mcp_tool = { connector_id: connector, ...(tool ? { tool_name: tool } : {}) }
+  markDirty()
+}
+
+function renderSwitchTrace(nodeId) {
+  const panel = byId('switch-node-trace')
+  if (!panel) return
+  const trace = (state.runView?.switch_traces ?? []).find(item => item.node_id === nodeId)
+  panel.textContent = trace
+    ? JSON.stringify(trace, null, 2)
+    : state.run ? 'No switch decision for this node yet.' : 'Select a run to inspect this switch.'
+}
+
+function renderSubworkflowTrace(nodeId) {
+  const panel = byId('subworkflow-node-trace')
+  if (!panel) return
+  const trace = (state.runView?.subworkflow_traces ?? []).find(item => item.node_id === nodeId)
+  panel.textContent = trace
+    ? JSON.stringify(trace, null, 2)
+    : state.run ? 'No nested trace for this subworkflow yet.' : 'Select a run to inspect this subworkflow.'
+}
+
+function renderSwitchAndSubworkflowTraces(view) {
+  const switchList = byId('switch-trace-list')
+  const subList = byId('subworkflow-trace-list')
+  if (switchList) {
+    switchList.replaceChildren()
+    const traces = view?.switch_traces ?? []
+    if (!traces.length) {
+      const empty = document.createElement('li')
+      empty.textContent = 'No switch decisions in this run.'
+      switchList.append(empty)
+    } else {
+      for (const trace of traces) {
+        const item = document.createElement('li')
+        item.textContent = `${trace.node_id} → ${trace.branch}${trace.matched_rule == null ? ' · default' : ` · rule ${trace.matched_rule}`}`
+        switchList.append(item)
+      }
+    }
+  }
+  if (subList) {
+    subList.replaceChildren()
+    const traces = view?.subworkflow_traces ?? []
+    if (!traces.length) {
+      const empty = document.createElement('li')
+      empty.textContent = 'No nested subworkflow traces in this run.'
+      subList.append(empty)
+    } else {
+      for (const trace of traces) {
+        const item = document.createElement('li')
+        item.textContent = `${trace.node_id} · ${trace.workflow_id} · depth ${trace.depth} · ${trace.status} · ${(trace.steps ?? []).map(step => step.id).join(' → ')}`
+        subList.append(item)
+      }
+    }
+  }
 }
 
 function addTriggerNode(binding) {
@@ -1284,6 +1475,10 @@ async function save() {
 }
 
 function drawRun(run) {
+  state.runView = run
+  renderSwitchAndSubworkflowTraces(run)
+  if (selectedNode()?.kind === 'switch') renderSwitchTrace(selectedNode().id)
+  if (selectedNode()?.kind === 'subworkflow') renderSubworkflowTrace(selectedNode().id)
   const pill = byId('run-state')
   pill.dataset.state = run.state
   byId('cancel-run').hidden = terminal.has(run.state)
@@ -1346,7 +1541,8 @@ function appendEvent(event) {
   const line = document.createElement('li')
   line.textContent = event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
   if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
-  if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : 'False'}`
+  if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : event.branch === 'false' ? 'False' : event.branch}`
+  if (event.kind === 'step.switch_selected' && event.decision) line.textContent += ` · Switch ${event.decision}`
   if (event.decision) line.textContent += ` · Branch of ${event.decision}`
   if (event.kind === 'step.batch_checkpoint') {
     const first = event.batch_first + 1
@@ -1590,7 +1786,11 @@ function edgeFrom(source, target, port, destination = 'main') {
   const edge = { from: source, to: target }
   if (state.doc.schema_version >= 3) {
     const parent = state.doc.nodes.find(node => node.id === source)
-    edge.from_port = parent?.kind === 'condition' ? port ?? 'true' : 'main'
+    edge.from_port = parent?.kind === 'condition'
+      ? port ?? 'true'
+      : parent?.kind === 'switch'
+        ? port ?? parent.switch?.rules?.[0]?.branch ?? parent.switch?.default_branch ?? 'default'
+        : 'main'
   }
   if (state.doc.schema_version >= 5) edge.to_port = destination
   return edge
@@ -1831,7 +2031,12 @@ byId('previous').onchange = action(({ target }) => {
 })
 byId('source-port').onchange = action(({ target }) => {
   const incoming = state.doc.edges.find(edge => edge.to === state.selected)
-  if (!incoming || !['true', 'false'].includes(incoming.from_port) || !['true', 'false'].includes(target.value)) return
+  if (!incoming) return
+  const sourceNode = state.doc.nodes.find(node => node.id === incoming.from)
+  const allowed = sourceNode?.kind === 'switch'
+    ? [...(sourceNode.switch?.rules ?? []).map(rule => rule.branch), sourceNode.switch?.default_branch ?? 'default']
+    : ['true', 'false']
+  if (!allowed.includes(incoming.from_port) || !allowed.includes(target.value)) return
   incoming.from_port = target.value
   drawWires()
   markDirty()
@@ -1844,6 +2049,15 @@ function addNode(config) {
   if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
   if (config.kind === 'llm' && state.doc.schema_version < 7) state.doc.schema_version = 7
   if (config.kind === 'agent' && state.doc.schema_version < 8) state.doc.schema_version = 8
+  if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
+    state.doc.schema_version = 11
+    if (previousVersion < 5) {
+      state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: edge.to_port ?? 'main' }))
+    }
+    if (previousVersion < 3) {
+      state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: edge.from_port ?? 'main' }))
+    }
+  }
   if (config.kind === 'checkpoint' && state.doc.schema_version < 10) {
     state.doc.schema_version = 10
     if (previousVersion < 5) {
@@ -1873,7 +2087,7 @@ function addNode(config) {
   let count = state.doc.nodes.length
   while (state.doc.nodes.some((node) => node.id === `step-${count}`)) count++
   const previous = point(parent)
-  const node = { id: `step-${count}`, ...config, position: { x: Math.min(previous.x + 210, 1100), y: previous.y + 70 } }
+  const node = { id: `step-${count}`, ...config, position: { x: Math.min(previous.x + 230, 1100), y: previous.y + 110 } }
   state.doc.nodes.push(node)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 2
   state.doc.edges.push(edgeFrom(parent.id, node.id, undefined, node.inputs?.[0]))
@@ -1941,14 +2155,34 @@ function addExplorerNode(entry, position) {
       },
     })
   } else if (entry.tab === 'skills') {
+    const selected = selectedNode()
+    if (selected?.kind === 'llm') {
+      selected.model = { ...(selected.model ?? {}), skill_id: entry.id }
+      markDirty()
+      draw()
+      renderInspector()
+    } else if (selected?.kind === 'agent') {
+      const skillIds = new Set(selected.agent?.skill_ids ?? [])
+      skillIds.add(entry.id)
+      selected.agent = { ...(selected.agent ?? {}), skill_ids: [...skillIds] }
+      markDirty()
+      draw()
+      renderInspector()
+    } else {
+      addNode({
+        kind: 'llm',
+        model: {
+          provider_id: providers.providers().find(item => item.enabled && item.kind !== 'acp')?.id ?? 'llama-local',
+          skill_id: entry.id,
+          prompt: entry.skill?.prompt_template ?? 'Apply the bound skill to the workflow input.',
+          output_field: 'reply',
+        },
+      })
+    }
+  } else if (entry.tab === 'tools') {
     addNode({
-      kind: 'llm',
-      model: {
-        provider_id: providers.providers().find(item => item.enabled && item.kind !== 'acp')?.id ?? 'llama-local',
-        skill_id: entry.id,
-        prompt: 'Apply the bound skill to the workflow input.',
-        output_field: 'reply',
-      },
+      kind: 'mcp_tool',
+      mcp_tool: { connector_id: entry.id, tool_name: entry.connector?.name },
     })
   }
   if (position && state.selected) {
@@ -2010,6 +2244,29 @@ byId('add-agent-node').onclick = action(() => {
   byId('agent-node-prompt').focus()
 })
 byId('add-trigger-node').onclick = action(() => addTriggerNode({ trigger_type: 'manual' }))
+byId('add-switch-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'switch',
+    switch: {
+      rules: [
+        { branch: 'creative', path: ['task'], op: 'equals', value: 'creative' },
+        { branch: 'structured', path: ['task'], op: 'equals', value: 'structured' },
+      ],
+      default_branch: 'fallback',
+    },
+  })
+  byId('switch-rules').focus()
+})
+byId('add-subworkflow-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  const workflow = (explorer.catalog()?.workflows ?? []).find(item => item.id !== state.doc.id)
+  addNode({
+    kind: 'subworkflow',
+    subworkflow: { workflow_id: workflow?.id ?? 'nested', max_depth: 4 },
+  })
+  byId('subworkflow-id').focus()
+})
 byId('add-checkpoint-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   addNode({
@@ -2099,6 +2356,20 @@ async function previewPlan() {
     const item = document.createElement('li')
     item.textContent = `${node.id} · ${node.agent_name ?? node.agent_id ?? 'agent'} · ${node.provider_id ?? 'unresolved'}${node.fallback_provider_id ? ` → ${node.fallback_provider_id}` : ''} · ${node.permission_mode.replaceAll('_', ' ')}${node.requires_approval ? ' · approval gate' : ''}`
     list.append(item)
+  }
+  const switchList = byId('switch-trace-list')
+  switchList.replaceChildren()
+  for (const node of plan.nodes.filter(item => item.kind === 'switch')) {
+    const item = document.createElement('li')
+    item.textContent = `${node.id} · rules ${(node.switch_rules ?? []).length} · branches ${(node.switch_branches ?? []).join(', ')}`
+    switchList.append(item)
+  }
+  const subList = byId('subworkflow-trace-list')
+  subList.replaceChildren()
+  for (const node of plan.nodes.filter(item => item.kind === 'subworkflow')) {
+    const item = document.createElement('li')
+    item.textContent = `${node.id} · expands ${node.subworkflow_id ?? 'workflow'} without side effects`
+    subList.append(item)
   }
   if (views.mode() === 'canvas') views.apply('split')
   message(`Plan preview for revision ${plan.revision}.`)
@@ -3759,6 +4030,8 @@ async function startWorkspace() {
     }
     await providers.attach()
     await agents.refresh()
+    await skills.refresh()
+    await connectors.refresh()
     fillAgentSelects()
     await explorer.refresh()
     await workspace.refresh()

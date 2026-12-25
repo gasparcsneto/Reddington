@@ -249,7 +249,7 @@ fn rejects_delegation_cycles_and_records_schema_migration() {
     let previous = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
     previous
         .execute_batch(
-            "DROP TABLE side_chat_messages; DROP TABLE side_chat_threads; DROP TABLE session_checkpoints; DROP TABLE workspace_routine_runs; DROP TABLE workspace_routines; DROP TABLE workspace_memory; DROP TABLE agent_delegation_traces; DROP TABLE agent_profile_events; DROP TABLE agent_profiles; PRAGMA user_version=27;",
+            "DROP TABLE workflow_subworkflow_traces; DROP TABLE workflow_switch_traces; DROP TABLE mcp_connectors; DROP TABLE studio_skills; ALTER TABLE steps DROP COLUMN chosen_branch; DROP TABLE side_chat_messages; DROP TABLE side_chat_threads; DROP TABLE session_checkpoints; DROP TABLE workspace_routine_runs; DROP TABLE workspace_routines; DROP TABLE workspace_memory; DROP TABLE agent_delegation_traces; DROP TABLE agent_profile_events; DROP TABLE agent_profiles; PRAGMA user_version=27;",
         )
         .unwrap();
     drop(previous);

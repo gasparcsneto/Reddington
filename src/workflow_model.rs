@@ -247,6 +247,9 @@ mod tests {
             trigger: None,
             memory: None,
             checkpoint: None,
+            switch: None,
+            subworkflow: None,
+            mcp_tool: None,
             position: None,
         };
         let input = json!({"text":"hello world"}).as_object().unwrap().clone();
