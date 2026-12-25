@@ -3,6 +3,7 @@ use axum::extract::{Extension, FromRequestParts, MatchedPath, Path, Request, Sta
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use reddington::access_roles::StudioRole;
 use reddington::delegation::{DelegationAuthority, DelegationScope};
 use reddington::mcp_approval::Scope;
 use reddington::memory_sharing::MemoryMember;
@@ -31,7 +32,11 @@ pub type Config = Option<Arc<Identity>>;
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum Role {
+    /// The owner of the instance. `owner` is accepted as another name for it.
+    #[serde(alias = "owner")]
     Operator,
+    Editor,
+    Viewer,
     Profile,
 }
 
@@ -87,10 +92,27 @@ impl Access {
             .map_or("local-operator", |session| session.principal.id.as_str())
     }
 
+    /// True for the local user and for any signed-in Studio member (owner,
+    /// editor or viewer). What a member may do is decided per route by
+    /// `authorize`, from `access_roles::required_role`.
     pub fn operator(&self) -> bool {
         self.0
             .as_ref()
-            .is_none_or(|session| session.principal.role == Role::Operator)
+            .is_none_or(|session| session.principal.role != Role::Profile)
+    }
+
+    /// The Studio role of this request; profile sessions have none.
+    pub fn studio_role(&self) -> Option<StudioRole> {
+        match self.0.as_ref().map(|session| session.principal.role) {
+            None | Some(Role::Operator) => Some(StudioRole::Owner),
+            Some(Role::Editor) => Some(StudioRole::Editor),
+            Some(Role::Viewer) => Some(StudioRole::Viewer),
+            Some(Role::Profile) => None,
+        }
+    }
+
+    pub fn role_name(&self) -> &'static str {
+        self.studio_role().map_or("profile", StudioRole::as_str)
     }
 
     fn operator_session(&self) -> Option<&Session> {
@@ -100,7 +122,9 @@ impl Access {
     }
 
     pub fn authenticated_operator(&self) -> bool {
-        self.operator_session().is_some()
+        self.0.as_ref().is_some_and(|session| {
+            session.principal.role != Role::Profile && session.active(Instant::now())
+        })
     }
 
     pub fn approval_scope(&self) -> Option<Scope> {
@@ -238,6 +262,7 @@ impl Identity {
         self.with_live_session(access, |session| {
             let principal = &session.principal;
             let scope = match principal.role {
+                Role::Editor | Role::Viewer => return Err(Error::Forbidden),
                 Role::Operator => SkillAccess::Operator(&principal.id),
                 Role::Profile => {
                     SkillAccess::Profile(principal.profile.as_deref().ok_or(Error::Forbidden)?)
@@ -376,7 +401,7 @@ impl Identity {
         } in configs
         {
             let valid_scope = match role {
-                Role::Operator => profile.is_none(),
+                Role::Operator | Role::Editor | Role::Viewer => profile.is_none(),
                 Role::Profile => profile.as_deref().is_some_and(valid_id),
             };
             if !valid_scope
@@ -478,6 +503,78 @@ fn bearer(headers: &HeaderMap) -> Option<DigestBytes> {
     token_digest(value)
 }
 
+/// Builds one entry for the `REDDINGTON_AUTH_FILE` list together with a fresh
+/// sign-in token. Only the token's SHA-256 goes in the file; the token itself
+/// is shown once, to be handed to that person.
+pub fn new_member_entry(id: &str, role: &str) -> Result<serde_json::Value, String> {
+    if !valid_id(id) || matches!(id, "dispatcher" | "local-operator") {
+        return Err("the member id must be 1-64 letters, digits, '-' or '_'".into());
+    }
+    let role = match role {
+        "owner" | "operator" => "operator",
+        "editor" => "editor",
+        "viewer" => "viewer",
+        _ => return Err("the role must be owner, editor or viewer".into()),
+    };
+    let mut bytes = [0; 32];
+    File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|_| "no random source is available".to_owned())?;
+    let mut token = String::with_capacity(64);
+    for byte in bytes {
+        write!(token, "{byte:02x}").expect("write to string");
+    }
+    let mut verifier = String::with_capacity(64);
+    for byte in Sha256::digest(token.as_bytes()) {
+        write!(verifier, "{byte:02x}").expect("write to string");
+    }
+    Ok(json!({
+        "token": token,
+        "entry": {"id": id, "role": role, "profile": null, "token_sha256": verifier, "memory_affiliation": null},
+    }))
+}
+
+fn studio_role(role: Role) -> Option<StudioRole> {
+    match role {
+        Role::Operator => Some(StudioRole::Owner),
+        Role::Editor => Some(StudioRole::Editor),
+        Role::Viewer => Some(StudioRole::Viewer),
+        Role::Profile => None,
+    }
+}
+
+impl Identity {
+    /// The configured principals and whether each is signed in. No verifier or token is included.
+    pub fn members(&self) -> Vec<serde_json::Value> {
+        let now = Instant::now();
+        let live: HashSet<String> = self.sessions.lock().map_or_else(
+            |_| HashSet::new(),
+            |sessions| {
+                sessions
+                    .values()
+                    .filter(|session| session.active(now))
+                    .map(|session| session.principal.id.clone())
+                    .collect()
+            },
+        );
+        let mut members: Vec<_> = self
+            .accounts
+            .values()
+            .map(|account| {
+                let principal = &account.principal;
+                json!({
+                    "id": principal.id,
+                    "role": studio_role(principal.role).map_or("profile", StudioRole::as_str),
+                    "profile": principal.profile,
+                    "signed_in": live.contains(&principal.id),
+                })
+            })
+            .collect();
+        members.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+        members
+    }
+}
+
 pub(crate) fn failure(status: StatusCode, message: &str) -> Response {
     let mut response = (status, Json(json!({"message":message}))).into_response();
     if status == StatusCode::UNAUTHORIZED {
@@ -513,6 +610,7 @@ pub async fn login(Extension(config): Extension<Config>, Json(login): Json<Login
     match config.issue(&account.principal) {
         Ok(token) => Json(json!({
             "token":token,"principal":account.principal,"expires_in":TTL.as_secs(),
+            "studio_role":studio_role(account.principal.role).map(StudioRole::as_str),
             "memory_sharing":config.memory_member(&account.principal).is_some()
         }))
         .into_response(),
@@ -538,6 +636,31 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
         let Some(session) = bearer(request.headers()).and_then(|key| config.session(key)) else {
             return failure(StatusCode::UNAUTHORIZED, "Sign in to the local workspace");
         };
+        if let Some(role) =
+            studio_role(session.principal.role).filter(|role| *role != StudioRole::Owner)
+        {
+            // Editors and viewers are held to the route policy; unlisted routes need the owner.
+            let needed =
+                request
+                    .extensions()
+                    .get::<MatchedPath>()
+                    .map_or(StudioRole::Owner, |route| {
+                        reddington::access_roles::required_role(
+                            request.method().as_str(),
+                            route.as_str(),
+                        )
+                    });
+            if role < needed {
+                return failure(
+                    StatusCode::FORBIDDEN,
+                    &format!(
+                        "Your role is {}; this action needs the {} role",
+                        role.as_str(),
+                        needed.as_str()
+                    ),
+                );
+            }
+        }
         if session.principal.role == Role::Profile {
             let pattern = request
                 .extensions()
@@ -602,7 +725,15 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
     } else {
         request.extensions_mut().insert(Access(None));
     }
-    next.run(request).await
+    // Name the actor for audit events recorded while this request is handled.
+    let actor = request
+        .extensions()
+        .get::<Access>()
+        .map(|access| (access.actor().to_owned(), access.role_name().to_owned()));
+    match actor {
+        Some(actor) => crate::REQUEST_ACTOR.scope(actor, next.run(request)).await,
+        None => next.run(request).await,
+    }
 }
 
 #[cfg(test)]

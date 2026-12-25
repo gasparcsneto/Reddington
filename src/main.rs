@@ -1,3 +1,4 @@
+mod access_api;
 mod agent_profiles_api;
 mod agent_runtime;
 mod channel_gateways_api;
@@ -170,16 +171,25 @@ fn now_ms() -> i64 {
         .unwrap_or(i64::MAX)
 }
 
+tokio::task_local! {
+    /// `(principal id, role)` of the request being handled, for the audit trail.
+    pub(crate) static REQUEST_ACTOR: (String, String);
+}
+
 async fn db<T, F>(state: Store, operation: F) -> ApiResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&mut SqliteStore) -> model::Result<T> + Send + 'static,
 {
+    let actor = REQUEST_ACTOR.try_with(Clone::clone).ok();
     tokio::task::spawn_blocking(move || {
         let mut connection = state
             .lock()
             .map_err(|_| Error::Storage("store lock unavailable".into()))?;
-        operation(&mut connection)
+        connection.set_audit_actor(actor);
+        let result = operation(&mut connection);
+        connection.set_audit_actor(None);
+        result
     })
     .await
     .map_err(|_| Error::Storage("storage task unavailable".into()))?
@@ -1493,6 +1503,7 @@ fn app(
         .merge(agent_runtime::routes())
         .merge(integrations_hub_api::routes())
         .merge(channel_gateways_api::routes())
+        .merge(access_api::routes())
         .merge(credential_profiles_api::routes())
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())
@@ -3100,6 +3111,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         [command, rest @ ..] if command == "run" => {
             headless = Some(run_cli::parse(rest).unwrap_or_else(|error| run_cli::abort(&error)));
             false
+        }
+        [command, id, role] if command == "auth-entry" => {
+            match identity::new_member_entry(id, role) {
+                Ok(entry) => {
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                    return Ok(());
+                }
+                Err(message) => {
+                    eprintln!("reddington auth-entry <id> <owner|editor|viewer>: {message}");
+                    std::process::exit(64);
+                }
+            }
         }
         [command, mode] if command == "hermes-handshake" && mode == "request" => {
             println!("{}", reddington::hermes::initialize());

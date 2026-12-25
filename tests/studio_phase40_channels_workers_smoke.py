@@ -317,7 +317,7 @@ def main():
                 assert secret.encode() not in blob, f"{secret[:14]}… was written to SQLite"
             with sqlite3.connect(database) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                assert version == 56, version
+                assert version == 57, version
                 row = connection.execute("SELECT token_env, secret_env FROM channel_gateways WHERE id='tg'").fetchone()
                 assert row == ("PHASE40_TG_TOKEN", "PHASE40_TG_SECRET"), row
                 stopped = connection.execute("SELECT COUNT(*) FROM queue_workers WHERE stopped=1").fetchone()[0]

@@ -77,6 +77,9 @@ pub struct AuditEvent {
     pub summary: String,
     pub metadata_json: Value,
     pub created_at: i64,
+    /// Who made the change: a signed-in principal, `local-operator`, or `system`.
+    pub actor: String,
+    pub actor_role: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -85,6 +88,7 @@ pub struct AuditQuery {
     pub entity_type: Option<String>,
     pub action: Option<String>,
     pub q: Option<String>,
+    pub actor: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -159,6 +163,8 @@ fn read_event(row: &Row<'_>) -> rusqlite::Result<AuditEvent> {
         summary: row.get(6)?,
         metadata_json: decode(&metadata).unwrap_or(Value::Null),
         created_at: row.get(8)?,
+        actor: row.get(9)?,
+        actor_role: row.get(10)?,
     })
 }
 
@@ -172,11 +178,11 @@ fn csv_escape(value: &str) -> String {
 
 pub fn events_to_csv(events: &[AuditEvent]) -> String {
     let mut out = String::from(
-        "id,workspace_id,entity_type,entity_id,entity_name,action,summary,created_at\n",
+        "id,workspace_id,entity_type,entity_id,entity_name,action,summary,created_at,actor,actor_role\n",
     );
     for event in events {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{}\n",
             csv_escape(&event.id),
             csv_escape(&event.workspace_id),
             csv_escape(&event.entity_type),
@@ -184,13 +190,20 @@ pub fn events_to_csv(events: &[AuditEvent]) -> String {
             csv_escape(&event.entity_name),
             csv_escape(&event.action),
             csv_escape(&event.summary),
-            event.created_at
+            event.created_at,
+            csv_escape(&event.actor),
+            csv_escape(&event.actor_role)
         ));
     }
     out
 }
 
 impl SqliteStore {
+    /// Names who is acting for the audit events recorded until it is cleared.
+    pub fn set_audit_actor(&mut self, actor: Option<(String, String)>) {
+        self.audit_actor = actor.filter(|(id, role)| valid_id(id) && valid_id(role));
+    }
+
     pub fn record_audit(&mut self, draft: AuditDraft<'_>, now: i64) -> Result<AuditEvent> {
         let workspace_id = resolve_workspace_id(Some(draft.workspace_id))?;
         if !valid_entity_type(draft.entity_type) {
@@ -214,6 +227,12 @@ impl SqliteStore {
                 "audit events cannot include secret material".into(),
             ));
         }
+        let (actor, actor_role) = self.audit_actor.clone().unwrap_or_else(|| {
+            (
+                crate::access_roles::SYSTEM_ACTOR.to_owned(),
+                crate::access_roles::SYSTEM_ACTOR.to_owned(),
+            )
+        });
         let id = format!(
             "aud-{}-{}",
             now,
@@ -225,8 +244,8 @@ impl SqliteStore {
         );
         self.connection.execute(
             "INSERT INTO audit_events(
-                id, workspace_id, entity_type, entity_id, entity_name, action, summary, metadata_json, created_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                id, workspace_id, entity_type, entity_id, entity_name, action, summary, metadata_json, created_at, actor, actor_role
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![
                 id,
                 workspace_id,
@@ -236,7 +255,9 @@ impl SqliteStore {
                 draft.action,
                 summary,
                 encoded,
-                now
+                now,
+                actor,
+                actor_role
             ],
         )?;
         self.audit_event(&id)
@@ -262,7 +283,7 @@ impl SqliteStore {
     pub fn audit_event(&self, id: &str) -> Result<AuditEvent> {
         self.connection
             .query_row(
-                "SELECT id, workspace_id, entity_type, entity_id, entity_name, action, summary, metadata_json, created_at
+                "SELECT id, workspace_id, entity_type, entity_id, entity_name, action, summary, metadata_json, created_at, actor, actor_role
                  FROM audit_events WHERE id=?1",
                 [id],
                 read_event,
@@ -291,11 +312,12 @@ impl SqliteStore {
         }
         let limit = query.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
         let mut statement = self.connection.prepare(
-            "SELECT id, workspace_id, entity_type, entity_id, entity_name, action, summary, metadata_json, created_at
+            "SELECT id, workspace_id, entity_type, entity_id, entity_name, action, summary, metadata_json, created_at, actor, actor_role
              FROM audit_events
              WHERE (?1 IS NULL OR workspace_id=?1)
                AND (?2 IS NULL OR entity_type=?2)
                AND (?3 IS NULL OR action=?3)
+               AND (?5 IS NULL OR actor=?5)
              ORDER BY created_at DESC, id DESC
              LIMIT ?4",
         )?;
@@ -304,7 +326,8 @@ impl SqliteStore {
                 workspace_id,
                 query.entity_type.as_deref(),
                 query.action.as_deref(),
-                (limit * 4) as i64
+                (limit * 4) as i64,
+                query.actor.as_deref()
             ],
             read_event,
         )?;
@@ -319,12 +342,13 @@ impl SqliteStore {
             let event = row?;
             if let Some(needle) = &needle {
                 let haystack = format!(
-                    "{} {} {} {} {}",
+                    "{} {} {} {} {} {}",
                     event.entity_type,
                     event.entity_id,
                     event.entity_name,
                     event.action,
-                    event.summary
+                    event.summary,
+                    event.actor
                 )
                 .to_ascii_lowercase();
                 if !haystack.contains(needle) {

@@ -6002,6 +6002,13 @@ async function startWorkspace() {
     byId('memory-share-profile').textContent = `Profile ${session.principal.profile}`
     message(`Signed in to profile ${session.principal.profile}.`)
   } else {
+    // Studio role (owner, editor or viewer): the server enforces it, the page only reflects it.
+    const access = await request('/api/access')
+    document.body.dataset.role = access.role
+    if (session) byId('sign-out').textContent = `Sign out · ${access.actor} (${access.role})`
+    if (!access.can.edit) {
+      for (const id of ['save', 'run']) byId(id).title = 'Your role is viewer: read-only'
+    }
     if (session?.principal.role === 'operator') {
       schedules.attach()
       webhooks.attach()

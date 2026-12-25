@@ -42,6 +42,7 @@ async fn list_audit(
         entity_type: crate::studio_live_api::query_value(query.as_deref(), "entity_type"),
         action: crate::studio_live_api::query_value(query.as_deref(), "action"),
         q: crate::studio_live_api::query_value(query.as_deref(), "q"),
+        actor: crate::studio_live_api::query_value(query.as_deref(), "actor"),
         limit: crate::studio_live_api::query_value(query.as_deref(), "limit")
             .and_then(|value| value.parse().ok()),
     };

@@ -21,7 +21,7 @@ function formatTime(value) {
 }
 
 export function auditFeed({ request, scoped = path => path }) {
-  const state = { entityType: '', query: '', events: [] }
+  const state = { entityType: '', query: '', events: [], members: [] }
 
   function download(filename, content, type) {
     const blob = new Blob([content], { type })
@@ -102,6 +102,12 @@ export function auditFeed({ request, scoped = path => path }) {
     exports.append(jsonButton, csvButton)
     toolbar.append(search, pills, exports)
     host.append(toolbar)
+    if (state.members.length) {
+      const members = document.createElement('p')
+      members.className = 'audit-summary audit-members'
+      members.textContent = `Members: ${state.members.map(member => `${member.id} (${member.role}${member.signed_in ? ', signed in' : ''})`).join(' · ')}`
+      host.append(members)
+    }
     if (!state.events.length) {
       const empty = document.createElement('p')
       empty.className = 'explorer-empty'
@@ -128,7 +134,10 @@ export function auditFeed({ request, scoped = path => path }) {
       const time = document.createElement('time')
       time.dateTime = String(event.created_at)
       time.textContent = formatTime(event.created_at)
-      row.append(badge, action, name, summary, time)
+      const actor = document.createElement('span')
+      actor.className = 'audit-summary audit-actor'
+      actor.textContent = `by ${event.actor ?? 'system'}${event.actor_role && event.actor_role !== event.actor ? ` (${event.actor_role})` : ''}`
+      row.append(badge, action, name, summary, actor, time)
       list.append(row)
     }
     host.append(list)
@@ -138,6 +147,8 @@ export function auditFeed({ request, scoped = path => path }) {
     try {
       const payload = await fetchEvents('json')
       state.events = payload.events ?? []
+      // Only the owner can list members; with sign-in off the list is empty.
+      state.members = (await request('/api/access/members', undefined, 'GET').catch(() => null))?.members ?? []
       render(host)
     } catch (error) {
       if (!host) return

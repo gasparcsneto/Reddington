@@ -607,3 +607,24 @@ Limits to know about: **Discord has no native inbound here.** Discord delivers m
 **Routine deliveries.** `POST /api/channels/{id}/routine-deliveries {"chat_id", "profile", "routine_key"?}` forwards that agent profile's routine inbox to the chat (`GET` lists rules, `DELETE …/{rule}` removes one). Only items published after the rule is created are forwarded, each exactly once, in order; a failed send is retried after 30 seconds. The local inbox is unchanged.
 
 **Worker pool.** `REDDINGTON_WORKERS=N` (1 to 16, default 1) runs N queue workers in the server process; `reddington worker` processes can be added alongside. Claims are atomic (one immediate SQLite transaction per claim), so a step is never run by two workers. Every worker records a heartbeat every 3 seconds; when a registered worker has been silent for 15 seconds its leases are reclaimed even if their deadline is far away (previously a crashed worker held a long model or HTTP lease until the deadline). On Ctrl+C or SIGTERM (`docker stop`) workers sign off and release their leases at once. `/api/system/health` now carries `queue`: `workers_configured`, `workers_alive`, `workers_busy`, `ready_steps`, `leased_steps`, `sleeping_steps`, `open_runs`, `claims`, `lease_recoveries`, `peak_concurrency`, and the per-worker list; the System Health dialog shows the summary. SQLite still serialises writes, so extra workers help with steps that wait (model calls, HTTP, MCP, scripts), not with pure nodes.
+
+## Phase 41 optional sign-in roles and audit actor
+
+SQLite `user_version` is 57 (`audit_events` gains `actor` and `actor_role`); workflows stay on schema-26.
+
+**Sign-in stays optional.** Without `REDDINGTON_AUTH_FILE` nothing changes: the local user is the owner and no session is needed. With it, every API request needs a session (`POST /api/session`, 30 minute tokens, one live session per member) and each member has one role:
+
+| Role | May do |
+| --- | --- |
+| `owner` (also accepted: `operator`) | Everything: providers, credential profiles, MCP connectors, integrations, OAuth2 connections, channel gateways, workspaces and budgets, publishing workflows as APIs, approving effects, the audit log and the member list. |
+| `editor` | Build, run, test and delete workflows; chat, arena and agents; triggers and routines; variables, tables, files, knowledge, prompts, evals and skills. Reads the configuration but cannot change it. |
+| `viewer` | Read-only: `GET` on what an editor can see. No model calls. |
+
+The existing `profile` role (one agent profile's goals, routines and memory) is unchanged and is not a Studio role.
+
+**One policy, closed by default.** `src/access_roles.rs` holds a single table of route prefixes with the role needed to read and to write; the `authorize` middleware applies it to every protected route. A route that is not in the table needs the owner, so a new endpoint is closed to editors and viewers until it is listed. A refused request answers `403` with `Your role is <role>; this action needs the <role> role`. Limits to know about: an editor is a trusted role — a workflow can call models, HTTP endpoints and (when the server enables them) code and agent tools, and an editor can run any workflow. Viewers can read configuration screens, which show the **names** of environment variables and whether they are set, never their values.
+
+**Members.** Create an entry with `reddington auth-entry <id> <owner|editor|viewer>`: it prints a fresh sign-in token (shown once, hand it to that person) and the entry to append to the JSON list in the auth file, which stores only the token's SHA-256. The file must be private (`chmod 600`), holds up to 32 principals and needs at least one owner; the server reads it at start, so restart after editing. `GET /api/access` tells any member who they are and what they may do (`role`, `can.read|edit|admin`); `GET /api/access/members` lists members and whether each is signed in (owner only, no verifier or token).
+
+**Audit actor.** Every audit event now records who made the change: the member id and role, `local-operator` / `owner` when sign-in is off, or `system` for changes made by workers, schedules and inbound webhooks. Events written before this version are attributed to `local-operator`. `GET /api/audit` accepts `actor=<id>`, free-text search covers the actor, and the CSV export ends with `actor,actor_role`. In the Studio the sign-out button shows the member and role, a viewer's Save and Execute controls are inactive, and **Explorer > Audit** shows the actor on each event and, for the owner, the member list.
+
