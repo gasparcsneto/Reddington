@@ -62,6 +62,8 @@ import { cloudroomChat } from './cloudroom-chat.js'
 import { credentialProfiles } from './credential-profiles.js'
 import { modelArena } from './model-arena.js'
 import { workflowTests } from './workflow-tests.js'
+import { agentTrace } from './agent-trace.js'
+import { auditFeed } from './audit-feed.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -95,6 +97,8 @@ let knowledge
 let published
 let generator
 let replay
+let agentStepTrace
+let audit
 let crew
 let router
 let humanInput
@@ -256,6 +260,8 @@ const explorer = visualExplorer({
   renderTests: host => {
     workflowTestLab?.refresh().then(() => workflowTestLab.renderExplorer(host)).catch(() => workflowTestLab?.renderExplorer(host))
   },
+  onOpenAudit: () => audit?.refresh(document.getElementById('explorer-list')),
+  renderAudit: host => audit?.refresh(host),
   onOpenEvals: () => evals?.open(),
   onUsePrompt: (template) => {
     prompts?.select(template.id)
@@ -476,6 +482,8 @@ preflight = preflightHealth({
   jumpToNode,
   message,
 })
+agentStepTrace = agentTrace({ request })
+audit = auditFeed({ request, scoped })
 replay = runReplay({
   request,
   getDoc: () => state.doc,
@@ -495,6 +503,7 @@ replay = runReplay({
     crew?.renderReplay(step)
     router?.renderReplay(step)
     humanInput?.renderReplay(step)
+    agentStepTrace?.renderReplay(step, replay?.lastRunId?.() ?? state.runView?.id ?? state.run)
   },
 })
 byId('chat-open-replay')?.addEventListener('click', () => replay.open())
@@ -1337,6 +1346,7 @@ function renderInspector() {
     byId('agent-node-output').value = binding.output_field ?? 'reply'
     renderAgentTrace(selected.id, state.traces)
   }
+  agentStepTrace?.renderInspector(selected, state.runView?.id ?? state.run)
   if (selected?.kind === 'trigger') {
     const binding = selected.trigger ?? { trigger_type: 'manual' }
     byId('trigger-type').value = binding.trigger_type ?? 'manual'
@@ -2662,6 +2672,7 @@ function drawRun(run) {
   outputSchema?.renderRun(run)
   humanInput?.refreshTasks().catch(() => {})
   draw()
+  renderInspector()
   if (profiler?.active() && ['succeeded', 'failed', 'dead_letter'].includes(run.state)) {
     profiler.load(run.id).catch(() => {})
   }

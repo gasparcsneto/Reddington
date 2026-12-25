@@ -1,4 +1,4 @@
-"""Exercise NL workflow generation, schema-15 layout, and visual replay timelines."""
+"""Exercise NL workflow generation, generated schema layout, and visual replay timelines."""
 
 import json
 import time
@@ -46,7 +46,7 @@ def assert_secret_hygiene(payload):
 
 def graph_of(result):
     workflow = result.get("workflow") or result
-    assert workflow["schema_version"] == 15, workflow
+    assert workflow["schema_version"] >= 18, workflow
     assert workflow["nodes"], workflow
     assert workflow["edges"], workflow
     return workflow

@@ -319,7 +319,20 @@ impl SqliteStore {
                 now
             ],
         )?;
-        self.studio_workspace(&draft.id)
+        let workspace = self.studio_workspace(&draft.id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &workspace.id,
+                entity_type: "workspace",
+                entity_id: &workspace.id,
+                entity_name: &workspace.name,
+                action: "create",
+                summary: "Created workspace",
+                metadata: serde_json::json!({}),
+            },
+            now,
+        );
+        Ok(workspace)
     }
 
     pub fn update_studio_workspace(
@@ -343,7 +356,20 @@ impl SqliteStore {
                 update.default_agent_id
             ],
         )?;
-        self.studio_workspace(id)
+        let workspace = self.studio_workspace(id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &workspace.id,
+                entity_type: "workspace",
+                entity_id: &workspace.id,
+                entity_name: &workspace.name,
+                action: "update",
+                summary: "Updated workspace",
+                metadata: serde_json::json!({}),
+            },
+            crate::studio_audit::now_ms(),
+        );
+        Ok(workspace)
     }
 
     pub fn workflow_workspace_id(&self, workflow_id: &str) -> Result<String> {

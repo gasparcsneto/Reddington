@@ -500,7 +500,20 @@ impl SqliteStore {
             ],
         )?;
         tx.commit()?;
-        self.workflow_test(workflow_id, &id, &workspace_id)
+        let test = self.workflow_test(workflow_id, &id, &workspace_id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &test.workspace_id,
+                entity_type: "test_suite",
+                entity_id: &test.id,
+                entity_name: &test.name,
+                action: "create",
+                summary: "Created workflow test",
+                metadata: serde_json::json!({ "workflow_id": test.workflow_id }),
+            },
+            now,
+        );
+        Ok(test)
     }
 
     pub fn workflow_test(
@@ -566,7 +579,20 @@ impl SqliteStore {
             ],
         )?;
         tx.commit()?;
-        self.workflow_test(workflow_id, test_id, &current.workspace_id)
+        let test = self.workflow_test(workflow_id, test_id, &current.workspace_id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &test.workspace_id,
+                entity_type: "test_suite",
+                entity_id: &test.id,
+                entity_name: &test.name,
+                action: "update",
+                summary: "Updated workflow test",
+                metadata: serde_json::json!({ "workflow_id": test.workflow_id }),
+            },
+            now,
+        );
+        Ok(test)
     }
 
     pub fn delete_workflow_test(
@@ -582,6 +608,18 @@ impl SqliteStore {
             params![current.id, workflow_id, current.workspace_id],
         )?;
         tx.commit()?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &current.workspace_id,
+                entity_type: "test_suite",
+                entity_id: &current.id,
+                entity_name: &current.name,
+                action: "delete",
+                summary: "Deleted workflow test",
+                metadata: serde_json::json!({ "workflow_id": current.workflow_id }),
+            },
+            crate::studio_audit::now_ms(),
+        );
         Ok(())
     }
 

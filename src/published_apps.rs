@@ -372,7 +372,20 @@ impl SqliteStore {
                 ],
             )?;
             tx.commit()?;
-            return self.published_app_for_workflow(workflow_id, &workspace_id);
+            let app = self.published_app_for_workflow(workflow_id, &workspace_id)?;
+            self.try_record_audit(
+                crate::studio_audit::AuditDraft {
+                    workspace_id: &app.workspace_id,
+                    entity_type: "published_api",
+                    entity_id: &app.id,
+                    entity_name: &app.title,
+                    action: "publish",
+                    summary: "Updated published workflow app",
+                    metadata: serde_json::json!({ "slug": app.slug, "mode": app.mode }),
+                },
+                now,
+            );
+            return Ok(app);
         }
         let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM published_apps WHERE workspace_id=?1",
@@ -418,7 +431,20 @@ impl SqliteStore {
             ],
         )?;
         tx.commit()?;
-        self.published_app_for_workflow(workflow_id, &workspace_id)
+        let app = self.published_app_for_workflow(workflow_id, &workspace_id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &app.workspace_id,
+                entity_type: "published_api",
+                entity_id: &app.id,
+                entity_name: &app.title,
+                action: "publish",
+                summary: "Published workflow app",
+                metadata: serde_json::json!({ "slug": app.slug, "mode": app.mode }),
+            },
+            now,
+        );
+        Ok(app)
     }
 
     pub fn unpublish_workflow_app(
@@ -438,6 +464,18 @@ impl SqliteStore {
             params![workflow_id, now.max(existing.created_at), workspace_id],
         )?;
         tx.commit()?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &existing.workspace_id,
+                entity_type: "published_api",
+                entity_id: &existing.id,
+                entity_name: &existing.title,
+                action: "delete",
+                summary: "Unpublished workflow app",
+                metadata: serde_json::json!({ "slug": existing.slug }),
+            },
+            now,
+        );
         Ok(())
     }
 

@@ -868,7 +868,23 @@ impl SqliteStore {
             ],
         )?;
         tx.commit()?;
-        self.trigger_registration(&id)
+        let registration = self.trigger_registration(&id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &registration.workspace_id,
+                entity_type: "trigger",
+                entity_id: &registration.id,
+                entity_name: &registration.workflow_name,
+                action: "create",
+                summary: "Registered workflow trigger",
+                metadata: serde_json::json!({
+                    "trigger_type": registration.trigger_type,
+                    "enabled": registration.enabled,
+                }),
+            },
+            now,
+        );
+        Ok(registration)
     }
 
     pub fn patch_trigger(
@@ -953,7 +969,32 @@ impl SqliteStore {
             ],
         )?;
         tx.commit()?;
-        self.trigger_registration(id)
+        let registration = self.trigger_registration(id)?;
+        let action = if patch.enabled.is_some() {
+            "toggle"
+        } else {
+            "update"
+        };
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &registration.workspace_id,
+                entity_type: "trigger",
+                entity_id: &registration.id,
+                entity_name: &registration.workflow_name,
+                action,
+                summary: if action == "toggle" {
+                    "Toggled workflow trigger"
+                } else {
+                    "Updated workflow trigger"
+                },
+                metadata: serde_json::json!({
+                    "trigger_type": registration.trigger_type,
+                    "enabled": registration.enabled,
+                }),
+            },
+            now,
+        );
+        Ok(registration)
     }
 
     pub fn delete_trigger(&mut self, id: &str) -> Result<()> {

@@ -956,6 +956,7 @@
           <div id="loop-results-replay" class="loop-results" hidden aria-label="Replay loop item results"></div>
           <div id="guardrail-replay" class="guardrail-replay" hidden aria-label="Replay guardrail policy"></div>
           <div id="output-schema-replay" class="output-schema-replay" hidden aria-label="Replay JSON schema badges"></div>
+          <div id="agent-step-trace-replay" class="agent-step-trace" hidden aria-label="Replay Agent Step Trace"></div>
         </div>
       </div>
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
@@ -1794,6 +1795,7 @@
         <div id="crew-member-list" aria-label="Crew members"></div>
         <button id="crew-add-member" type="button">Add member</button>
         <div id="crew-transcript-inspector" class="crew-transcript" hidden aria-label="Inspector team transcript"></div>
+        <div id="crew-step-trace-inspector" class="agent-step-trace" hidden aria-label="Crew Agent Step Trace"></div>
       </section>
       <section id="router-fields" hidden>
         <label for="router-strategy">Routing strategy
@@ -2249,6 +2251,7 @@
           <input id="agent-node-output" maxlength="64" spellcheck="false" value="reply">
         </label>
         <pre id="agent-node-trace" aria-label="Selected agent trace">Select a run to inspect this agent.</pre>
+        <div id="agent-step-trace-inspector" class="agent-step-trace" hidden aria-label="Agent Step Trace"></div>
       </section>
       <section id="trigger-fields" hidden>
         <label for="trigger-type">Trigger type

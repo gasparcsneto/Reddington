@@ -415,7 +415,20 @@ impl SqliteStore {
             params![vote.winner_index, notes, id, current.workspace_id],
         )?;
         tx.commit()?;
-        self.arena_run(id, &current.workspace_id)
+        let voted = self.arena_run(id, &current.workspace_id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &voted.workspace_id,
+                entity_type: "arena",
+                entity_id: &voted.id,
+                entity_name: "Arena comparison",
+                action: "vote",
+                summary: "Voted Arena winner",
+                metadata: serde_json::json!({ "winner_index": voted.winner_index }),
+            },
+            crate::studio_audit::now_ms(),
+        );
+        Ok(voted)
     }
 
     pub fn delete_arena_run(&mut self, id: &str, workspace_id: &str) -> Result<()> {

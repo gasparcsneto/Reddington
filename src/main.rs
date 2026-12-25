@@ -22,6 +22,7 @@ mod profile_routines_api;
 mod profile_routines_supervisor;
 mod prompt_library_api;
 mod published_apps_api;
+mod run_agent_steps_api;
 mod run_compare_api;
 mod run_profile_api;
 mod run_timeline_api;
@@ -30,6 +31,7 @@ mod skill_registry_api;
 mod skills_api;
 mod studio_analytics_api;
 mod studio_arena_api;
+mod studio_audit_api;
 mod studio_budget_api;
 mod studio_chat_api;
 mod studio_dlq_api;
@@ -259,6 +261,7 @@ async fn publish(
                 if revision.revision == 1 {
                     s.assign_workflow_workspace(&revision.workflow.id, &workspace_id)?;
                 }
+                let _ = s.rehome_workflow_audit(&revision.workflow.id, &workspace_id);
                 Ok(revision)
             },
         )
@@ -269,6 +272,7 @@ async fn publish(
             if revision.revision == 1 {
                 s.assign_workflow_workspace(&revision.workflow.id, &workspace_id)?;
             }
+            let _ = s.rehome_workflow_audit(&revision.workflow.id, &workspace_id);
             Ok(revision)
         })
         .await?
@@ -1355,6 +1359,24 @@ fn app(
             }),
         )
         .route(
+            "/agent-trace.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/agent-trace.js"),
+                )
+            }),
+        )
+        .route(
+            "/audit-feed.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/audit-feed.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1429,6 +1451,8 @@ fn app(
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())
         .merge(run_timeline_api::routes())
+        .merge(run_agent_steps_api::routes())
+        .merge(studio_audit_api::routes())
         .merge(studio_live_api::routes())
         .merge(workspace_bundle_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
@@ -1594,12 +1618,13 @@ async fn work(store: Store, id: String) {
                                 let repaired =
                                     repair_schema_reply(store.clone(), &claim.node, text).await;
                                 let route = dispatch.route.clone();
+                                let prompt = dispatch.prompt.clone();
                                 let node = claim.node.clone();
                                 let input = claim.input.clone();
                                 let run_id = claim.run_id;
                                 let duration = now_ms().saturating_sub(started);
                                 db(store.clone(), move |s| {
-                                    let output = s.apply_agent_reply(
+                                    let mut output = s.apply_agent_reply(
                                         &node,
                                         input,
                                         &route,
@@ -1634,6 +1659,23 @@ async fn work(store: Store, id: String) {
                                             now: now_ms(),
                                         },
                                     )?;
+                                    if let Ok(steps) = s.record_agent_node_steps(
+                                        reddington::run_agent_steps::AgentNodeTrace {
+                                            run_id,
+                                            node: &node,
+                                            route: &route,
+                                            prompt: &prompt,
+                                            reply: &repaired,
+                                            duration_ms: duration,
+                                            status: "ok",
+                                            now: now_ms(),
+                                        },
+                                    ) {
+                                        let _ = reddington::sqlite::SqliteStore::attach_agent_steps(
+                                            &mut output,
+                                            &steps,
+                                        );
+                                    }
                                     Ok(output)
                                 })
                                 .await
@@ -1683,16 +1725,36 @@ async fn work(store: Store, id: String) {
                     .await;
                     continue;
                 }
+                let crew_started = now_ms();
                 let outcome = run_crew_claim(store.clone(), &claim).await;
                 let finished = db(store.clone(), move |s| match outcome {
-                    Ok((binding, transcript, members_ran, final_output)) => s.finish_crew(
-                        &claim,
-                        &binding,
-                        transcript,
-                        members_ran,
-                        &final_output,
-                        now_ms(),
-                    ),
+                    Ok((binding, transcript, members_ran, final_output)) => {
+                        let duration = now_ms().saturating_sub(crew_started);
+                        if let Ok(view) = s.run(claim.run_id)
+                            && let Ok(task) =
+                                s.crew_task(&view.workflow_id, &claim.node, &claim.input)
+                        {
+                            let _ = s.record_crew_node_steps(
+                                reddington::run_agent_steps::CrewNodeTrace {
+                                    run_id: claim.run_id,
+                                    node: &claim.node,
+                                    task: &task,
+                                    transcript: &transcript,
+                                    final_output: &final_output,
+                                    duration_ms: duration,
+                                    now: now_ms(),
+                                },
+                            );
+                        }
+                        s.finish_crew(
+                            &claim,
+                            &binding,
+                            transcript,
+                            members_ran,
+                            &final_output,
+                            now_ms(),
+                        )
+                    }
                     Err(failure) => s.fail(&claim, failure, now_ms()),
                 })
                 .await;

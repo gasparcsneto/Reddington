@@ -337,7 +337,23 @@ impl SqliteStore {
                 now
             ],
         )?;
-        self.workspace_budget(&workspace_id)
+        let budget = self.workspace_budget(&workspace_id)?;
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &workspace_id,
+                entity_type: "budget",
+                entity_id: &workspace_id,
+                entity_name: "workspace budget",
+                action: "update",
+                summary: "Updated workspace budget",
+                metadata: serde_json::json!({
+                    "monthly_limit_usd": budget.monthly_limit_usd,
+                    "warn_at_pct": budget.warn_at_pct,
+                }),
+            },
+            now,
+        );
+        Ok(budget)
     }
 
     pub fn analytics_costs(&self, workspace_id: &str) -> Result<AnalyticsCosts> {

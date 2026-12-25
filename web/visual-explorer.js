@@ -19,6 +19,7 @@ const tabs = [
   { id: 'credentials', label: 'Credentials' },
   { id: 'tests', label: 'Tests' },
   { id: 'analytics', label: 'Analytics' },
+  { id: 'audit', label: 'Audit' },
 ]
 
 function badge(text, kind) {
@@ -33,7 +34,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onUsePrompt }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onOpenAudit, renderAudit, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -378,6 +379,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         if (tab.id === 'tables') onOpenTables?.()
         if (tab.id === 'credentials') onOpenCredentials?.()
         if (tab.id === 'tests') onOpenTests?.()
+        if (tab.id === 'audit') onOpenAudit?.()
         render()
       }
       tabList.append(button)
@@ -434,6 +436,10 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     }
     if (state.tab === 'tests') {
       renderTests?.(list)
+      return
+    }
+    if (state.tab === 'audit') {
+      renderAudit?.(list)
       return
     }
     const items = entries()

@@ -327,10 +327,10 @@ def main():
 
                 health = call(base, "/api/system/health")
                 assert health["schema_version"] == 26, health
-                assert health["studio_phase"] == 33, health
+                assert health["studio_phase"] == 34, health
 
                 version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]
-                assert version == 49, version
+                assert version == 51, version
                 tables = {
                     row[0]
                     for row in sqlite3.connect(db).execute(
