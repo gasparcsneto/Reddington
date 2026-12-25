@@ -64,6 +64,7 @@ mod workflow_join;
 pub mod workflow_knowledge;
 pub mod workflow_loop;
 pub mod workflow_mcp;
+pub mod workflow_mcp_tool;
 pub mod workflow_media;
 pub mod workflow_model;
 pub mod workflow_nodes;

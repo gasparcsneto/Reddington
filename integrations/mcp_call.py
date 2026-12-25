@@ -1,0 +1,258 @@
+"""Invoke one MCP request (`tools/call` or `tools/list`) for workflow `mcp_tool` nodes.
+
+The helper reads a JSON request from stdin and performs the MCP handshake over
+streamable HTTP or a stdio child process. Bearer tokens are taken only from the
+named environment variable and are never written to stdout or stderr.
+"""
+
+import json
+import os
+import selectors
+import shlex
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+PROTOCOL = "2025-06-18"
+MAX_REQUEST = 131_072
+MAX_FRAME = 262_144
+MAX_RESULT = 65_536
+CLIENT = {"name": "reddington", "version": "1"}
+
+
+class McpError(RuntimeError):
+    """The MCP peer broke the bounded protocol contract."""
+
+
+def reply(payload):
+    json.dump(payload, sys.stdout)
+    sys.stdout.write("\n")
+    return 0
+
+
+def fail(kind, message):
+    return reply({"ok_helper": False, "kind": kind, "error": message[:300]})
+
+
+def frames(raw, content_type):
+    """Return JSON-RPC messages from a JSON or SSE HTTP response body."""
+    if "text/event-stream" not in content_type:
+        return [json.loads(raw)] if raw.strip() else []
+    messages = []
+    data = []
+    for line in raw.decode("utf-8", "replace").splitlines() + [""]:
+        if line.startswith("data:"):
+            data.append(line[5:].lstrip())
+        elif not line and data:
+            messages.append(json.loads("\n".join(data)))
+            data = []
+    return messages
+
+
+def answer(messages, request_id):
+    for message in messages:
+        if isinstance(message, dict) and message.get("id") == request_id:
+            if "error" in message:
+                error = message["error"] if isinstance(message["error"], dict) else {}
+                raise McpError(str(error.get("message", "MCP request failed")))
+            result = message.get("result")
+            if not isinstance(result, dict):
+                raise McpError("MCP result must be an object")
+            return result
+    raise McpError("MCP peer did not answer the request")
+
+
+class HttpPeer:
+    def __init__(self, endpoint, token, deadline):
+        self.endpoint = endpoint
+        self.token = token
+        self.deadline = deadline
+        self.session = None
+
+    def post(self, message):
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": PROTOCOL,
+        }
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("MCP request timed out")
+        request = urllib.request.Request(
+            self.endpoint, data=json.dumps(message).encode(), headers=headers, method="POST"
+        )
+        with urllib.request.urlopen(request, timeout=remaining) as response:  # noqa: S310
+            session = response.headers.get("Mcp-Session-Id")
+            if session and len(session) <= 256:
+                self.session = session
+            raw = response.read(MAX_FRAME + 1)
+            if len(raw) > MAX_FRAME:
+                raise McpError("MCP response is too large")
+            return frames(raw, response.headers.get("Content-Type", ""))
+
+    def request(self, request_id, method, params):
+        message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        return answer(self.post(message), request_id)
+
+    def notify(self, method):
+        self.post({"jsonrpc": "2.0", "method": method})
+
+    def close(self):
+        pass
+
+
+class StdioPeer:
+    def __init__(self, command, env, deadline):
+        self.deadline = deadline
+        self.process = subprocess.Popen(  # noqa: S603
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            close_fds=True,
+            start_new_session=True,
+        )
+        self.selector = selectors.DefaultSelector()
+        self.selector.register(self.process.stdout, selectors.EVENT_READ)
+        os.set_blocking(self.process.stdout.fileno(), False)
+        self.buffer = b""
+
+    def send(self, message):
+        self.process.stdin.write(json.dumps(message).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def read(self):
+        while b"\n" not in self.buffer:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("MCP request timed out")
+            if not self.selector.select(remaining):
+                raise TimeoutError("MCP request timed out")
+            chunk = os.read(self.process.stdout.fileno(), 65_536)
+            if not chunk:
+                raise McpError("MCP stdio peer closed its output")
+            self.buffer += chunk
+            if len(self.buffer) > MAX_FRAME:
+                raise McpError("MCP response is too large")
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        return json.loads(line) if line.strip() else None
+
+    def request(self, request_id, method, params):
+        self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        for _ in range(256):
+            message = self.read()
+            if isinstance(message, dict) and message.get("id") == request_id and "method" not in message:
+                return answer([message], request_id)
+        raise McpError("MCP peer did not answer the request")
+
+    def notify(self, method):
+        self.send({"jsonrpc": "2.0", "method": method})
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
+        try:
+            os.killpg(self.process.pid, 15)
+        except OSError:
+            pass
+        try:
+            self.process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(self.process.pid, 9)
+            except OSError:
+                pass
+
+
+def bounded(result):
+    encoded = json.dumps(result)
+    if len(encoded) > MAX_RESULT:
+        raise McpError("MCP result is too large")
+    return result
+
+
+def main():
+    raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
+    if len(raw) > MAX_REQUEST:
+        return fail("invalid", "request too large")
+    try:
+        request = json.loads(raw)
+    except ValueError:
+        return fail("invalid", "invalid request")
+    transport = request.get("transport")
+    method = request.get("method")
+    if method not in {"tools/call", "tools/list"}:
+        return fail("invalid", "unsupported MCP method")
+    timeout_ms = request.get("timeout_ms")
+    if not isinstance(timeout_ms, int) or not 100 <= timeout_ms <= 120_000:
+        return fail("invalid", "invalid timeout")
+    deadline = time.monotonic() + timeout_ms / 1000
+    env_name = request.get("api_key_env")
+    token = os.environ.get(env_name, "") if isinstance(env_name, str) and env_name else ""
+    if env_name and not token:
+        return fail("invalid", "MCP connector secret is not configured")
+    started = time.monotonic()
+    peer = None
+    try:
+        if transport == "http":
+            peer = HttpPeer(str(request.get("endpoint", "")), token, deadline)
+        elif transport == "stdio":
+            command = shlex.split(str(request.get("command", "")))
+            if not command:
+                return fail("invalid", "empty MCP stdio command")
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp")}
+            if token:
+                env[env_name] = token
+            peer = StdioPeer(command, env, deadline)
+        else:
+            return fail("invalid", "unsupported MCP transport")
+        initialized = peer.request(
+            1, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": CLIENT}
+        )
+        peer.notify("notifications/initialized")
+        if method == "tools/list":
+            result = peer.request(2, "tools/list", {})
+            tools = result.get("tools")
+            if not isinstance(tools, list):
+                raise McpError("MCP tools/list returned no tools")
+            result = {"tools": tools[:128]}
+        else:
+            arguments = request.get("arguments")
+            result = peer.request(
+                2, "tools/call", {"name": request.get("tool"), "arguments": arguments if isinstance(arguments, dict) else {}}
+            )
+        server = initialized.get("serverInfo") if isinstance(initialized.get("serverInfo"), dict) else {}
+        return reply({
+            "ok_helper": True,
+            "result": bounded(result),
+            "server": {"name": str(server.get("name", ""))[:120], "version": str(server.get("version", ""))[:60]},
+            "duration_ms": int((time.monotonic() - started) * 1000),
+        })
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return fail("timeout", "MCP request timed out")
+    except urllib.error.HTTPError as error:
+        return fail("transport", f"MCP endpoint answered HTTP {error.code}")
+    except (urllib.error.URLError, OSError) as error:
+        if isinstance(getattr(error, "reason", None), TimeoutError):
+            return fail("timeout", "MCP request timed out")
+        return fail("transport", "MCP peer is unreachable")
+    except McpError as error:
+        return fail("protocol", str(error))
+    except ValueError:
+        return fail("protocol", "MCP peer sent invalid JSON")
+    finally:
+        if peer is not None:
+            peer.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -73,6 +73,9 @@ pub struct SubworkflowTrace {
     pub steps: Vec<SubworkflowStepTrace>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<Payload>,
+    /// The real child run behind this invocation (absent for plan previews).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_run_id: Option<i64>,
 }
 
 pub fn map_inputs(binding: &SubworkflowBinding, input: &Payload) -> Result<Payload> {
@@ -164,298 +167,147 @@ pub fn expand_plan(
             status: "planned".into(),
             steps,
             output: None,
+            child_run_id: None,
         },
     ))
 }
 
-fn execute_pure_graph(
-    store: &mut SqliteStore,
-    workflow: &Workflow,
-    input: Payload,
-    stack: &[String],
-    depth: u32,
-    plan: bool,
-) -> Result<(Payload, Vec<SubworkflowStepTrace>)> {
-    let mut values: BTreeMap<String, Payload> = BTreeMap::new();
-    let mut skipped = std::collections::BTreeSet::new();
-    let mut steps = Vec::new();
-    let root = workflow
-        .root()
-        .ok_or_else(|| Error::Invalid("subworkflow is missing a root node".into()))?;
-    let mut pending = vec![root.id.clone()];
-    let mut last = input.clone();
-    while let Some(node_id) = pending.pop() {
-        if skipped.contains(&node_id) {
-            continue;
-        }
-        let node = workflow
-            .node(&node_id)
-            .ok_or_else(|| Error::Storage("subworkflow node is missing".into()))?;
-        let parent_input = workflow
-            .edges
-            .iter()
-            .find(|edge| edge.to == node.id)
-            .and_then(|edge| values.get(&edge.from).cloned())
-            .unwrap_or_else(|| input.clone());
-        let mut output = parent_input;
-        let mut branch = None;
-        if crate::workflow_pin::is_pinned(node) {
-            output = crate::workflow_pin::pinned_payload(node)?;
-        } else {
-            match node.kind {
-                NodeKind::Manual
-                | NodeKind::Trigger
-                | NodeKind::Wait
-                | NodeKind::Join
-                | NodeKind::Batch => {}
-                NodeKind::Set => {
-                    if let Some(fields) = &node.fields {
-                        output.extend(fields.clone());
-                    }
-                }
-                NodeKind::Condition => {
-                    if let Some(predicate) = &node.predicate {
-                        let port = if predicate_matches(predicate, &output) {
-                            "true"
-                        } else {
-                            "false"
-                        };
-                        branch = Some(port.to_string());
-                    }
-                }
-                NodeKind::Switch => {
-                    if let Some(binding) = &node.switch {
-                        let (selected, _) = binding.select(&output);
-                        output = crate::workflow_switch::preview_switch(node, output)?;
-                        branch = Some(selected);
-                    }
-                }
-                NodeKind::Llm
-                | NodeKind::Agent
-                | NodeKind::Compare
-                | NodeKind::Crew
-                | NodeKind::Router
-                | NodeKind::HumanInput => {
-                    if plan {
-                        output.insert("planned".into(), Value::Bool(true));
-                    } else {
-                        output.insert(
-                            "reply".into(),
-                            Value::String("subworkflow local reply".into()),
-                        );
-                    }
-                }
-                NodeKind::Memory
-                | NodeKind::Checkpoint
-                | NodeKind::McpPure
-                | NodeKind::McpTool
-                | NodeKind::Http => {
-                    if plan {
-                        output.insert("planned".into(), Value::Bool(true));
-                    }
-                }
-                NodeKind::Transform => {
-                    if let Some(binding) = &node.transform {
-                        let vars = store.vars_for_workflow(&workflow.id).unwrap_or_default();
-                        output =
-                            crate::workflow_transform::apply_transform(binding, &vars, &output)?;
-                    }
-                    if plan {
-                        output.insert("planned".into(), Value::Bool(true));
-                    }
-                }
-                NodeKind::Knowledge => {
-                    if plan {
-                        output.insert("planned".into(), Value::Bool(true));
-                    }
-                }
-                NodeKind::Code => {
-                    if let Some(binding) = &node.code {
-                        let vars = store.vars_for_workflow(&workflow.id).unwrap_or_default();
-                        output = crate::workflow_code::apply_code(binding, &vars, &output, plan)?;
-                    }
-                }
-                NodeKind::Loop => {
-                    if let Some(binding) = &node.loop_node {
-                        let vars = store.vars_for_workflow(&workflow.id).unwrap_or_default();
-                        output = crate::workflow_loop::apply_loop(binding, &vars, &output, plan)?;
-                    }
-                }
-                NodeKind::Guardrail => {
-                    if let Some(binding) = &node.guardrail {
-                        output =
-                            crate::workflow_guardrail::apply_guardrail(binding, &output, plan)?;
-                    }
-                }
-                NodeKind::Media => {
-                    if let Some(binding) = &node.media {
-                        let workspace_id = store
-                            .workflow_workspace_id(&workflow.id)
-                            .unwrap_or_else(|_| {
-                                crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
-                            });
-                        output = crate::workflow_media::apply_media(
-                            store,
-                            binding,
-                            &output,
-                            &workspace_id,
-                            plan,
-                        )?;
-                    }
-                }
-                NodeKind::Notify => {
-                    if plan {
-                        output.insert("planned".into(), Value::Bool(true));
-                    }
-                }
-                NodeKind::Cache => {
-                    if let Some(binding) = &node.cache {
-                        let workspace_id = store
-                            .workflow_workspace_id(&workflow.id)
-                            .unwrap_or_else(|_| {
-                                crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
-                            });
-                        output = crate::workflow_cache::apply_cache(
-                            store,
-                            binding,
-                            &output,
-                            &workspace_id,
-                            Some(&workflow.id),
-                            plan,
-                        )?;
-                    }
-                }
-                NodeKind::WebExtract => {
-                    if plan {
-                        output.insert("planned".into(), serde_json::Value::Bool(true));
-                    }
-                }
-                NodeKind::DataTable => {
-                    if let Some(binding) = &node.data_table {
-                        let workspace_id = store
-                            .workflow_workspace_id(&workflow.id)
-                            .unwrap_or_else(|_| {
-                                crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
-                            });
-                        output = crate::workflow_data_table::apply_data_table(
-                            store,
-                            binding,
-                            &output,
-                            &workspace_id,
-                            Some(&workflow.id),
-                            plan,
-                        )?;
-                    }
-                }
-                NodeKind::Subworkflow => {
-                    let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
-                        Error::Invalid("subworkflow nodes require a binding".into())
-                    })?;
-                    if stack.iter().any(|id| id == &nested_binding.workflow_id)
-                        || workflow.id == nested_binding.workflow_id
-                    {
-                        return Err(Error::Invalid(
-                            "subworkflow invocation would create a cycle".into(),
-                        ));
-                    }
-                    if depth + 1 > nested_binding.max_depth {
-                        return Err(Error::Invalid(
-                            "subworkflow invocation exceeded the max depth".into(),
-                        ));
-                    }
-                    let nested = store.revision(&nested_binding.workflow_id, None)?;
-                    let mapped = map_inputs(nested_binding, &output)?;
-                    let mut next_stack = stack.to_vec();
-                    next_stack.push(workflow.id.clone());
-                    let nested_plan = plan
-                        || is_plan(child_mode(workflow, node, nested_binding))
-                        || is_plan(
-                            nested
-                                .workflow
-                                .permission_mode
-                                .unwrap_or(PermissionMode::Auto),
-                        );
-                    let (nested_output, nested_steps) = execute_pure_graph(
-                        store,
-                        &nested.workflow,
-                        mapped,
-                        &next_stack,
-                        depth + 1,
-                        nested_plan,
-                    )?;
-                    output.extend(nested_output);
-                    steps.extend(nested_steps);
-                }
-            }
-        }
-        crate::model::validate_payload(&output)?;
-        last = output.clone();
-        values.insert(node.id.clone(), output);
-        steps.push(SubworkflowStepTrace {
-            id: node.id.clone(),
-            kind: node.kind,
-            branch: branch.clone(),
-        });
-        for edge in workflow.edges.iter().filter(|edge| edge.from == node.id) {
-            let port = edge
-                .from_port
-                .as_ref()
-                .map(|port| port.as_str())
-                .unwrap_or("main");
-            let selected = branch.as_deref().unwrap_or("main");
-            if node.kind == NodeKind::Condition || node.kind == NodeKind::Switch {
-                if port == selected {
-                    pending.push(edge.to.clone());
-                } else {
-                    skip_descendants(workflow, &edge.to, &mut skipped);
-                }
-            } else {
-                pending.push(edge.to.clone());
-            }
-        }
-    }
-    Ok((last, steps))
-}
+pub(crate) const SCHEMA_VERSION: i64 = 53;
+const _: () = assert!(SCHEMA_VERSION > crate::studio_chat::SCHEMA_VERSION);
+const RESUME_BATCH: u32 = 32;
 
-fn skip_descendants(
-    workflow: &Workflow,
-    start: &str,
-    skipped: &mut std::collections::BTreeSet<String>,
-) {
-    let mut pending = vec![start.to_owned()];
-    while let Some(id) = pending.pop() {
-        if !skipped.insert(id.clone()) {
-            continue;
-        }
-        pending.extend(
-            workflow
-                .edges
-                .iter()
-                .filter(|edge| edge.from == id)
-                .map(|edge| edge.to.clone()),
+/// Links a sleeping parent `subworkflow` step to the real child run it started.
+pub(crate) fn migrate(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workflow_subworkflow_children (
+            parent_run_id INTEGER NOT NULL,
+            node_id TEXT NOT NULL,
+            epoch INTEGER NOT NULL,
+            child_run_id INTEGER NOT NULL UNIQUE,
+            depth INTEGER NOT NULL CHECK(depth >= 1),
+            state TEXT NOT NULL CHECK(state IN ('pending','resumed','failed','cancelled')),
+            created_ms INTEGER NOT NULL,
+            PRIMARY KEY (parent_run_id, node_id)
         );
-    }
+        CREATE INDEX IF NOT EXISTS workflow_subworkflow_children_pending
+            ON workflow_subworkflow_children(child_run_id) WHERE state='pending';
+        PRAGMA user_version=53;",
+    )?;
+    Ok(())
 }
 
-fn predicate_matches(predicate: &crate::workflow_conditions::Predicate, input: &Payload) -> bool {
-    use crate::workflow_conditions::Predicate;
-    let path = match predicate {
-        Predicate::Exists { path }
-        | Predicate::Eq { path, .. }
-        | Predicate::Gt { path, .. }
-        | Predicate::Lt { path, .. } => path,
-    };
-    let found = payload_at_path(input, path);
-    match (predicate, found) {
-        (Predicate::Exists { .. }, Some(_)) => true,
-        (Predicate::Eq { value, .. }, Some(found)) => found == value,
-        (Predicate::Gt { value, .. }, Some(found)) => found.as_i64().is_some_and(|n| n > *value),
-        (Predicate::Lt { value, .. }, Some(found)) => found.as_i64().is_some_and(|n| n < *value),
-        _ => false,
+/// Workflow ids of every ancestor run (nearest first) and the depth of `run_id` itself.
+fn ancestry(connection: &rusqlite::Connection, run_id: i64) -> Result<(Vec<String>, u32)> {
+    let mut stack = Vec::new();
+    let mut depth = 0;
+    let mut current = run_id;
+    for hop in 0..=MAX_DEPTH {
+        let link: Option<(i64, u32)> = rusqlite::OptionalExtension::optional(connection.query_row(
+            "SELECT parent_run_id,depth FROM workflow_subworkflow_children WHERE child_run_id=?1",
+            [current],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ))?;
+        let Some((parent, link_depth)) = link else {
+            return Ok((stack, depth));
+        };
+        if hop == 0 {
+            depth = link_depth;
+        }
+        stack.push(connection.query_row(
+            "SELECT workflow_id FROM runs WHERE id=?1",
+            [parent],
+            |row| row.get(0),
+        )?);
+        current = parent;
     }
+    Err(Error::Invalid(
+        "subworkflow invocation exceeded the max depth".into(),
+    ))
+}
+
+/// Cancels the child runs a run is still waiting on, recursively.
+pub(crate) fn cancel_children(tx: &rusqlite::Transaction<'_>, run: i64, now: i64) -> Result<()> {
+    let mut pending = vec![run];
+    let mut hops = 0;
+    while let Some(parent) = pending.pop() {
+        hops += 1;
+        if hops > 256 {
+            break;
+        }
+        let children = {
+            let mut statement = tx.prepare(
+                "SELECT child_run_id FROM workflow_subworkflow_children
+                 WHERE parent_run_id=?1 AND state='pending'",
+            )?;
+            statement
+                .query_map([parent], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        tx.execute(
+            "UPDATE workflow_subworkflow_children SET state='cancelled'
+             WHERE parent_run_id=?1 AND state='pending'",
+            [parent],
+        )?;
+        for child in children {
+            let open = tx.execute(
+                "UPDATE runs SET state='cancelled',finished_ms=?2
+                 WHERE id=?1 AND state IN ('queued','running','waiting_human')",
+                rusqlite::params![child, now],
+            )?;
+            if open == 0 {
+                continue;
+            }
+            tx.execute(
+                "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
+                 WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','waiting_human')",
+                [child],
+            )?;
+            crate::workflow_wait::cancel_pending(tx, child)?;
+            crate::workflow_human_input::cancel_pending(tx, child)?;
+            crate::sqlite::event(tx, child, None, "run.cancelled", now)?;
+            pending.push(child);
+        }
+    }
+    Ok(())
+}
+
+/// Flattens a finished child run into the parent's trace, nested children included.
+fn child_steps(store: &SqliteStore, view: &crate::model::RunView) -> Vec<SubworkflowStepTrace> {
+    let Ok(revision) = WorkflowStore::revision(store, &view.workflow_id, Some(view.revision))
+    else {
+        return Vec::new();
+    };
+    let mut steps = Vec::new();
+    for step in view.steps.iter().filter(|step| step.state == "succeeded") {
+        let Some(node) = revision.workflow.node(&step.node_id) else {
+            continue;
+        };
+        steps.push(SubworkflowStepTrace {
+            id: step.node_id.clone(),
+            kind: node.kind,
+            branch: step
+                .chosen_port
+                .as_ref()
+                .map(|port| port.as_str().to_owned()),
+        });
+        for nested in view
+            .subworkflow_traces
+            .iter()
+            .filter(|trace| trace.node_id == step.node_id)
+        {
+            steps.extend(nested.steps.iter().map(|inner| SubworkflowStepTrace {
+                id: format!("{}.{}", step.node_id, inner.id),
+                kind: inner.kind,
+                branch: inner.branch.clone(),
+            }));
+        }
+    }
+    steps
 }
 
 impl SqliteStore {
+    /// Starts the child workflow as a real run on the shared queue and parks the
+    /// parent step until that run reaches a terminal state.
     pub fn execute_subworkflow_claim(
         &mut self,
         claim: &crate::model::Claim,
@@ -474,46 +326,71 @@ impl SqliteStore {
             || is_plan(child_mode(&parent, &claim.node, &binding));
         let outcome = (|| {
             binding.validate()?;
-            if binding.workflow_id == parent.id {
+            let (mut stack, parent_depth) = ancestry(&self.connection, claim.run_id)?;
+            stack.push(parent.id.clone());
+            if stack.iter().any(|id| id == &binding.workflow_id) {
                 return Err(Error::Invalid(
                     "subworkflow invocation would create a cycle".into(),
                 ));
             }
+            let depth = parent_depth + 1;
+            if depth > binding.max_depth.min(MAX_DEPTH) {
+                return Err(Error::Invalid(
+                    "subworkflow invocation exceeded the max depth".into(),
+                ));
+            }
             let revision = WorkflowStore::revision(self, &binding.workflow_id, None)?;
             let mapped = map_inputs(&binding, &claim.input)?;
-            let stack = vec![parent.id.clone()];
-            if plan {
-                let (mut output, trace) = expand_plan(self, &parent, &claim.node, &stack, 1)?;
+            if plan || crate::permission::workflow_blocks_execution(&revision.workflow) {
+                let (mut output, trace) = expand_plan(self, &parent, &claim.node, &stack, depth)?;
                 output = claim.input.clone().into_iter().chain(output).collect();
                 self.record_subworkflow_trace(claim.run_id, &trace, now)?;
                 crate::model::validate_payload(&output)?;
-                return Ok(output);
+                return Ok(Some(output));
             }
-            let (child_output, steps) =
-                execute_pure_graph(self, &revision.workflow, mapped, &stack, 1, false)?;
-            let mut output = claim.input.clone();
-            output.extend(child_output);
-            output.insert(
-                "subworkflow_id".into(),
-                Value::String(binding.workflow_id.clone()),
-            );
-            let trace = SubworkflowTrace {
-                run_id: claim.run_id,
-                node_id: claim.node.id.clone(),
+            crate::model::validate_payload(&mapped)?;
+            crate::sqlite::check_admission(&revision, None)?;
+            let tx = self.write()?;
+            crate::sqlite::valid_lease(&tx, claim, now)?;
+            if crate::sqlite::open_run_count(&tx)? >= crate::model::MAX_OPEN_RUNS {
+                return Err(Error::Capacity);
+            }
+            let request = crate::model::StartRun {
                 workflow_id: binding.workflow_id.clone(),
-                revision: revision.revision,
-                depth: 1,
-                permission_mode: child_mode(&parent, &claim.node, &binding),
-                status: "succeeded".into(),
-                steps,
-                output: Some(output.clone()),
+                input: mapped.clone(),
+                idempotency_key: None,
+                revision: Some(revision.revision),
             };
-            self.record_subworkflow_trace(claim.run_id, &trace, now)?;
-            crate::model::validate_payload(&output)?;
-            Ok(output)
+            let child = crate::sqlite::enqueue_run(
+                &tx,
+                &request,
+                &revision,
+                &crate::sqlite::encode(&mapped)?,
+                now,
+                None,
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO workflow_subworkflow_children(
+                    parent_run_id,node_id,epoch,child_run_id,depth,state,created_ms
+                 ) VALUES (?1,?2,?3,?4,?5,'pending',?6)",
+                rusqlite::params![claim.run_id, claim.node.id, claim.epoch, child, depth, now],
+            )?;
+            tx.execute(
+                "UPDATE steps SET state='sleeping',worker=NULL,deadline_ms=NULL,failure=NULL
+                 WHERE run_id=?1 AND node_id=?2",
+                rusqlite::params![claim.run_id, claim.node.id],
+            )?;
+            tx.execute(
+                "INSERT INTO events(run_id,node_id,kind,time_ms,worker)
+                 VALUES (?1,?2,'step.subworkflow_started',?3,?4)",
+                rusqlite::params![claim.run_id, claim.node.id, now, claim.worker],
+            )?;
+            tx.commit()?;
+            Ok(None)
         })();
         match outcome {
-            Ok(output) => crate::ports::ExecutionQueue::finish(self, claim, &output, now),
+            Ok(Some(output)) => crate::ports::ExecutionQueue::finish(self, claim, &output, now),
+            Ok(None) => Ok(()),
             Err(_) => crate::ports::ExecutionQueue::fail(
                 self,
                 claim,
@@ -521,6 +398,129 @@ impl SqliteStore {
                 now,
             ),
         }
+    }
+
+    /// Settles parent steps whose child run finished: merges the child's output on
+    /// success, fails the parent step when the child dead-lettered or was cancelled.
+    pub(crate) fn resume_subworkflows(&mut self, now: i64) -> Result<()> {
+        let due = {
+            let mut statement = self.connection.prepare(
+                "SELECT c.parent_run_id,c.node_id,c.child_run_id,c.depth FROM workflow_subworkflow_children c
+                 JOIN runs child ON child.id=c.child_run_id
+                      AND child.state NOT IN ('queued','running','waiting_human')
+                 JOIN runs parent ON parent.id=c.parent_run_id
+                      AND parent.state IN ('queued','running','waiting_human')
+                 JOIN steps s ON s.run_id=c.parent_run_id AND s.node_id=c.node_id
+                      AND s.state='sleeping' AND s.epoch=c.epoch
+                 WHERE c.state='pending' ORDER BY c.child_run_id LIMIT ?1",
+            )?;
+            statement
+                .query_map([RESUME_BATCH], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, u32>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (parent_run, node_id, child_run, depth) in due {
+            let child = crate::ports::ExecutionQueue::run(self, child_run)?;
+            let parent_view = crate::ports::ExecutionQueue::run(self, parent_run)?;
+            let parent = WorkflowStore::revision(
+                self,
+                &parent_view.workflow_id,
+                Some(parent_view.revision),
+            )?
+            .workflow;
+            let Some(node) = parent.node(&node_id).cloned() else {
+                continue;
+            };
+            let input: Payload = {
+                let encoded: String = self.connection.query_row(
+                    "SELECT COALESCE(
+                        (SELECT p.output FROM steps p WHERE p.run_id=s.run_id AND p.node_id=s.parent_id
+                                AND p.state='succeeded'),
+                        (SELECT r.input FROM runs r WHERE r.id=s.run_id))
+                     FROM steps s WHERE s.run_id=?1 AND s.node_id=?2",
+                    rusqlite::params![parent_run, node_id],
+                    |row| row.get(0),
+                )?;
+                crate::sqlite::decode(&encoded)?
+            };
+            let succeeded = child.state == "succeeded";
+            let mut output = input.clone();
+            for leaf in child.output.values() {
+                output.extend(leaf.clone());
+            }
+            output.insert(
+                "subworkflow_id".into(),
+                Value::String(child.workflow_id.clone()),
+            );
+            output.insert("subworkflow_run_id".into(), json!(child_run));
+            let succeeded = succeeded && crate::model::validate_payload(&output).is_ok();
+            let mode = node
+                .subworkflow
+                .as_ref()
+                .map(|binding| child_mode(&parent, &node, binding))
+                .unwrap_or(PermissionMode::Auto);
+            let trace = SubworkflowTrace {
+                run_id: parent_run,
+                node_id: node_id.clone(),
+                workflow_id: child.workflow_id.clone(),
+                revision: child.revision,
+                depth,
+                permission_mode: mode,
+                status: if succeeded { "succeeded" } else { "failed" }.into(),
+                steps: child_steps(self, &child),
+                output: succeeded.then(|| output.clone()),
+                child_run_id: Some(child_run),
+            };
+            let tx = self.write()?;
+            let claimed = tx.execute(
+                "UPDATE workflow_subworkflow_children SET state=?3
+                 WHERE parent_run_id=?1 AND node_id=?2 AND state='pending'",
+                rusqlite::params![
+                    parent_run,
+                    node_id,
+                    if succeeded { "resumed" } else { "failed" }
+                ],
+            )?;
+            if claimed != 1 {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO events(run_id,node_id,kind,time_ms) VALUES (?1,?2,?3,?4)",
+                rusqlite::params![
+                    parent_run,
+                    node_id,
+                    if succeeded {
+                        "step.subworkflow_finished"
+                    } else {
+                        "step.subworkflow_failed"
+                    },
+                    now
+                ],
+            )?;
+            if succeeded {
+                crate::sqlite::finish_step(&tx, parent_run, &node_id, &output, now)?;
+            } else {
+                let code = crate::ports::Failure::InvalidOutput.code();
+                if !crate::workflow_resilience::settle_node_failure(
+                    &tx, &parent, parent_run, &node, &input, code, now,
+                )? {
+                    crate::sqlite::terminal_failure(&tx, parent_run, &node_id, code, now)?;
+                }
+                crate::workflow_resilience::refresh_run_telemetry(&tx, parent_run, now)?;
+            }
+            tx.commit()?;
+            self.record_subworkflow_trace(parent_run, &trace, now)?;
+            if !succeeded {
+                let _ = self.capture_run_failure(parent_run, now);
+            }
+        }
+        Ok(())
     }
 
     fn record_subworkflow_trace(
@@ -577,8 +577,10 @@ impl SqliteStore {
 
     pub fn list_subworkflow_traces(&self, run_id: i64) -> Result<Vec<SubworkflowTrace>> {
         let mut statement = self.connection.prepare(
-            "SELECT run_id,node_id,workflow_id,revision,depth,permission_mode,status,steps,output
-             FROM workflow_subworkflow_traces WHERE run_id=?1 ORDER BY node_id",
+            "SELECT t.run_id,t.node_id,t.workflow_id,t.revision,t.depth,t.permission_mode,t.status,t.steps,t.output,
+                    (SELECT c.child_run_id FROM workflow_subworkflow_children c
+                      WHERE c.parent_run_id=t.run_id AND c.node_id=t.node_id)
+             FROM workflow_subworkflow_traces t WHERE t.run_id=?1 ORDER BY t.node_id",
         )?;
         let rows = statement.query_map([run_id], |row| {
             let mode: String = row.get(5)?;
@@ -594,6 +596,7 @@ impl SqliteStore {
                 status: row.get(6)?,
                 steps: serde_json::from_str(&steps).unwrap_or_default(),
                 output: output.and_then(|value| serde_json::from_str(&value).ok()),
+                child_run_id: row.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

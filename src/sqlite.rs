@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::studio_chat::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_subworkflow::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -342,6 +342,7 @@ impl SqliteStore {
         }
         crate::studio_audit::migrate(&tx)?;
         crate::studio_chat::migrate_persona(&tx)?;
+        crate::workflow_subworkflow::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -521,6 +522,7 @@ pub(crate) fn terminal_failure(
     )?;
     workflow_wait::cancel_pending(tx, run)?;
     crate::workflow_human_input::cancel_pending(tx, run)?;
+    crate::workflow_subworkflow::cancel_children(tx, run, now)?;
     tx.execute(
         "UPDATE runs SET state='dead_letter',finished_ms=?2 WHERE id=?1",
         params![run, now],
@@ -573,7 +575,7 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
     Ok(())
 }
 
-fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
+pub(crate) fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM steps
          WHERE run_id=?1 AND node_id=?2 AND epoch=?3 AND worker=?4 AND state='leased' AND deadline_ms>?5
@@ -744,7 +746,7 @@ impl SqliteStore {
     }
 }
 
-fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
+pub(crate) fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
         (1 | 3..=26, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
@@ -784,6 +786,7 @@ impl ExecutionQueue for SqliteStore {
         )?;
         workflow_wait::cancel_pending(&tx, id)?;
         crate::workflow_human_input::cancel_pending(&tx, id)?;
+        crate::workflow_subworkflow::cancel_children(&tx, id, now)?;
         event(&tx, id, None, "run.cancelled", now)?;
         tx.commit()?;
         self.run(id)
@@ -922,6 +925,7 @@ impl ExecutionQueue for SqliteStore {
         crate::workflow_pin::settle_pinned_nodes(&tx, now)?;
         tx.commit()?;
         let _ = self.capture_open_failures(now);
+        self.resume_subworkflows(now)?;
         let tx = self.write()?;
         let row = tx
             .query_row(
@@ -988,6 +992,13 @@ impl ExecutionQueue for SqliteStore {
                 .unwrap_or(crate::workflow_http::DEFAULT_TIMEOUT_MS as i64)
                 .saturating_add(2_000)
                 .max(LEASE_MS)
+        } else if node.kind == NodeKind::McpTool {
+            node.mcp_tool
+                .as_ref()
+                .and_then(|binding| binding.timeout_ms)
+                .unwrap_or(crate::workflow_mcp_tool::DEFAULT_TIMEOUT_MS)
+                .saturating_add(5_000)
+                .max(LEASE_MS as u64) as i64
         } else if node.kind == NodeKind::Notify {
             10_000.max(LEASE_MS)
         } else if node.kind == NodeKind::WebExtract {
@@ -1199,7 +1210,13 @@ impl SqliteStore {
         }
     }
 
-    pub fn execute_mcp_tool_claim(&mut self, claim: &Claim, now: i64) -> Result<()> {
+    /// Resolves an `mcp_tool` step: `Ok(None)` when it settled without a live call
+    /// (plan mode, builtin connector), otherwise the request to dispatch.
+    pub fn prepare_mcp_tool_claim(
+        &mut self,
+        claim: &Claim,
+        now: i64,
+    ) -> Result<Option<(Payload, crate::workflow_mcp_tool::McpCall, bool)>> {
         let binding =
             claim.node.mcp_tool.as_ref().ok_or_else(|| {
                 Error::Invalid("MCP tool nodes require a connector binding".into())
@@ -1209,37 +1226,38 @@ impl SqliteStore {
             WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
         let dry_run =
             crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
-        let outcome = (|| {
+        let outcome: Result<(Payload, crate::workflow_mcp_tool::McpCall, bool)> = (|| {
             let connector = self.mcp_connector(&binding.connector_id)?;
-            if !connector.enabled {
-                return Err(Error::Invalid("MCP connector is disabled".into()));
-            }
-            let mut output = claim.input.clone();
-            output.insert(
-                "mcp_connector".into(),
-                serde_json::Value::String(connector.id.clone()),
+            let vars = self.vars_for_workflow(&workflow.id).unwrap_or_default();
+            let call =
+                crate::workflow_mcp_tool::resolve(&connector, Some(binding), &vars, &claim.input)?;
+            let mut output = crate::workflow_mcp_tool::describe(
+                claim.input.clone(),
+                &connector,
+                binding.tool_name.as_deref(),
             );
-            output.insert(
-                "mcp_transport".into(),
-                serde_json::Value::String(connector.transport.as_str().into()),
-            );
-            if let Some(tool) = &binding.tool_name {
-                output.insert("mcp_tool".into(), serde_json::Value::String(tool.clone()));
-            }
+            let builtin = connector.transport == crate::mcp_connectors::ConnectorTransport::Builtin;
             if dry_run {
                 output.insert("planned".into(), serde_json::Value::Bool(true));
-            } else {
+            } else if builtin {
                 output.insert(
                     "mcp_status".into(),
                     serde_json::Value::String(connector.health_status.as_str().into()),
                 );
             }
             validate_payload(&output)?;
-            Ok(output)
+            Ok((output, call, dry_run || builtin))
         })();
         match outcome {
-            Ok(output) => self.finish(claim, &output, now),
-            Err(_) => self.fail(claim, Failure::InvalidOutput, now),
+            Ok((output, _, true)) => {
+                self.finish(claim, &output, now)?;
+                Ok(None)
+            }
+            Ok((output, call, false)) => Ok(Some((output, call, binding.fail_on_error))),
+            Err(_) => {
+                self.fail(claim, Failure::InvalidOutput, now)?;
+                Ok(None)
+            }
         }
     }
 }
