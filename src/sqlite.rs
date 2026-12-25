@@ -540,16 +540,14 @@ pub(crate) fn terminal_failure(
 fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
     workflow_mcp::sweep(tx, now)?;
     let expired = {
-        let mut statement = tx.prepare(
-            &format!(
-                "SELECT run_id,node_id,attempt FROM steps
+        let mut statement = tx.prepare(&format!(
+            "SELECT run_id,node_id,attempt FROM steps
              WHERE state='leased' AND (deadline_ms<=?1 OR {dead})
              AND NOT EXISTS(SELECT 1 FROM workflow_mcp_steps AS gate
                             WHERE gate.run_id=steps.run_id AND gate.node_id=steps.node_id)
              ORDER BY run_id,node_id",
-                dead = crate::queue_workers::DEAD_WORKER_LEASE
-            ),
-        )?;
+            dead = crate::queue_workers::DEAD_WORKER_LEASE
+        ))?;
         let dead_before = now.saturating_sub(crate::queue_workers::DEAD_AFTER_MS);
         let rows = statement.query_map([now, dead_before], |r| {
             Ok((

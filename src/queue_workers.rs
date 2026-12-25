@@ -73,8 +73,11 @@ pub(crate) fn record_claim(tx: &Transaction<'_>, worker: &str, now: i64) -> Resu
         params![worker, now],
     )?;
     bump(tx, "claims", 1)?;
-    let leased: i64 =
-        tx.query_row("SELECT COUNT(*) FROM steps WHERE state='leased'", [], |row| row.get(0))?;
+    let leased: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM steps WHERE state='leased'",
+        [],
+        |row| row.get(0),
+    )?;
     tx.execute(
         "INSERT INTO queue_metrics(key,value) VALUES('peak_concurrency',?1)
          ON CONFLICT(key) DO UPDATE SET value=MAX(value,excluded.value)",
@@ -122,9 +125,11 @@ impl SqliteStore {
             Ok(self.connection.query_row(sql, [], |row| row.get(0))?)
         };
         let metric = |key: &str| -> Result<i64> {
-            Ok(self
-                .connection
-                .query_row("SELECT COALESCE((SELECT value FROM queue_metrics WHERE key=?1),0)", [key], |row| row.get(0))?)
+            Ok(self.connection.query_row(
+                "SELECT COALESCE((SELECT value FROM queue_metrics WHERE key=?1),0)",
+                [key],
+                |row| row.get(0),
+            )?)
         };
         let mut statement = self.connection.prepare(
             "SELECT w.worker_id,w.started_ms,w.heartbeat_ms,w.stopped,w.claimed,
@@ -148,8 +153,14 @@ impl SqliteStore {
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let alive = workers.iter().filter(|worker| worker["alive"] == json!(true)).count();
-        let busy = workers.iter().filter(|worker| worker["state"] == json!("busy")).count();
+        let alive = workers
+            .iter()
+            .filter(|worker| worker["alive"] == json!(true))
+            .count();
+        let busy = workers
+            .iter()
+            .filter(|worker| worker["state"] == json!("busy"))
+            .count();
         Ok(json!({
             "workers_configured": CONFIGURED.load(Ordering::Relaxed),
             "workers_alive": alive,

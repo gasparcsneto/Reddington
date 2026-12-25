@@ -15,11 +15,20 @@ pub fn routes() -> Router<Store> {
     let small = || DefaultBodyLimit::max(16 * 1024);
     Router::new()
         .route("/api/channels", get(list).post(create).layer(small()))
-        .route("/api/channels/{id}", get(read).patch(toggle).delete(remove).layer(small()))
+        .route(
+            "/api/channels/{id}",
+            get(read).patch(toggle).delete(remove).layer(small()),
+        )
         .route("/api/channels/{id}/messages", get(messages))
         .route("/api/channels/{id}/send", post(send).layer(small()))
-        .route("/api/channels/{id}/routine-deliveries", get(deliveries).post(add_delivery).layer(small()))
-        .route("/api/channels/{id}/routine-deliveries/{rule}", delete(remove_delivery))
+        .route(
+            "/api/channels/{id}/routine-deliveries",
+            get(deliveries).post(add_delivery).layer(small()),
+        )
+        .route(
+            "/api/channels/{id}/routine-deliveries/{rule}",
+            delete(remove_delivery),
+        )
 }
 
 /// The webhook the channel calls. It carries no operator session: each
@@ -80,9 +89,14 @@ async fn create(
     operator(&access, &identity)?;
     reddington::credential_profiles::reject_raw_secret_fields(&body)?;
     let draft: GatewayDraft = serde_json::from_value(body).map_err(|_| {
-        Error::Invalid("invalid gateway payload: send environment variable names, never secret values".into())
+        Error::Invalid(
+            "invalid gateway payload: send environment variable names, never secret values".into(),
+        )
     })?;
-    let created = db(store, move |store| store.create_channel_gateway(draft, now_ms())).await?;
+    let created = db(store, move |store| {
+        store.create_channel_gateway(draft, now_ms())
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(view(&created))))
 }
 
@@ -109,7 +123,10 @@ async fn toggle(
         .get("enabled")
         .and_then(Value::as_bool)
         .ok_or_else(|| Error::Invalid("send `enabled` as true or false".into()))?;
-    let gateway = db(store, move |store| store.set_channel_gateway_enabled(&id, enabled, now_ms())).await?;
+    let gateway = db(store, move |store| {
+        store.set_channel_gateway_enabled(&id, enabled, now_ms())
+    })
+    .await?;
     Ok(Json(view(&gateway)))
 }
 
@@ -143,17 +160,38 @@ async fn send(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
-    let field = |key: &str| body.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    let field = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
     let (Some(peer), Some(text)) = (field("chat_id"), field("text")) else {
         return Err(Error::Invalid("send `chat_id` and `text`".into()).into());
     };
     let gateway = db(store.clone(), move |store| store.channel_gateway(&id)).await?;
     let outcome = channels::send(&gateway, peer, text, field("thread_id")).await;
-    let (peer, text, detail) = (peer.to_owned(), text.to_owned(), outcome.clone().err().unwrap_or_default());
+    let (peer, text, detail) = (
+        peer.to_owned(),
+        text.to_owned(),
+        outcome.clone().err().unwrap_or_default(),
+    );
     let status = if outcome.is_ok() { "sent" } else { "failed" };
     let gateway_id = gateway.id.clone();
     let message_id = db(store, move |store| {
-        store.insert_channel_message(&gateway_id, "out", &peer, "operator", None, &text, None, None, status, &detail, now_ms())
+        store.insert_channel_message(
+            &gateway_id,
+            "out",
+            &peer,
+            "operator",
+            None,
+            &text,
+            None,
+            None,
+            status,
+            &detail,
+            now_ms(),
+        )
     })
     .await?;
     match outcome {
@@ -185,7 +223,13 @@ async fn add_delivery(
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     operator(&access, &identity)?;
-    let field = |key: &str| body.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+    let field = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
     let (Some(peer), Some(profile)) = (field("chat_id"), field("profile")) else {
         return Err(Error::Invalid("send `chat_id` and `profile`".into()).into());
     };
@@ -204,7 +248,10 @@ async fn remove_delivery(
     Path((id, rule)): Path<(String, i64)>,
 ) -> ApiResult<StatusCode> {
     operator(&access, &identity)?;
-    db(store, move |store| store.delete_channel_routine_delivery(&id, rule)).await?;
+    db(store, move |store| {
+        store.delete_channel_routine_delivery(&id, rule)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -227,8 +274,15 @@ async fn inbound(
         return denied();
     };
     let secret = std::env::var(&gateway.secret_env).unwrap_or_default();
-    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
-    if !gateway.enabled || !channels::verify(&gateway.channel, &secret, &header, &body, now_ms() / 1_000) {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    if !gateway.enabled
+        || !channels::verify(&gateway.channel, &secret, &header, &body, now_ms() / 1_000)
+    {
         return denied();
     }
     let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
@@ -236,20 +290,44 @@ async fn inbound(
     };
     match channels::parse_inbound(&gateway.channel, &payload) {
         Inbound::Challenge(challenge) => (StatusCode::OK, Json(json!({ "challenge": challenge }))),
-        Inbound::Ignored(reason) => (StatusCode::OK, Json(json!({ "ok": true, "ignored": reason }))),
-        Inbound::Message { peer, sender, text, external_id, thread } => {
+        Inbound::Ignored(reason) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "ignored": reason })),
+        ),
+        Inbound::Message {
+            peer,
+            sender,
+            text,
+            external_id,
+            thread,
+        } => {
             let accepted = db(store, move |store| {
-                store.accept_channel_message(&gateway, &peer, &sender, &text, external_id.as_deref(), thread.as_deref(), now_ms())
+                store.accept_channel_message(
+                    &gateway,
+                    &peer,
+                    &sender,
+                    &text,
+                    external_id.as_deref(),
+                    thread.as_deref(),
+                    now_ms(),
+                )
             })
             .await;
             match accepted {
                 Ok((message, duplicate)) => (
                     StatusCode::OK,
-                    Json(json!({ "ok": true, "message_id": message.id, "run_id": message.run_id,
-                                 "status": message.status, "duplicate": duplicate })),
+                    Json(
+                        json!({ "ok": true, "message_id": message.id, "run_id": message.run_id,
+                                 "status": message.status, "duplicate": duplicate }),
+                    ),
                 ),
-                Err(crate::ApiError(Error::Capacity)) => rejected(StatusCode::TOO_MANY_REQUESTS, "queue is full"),
-                Err(_) => rejected(StatusCode::INTERNAL_SERVER_ERROR, "could not start the workflow"),
+                Err(crate::ApiError(Error::Capacity)) => {
+                    rejected(StatusCode::TOO_MANY_REQUESTS, "queue is full")
+                }
+                Err(_) => rejected(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not start the workflow",
+                ),
             }
         }
     }
@@ -267,18 +345,43 @@ pub async fn supervise(store: Store) {
                 ("no_reply", "reply_mode is none".to_owned())
             } else {
                 match channels::reply_text(&run, &gateway.reply_field) {
-                    None => ("no_reply", format!("run output has no `{}` text", gateway.reply_field)),
+                    None => (
+                        "no_reply",
+                        format!("run output has no `{}` text", gateway.reply_field),
+                    ),
                     Some(text) => {
-                        let sent = channels::send(&gateway, &message.peer, &text, message.thread.as_deref()).await;
+                        let sent = channels::send(
+                            &gateway,
+                            &message.peer,
+                            &text,
+                            message.thread.as_deref(),
+                        )
+                        .await;
                         let (out_status, out_detail) = match &sent {
                             Ok(()) => ("sent", String::new()),
                             Err(reason) => ("failed", reason.clone()),
                         };
-                        let (gateway_id, peer, thread, run_id) =
-                            (gateway.id.clone(), message.peer.clone(), message.thread.clone(), message.run_id);
+                        let (gateway_id, peer, thread, run_id) = (
+                            gateway.id.clone(),
+                            message.peer.clone(),
+                            message.thread.clone(),
+                            message.run_id,
+                        );
                         let detail = out_detail.clone();
                         let _ = db(store.clone(), move |store| {
-                            store.insert_channel_message(&gateway_id, "out", &peer, "workflow", thread.as_deref(), &text, None, run_id, out_status, &detail, now_ms())
+                            store.insert_channel_message(
+                                &gateway_id,
+                                "out",
+                                &peer,
+                                "workflow",
+                                thread.as_deref(),
+                                &text,
+                                None,
+                                run_id,
+                                out_status,
+                                &detail,
+                                now_ms(),
+                            )
                         })
                         .await;
                         match sent {
@@ -288,9 +391,15 @@ pub async fn supervise(store: Store) {
                     }
                 }
             };
-            let _ = db(store.clone(), move |store| store.settle_channel_message(message.id, status, &detail, now_ms())).await;
+            let _ = db(store.clone(), move |store| {
+                store.settle_channel_message(message.id, status, &detail, now_ms())
+            })
+            .await;
         }
-        let due = db(store.clone(), |store| store.channel_due_routine_forwards(now_ms())).await;
+        let due = db(store.clone(), |store| {
+            store.channel_due_routine_forwards(now_ms())
+        })
+        .await;
         for forward in due.unwrap_or_default() {
             let sent = channels::send(&forward.gateway, &forward.peer, &forward.text, None).await;
             let (status, detail) = match &sent {
@@ -299,8 +408,25 @@ pub async fn supervise(store: Store) {
             };
             let ok = sent.is_ok();
             let _ = db(store.clone(), move |store| {
-                store.insert_channel_message(&forward.gateway.id, "out", &forward.peer, "routine", None, &forward.text, None, None, status, &detail, now_ms())?;
-                store.settle_channel_routine_forward(forward.rule_id, forward.inbox_id, ok, now_ms())
+                store.insert_channel_message(
+                    &forward.gateway.id,
+                    "out",
+                    &forward.peer,
+                    "routine",
+                    None,
+                    &forward.text,
+                    None,
+                    None,
+                    status,
+                    &detail,
+                    now_ms(),
+                )?;
+                store.settle_channel_routine_forward(
+                    forward.rule_id,
+                    forward.inbox_id,
+                    ok,
+                    now_ms(),
+                )
             })
             .await;
         }

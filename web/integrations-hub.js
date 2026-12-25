@@ -241,23 +241,85 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
     return section('Convert an n8n workflow', 'Best-effort: unmapped nodes become placeholders and are listed for review.', [source, convert(false), convert(true), report])
   }
 
+  function channelSection(channels) {
+    const field = (placeholder, value = '') => element('input', { type: 'text', placeholder, value, spellcheck: 'false' })
+    const kind = element('select', {}, ['telegram', 'slack', 'discord', 'whatsapp'].map(name => element('option', { value: name, text: name })))
+    const id = field('Gateway id (e.g. support-bot)')
+    const target = field('Workflow id to run for each message')
+    const agent = field('…or an agent profile id that answers')
+    const token = field('Bot token env var (e.g. TELEGRAM_BOT_TOKEN)')
+    const secret = field('Verification secret env var')
+    const baseUrl = field('API base URL (required for WhatsApp / Evolution)')
+    const instance = field('Evolution instance (WhatsApp only)')
+    const create = button('Create gateway', async () => {
+      const draft = { id: id.value.trim(), name: id.value.trim(), channel: kind.value, token_env: token.value.trim(), secret_env: secret.value.trim() }
+      if (target.value.trim()) draft.workflow_id = target.value.trim()
+      if (agent.value.trim()) draft.agent_profile_id = agent.value.trim()
+      if (baseUrl.value.trim()) draft.base_url = baseUrl.value.trim()
+      if (instance.value.trim()) draft.instance = instance.value.trim()
+      const made = await request(scoped('/api/channels'), draft)
+      message(`Gateway ${made.id} created. Point the channel webhook at ${made.inbound_path}.`)
+      await refresh()
+    })
+    const list = element('ul', { class: 'hub-list' })
+    const log = element('ul', { class: 'hub-list' })
+    for (const gateway of channels.gateways) {
+      const ready = gateway.token_present && gateway.secret_present
+      list.append(row(`${gateway.name} · ${gateway.channel}`,
+        `${gateway.enabled ? 'enabled' : 'disabled'} · ${ready ? 'ENV SET' : 'MISSING ENV'} · runs ${gateway.workflow_id} · webhook ${gateway.inbound_path}`, [
+          button('Messages', async () => {
+            const { messages } = await get(`/api/channels/${gateway.id}/messages`)
+            log.replaceChildren(...(messages.length ? messages : [{ direction: '', peer: 'No messages yet', status: 'waiting for the first inbound message', text: '' }]).map(item =>
+              row(`${item.direction === 'in' ? '← ' : item.direction === 'out' ? '→ ' : ''}${item.peer}`, `${item.status}${item.detail ? ` (${item.detail})` : ''}${item.text ? ` · ${item.text}` : ''}`,
+                item.run_id && item.direction === 'in' ? [button('Open workflow', () => onOpenWorkflow?.(gateway.workflow_id))] : [])))
+          }),
+          button('Send test', async () => {
+            const chat = globalThis.prompt?.('Chat or channel id to send to')
+            if (!chat) return
+            await request(`/api/channels/${gateway.id}/send`, { chat_id: chat, text: 'Reddington channel gateway test message.' })
+            message('Test message sent.')
+          }),
+          button('Forward routines', async () => {
+            const chat = globalThis.prompt?.('Chat or channel id that receives routine deliveries')
+            const profile = chat && globalThis.prompt?.('Agent profile whose routine inbox is forwarded')
+            if (!profile) return
+            await request(`/api/channels/${gateway.id}/routine-deliveries`, { chat_id: chat, profile })
+            message(`Routine deliveries for ${profile} now go to ${chat}.`)
+          }),
+          button(gateway.enabled ? 'Disable' : 'Enable', async () => {
+            await request(`/api/channels/${gateway.id}`, { enabled: !gateway.enabled }, 'PATCH')
+            await refresh()
+          }),
+          button('Remove', async () => {
+            await request(`/api/channels/${gateway.id}`, undefined, 'DELETE')
+            await refresh()
+          }),
+        ]))
+    }
+    return section(`Channel gateways (${channels.gateways.length})`,
+      'Receive messages from Telegram, Slack, a Discord relay or WhatsApp (Evolution API), run a workflow or agent, and reply in the same chat. Only environment variable names are stored.',
+      [kind, id, target, agent, token, secret, baseUrl, instance, create, list, log])
+  }
+
   async function refresh(host = state.host) {
     if (!host) return
     state.host = host
-    const [catalog, packages, templates, connections, plugins] = await Promise.all([
+    const [catalog, packages, templates, connections, plugins, channels] = await Promise.all([
       get('/api/integrations/mcp-catalog'),
       get('/api/integrations/packages'),
       get('/api/integrations/credential-templates'),
       get('/api/integrations/oauth'),
       get('/api/integrations/plugins'),
-      loadActions(),
+      get('/api/channels'),
     ])
+    await loadActions()
     host.replaceChildren(element('div', { class: 'integrations-hub' }, [
       actionsSection(),
       catalogSection(catalog),
       specSection(packages.packages),
       credentialSection(templates, connections),
       pluginSection(plugins),
+      channelSection(channels),
       n8nSection(),
     ]))
   }

@@ -23,7 +23,8 @@ pub const MAX_INBOUND_BYTES: usize = 262_144;
 const MAX_GATEWAYS: i64 = 64;
 const MAX_TEXT: usize = 4_000;
 const SLACK_SKEW_S: i64 = 300;
-const SELECT: &str = "SELECT id,workspace_id,name,channel,workflow_id,token_env,secret_env,base_url,
+const SELECT: &str =
+    "SELECT id,workspace_id,name,channel,workflow_id,token_env,secret_env,base_url,
     instance,reply_mode,reply_field,enabled,created_ms,updated_ms FROM channel_gateways";
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
@@ -197,11 +198,14 @@ pub fn verify(
         return false;
     }
     match channel {
-        "telegram" => header("x-telegram-bot-api-secret-token").is_some_and(|sent| same(&sent, secret)),
+        "telegram" => {
+            header("x-telegram-bot-api-secret-token").is_some_and(|sent| same(&sent, secret))
+        }
         "slack" => {
-            let (Some(timestamp), Some(signature)) =
-                (header("x-slack-request-timestamp"), header("x-slack-signature"))
-            else {
+            let (Some(timestamp), Some(signature)) = (
+                header("x-slack-request-timestamp"),
+                header("x-slack-signature"),
+            ) else {
                 return false;
             };
             let Ok(sent_s) = timestamp.parse::<i64>() else {
@@ -212,10 +216,16 @@ pub fn verify(
             }
             let mut signed = format!("v0:{timestamp}:").into_bytes();
             signed.extend_from_slice(body);
-            same(&signature, &format!("v0={}", hex(&hmac_sha256(secret.as_bytes(), &signed))))
+            same(
+                &signature,
+                &format!("v0={}", hex(&hmac_sha256(secret.as_bytes(), &signed))),
+            )
         }
         _ => header("x-reddington-channel-secret")
-            .or_else(|| header("authorization").and_then(|value| value.strip_prefix("Bearer ").map(str::to_owned)))
+            .or_else(|| {
+                header("authorization")
+                    .and_then(|value| value.strip_prefix("Bearer ").map(str::to_owned))
+            })
             .is_some_and(|sent| same(&sent, secret)),
     }
 }
@@ -234,7 +244,11 @@ fn scalar(value: Option<&Value>) -> Option<String> {
 
 /// Extracts the chat, sender and text from a channel's webhook payload.
 pub fn parse_inbound(channel: &str, body: &Value) -> Inbound {
-    let message = |peer: Option<String>, sender: Option<String>, text: Option<&str>, external: Option<String>, thread: Option<String>| {
+    let message = |peer: Option<String>,
+                   sender: Option<String>,
+                   text: Option<&str>,
+                   external: Option<String>,
+                   thread: Option<String>| {
         match (peer, text.map(str::trim).filter(|text| !text.is_empty())) {
             (Some(peer), Some(text)) => Inbound::Message {
                 peer,
@@ -256,7 +270,8 @@ pub fn parse_inbound(channel: &str, body: &Value) -> Inbound {
             }
             message(
                 scalar(update.pointer("/chat/id")),
-                scalar(update.pointer("/from/username")).or_else(|| scalar(update.pointer("/from/id"))),
+                scalar(update.pointer("/from/username"))
+                    .or_else(|| scalar(update.pointer("/from/id"))),
                 update.get("text").and_then(Value::as_str),
                 scalar(body.get("update_id")),
                 None,
@@ -265,7 +280,9 @@ pub fn parse_inbound(channel: &str, body: &Value) -> Inbound {
         "slack" => {
             if body.get("type").and_then(Value::as_str) == Some("url_verification") {
                 return match body.get("challenge").and_then(Value::as_str) {
-                    Some(challenge) if challenge.len() <= 256 => Inbound::Challenge(challenge.to_owned()),
+                    Some(challenge) if challenge.len() <= 256 => {
+                        Inbound::Challenge(challenge.to_owned())
+                    }
                     _ => Inbound::Ignored("invalid challenge"),
                 };
             }
@@ -289,7 +306,9 @@ pub fn parse_inbound(channel: &str, body: &Value) -> Inbound {
         }
         "whatsapp" => {
             let event = body.get("event").and_then(Value::as_str).unwrap_or("");
-            if !event.eq_ignore_ascii_case("messages.upsert") && !event.eq_ignore_ascii_case("messages_upsert") {
+            if !event.eq_ignore_ascii_case("messages.upsert")
+                && !event.eq_ignore_ascii_case("messages_upsert")
+            {
                 return Inbound::Ignored("unsupported event type");
             }
             let Some(data) = body.get("data") else {
@@ -314,7 +333,8 @@ pub fn parse_inbound(channel: &str, body: &Value) -> Inbound {
             }
             message(
                 scalar(body.get("channel_id")),
-                scalar(body.pointer("/author/username")).or_else(|| scalar(body.pointer("/author/id"))),
+                scalar(body.pointer("/author/username"))
+                    .or_else(|| scalar(body.pointer("/author/id"))),
                 body.get("content").and_then(Value::as_str),
                 scalar(body.get("id")),
                 None,
@@ -327,7 +347,9 @@ pub fn parse_inbound(channel: &str, body: &Value) -> Inbound {
 fn check_peer(channel: &str, peer: &str) -> Result<()> {
     let bad = peer.is_empty()
         || peer.len() > 128
-        || peer.chars().any(|ch| ch.is_control() || "/?#\\ ".contains(ch))
+        || peer
+            .chars()
+            .any(|ch| ch.is_control() || "/?#\\ ".contains(ch))
         || (channel == "discord" && !peer.bytes().all(|byte| byte.is_ascii_digit()));
     if bad {
         return Err(Error::Invalid("channel send: invalid chat id".into()));
@@ -338,14 +360,33 @@ fn check_peer(channel: &str, peer: &str) -> Result<()> {
 /// Builds the outbound request for a reply. The bot token is read from its
 /// environment variable when the helper runs (or, for Telegram, placed in the
 /// request URL, which is never stored or logged).
-pub fn outbound(gateway: &ChannelGateway, peer: &str, text: &str, thread: Option<&str>) -> Result<PreparedHttp> {
+pub fn outbound(
+    gateway: &ChannelGateway,
+    peer: &str,
+    text: &str,
+    thread: Option<&str>,
+) -> Result<PreparedHttp> {
     let invalid = |message: &str| Error::Invalid(format!("channel send: {message}"));
     check_peer(&gateway.channel, peer)?;
-    let text: String = text.chars().take(if gateway.channel == "discord" { 2_000 } else { MAX_TEXT }).collect();
+    let text: String = text
+        .chars()
+        .take(if gateway.channel == "discord" {
+            2_000
+        } else {
+            MAX_TEXT
+        })
+        .collect();
     if text.trim().is_empty() {
         return Err(invalid("empty message"));
     }
-    let base = |default: &str| gateway.base_url.as_deref().unwrap_or(default).trim_end_matches('/').to_owned();
+    let base = |default: &str| {
+        gateway
+            .base_url
+            .as_deref()
+            .unwrap_or(default)
+            .trim_end_matches('/')
+            .to_owned()
+    };
     let header = |name: &str, prefix: &str| CredentialAuthSpec {
         kind: "api_key_header".into(),
         header_name: name.into(),
@@ -360,7 +401,10 @@ pub fn outbound(gateway: &ChannelGateway, peer: &str, text: &str, thread: Option
                 .filter(|token| !token.is_empty() && !token.contains(['/', '?', '#', ' ']))
                 .ok_or_else(|| invalid("bot token environment variable is not configured"))?;
             (
-                format!("{}/bot{token}/sendMessage", base("https://api.telegram.org")),
+                format!(
+                    "{}/bot{token}/sendMessage",
+                    base("https://api.telegram.org")
+                ),
                 json!({ "chat_id": peer, "text": text }),
                 None,
             )
@@ -370,18 +414,29 @@ pub fn outbound(gateway: &ChannelGateway, peer: &str, text: &str, thread: Option
             if let Some(thread) = thread {
                 body["thread_ts"] = json!(thread);
             }
-            (format!("{}/chat.postMessage", base("https://slack.com/api")), body, Some(header("Authorization", "Bearer ")))
-        }
-        "discord" => {
             (
-                format!("{}/channels/{peer}/messages", base("https://discord.com/api/v10")),
-                json!({ "content": text }),
-                Some(header("Authorization", "Bot ")),
+                format!("{}/chat.postMessage", base("https://slack.com/api")),
+                body,
+                Some(header("Authorization", "Bearer ")),
             )
         }
+        "discord" => (
+            format!(
+                "{}/channels/{peer}/messages",
+                base("https://discord.com/api/v10")
+            ),
+            json!({ "content": text }),
+            Some(header("Authorization", "Bot ")),
+        ),
         _ => {
-            let root = gateway.base_url.as_deref().ok_or_else(|| invalid("WhatsApp gateways need the Evolution API base_url"))?;
-            let instance = gateway.instance.as_deref().ok_or_else(|| invalid("WhatsApp gateways need the Evolution instance name"))?;
+            let root = gateway
+                .base_url
+                .as_deref()
+                .ok_or_else(|| invalid("WhatsApp gateways need the Evolution API base_url"))?;
+            let instance = gateway
+                .instance
+                .as_deref()
+                .ok_or_else(|| invalid("WhatsApp gateways need the Evolution instance name"))?;
             let number = peer.split('@').next().unwrap_or(peer);
             (
                 format!("{}/message/sendText/{instance}", root.trim_end_matches('/')),
@@ -391,8 +446,11 @@ pub fn outbound(gateway: &ChannelGateway, peer: &str, text: &str, thread: Option
         }
     };
     let allow_private = local_allowed();
-    crate::workflow_http::enforce_host_policy(&url, allow_private)
-        .map_err(|_| invalid("the channel API host is private; set REDDINGTON_ALLOW_LOCAL_CHANNELS=1 to allow it"))?;
+    crate::workflow_http::enforce_host_policy(&url, allow_private).map_err(|_| {
+        invalid(
+            "the channel API host is private; set REDDINGTON_ALLOW_LOCAL_CHANNELS=1 to allow it",
+        )
+    })?;
     Ok(PreparedHttp {
         method: HttpMethod::Post,
         url,
@@ -406,11 +464,18 @@ pub fn outbound(gateway: &ChannelGateway, peer: &str, text: &str, thread: Option
 }
 
 /// Sends a message through the gateway. Errors carry a short reason only.
-pub async fn send(gateway: &ChannelGateway, peer: &str, text: &str, thread: Option<&str>) -> std::result::Result<(), String> {
+pub async fn send(
+    gateway: &ChannelGateway,
+    peer: &str,
+    text: &str,
+    thread: Option<&str>,
+) -> std::result::Result<(), String> {
     let prepared = outbound(gateway, peer, text, thread).map_err(|error| error.to_string())?;
     let response = crate::workflow_http::dispatch(&prepared)
         .await
-        .map_err(|_| "the channel API could not be reached or the token is not configured".to_owned())?;
+        .map_err(|_| {
+            "the channel API could not be reached or the token is not configured".to_owned()
+        })?;
     if !response.ok {
         return Err(format!("the channel API answered HTTP {}", response.status));
     }
@@ -430,11 +495,13 @@ pub async fn send(gateway: &ChannelGateway, peer: &str, text: &str, thread: Opti
 
 /// Picks the reply text out of a finished run: `reply_field` on a leaf node.
 pub fn reply_text(run: &RunView, field: &str) -> Option<String> {
-    run.output.values().find_map(|payload| match payload.get(field) {
-        Some(Value::String(text)) if !text.trim().is_empty() => Some(clip(text)),
-        Some(Value::Null) | None | Some(Value::String(_)) => None,
-        Some(other) => Some(clip(&other.to_string())),
-    })
+    run.output
+        .values()
+        .find_map(|payload| match payload.get(field) {
+            Some(Value::String(text)) if !text.trim().is_empty() => Some(clip(text)),
+            Some(Value::Null) | None | Some(Value::String(_)) => None,
+            Some(other) => Some(clip(&other.to_string())),
+        })
 }
 
 fn read_gateway(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelGateway> {
@@ -472,7 +539,8 @@ fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelMessage> {
     })
 }
 
-const MESSAGE_COLUMNS: &str = "id,gateway_id,direction,peer,sender,thread,text,run_id,status,detail,created_ms";
+const MESSAGE_COLUMNS: &str =
+    "id,gateway_id,direction,peer,sender,thread,text,run_id,status,detail,created_ms";
 
 /// A routine inbox item waiting to be forwarded to a channel.
 #[derive(Clone, Debug)]
@@ -485,23 +553,41 @@ pub struct RoutineForward {
 }
 
 impl SqliteStore {
-    pub fn create_channel_gateway(&mut self, draft: GatewayDraft, now: i64) -> Result<ChannelGateway> {
+    pub fn create_channel_gateway(
+        &mut self,
+        draft: GatewayDraft,
+        now: i64,
+    ) -> Result<ChannelGateway> {
         if !valid_id(&draft.id) || !valid_text(&draft.name, 120, false) {
             return Err(Error::Invalid("invalid gateway id or name".into()));
         }
-        if !matches!(draft.channel.as_str(), "telegram" | "slack" | "discord" | "whatsapp") {
-            return Err(Error::Invalid("channel must be telegram, slack, discord, or whatsapp".into()));
+        if !matches!(
+            draft.channel.as_str(),
+            "telegram" | "slack" | "discord" | "whatsapp"
+        ) {
+            return Err(Error::Invalid(
+                "channel must be telegram, slack, discord, or whatsapp".into(),
+            ));
         }
-        for (name, what) in [(&draft.token_env, "token_env"), (&draft.secret_env, "secret_env")] {
+        for (name, what) in [
+            (&draft.token_env, "token_env"),
+            (&draft.secret_env, "secret_env"),
+        ] {
             if !valid_env_name(name) {
                 return Err(Error::Invalid(format!(
                     "{what} must be an environment variable name, not a secret value"
                 )));
             }
         }
-        let workspace_id = crate::studio_workspaces::resolve_workspace_id(draft.workspace_id.as_deref())?;
+        let workspace_id =
+            crate::studio_workspaces::resolve_workspace_id(draft.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
-        let base_url = match draft.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty()) {
+        let base_url = match draft
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+        {
             None => None,
             Some(url) => {
                 if !valid_text(url, 512, false)
@@ -509,13 +595,19 @@ impl SqliteStore {
                     || url.contains('@')
                     || contains_secret_material(url)
                 {
-                    return Err(Error::Invalid("base_url must be an http(s) URL without credentials".into()));
+                    return Err(Error::Invalid(
+                        "base_url must be an http(s) URL without credentials".into(),
+                    ));
                 }
                 crate::workflow_http::enforce_host_policy(url, local_allowed())?;
                 Some(url.to_owned())
             }
         };
-        let instance = draft.instance.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        let instance = draft
+            .instance
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         if instance.is_some_and(|value| !valid_id(value)) {
             return Err(Error::Invalid("invalid instance name".into()));
         }
@@ -532,21 +624,30 @@ impl SqliteStore {
         if !valid_id(reply_field) {
             return Err(Error::Invalid("invalid reply_field".into()));
         }
-        let count: i64 = self
-            .connection
-            .query_row("SELECT COUNT(*) FROM channel_gateways", [], |row| row.get(0))?;
+        let count: i64 =
+            self.connection
+                .query_row("SELECT COUNT(*) FROM channel_gateways", [], |row| {
+                    row.get(0)
+                })?;
         if count >= MAX_GATEWAYS {
             return Err(Error::Capacity);
         }
         if self.find_channel_gateway(&draft.id)?.is_some() {
-            return Err(Error::Conflict("a channel gateway already uses this id".into()));
+            return Err(Error::Conflict(
+                "a channel gateway already uses this id".into(),
+            ));
         }
-        let workflow_id = match (draft.workflow_id.as_deref(), draft.agent_profile_id.as_deref()) {
+        let workflow_id = match (
+            draft.workflow_id.as_deref(),
+            draft.agent_profile_id.as_deref(),
+        ) {
             (Some(workflow), None) => {
                 crate::ports::WorkflowStore::revision(self, workflow, None)?;
                 workflow.to_owned()
             }
-            (None, Some(profile)) => self.publish_channel_agent_workflow(&draft.id, &draft.name, profile, &workspace_id)?,
+            (None, Some(profile)) => {
+                self.publish_channel_agent_workflow(&draft.id, &draft.name, profile, &workspace_id)?
+            }
             _ => {
                 return Err(Error::Invalid(
                     "send exactly one of workflow_id or agent_profile_id".into(),
@@ -564,7 +665,13 @@ impl SqliteStore {
     }
 
     /// Publishes the two-node workflow that lets an agent profile answer a channel.
-    fn publish_channel_agent_workflow(&mut self, gateway: &str, name: &str, profile: &str, workspace: &str) -> Result<String> {
+    fn publish_channel_agent_workflow(
+        &mut self,
+        gateway: &str,
+        name: &str,
+        profile: &str,
+        workspace: &str,
+    ) -> Result<String> {
         if !valid_id(profile) {
             return Err(Error::Invalid("invalid agent_profile_id".into()));
         }
@@ -582,7 +689,11 @@ impl SqliteStore {
         .map_err(|_| Error::Invalid("could not build the channel agent workflow".into()))?;
         let revision = crate::ports::WorkflowStore::publish(
             self,
-            crate::model::Publication { workflow, expected_revision: None, version_note: None },
+            crate::model::Publication {
+                workflow,
+                expected_revision: None,
+                version_note: None,
+            },
         )?;
         if revision.revision == 1 {
             self.assign_workflow_workspace(&id, workspace)?;
@@ -602,12 +713,19 @@ impl SqliteStore {
     }
 
     pub fn list_channel_gateways(&self) -> Result<Vec<ChannelGateway>> {
-        let mut statement = self.connection.prepare(&format!("{SELECT} ORDER BY name,id"))?;
+        let mut statement = self
+            .connection
+            .prepare(&format!("{SELECT} ORDER BY name,id"))?;
         let rows = statement.query_map([], read_gateway)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    pub fn set_channel_gateway_enabled(&mut self, id: &str, enabled: bool, now: i64) -> Result<ChannelGateway> {
+    pub fn set_channel_gateway_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        now: i64,
+    ) -> Result<ChannelGateway> {
         let changed = self.connection.execute(
             "UPDATE channel_gateways SET enabled=?2,updated_ms=?3 WHERE id=?1",
             params![id, i64::from(enabled), now],
@@ -619,11 +737,19 @@ impl SqliteStore {
     }
 
     pub fn delete_channel_gateway(&mut self, id: &str) -> Result<()> {
-        if self.connection.execute("DELETE FROM channel_gateways WHERE id=?1", [id])? != 1 {
+        if self
+            .connection
+            .execute("DELETE FROM channel_gateways WHERE id=?1", [id])?
+            != 1
+        {
             return Err(Error::NotFound);
         }
-        self.connection.execute("DELETE FROM channel_messages WHERE gateway_id=?1", [id])?;
-        self.connection.execute("DELETE FROM channel_routine_deliveries WHERE gateway_id=?1", [id])?;
+        self.connection
+            .execute("DELETE FROM channel_messages WHERE gateway_id=?1", [id])?;
+        self.connection.execute(
+            "DELETE FROM channel_routine_deliveries WHERE gateway_id=?1",
+            [id],
+        )?;
         Ok(())
     }
 
@@ -653,7 +779,19 @@ impl SqliteStore {
             return Ok((existing, true));
         }
         if contains_secret_material(text) {
-            let id = self.insert_channel_message(&gateway.id, "in", peer, sender, thread, "[withheld: looked like a secret]", external_id, None, "ignored", "message looked like secret material", now)?;
+            let id = self.insert_channel_message(
+                &gateway.id,
+                "in",
+                peer,
+                sender,
+                thread,
+                "[withheld: looked like a secret]",
+                external_id,
+                None,
+                "ignored",
+                "message looked like secret material",
+                now,
+            )?;
             return Ok((self.channel_message(id)?, false));
         }
         let input: Payload = serde_json::from_value(json!({
@@ -662,10 +800,27 @@ impl SqliteStore {
         }))
         .map_err(|_| Error::Invalid("invalid channel message".into()))?;
         let receipt = self.submit(
-            StartRun { workflow_id: gateway.workflow_id.clone(), revision: None, input, idempotency_key: None },
+            StartRun {
+                workflow_id: gateway.workflow_id.clone(),
+                revision: None,
+                input,
+                idempotency_key: None,
+            },
             now,
         )?;
-        let id = self.insert_channel_message(&gateway.id, "in", peer, sender, thread, text, external_id, Some(receipt.run_id), "received", "", now)?;
+        let id = self.insert_channel_message(
+            &gateway.id,
+            "in",
+            peer,
+            sender,
+            thread,
+            text,
+            external_id,
+            Some(receipt.run_id),
+            "received",
+            "",
+            now,
+        )?;
         Ok((self.channel_message(id)?, false))
     }
 
@@ -707,7 +862,11 @@ impl SqliteStore {
         )?)
     }
 
-    pub fn list_channel_messages(&self, gateway_id: &str, limit: i64) -> Result<Vec<ChannelMessage>> {
+    pub fn list_channel_messages(
+        &self,
+        gateway_id: &str,
+        limit: i64,
+    ) -> Result<Vec<ChannelMessage>> {
         self.channel_gateway(gateway_id)?;
         let mut statement = self.connection.prepare(&format!(
             "SELECT {MESSAGE_COLUMNS} FROM channel_messages WHERE gateway_id=?1 ORDER BY id DESC LIMIT ?2"
@@ -716,16 +875,30 @@ impl SqliteStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    pub fn settle_channel_message(&mut self, id: i64, status: &str, detail: &str, now: i64) -> Result<()> {
+    pub fn settle_channel_message(
+        &mut self,
+        id: i64,
+        status: &str,
+        detail: &str,
+        now: i64,
+    ) -> Result<()> {
         self.connection.execute(
             "UPDATE channel_messages SET status=?2,detail=?3,updated_ms=?4 WHERE id=?1",
-            params![id, status, detail.chars().take(200).collect::<String>(), now],
+            params![
+                id,
+                status,
+                detail.chars().take(200).collect::<String>(),
+                now
+            ],
         )?;
         Ok(())
     }
 
     /// Inbound messages whose run has finished and that still await a reply decision.
-    pub fn channel_finished_messages(&self, limit: i64) -> Result<Vec<(ChannelMessage, ChannelGateway, RunView)>> {
+    pub fn channel_finished_messages(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(ChannelMessage, ChannelGateway, RunView)>> {
         let ids = {
             let mut statement = self.connection.prepare(
                 "SELECT m.id FROM channel_messages AS m JOIN runs AS r ON r.id=m.run_id
@@ -738,7 +911,10 @@ impl SqliteStore {
         let mut ready = Vec::new();
         for id in ids {
             let message = self.channel_message(id)?;
-            let (Some(gateway), Some(run_id)) = (self.find_channel_gateway(&message.gateway_id)?, message.run_id) else {
+            let (Some(gateway), Some(run_id)) = (
+                self.find_channel_gateway(&message.gateway_id)?,
+                message.run_id,
+            ) else {
                 continue;
             };
             ready.push((message, gateway, self.run(run_id)?));
@@ -746,7 +922,14 @@ impl SqliteStore {
         Ok(ready)
     }
 
-    pub fn create_channel_routine_delivery(&mut self, gateway_id: &str, peer: &str, profile: &str, routine_key: Option<&str>, now: i64) -> Result<Value> {
+    pub fn create_channel_routine_delivery(
+        &mut self,
+        gateway_id: &str,
+        peer: &str,
+        profile: &str,
+        routine_key: Option<&str>,
+        now: i64,
+    ) -> Result<Value> {
         let gateway = self.channel_gateway(gateway_id)?;
         check_peer(&gateway.channel, peer)?;
         if !valid_id(profile) || routine_key.is_some_and(|key| !valid_text(key, 64, false)) {
@@ -764,7 +947,9 @@ impl SqliteStore {
             params![gateway_id, peer, profile, routine_key, cursor, now],
         )?;
         let id = self.connection.last_insert_rowid();
-        Ok(json!({ "id": id, "gateway_id": gateway_id, "peer": peer, "profile": profile, "routine_key": routine_key }))
+        Ok(
+            json!({ "id": id, "gateway_id": gateway_id, "peer": peer, "profile": profile, "routine_key": routine_key }),
+        )
     }
 
     pub fn list_channel_routine_deliveries(&self, gateway_id: &str) -> Result<Vec<Value>> {
@@ -818,15 +1003,30 @@ impl SqliteStore {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut due = Vec::new();
         for (rule_id, gateway_id, peer, inbox_id, title, key) in rows {
-            if let Some(gateway) = self.find_channel_gateway(&gateway_id)?.filter(|gateway| gateway.enabled) {
-                due.push(RoutineForward { rule_id, gateway, peer, inbox_id, text: format!("⏰ {title} ({key})") });
+            if let Some(gateway) = self
+                .find_channel_gateway(&gateway_id)?
+                .filter(|gateway| gateway.enabled)
+            {
+                due.push(RoutineForward {
+                    rule_id,
+                    gateway,
+                    peer,
+                    inbox_id,
+                    text: format!("⏰ {title} ({key})"),
+                });
             }
         }
         Ok(due)
     }
 
     /// Advances a rule past an inbox item, or schedules a retry after a failure.
-    pub fn settle_channel_routine_forward(&mut self, rule_id: i64, inbox_id: i64, sent: bool, now: i64) -> Result<()> {
+    pub fn settle_channel_routine_forward(
+        &mut self,
+        rule_id: i64,
+        inbox_id: i64,
+        sent: bool,
+        now: i64,
+    ) -> Result<()> {
         if sent {
             self.connection.execute(
                 "UPDATE channel_routine_deliveries SET cursor=MAX(cursor,?2),retry_after_ms=0 WHERE id=?1",
@@ -884,14 +1084,49 @@ mod tests {
                 _ => None,
             }
         };
-        assert!(verify("slack", secret, &headers("1000", signature.clone()), body, 1_100));
-        assert!(!verify("slack", secret, &headers("1000", signature.clone()), body, 1_000 + SLACK_SKEW_S + 1), "replay");
-        assert!(!verify("slack", secret, &headers("1000", signature.clone()), b"{}", 1_100), "tampered body");
-        assert!(!verify("slack", "other", &headers("1000", signature), body, 1_100));
-        let telegram = |name: &str| (name == "x-telegram-bot-api-secret-token").then(|| "hook-secret".to_owned());
+        assert!(verify(
+            "slack",
+            secret,
+            &headers("1000", signature.clone()),
+            body,
+            1_100
+        ));
+        assert!(
+            !verify(
+                "slack",
+                secret,
+                &headers("1000", signature.clone()),
+                body,
+                1_000 + SLACK_SKEW_S + 1
+            ),
+            "replay"
+        );
+        assert!(
+            !verify(
+                "slack",
+                secret,
+                &headers("1000", signature.clone()),
+                b"{}",
+                1_100
+            ),
+            "tampered body"
+        );
+        assert!(!verify(
+            "slack",
+            "other",
+            &headers("1000", signature),
+            body,
+            1_100
+        ));
+        let telegram = |name: &str| {
+            (name == "x-telegram-bot-api-secret-token").then(|| "hook-secret".to_owned())
+        };
         assert!(verify("telegram", "hook-secret", &telegram, b"", 0));
         assert!(!verify("telegram", "different", &telegram, b"", 0));
-        assert!(!verify("telegram", "", &telegram, b"", 0), "an unset secret never verifies");
+        assert!(
+            !verify("telegram", "", &telegram, b"", 0),
+            "an unset secret never verifies"
+        );
         let bearer = |name: &str| (name == "authorization").then(|| "Bearer relay".to_owned());
         assert!(verify("whatsapp", "relay", &bearer, b"", 0));
         assert!(!verify("discord", "relay", &|_| None, b"", 0));
@@ -902,33 +1137,79 @@ mod tests {
         let telegram = json!({"update_id": 7, "message": {"chat": {"id": -100123}, "from": {"username": "ana"}, "text": " hi "}});
         assert_eq!(
             parse_inbound("telegram", &telegram),
-            Inbound::Message { peer: "-100123".into(), sender: "ana".into(), text: "hi".into(), external_id: Some("7".into()), thread: None }
+            Inbound::Message {
+                peer: "-100123".into(),
+                sender: "ana".into(),
+                text: "hi".into(),
+                external_id: Some("7".into()),
+                thread: None
+            }
         );
-        assert_eq!(parse_inbound("telegram", &json!({"message": {"chat": {"id": 1}, "from": {"is_bot": true}, "text": "x"}})), Inbound::Ignored("sent by a bot"));
-        assert_eq!(parse_inbound("telegram", &json!({"edited_message": {}})), Inbound::Ignored("not a message update"));
+        assert_eq!(
+            parse_inbound(
+                "telegram",
+                &json!({"message": {"chat": {"id": 1}, "from": {"is_bot": true}, "text": "x"}})
+            ),
+            Inbound::Ignored("sent by a bot")
+        );
+        assert_eq!(
+            parse_inbound("telegram", &json!({"edited_message": {}})),
+            Inbound::Ignored("not a message update")
+        );
 
-        assert_eq!(parse_inbound("slack", &json!({"type": "url_verification", "challenge": "abc"})), Inbound::Challenge("abc".into()));
+        assert_eq!(
+            parse_inbound(
+                "slack",
+                &json!({"type": "url_verification", "challenge": "abc"})
+            ),
+            Inbound::Challenge("abc".into())
+        );
         let slack = json!({"type": "event_callback", "event_id": "Ev1", "event": {"type": "message", "channel": "C1", "user": "U1", "text": "ping", "ts": "17.5"}});
         assert_eq!(
             parse_inbound("slack", &slack),
-            Inbound::Message { peer: "C1".into(), sender: "U1".into(), text: "ping".into(), external_id: Some("Ev1".into()), thread: Some("17.5".into()) }
+            Inbound::Message {
+                peer: "C1".into(),
+                sender: "U1".into(),
+                text: "ping".into(),
+                external_id: Some("Ev1".into()),
+                thread: Some("17.5".into())
+            }
         );
         let echo = json!({"type": "event_callback", "event": {"type": "message", "channel": "C1", "bot_id": "B1", "text": "pong"}});
-        assert_eq!(parse_inbound("slack", &echo), Inbound::Ignored("bot or system message"));
+        assert_eq!(
+            parse_inbound("slack", &echo),
+            Inbound::Ignored("bot or system message")
+        );
 
         let whatsapp = json!({"event": "messages.upsert", "data": {"key": {"remoteJid": "5511999@s.whatsapp.net", "fromMe": false, "id": "M1"},
             "pushName": "Bia", "message": {"extendedTextMessage": {"text": "oi"}}}});
         assert_eq!(
             parse_inbound("whatsapp", &whatsapp),
-            Inbound::Message { peer: "5511999@s.whatsapp.net".into(), sender: "Bia".into(), text: "oi".into(), external_id: Some("M1".into()), thread: None }
+            Inbound::Message {
+                peer: "5511999@s.whatsapp.net".into(),
+                sender: "Bia".into(),
+                text: "oi".into(),
+                external_id: Some("M1".into()),
+                thread: None
+            }
         );
         let mine = json!({"event": "MESSAGES_UPSERT", "data": {"key": {"remoteJid": "x", "fromMe": true}, "message": {"conversation": "a"}}});
-        assert_eq!(parse_inbound("whatsapp", &mine), Inbound::Ignored("sent by this account"));
+        assert_eq!(
+            parse_inbound("whatsapp", &mine),
+            Inbound::Ignored("sent by this account")
+        );
 
-        let discord = json!({"id": "9", "channel_id": "42", "author": {"username": "cy"}, "content": "yo"});
+        let discord =
+            json!({"id": "9", "channel_id": "42", "author": {"username": "cy"}, "content": "yo"});
         assert_eq!(
             parse_inbound("discord", &discord),
-            Inbound::Message { peer: "42".into(), sender: "cy".into(), text: "yo".into(), external_id: Some("9".into()), thread: None }
+            Inbound::Message {
+                peer: "42".into(),
+                sender: "cy".into(),
+                text: "yo".into(),
+                external_id: Some("9".into()),
+                thread: None
+            }
         );
     }
 
@@ -936,12 +1217,25 @@ mod tests {
     fn outbound_requests_use_each_channel_api_without_embedding_tokens() {
         let slack = outbound(&gateway("slack"), "C1", "hello", Some("17.5")).unwrap();
         assert_eq!(slack.url, "https://slack.com/api/chat.postMessage");
-        assert_eq!(slack.body.as_deref(), Some(r#"{"channel":"C1","text":"hello","thread_ts":"17.5"}"#));
+        assert_eq!(
+            slack.body.as_deref(),
+            Some(r#"{"channel":"C1","text":"hello","thread_ts":"17.5"}"#)
+        );
         let auth = slack.credential_auth.unwrap();
-        assert_eq!((auth.header_name.as_str(), auth.prefix.as_str(), auth.env_var_name.as_str()), ("Authorization", "Bearer ", "CHANNEL_TEST_TOKEN_UNSET"));
+        assert_eq!(
+            (
+                auth.header_name.as_str(),
+                auth.prefix.as_str(),
+                auth.env_var_name.as_str()
+            ),
+            ("Authorization", "Bearer ", "CHANNEL_TEST_TOKEN_UNSET")
+        );
 
         let discord = outbound(&gateway("discord"), "42", &"x".repeat(3_000), None).unwrap();
-        assert_eq!(discord.url, "https://discord.com/api/v10/channels/42/messages");
+        assert_eq!(
+            discord.url,
+            "https://discord.com/api/v10/channels/42/messages"
+        );
         assert_eq!(discord.credential_auth.unwrap().prefix, "Bot ");
         assert!(discord.body.unwrap().len() < 2_100);
         assert!(outbound(&gateway("discord"), "42/../x", "hi", None).is_err());
@@ -952,8 +1246,14 @@ mod tests {
         whatsapp.base_url = Some("https://evolution.example.com/".into());
         whatsapp.instance = Some("main".into());
         let sent = outbound(&whatsapp, "5511999@s.whatsapp.net", "oi", None).unwrap();
-        assert_eq!(sent.url, "https://evolution.example.com/message/sendText/main");
-        assert_eq!(sent.body.as_deref(), Some(r#"{"number":"5511999","text":"oi"}"#));
+        assert_eq!(
+            sent.url,
+            "https://evolution.example.com/message/sendText/main"
+        );
+        assert_eq!(
+            sent.body.as_deref(),
+            Some(r#"{"number":"5511999","text":"oi"}"#)
+        );
         assert_eq!(sent.credential_auth.unwrap().header_name, "apikey");
 
         // Telegram needs its token for the URL and refuses to guess one.

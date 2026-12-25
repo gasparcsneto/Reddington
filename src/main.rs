@@ -1572,6 +1572,23 @@ fn app(
 }
 
 /// Keeps a worker's heartbeat fresh while it runs a step. Never returns.
+/// Resolves on Ctrl+C or SIGTERM (what `docker stop` sends), so workers can
+/// sign off and release their leases instead of waiting to be declared dead.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 async fn heartbeat(store: Store, id: String) {
     loop {
         tokio::time::sleep(Duration::from_millis(
@@ -1579,7 +1596,10 @@ async fn heartbeat(store: Store, id: String) {
         ))
         .await;
         let worker = id.clone();
-        let _ = db(store.clone(), move |s| s.worker_heartbeat(&worker, now_ms())).await;
+        let _ = db(store.clone(), move |s| {
+            s.worker_heartbeat(&worker, now_ms())
+        })
+        .await;
     }
 }
 
@@ -1590,7 +1610,10 @@ async fn work(store: Store, id: String) {
         if now_ms() - last_beat >= reddington::queue_workers::HEARTBEAT_MS {
             last_beat = now_ms();
             let worker = id.clone();
-            let _ = db(store.clone(), move |s| s.worker_heartbeat(&worker, now_ms())).await;
+            let _ = db(store.clone(), move |s| {
+                s.worker_heartbeat(&worker, now_ms())
+            })
+            .await;
         }
         let worker = id.clone();
         let claimed = db(store.clone(), move |s| s.claim(&worker, now_ms())).await;
@@ -3136,9 +3159,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let store = Arc::new(Mutex::new(database));
         println!("Reddington worker {worker_id}");
         tokio::select! {
-            _ = work(store,worker_id) => {}
-            _ = tokio::signal::ctrl_c() => {}
+            _ = work(store.clone(), worker_id.clone()) => {}
+            _ = shutdown_signal() => {}
         }
+        let _ = db(store, move |s| s.worker_stopped(&worker_id, now_ms())).await;
         return Ok(());
     }
     let identity = identity::Identity::load()?;
@@ -3250,9 +3274,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_state(store)
         .into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    });
+    .with_graceful_shutdown(shutdown_signal());
     let result = server.await;
     collector.abort();
     if let Some(trigger_scheduler) = trigger_scheduler {
