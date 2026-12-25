@@ -1,5 +1,6 @@
 mod agent_profiles_api;
 mod delegation_api;
+mod eval_suites_api;
 mod identity;
 mod inference;
 mod mcp_catalog;
@@ -18,6 +19,7 @@ mod profile_resource_api;
 mod profile_routine_delivery_api;
 mod profile_routines_api;
 mod profile_routines_supervisor;
+mod prompt_library_api;
 mod session_api;
 mod skill_registry_api;
 mod skills_api;
@@ -957,6 +959,24 @@ fn app(
             }),
         )
         .route(
+            "/prompt-library.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/prompt-library.js"),
+                )
+            }),
+        )
+        .route(
+            "/eval-suites.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/eval-suites.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1000,6 +1020,8 @@ fn app(
         .merge(workflow_resilience_api::routes())
         .merge(workflow_compare_api::routes())
         .merge(workflow_versions_api::routes())
+        .merge(prompt_library_api::routes())
+        .merge(eval_suites_api::routes())
         .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))

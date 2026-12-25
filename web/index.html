@@ -40,6 +40,8 @@
         <kbd>Ctrl K</kbd>
       </button>
       <button id="version-history-open" type="button">Version History</button>
+      <button id="prompt-library-open" type="button">Prompts</button>
+      <button id="eval-suites-open" type="button">Evals</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -54,7 +56,7 @@
   </header>
   <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-title">
     <h2 id="command-palette-title">Studio command palette</h2>
-    <label class="command-palette-search" for="command-palette-query">Search actions, nodes, providers, agents, skills, MCP, routines, checkpoints, templates, workspaces, discovery, and analytics
+    <label class="command-palette-search" for="command-palette-query">Search actions, nodes, providers, agents, skills, prompts, evals, MCP, routines, checkpoints, templates, workspaces, discovery, and analytics
       <input id="command-palette-query" maxlength="80" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="command-palette-results" aria-expanded="true">
     </label>
     <div id="command-palette-results" class="command-palette-results" role="listbox" aria-label="Command palette results"></div>
@@ -144,6 +146,97 @@
     <ol id="version-history-list" aria-label="Workflow revisions"></ol>
     <div id="version-history-diff" aria-label="Structured workflow diff"></div>
   </aside>
+  <aside id="prompt-library-panel" class="prompt-drawer" hidden aria-label="Prompt library">
+    <div class="output-header">
+      <h2 id="prompt-library-title">Prompt Library</h2>
+      <div class="chat-actions">
+        <button id="prompt-library-refresh" type="button">Refresh</button>
+        <button id="prompt-library-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>Reusable templates stay workspace-scoped. Insert one into an LLM, agent, or compare node, or render <code>{{variables}}</code> before you run.</p>
+    <p id="prompt-library-status" role="status"></p>
+    <div id="prompt-library-list" class="prompt-library-list" aria-label="Prompt templates"></div>
+    <form id="prompt-create" class="agent-create">
+      <label for="prompt-create-id">Prompt ID
+        <input id="prompt-create-id" maxlength="64" spellcheck="false" required>
+      </label>
+      <label for="prompt-create-name">Name
+        <input id="prompt-create-name" maxlength="120" required>
+      </label>
+      <label for="prompt-create-description">Description
+        <input id="prompt-create-description" maxlength="512">
+      </label>
+      <label for="prompt-create-system">System prompt
+        <textarea id="prompt-create-system" rows="3" maxlength="8192"></textarea>
+      </label>
+      <label for="prompt-create-user">User template
+        <textarea id="prompt-create-user" rows="4" maxlength="8192" required></textarea>
+      </label>
+      <label for="prompt-create-variables">Variables
+        <input id="prompt-create-variables" maxlength="256" spellcheck="false" placeholder="code, language">
+      </label>
+      <label for="prompt-create-tags">Tags
+        <input id="prompt-create-tags" maxlength="128" spellcheck="false" placeholder="review, json">
+      </label>
+      <label for="prompt-create-profile">Recommended profile
+        <select id="prompt-create-profile">
+          <option value="any">Any</option>
+          <option value="standard">Standard</option>
+          <option value="abliterated">Abliterated</option>
+        </select>
+      </label>
+      <div class="chat-actions">
+        <button class="primary" type="submit">Save prompt</button>
+        <button id="prompt-create-new" type="button">New prompt</button>
+        <button id="prompt-delete" type="button">Delete</button>
+        <button id="prompt-insert-node" type="button">Insert into node</button>
+        <button id="prompt-test" type="button">Test render</button>
+      </div>
+    </form>
+    <div id="prompt-test-variables" class="prompt-test-variables" aria-label="Prompt test variables"></div>
+    <pre id="prompt-test-output" aria-label="Rendered prompt preview">Rendered prompts appear here.</pre>
+  </aside>
+  <aside id="eval-suites" class="eval-drawer" hidden aria-label="Evaluation suites">
+    <div class="output-header">
+      <h2 id="eval-suites-title">Eval Suites</h2>
+      <div class="chat-actions">
+        <button id="eval-suites-refresh" type="button">Refresh</button>
+        <button id="eval-suites-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>Score the same cases across registered providers. Secrets stay in <code>api_key_env</code> and are redacted from stored outputs.</p>
+    <p id="eval-suites-status" role="status"></p>
+    <label for="eval-suite-select">Suite
+      <select id="eval-suite-select"></select>
+    </label>
+    <div id="eval-provider-list" class="eval-provider-list" aria-label="Target providers"></div>
+    <div class="chat-actions">
+      <button id="eval-suite-run" class="primary" type="button">Run Suite</button>
+      <button id="eval-suite-delete" type="button">Delete suite</button>
+    </div>
+    <h3>Evaluation Matrix</h3>
+    <div id="eval-matrix" class="eval-matrix" aria-label="Evaluation matrix"></div>
+    <pre id="eval-case-detail" aria-label="Selected evaluation case">Select a matrix cell to inspect output and failed assertions.</pre>
+    <form id="eval-suite-form" class="agent-create">
+      <label for="eval-suite-id">Suite ID
+        <input id="eval-suite-id" maxlength="64" spellcheck="false" required>
+      </label>
+      <label for="eval-suite-name">Name
+        <input id="eval-suite-name" maxlength="120" required>
+      </label>
+      <label for="eval-suite-description">Description
+        <input id="eval-suite-description" maxlength="512">
+      </label>
+      <label for="eval-suite-prompt">Prompt template
+        <select id="eval-suite-prompt"></select>
+      </label>
+      <label for="eval-suite-cases">Cases (JSON)
+        <textarea id="eval-suite-cases" rows="8" maxlength="16384" spellcheck="false">[{"id":"review-ok","name":"JSON review","variables":{"language":"rust","code":"fn main() {}"},"assertions":{"contains":["reviewed"],"not_contains":["secret-token"],"json_valid":true,"max_latency_ms":15000}}]</textarea>
+      </label>
+      <button class="primary" type="submit">Save suite</button>
+    </form>
+  </aside>
   <aside id="approvals-inbox" class="approvals-drawer" hidden aria-label="Approvals inbox">
     <div class="output-header">
       <h2>Approvals Inbox</h2>
@@ -169,7 +262,7 @@
       <div class="line">
         <h1>Explorer</h1>
       </div>
-      <label for="explorer-search">Search AIs, agents, skills, tools, routines, memory, checkpoints
+      <label for="explorer-search">Search AIs, agents, skills, prompts, tools, routines, memory, checkpoints
         <input id="explorer-search" maxlength="80" spellcheck="false" autocomplete="off">
       </label>
       <div class="explorer-toolbar">
@@ -421,6 +514,8 @@
             <button id="toggle-side-chat" type="button" aria-pressed="false">Side Chat</button>
             <button id="save-chat-checkpoint" type="button">Save checkpoint</button>
             <button id="preview-plan" type="button">Preview plan</button>
+            <button id="chat-open-prompts" type="button">Prompts</button>
+            <button id="chat-open-evals" type="button">Evals</button>
           </div>
         </div>
         <aside id="side-chat-drawer" class="side-chat-drawer" hidden aria-label="Side Chat">
@@ -1048,6 +1143,9 @@
         </select>
       </label>
       <section id="compare-fields" hidden>
+        <label for="compare-prompt-picker">Prompt Picker
+          <select id="compare-prompt-picker"></select>
+        </label>
         <label for="compare-prompt">Shared prompt
           <textarea id="compare-prompt" rows="3" maxlength="4096"></textarea>
         </label>
@@ -1079,6 +1177,9 @@
         <datalist id="registered-model-ids"></datalist>
         <label for="llm-skill">Bound skill ID
           <input id="llm-skill" maxlength="64" spellcheck="false" placeholder="Optional published skill">
+        </label>
+        <label for="llm-prompt-picker">Prompt Picker
+          <select id="llm-prompt-picker"></select>
         </label>
         <label for="llm-prompt">Prompt
           <textarea id="llm-prompt" rows="4" maxlength="4096"></textarea>
@@ -1124,6 +1225,9 @@
         </label>
         <label for="agent-node-skills">Bound skill IDs
           <input id="agent-node-skills" maxlength="256" spellcheck="false" placeholder="skill-one, skill-two">
+        </label>
+        <label for="agent-prompt-picker">Prompt Picker
+          <select id="agent-prompt-picker"></select>
         </label>
         <label for="agent-node-instructions">System prompt
           <textarea id="agent-node-instructions" rows="3" maxlength="4096"></textarea>

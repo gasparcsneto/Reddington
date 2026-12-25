@@ -30,9 +30,9 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
 - **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`
-- **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces
+- **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
@@ -149,3 +149,25 @@ Open **Version History** from the Studio topbar, the Workflow Explorer **History
 Nodes may carry optional `pin_enabled` (default `false`) and `pinned_output`. Schema 1–13 graphs stay valid. When pinning is enabled, live execution skips the node's LLM, agent, HTTP, or other work and emits the mock payload downstream. Run telemetry and SSE node events include `pinned: true` and `duration_ms: 0`. Plan preview steps also set `pinned: true`. Raw secrets cannot be pinned.
 
 The canvas shows a **PIN** badge. The Node Inspector offers **Pin Last Output**, an editable JSON payload, and **Unpin**. Split / Chat traces label pinned steps. `Cmd/Ctrl+K` includes **Pin Selected Node Output** and **Unpin All Nodes**.
+
+## Prompt library
+
+Workspace-scoped templates live in `prompt_templates` (`id`, `workspace_id`, `name`, `description`, `system_prompt`, `user_template`, `variables_json`, `tags_json`, `recommended_profile`, `version`, `created_at`, `updated_at`). Starter templates include **Structured Code Reviewer**, **Uncensored Brainstorm / Red-Team**, and **JSON Data Extractor**.
+
+- `GET /api/prompts?workspace_id=...`
+- `POST /api/prompts`
+- `PUT /api/prompts/{id}`
+- `DELETE /api/prompts/{id}`
+- `POST /api/prompts/{id}/render` — substitutes `{{variable}}` placeholders and reports `missing_variables`
+
+Open the Explorer **Prompts** tab, the Chat / Split **Prompts** button, or `Cmd/Ctrl+K` → **Open Prompt Library**. LLM, agent, and compare inspectors include a **Prompt Picker** that inserts the template into the node prompt or system prompt.
+
+## Evaluation suites
+
+Suites persist in `eval_suites` and runs in `eval_runs`. Each case carries `id`, `name`, `variables` or `input`, and assertions `contains`, `not_contains`, `regex`, `json_valid`, and `max_latency_ms`.
+
+- `GET /api/evals/suites?workspace_id=...`, `POST /api/evals/suites`, `DELETE /api/evals/suites/{id}`
+- `POST /api/evals/suites/{id}/run` — executes every case against the selected providers, scores assertions, and stores per-provider pass rate, average latency, and redacted outputs
+- `GET /api/evals/runs?suite_id=...&workspace_id=...`, `GET /api/evals/runs/{run_id}`
+
+Open the Explorer **Evals** tab, the Chat / Split **Evals** button, or `Cmd/Ctrl+K` → **Open Eval Suites**. The drawer lists target providers with `standard` / `abliterated` and `local` / `cloud` badges, runs the suite, and shows a side-by-side Evaluation Matrix. Click a green or red cell to inspect output and failed assertions.

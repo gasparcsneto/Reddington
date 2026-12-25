@@ -343,3 +343,18 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .analytics-bar span { display: block; height: 100%; background: #3d6f8a; }
 .analytics-run { border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; padding: 6px 8px; font-size: .75rem; }
 #analytics-status[data-error="true"], #discover-models-status[data-error="true"] { color: #8a2b1d; }
+.prompt-drawer, .eval-drawer { position: fixed; z-index: 22; top: 7.6rem; right: 0; width: min(520px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
+.prompt-drawer[hidden], .eval-drawer[hidden] { display: none !important; }
+.prompt-library-list, .eval-provider-list { display: grid; gap: 6px; }
+.prompt-library-item { display: grid; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; padding: 8px; }
+.prompt-test-variables { display: grid; gap: 6px; }
+#prompt-test-output, #eval-case-detail { margin: 0; min-height: 96px; max-height: 220px; overflow: auto; border: 1px solid var(--edge); border-radius: 7px; padding: 10px; background: #fffdfa; white-space: pre-wrap; overflow-wrap: anywhere; }
+.eval-provider-option { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: .78rem; }
+.eval-matrix { overflow: auto; min-height: 180px; }
+.eval-matrix-table { width: 100%; border-collapse: collapse; font-size: .75rem; }
+.eval-matrix-table th, .eval-matrix-table td { border: 1px solid var(--edge); padding: 6px; text-align: left; vertical-align: top; }
+.eval-matrix-meta { color: var(--muted); font-weight: 400; margin-top: 4px; }
+.eval-cell { width: 100%; border: 0; border-radius: 6px; padding: 6px; font-weight: 700; }
+.eval-cell-pass { background: #dcead8; color: #215c2e; }
+.eval-cell-fail { background: #f3d0c8; color: #8a2b1d; }
+#prompt-library-status[data-error="true"], #eval-suites-status[data-error="true"] { color: #8a2b1d; }

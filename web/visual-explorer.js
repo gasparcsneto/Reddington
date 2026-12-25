@@ -8,6 +8,8 @@ const tabs = [
   { id: 'memory', label: 'Memory' },
   { id: 'checkpoints', label: 'Checkpoints' },
   { id: 'templates', label: 'Templates' },
+  { id: 'prompts', label: 'Prompts' },
+  { id: 'evals', label: 'Evals' },
   { id: 'analytics', label: 'Analytics' },
 ]
 
@@ -23,7 +25,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -43,7 +45,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
   const skillForm = document.getElementById('skill-create')
   const mcpPanel = document.getElementById('mcp-create-panel')
   const mcpForm = document.getElementById('mcp-create')
-  const state = { catalog: { providers: [], agents: [], skills: [], studio_skills: [], mcp_connectors: [], workflows: [], routines: [], memory: [], checkpoints: [], templates: [] }, tab: 'providers', editingSkill: null }
+  const state = { catalog: { providers: [], agents: [], skills: [], studio_skills: [], mcp_connectors: [], workflows: [], routines: [], memory: [], checkpoints: [], templates: [], prompts: [] }, tab: 'providers', editingSkill: null }
 
   function setStatus(text, error = false) {
     status.textContent = text
@@ -166,6 +168,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     }
     const activate = () => {
       if (entry.tab === 'workflows') onOpenWorkflow(entry.id)
+      else if (entry.tab === 'prompts') onUsePrompt?.(entry.prompt)
       else if (entry.tab !== 'templates') onAdd(entry)
     }
     button.onclick = activate
@@ -308,6 +311,21 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
           template,
         }))
     }
+    if (state.tab === 'prompts') {
+      return (state.catalog.prompts ?? [])
+        .filter(prompt => matches(query, [prompt.id, prompt.name, prompt.description, prompt.recommended_profile, ...(prompt.tags ?? [])]))
+        .map(prompt => ({
+          tab: 'prompts',
+          id: prompt.id,
+          kind: 'llm',
+          title: prompt.name,
+          meta: `${prompt.id} · ${prompt.recommended_profile} · v${prompt.version}`,
+          badges: [
+            { text: prompt.recommended_profile ?? 'any', kind: prompt.recommended_profile === 'any' ? 'skill' : prompt.recommended_profile },
+          ],
+          prompt,
+        }))
+    }
     if (state.tab === 'memory') {
       return (state.catalog.memory ?? [])
         .filter(entry => matches(query, [entry.id, entry.namespace, entry.key, entry.scope, ...(entry.tags ?? [])]))
@@ -344,6 +362,8 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
       button.onclick = () => {
         state.tab = tab.id
         if (tab.id === 'analytics') onOpenAnalytics?.()
+        if (tab.id === 'prompts') onOpenPrompts?.()
+        if (tab.id === 'evals') onOpenEvals?.()
         render()
       }
       tabList.append(button)
@@ -360,6 +380,13 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
       const hint = document.createElement('p')
       hint.className = 'explorer-empty'
       hint.textContent = 'Workspace analytics open in the Analytics drawer. Click a recent run to inspect it on the canvas.'
+      list.append(hint)
+      return
+    }
+    if (state.tab === 'evals') {
+      const hint = document.createElement('p')
+      hint.className = 'explorer-empty'
+      hint.textContent = 'Evaluation suites open in the Evals drawer. Build a suite, pick providers, and run the matrix.'
       list.append(hint)
       return
     }
@@ -381,6 +408,11 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         state.catalog.templates = await request('/api/workflow-templates', undefined, 'GET')
       } catch {
         state.catalog.templates = []
+      }
+      try {
+        state.catalog.prompts = await request(scoped('/api/prompts'), undefined, 'GET')
+      } catch {
+        state.catalog.prompts = []
       }
       fillCheckpointSelects()
       const routines = state.catalog.routines?.length ?? 0

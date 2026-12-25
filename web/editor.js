@@ -23,6 +23,8 @@ import { studioAnalytics } from './studio-analytics.js'
 import { modelPicker } from './model-picker.js'
 import { workflowHistory } from './workflow-history.js'
 import { nodePinning } from './node-pinning.js'
+import { promptLibrary } from './prompt-library.js'
+import { evalSuites } from './eval-suites.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -49,6 +51,8 @@ let discovery
 let analytics
 let history
 let pinning
+let prompts
+let evals
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -145,6 +149,16 @@ const explorer = visualExplorer({
     if (id && state.doc?.id !== id) await openWorkflow(id)
     await history.open()
   },
+  onOpenPrompts: () => prompts?.open(),
+  onOpenEvals: () => evals?.open(),
+  onUsePrompt: (template) => {
+    prompts?.select(template.id)
+    try {
+      prompts?.insertIntoNode(template)
+    } catch {
+      prompts?.open()
+    }
+  },
 })
 discovery = modelDiscovery({
   request,
@@ -187,6 +201,40 @@ history = workflowHistory({
   },
 })
 byId('version-history-open')?.addEventListener('click', () => history.open())
+function applyPromptTemplate(node, template) {
+  const user = template.user_template ?? ''
+  const system = template.system_prompt ?? ''
+  if (node.kind === 'llm') {
+    byId('llm-prompt').value = [system, user].filter(Boolean).join('\n\n')
+    storeLlm()
+  } else if (node.kind === 'agent') {
+    byId('agent-node-instructions').value = system
+    byId('agent-node-prompt').value = user
+    storeAgent()
+  } else if (node.kind === 'compare') {
+    byId('compare-prompt').value = [system, user].filter(Boolean).join('\n\n')
+    storeCompare()
+  }
+  renderInspector()
+  draw()
+}
+prompts = promptLibrary({
+  request,
+  scoped,
+  getSelectedNode: () => selectedNode(),
+  applyTemplate: applyPromptTemplate,
+  markDirty,
+  message,
+})
+evals = evalSuites({
+  request,
+  scoped,
+  providers,
+  promptLibrary: prompts,
+  message,
+})
+byId('chat-open-prompts')?.addEventListener('click', () => prompts.open())
+byId('chat-open-evals')?.addEventListener('click', () => evals.open())
 let inference
 let effect
 let effectRequest
@@ -221,6 +269,8 @@ live = studioLive({
   graph: () => graph,
   onWorkspaceChange: async (_id, workspaceView) => {
     await explorer.refresh()
+    await prompts.refresh()
+    await evals.refresh()
     await workspace.refresh()
     await checkpoints.refresh()
     await refreshSideChat()
@@ -2318,6 +2368,8 @@ async function openSideChat() {
 
 async function collectPaletteItems() {
   await explorer.refresh()
+  await prompts.refresh()
+  await evals.refresh()
   await live.refreshWorkspaces()
   const catalog = explorer.catalog() ?? {}
   const items = [
@@ -2334,6 +2386,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Discover Models', hint: 'Probe local or remote model endpoints', keywords: ['discover', 'ollama', 'models'], run: () => discovery.open() },
     { group: 'Actions', title: 'Open Analytics Dashboard', hint: 'Workspace KPIs, provider usage, and recent runs', keywords: ['analytics', 'telemetry', 'usage'], run: () => { explorer.showTab('analytics'); return analytics.open() } },
     { group: 'Actions', title: 'Open Version History', hint: 'Inspect diffs and restore a saved revision', keywords: ['version', 'history', 'diff', 'restore'], run: () => history.open() },
+    { group: 'Actions', title: 'Open Prompt Library', hint: 'Browse, create, and test reusable prompts', keywords: ['prompt', 'template', 'library'], run: () => { explorer.showTab('prompts'); return prompts.open() } },
+    { group: 'Actions', title: 'Open Eval Suites', hint: 'Build and run multi-model evaluation matrices', keywords: ['eval', 'suite', 'matrix', 'score'], run: () => { explorer.showTab('evals'); return evals.open() } },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
@@ -2410,6 +2464,32 @@ async function collectPaletteItems() {
         { text: checkpoint.locality ?? 'local', kind: checkpoint.locality ?? 'local' },
       ],
       run: () => explorer.focusItem('checkpoints', checkpoint.id),
+    })
+  }
+  for (const prompt of catalog.prompts ?? prompts?.templates?.() ?? []) {
+    items.push({
+      group: 'Prompts',
+      title: prompt.name ?? prompt.id,
+      hint: `${prompt.id} · ${prompt.recommended_profile ?? 'any'}`,
+      keywords: [prompt.id, prompt.recommended_profile, ...(prompt.tags ?? []), 'prompt'],
+      badges: [{ text: prompt.recommended_profile ?? 'any', kind: prompt.recommended_profile === 'any' ? 'skill' : prompt.recommended_profile }],
+      run: async () => {
+        await explorer.focusItem('prompts', prompt.id)
+        prompts.select(prompt.id)
+        await prompts.open()
+      },
+    })
+  }
+  for (const suite of evals?.suites?.() ?? []) {
+    items.push({
+      group: 'Eval Suites',
+      title: suite.name ?? suite.id,
+      hint: suite.description || suite.id,
+      keywords: [suite.id, 'eval', 'suite'],
+      run: async () => {
+        explorer.showTab('evals')
+        await evals.open()
+      },
     })
   }
   for (const template of catalog.templates ?? []) {
@@ -4523,6 +4603,8 @@ async function startWorkspace() {
     await live.refreshWorkspaces()
     await live.refreshApprovals()
     await explorer.refresh()
+    await prompts.refresh()
+    await evals.refresh()
     await workspace.refresh()
     await checkpoints.refresh()
     await refreshSideChat()

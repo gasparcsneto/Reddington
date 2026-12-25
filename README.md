@@ -25,7 +25,7 @@ The Studio on `consolidate/v0.1-editor` is one workspace with two equally comple
 - **N8N-style canvas** — every capability is a visual node you can add, wire, inspect, auto-layout, and run
 - **Cloudroom-style Chat / Split** — the same workflows, plans, comparisons, Side Chat, and approvals from a prompt panel
 
-`Cmd/Ctrl+K` opens the unified command palette for actions, node insert, model discovery, analytics, and jumping to providers, agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces.
+`Cmd/Ctrl+K` opens the unified command palette for actions, node insert, model discovery, analytics, prompt libraries, eval suites, and jumping to providers, agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces.
 
 ### Quickstart
 
