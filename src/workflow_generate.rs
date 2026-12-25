@@ -72,6 +72,8 @@ struct Intents {
     guardrail: bool,
     memory: bool,
     checkpoint: bool,
+    webhook_trigger: bool,
+    schedule_trigger: bool,
 }
 
 impl GenerateRequest {
@@ -458,6 +460,10 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
         }));
     }
 
+    if let Some(start) = nodes.iter_mut().find(|node| node["id"] == "start") {
+        start["trigger"] = generated_trigger(prompt, &intents);
+    }
+
     serde_json::from_value(json!({
         "schema_version": 18,
         "id": "generated-workflow",
@@ -467,6 +473,31 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
         "edges": edges
     }))
     .map_err(|_| Error::Invalid("planner produced an invalid workflow".into()))
+}
+
+fn generated_trigger(prompt: &str, intents: &Intents) -> Value {
+    if intents.webhook_trigger {
+        return json!({
+            "trigger_type": "webhook",
+            "path": "generated-hook",
+            "method": "POST"
+        });
+    }
+    if intents.schedule_trigger {
+        let text = fold(prompt);
+        let schedule = if contains_any(&text, &["todo dia", "daily", "09:00", "9:00"]) {
+            "0 9 * * *"
+        } else if contains_any(&text, &["every hour", "hourly", "a cada hora"]) {
+            "@every 1h"
+        } else {
+            "@every 5m"
+        };
+        return json!({
+            "trigger_type": "schedule",
+            "schedule": schedule
+        });
+    }
+    json!({ "trigger_type": "manual" })
 }
 
 fn request_prompt_mode(_intents: &Intents, prompt: &str) -> String {
@@ -872,6 +903,19 @@ fn detect_intents(prompt: &str) -> Intents {
             ],
         ),
         checkpoint: contains_any(&text, &["checkpoint", "ponto de controle", "snapshot"]),
+        webhook_trigger: contains_any(&text, &["webhook", "inbound hook", "incoming webhook"]),
+        schedule_trigger: contains_any(
+            &text,
+            &[
+                "agendado",
+                "cron",
+                "todo dia",
+                "schedule",
+                "scheduled",
+                "every hour",
+                "a cada",
+            ],
+        ),
     };
     if intents.router {
         intents.compare = false;

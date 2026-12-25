@@ -1,0 +1,1389 @@
+//! Live webhook and schedule trigger registrations, events, and run history.
+use crate::model::{Error, Payload, Result, StartRun, Workflow, valid_id, validate_payload};
+use crate::model_providers::{contains_secret_material, valid_env_name};
+use crate::ports::{ExecutionQueue, WorkflowStore};
+use crate::published_apps::{bearer_token, tokens_match};
+use crate::sqlite::SqliteStore;
+use crate::studio_workspaces::resolve_workspace_id;
+use crate::workflow_nodes::{next_fire_ms, parse_schedule, valid_http_method, valid_webhook_path};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(crate) const SCHEMA_VERSION: i64 = 42;
+const _: () = assert!(SCHEMA_VERSION > crate::studio_budget::SCHEMA_VERSION);
+
+const MAX_PREVIEW: usize = 480;
+const MAX_HISTORY: u32 = 100;
+const DEFAULT_HISTORY: u32 = 40;
+static ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS trigger_registrations (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    workflow_id TEXT NOT NULL,
+    workflow_name TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    trigger_type TEXT NOT NULL CHECK(trigger_type IN ('webhook','schedule','manual')),
+    webhook_path TEXT UNIQUE,
+    http_method TEXT NOT NULL DEFAULT 'POST',
+    auth_env_var TEXT,
+    schedule_expr TEXT,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    last_triggered_at INTEGER,
+    trigger_count INTEGER NOT NULL DEFAULT 0 CHECK(trigger_count >= 0),
+    workflow_json TEXT NOT NULL,
+    next_run_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL CHECK(updated_at >= created_at),
+    UNIQUE(workspace_id, workflow_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS trigger_registrations_workspace
+    ON trigger_registrations(workspace_id, trigger_type, enabled);
+CREATE INDEX IF NOT EXISTS trigger_registrations_due
+    ON trigger_registrations(enabled, trigger_type, next_run_at);
+CREATE TABLE IF NOT EXISTS trigger_events (
+    id TEXT PRIMARY KEY,
+    registration_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('succeeded','failed','rejected')),
+    run_id INTEGER,
+    payload_preview TEXT,
+    error_message TEXT,
+    duration_ms INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trigger_events_registration
+    ON trigger_events(registration_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS trigger_events_workspace
+    ON trigger_events(workspace_id, created_at DESC);
+PRAGMA user_version=42;
+";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TriggerRegistration {
+    pub id: String,
+    pub workspace_id: String,
+    pub workflow_id: String,
+    pub workflow_name: String,
+    pub node_id: String,
+    pub trigger_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub webhook_path: Option<String>,
+    pub http_method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_env_var: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_expr: Option<String>,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_triggered_at: Option<i64>,
+    pub trigger_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_run_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_run_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub webhook_url: Option<String>,
+    pub recent_event_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TriggerEvent {
+    pub id: String,
+    pub registration_id: String,
+    pub workspace_id: String,
+    pub trigger_type: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunHistoryItem {
+    pub run_id: i64,
+    pub workflow_id: String,
+    pub workflow_name: String,
+    pub trigger_type: String,
+    pub status: String,
+    pub state: String,
+    pub duration_ms: i64,
+    pub total_cost_usd: f64,
+    pub node_count: i64,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerSyncRequest {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub workflow_id: Option<String>,
+    #[serde(default)]
+    pub workflow: Option<Workflow>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerRegisterRequest {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    pub workflow_id: String,
+    #[serde(default)]
+    pub workflow_name: Option<String>,
+    pub node_id: String,
+    pub trigger_type: String,
+    #[serde(default)]
+    pub webhook_path: Option<String>,
+    #[serde(default)]
+    pub http_method: Option<String>,
+    #[serde(default)]
+    pub auth_env_var: Option<String>,
+    #[serde(default)]
+    pub schedule_expr: Option<String>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub workflow: Option<Workflow>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerPatch {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub webhook_path: Option<String>,
+    #[serde(default)]
+    pub schedule_expr: Option<String>,
+    #[serde(default)]
+    pub auth_env_var: Option<String>,
+    #[serde(default)]
+    pub http_method: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerTestRequest {
+    #[serde(default)]
+    pub payload: Option<Value>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerTickRequest {
+    #[serde(default)]
+    pub now_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TriggerEventDraft<'a> {
+    pub status: &'a str,
+    pub run_id: Option<i64>,
+    pub preview: Option<&'a str>,
+    pub error: Option<&'a str>,
+    pub duration_ms: Option<i64>,
+}
+
+pub type HistoryFilters = (Option<String>, Option<String>, Option<String>, Option<u32>);
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TriggerFireResult {
+    pub ok: bool,
+    pub run_id: i64,
+    pub status: String,
+    pub outputs: Value,
+    pub duration_ms: i64,
+    pub registration_id: String,
+    pub trigger_type: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TriggerTickResult {
+    pub fired: Vec<TriggerFireResult>,
+    pub skipped: u32,
+    pub now_ms: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct PreparedFire {
+    pub registration: TriggerRegistration,
+    pub workflow_id: String,
+    pub input: Payload,
+    pub preview: String,
+}
+
+pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
+    add_column(
+        tx,
+        "runs",
+        "trigger_source",
+        "TEXT NOT NULL DEFAULT 'manual'",
+    )?;
+    tx.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+fn add_column(tx: &Transaction<'_>, table: &str, column: &str, decl: &str) -> Result<()> {
+    if !table_exists(tx, table)? || has_column(tx, table, column)? {
+        return Ok(());
+    }
+    tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl};"))?;
+    Ok(())
+}
+
+fn table_exists(tx: &Transaction<'_>, table: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |row| row.get(0),
+    )?)
+}
+
+fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
+    let mut statement = tx.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+    for name in rows {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn parse_trigger_schedule(expression: &str) -> Result<i64> {
+    let expression = expression.trim();
+    if let Some(rest) = expression.strip_prefix("interval:") {
+        let seconds: i64 = rest
+            .trim()
+            .parse()
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| Error::Invalid("interval:N requires a positive second count".into()))?;
+        let millis = seconds.saturating_mul(1_000);
+        if !(1_000..=31_536_000_000).contains(&millis) {
+            return Err(Error::Invalid(
+                "interval must be between 1 second and 365 days".into(),
+            ));
+        }
+        return Ok(millis);
+    }
+    parse_schedule(expression)?;
+    Ok(0)
+}
+
+pub fn next_trigger_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
+    let expression = expression.trim();
+    if expression.starts_with("interval:") {
+        let interval = parse_trigger_schedule(expression)?;
+        return Ok(after_ms.saturating_add(interval));
+    }
+    next_fire_ms(expression, after_ms)
+}
+
+pub fn schedule_preview(expression: &str, next_run_at: Option<i64>) -> String {
+    let human = human_schedule(expression);
+    match next_run_at {
+        Some(next) => format!("{human} · next {}", iso_utc(next)),
+        None => human,
+    }
+}
+
+fn human_schedule(expression: &str) -> String {
+    let expression = expression.trim();
+    if let Some(rest) = expression.strip_prefix("@every ") {
+        return format!("every {rest}");
+    }
+    if let Some(rest) = expression.strip_prefix("interval:") {
+        return format!("every {rest}s");
+    }
+    if expression == "0 9 * * *" {
+        return "daily 09:00 UTC".into();
+    }
+    format!("cron {expression}")
+}
+
+fn iso_utc(ms: i64) -> String {
+    let secs = ms.div_euclid(1_000);
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let hour = tod / 3_600;
+    let minute = (tod % 3_600) / 60;
+    let second = tod % 60;
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i32 + era as i32 * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m, d)
+}
+
+fn new_id(prefix: &str, now: i64) -> String {
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{now}-{seq}")
+}
+
+fn bool_from_int(value: i64) -> bool {
+    value != 0
+}
+
+fn registration_from_row(row: &Row<'_>) -> rusqlite::Result<TriggerRegistration> {
+    let enabled = bool_from_int(row.get::<_, i64>(10)?);
+    let schedule_expr: Option<String> = row.get(9)?;
+    let next_run_at: Option<i64> = row.get(14)?;
+    let webhook_path: Option<String> = row.get(6)?;
+    let trigger_type: String = row.get(5)?;
+    Ok(TriggerRegistration {
+        id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        workflow_id: row.get(2)?,
+        workflow_name: row.get(3)?,
+        node_id: row.get(4)?,
+        trigger_type: trigger_type.clone(),
+        webhook_url: webhook_path
+            .as_ref()
+            .map(|path| format!("/api/webhooks/{path}")),
+        webhook_path,
+        http_method: row.get(7)?,
+        auth_env_var: row.get(8)?,
+        next_run_preview: schedule_expr
+            .as_deref()
+            .map(|expr| schedule_preview(expr, next_run_at)),
+        schedule_expr,
+        enabled,
+        last_triggered_at: row.get(11)?,
+        trigger_count: row.get(12)?,
+        next_run_at,
+        recent_event_count: 0,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
+    })
+}
+
+const REGISTRATION_COLUMNS: &str = "id,workspace_id,workflow_id,workflow_name,node_id,trigger_type,webhook_path,http_method,auth_env_var,schedule_expr,enabled,last_triggered_at,trigger_count,workflow_json,next_run_at,created_at,updated_at";
+
+fn event_from_row(row: &Row<'_>) -> rusqlite::Result<TriggerEvent> {
+    Ok(TriggerEvent {
+        id: row.get(0)?,
+        registration_id: row.get(1)?,
+        workspace_id: row.get(2)?,
+        trigger_type: row.get(3)?,
+        status: row.get(4)?,
+        run_id: row.get(5)?,
+        payload_preview: row.get(6)?,
+        error_message: row.get(7)?,
+        duration_ms: row.get(8)?,
+        created_at: row.get(9)?,
+    })
+}
+
+fn validate_auth_env(name: Option<&str>) -> Result<Option<String>> {
+    let Some(name) = name.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if !valid_env_name(name) {
+        return Err(Error::Invalid(
+            "auth_env_var must be an uppercase environment variable name".into(),
+        ));
+    }
+    Ok(Some(name.to_owned()))
+}
+
+fn validate_webhook_path(path: &str) -> Result<String> {
+    let path = path.trim().trim_matches('/');
+    if !valid_webhook_path(path) {
+        return Err(Error::Invalid("invalid webhook path".into()));
+    }
+    Ok(path.to_owned())
+}
+
+fn sanitize_text(value: &str) -> String {
+    if contains_secret_material(value) {
+        "[redacted]".into()
+    } else {
+        value.chars().take(MAX_PREVIEW).collect()
+    }
+}
+
+pub fn sanitize_headers(headers: &[(String, String)]) -> Map<String, Value> {
+    let mut clean = Map::new();
+    for (name, value) in headers {
+        let key = name.to_ascii_lowercase();
+        if matches!(
+            key.as_str(),
+            "authorization"
+                | "cookie"
+                | "set-cookie"
+                | "x-reddington-secret"
+                | "x-api-key"
+                | "proxy-authorization"
+        ) || contains_secret_material(name)
+            || contains_secret_material(value)
+        {
+            continue;
+        }
+        clean.insert(key, json!(sanitize_text(value)));
+    }
+    clean
+}
+
+pub fn parse_query(raw: Option<&str>) -> Map<String, Value> {
+    let mut query = Map::new();
+    let Some(raw) = raw.filter(|value| !value.is_empty()) else {
+        return query;
+    };
+    for pair in raw.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key.is_empty() || contains_secret_material(key) {
+            continue;
+        }
+        query.insert(
+            key.replace('+', " "),
+            json!(sanitize_text(&value.replace('+', " "))),
+        );
+    }
+    query
+}
+
+pub fn parse_body(bytes: &[u8]) -> Value {
+    if bytes.is_empty() {
+        return json!({});
+    }
+    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+        return redact_json(&value);
+    }
+    json!(sanitize_text(&String::from_utf8_lossy(bytes)))
+}
+
+fn redact_json(value: &Value) -> Value {
+    match value {
+        Value::String(text) if contains_secret_material(text) => json!("[redacted]"),
+        Value::Array(items) => Value::Array(items.iter().map(redact_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| {
+                    if contains_secret_material(key) {
+                        (key.clone(), json!("[redacted]"))
+                    } else {
+                        (key.clone(), redact_json(item))
+                    }
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub fn webhook_payload(
+    path: &str,
+    method: &str,
+    headers: Map<String, Value>,
+    query: Map<String, Value>,
+    body: Value,
+    extra: Option<Value>,
+) -> Result<Payload> {
+    let mut input = Payload::new();
+    input.insert(
+        "webhook".into(),
+        json!({
+            "path": path,
+            "method": method,
+            "headers": headers,
+            "query": query,
+            "body": body,
+        }),
+    );
+    let inbound = extra.unwrap_or_else(|| match &body {
+        Value::Object(map) => Value::Object(map.clone()),
+        other => json!({ "body": other }),
+    });
+    input.insert("input".into(), inbound.clone());
+    if let Value::Object(map) = inbound {
+        for (key, value) in map {
+            if key != "webhook" && key != "input" && key != "trigger" {
+                input.entry(key).or_insert(value);
+            }
+        }
+    }
+    validate_payload(&input)?;
+    Ok(input)
+}
+
+pub fn schedule_payload(expression: &str, now: i64, extra: Option<Value>) -> Result<Payload> {
+    let mut input = Payload::new();
+    input.insert(
+        "schedule".into(),
+        json!({
+            "expr": expression,
+            "fired_at": now,
+        }),
+    );
+    let inbound = extra.unwrap_or_else(|| json!({ "scheduled": true }));
+    input.insert("input".into(), inbound.clone());
+    if let Value::Object(map) = inbound {
+        for (key, value) in map {
+            if key != "schedule" && key != "input" && key != "trigger" {
+                input.entry(key).or_insert(value);
+            }
+        }
+    }
+    validate_payload(&input)?;
+    Ok(input)
+}
+
+pub fn authorize_webhook(
+    registration: &TriggerRegistration,
+    secret_header: Option<&str>,
+    authorization: Option<&str>,
+) -> Result<()> {
+    let Some(name) = registration.auth_env_var.as_deref() else {
+        return Ok(());
+    };
+    let expected = std::env::var(name).unwrap_or_default();
+    if expected.is_empty() {
+        return Err(Error::Forbidden);
+    }
+    let provided = secret_header
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| bearer_token(authorization));
+    let Some(provided) = provided else {
+        return Err(Error::Forbidden);
+    };
+    if tokens_match(&expected, provided) {
+        Ok(())
+    } else {
+        Err(Error::Forbidden)
+    }
+}
+
+fn preview_payload(input: &Payload) -> String {
+    let encoded = serde_json::to_string(input).unwrap_or_else(|_| "{}".into());
+    sanitize_text(&encoded)
+}
+
+fn workflow_json(workflow: &Workflow) -> Result<String> {
+    serde_json::to_string(workflow).map_err(|_| Error::Invalid("invalid workflow JSON".into()))
+}
+
+impl SqliteStore {
+    pub fn list_trigger_registrations(
+        &self,
+        workspace_id: Option<&str>,
+    ) -> Result<Vec<TriggerRegistration>> {
+        let mut items = if let Some(workspace_id) = workspace_id {
+            let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+            let mut statement = self.connection.prepare(&format!(
+                "SELECT {REGISTRATION_COLUMNS} FROM trigger_registrations
+                 WHERE workspace_id=?1 ORDER BY updated_at DESC, id"
+            ))?;
+            let rows = statement.query_map([workspace_id], registration_from_row)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            let mut statement = self.connection.prepare(&format!(
+                "SELECT {REGISTRATION_COLUMNS} FROM trigger_registrations
+                 ORDER BY updated_at DESC, id"
+            ))?;
+            let rows = statement.query_map([], registration_from_row)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for item in &mut items {
+            item.recent_event_count = self.connection.query_row(
+                "SELECT COUNT(*) FROM trigger_events WHERE registration_id=?1",
+                [&item.id],
+                |row| row.get(0),
+            )?;
+        }
+        Ok(items)
+    }
+
+    pub fn trigger_registration(&self, id: &str) -> Result<TriggerRegistration> {
+        if !valid_id(id) {
+            return Err(Error::Invalid("invalid trigger id".into()));
+        }
+        let mut item = self
+            .connection
+            .query_row(
+                &format!("SELECT {REGISTRATION_COLUMNS} FROM trigger_registrations WHERE id=?1"),
+                [id],
+                registration_from_row,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        item.recent_event_count = self.connection.query_row(
+            "SELECT COUNT(*) FROM trigger_events WHERE registration_id=?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        Ok(item)
+    }
+
+    pub fn trigger_registration_by_path(&self, path: &str) -> Result<TriggerRegistration> {
+        let path = validate_webhook_path(path)?;
+        self.connection
+            .query_row(
+                &format!(
+                    "SELECT {REGISTRATION_COLUMNS} FROM trigger_registrations WHERE webhook_path=?1"
+                ),
+                [path],
+                registration_from_row,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    fn stored_workflow_json(&self, id: &str) -> Result<String> {
+        self.connection
+            .query_row(
+                "SELECT workflow_json FROM trigger_registrations WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    pub fn sync_workflow_triggers(
+        &mut self,
+        workspace_id: &str,
+        workflow: &Workflow,
+        now: i64,
+    ) -> Result<Vec<TriggerRegistration>> {
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
+        workflow.validate_manual()?;
+        if WorkflowStore::revision(self, &workflow.id, None).is_err() {
+            return Err(Error::Invalid(
+                "save the workflow revision before registering triggers".into(),
+            ));
+        }
+        let snapshot = workflow_json(workflow)?;
+        let mut registered = Vec::new();
+        for node in &workflow.nodes {
+            if node.kind != crate::model::NodeKind::Trigger {
+                continue;
+            }
+            let binding = node.trigger.clone().unwrap_or_default();
+            binding.validate()?;
+            registered.push(self.upsert_trigger_registration(
+                &workspace_id,
+                workflow,
+                &node.id,
+                binding.trigger_type.as_str(),
+                binding.path.as_deref(),
+                binding.method.as_deref(),
+                binding.secret_env.as_deref(),
+                binding.schedule.as_deref(),
+                true,
+                &snapshot,
+                now,
+            )?);
+        }
+        Ok(registered)
+    }
+
+    pub fn register_trigger(
+        &mut self,
+        request: TriggerRegisterRequest,
+        now: i64,
+    ) -> Result<TriggerRegistration> {
+        let workspace_id = resolve_workspace_id(request.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
+        if !valid_id(&request.workflow_id) || !valid_id(&request.node_id) {
+            return Err(Error::Invalid("invalid workflow or node id".into()));
+        }
+        let workflow = if let Some(workflow) = request.workflow {
+            workflow
+        } else {
+            WorkflowStore::revision(self, &request.workflow_id, None)?.workflow
+        };
+        if workflow.id != request.workflow_id {
+            return Err(Error::Invalid("workflow id mismatch".into()));
+        }
+        let snapshot = workflow_json(&workflow)?;
+        let name = request
+            .workflow_name
+            .unwrap_or_else(|| workflow.name.clone());
+        let mut workflow = workflow;
+        workflow.name = name;
+        self.upsert_trigger_registration(
+            &workspace_id,
+            &workflow,
+            &request.node_id,
+            &request.trigger_type,
+            request.webhook_path.as_deref(),
+            request.http_method.as_deref(),
+            request.auth_env_var.as_deref(),
+            request.schedule_expr.as_deref(),
+            request.enabled.unwrap_or(true),
+            &snapshot,
+            now,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn upsert_trigger_registration(
+        &mut self,
+        workspace_id: &str,
+        workflow: &Workflow,
+        node_id: &str,
+        trigger_type: &str,
+        webhook_path: Option<&str>,
+        http_method: Option<&str>,
+        auth_env_var: Option<&str>,
+        schedule_expr: Option<&str>,
+        enabled: bool,
+        snapshot: &str,
+        now: i64,
+    ) -> Result<TriggerRegistration> {
+        if !matches!(trigger_type, "webhook" | "schedule" | "manual") {
+            return Err(Error::Invalid("invalid trigger type".into()));
+        }
+        if !valid_id(node_id) {
+            return Err(Error::Invalid("invalid node id".into()));
+        }
+        let method = http_method.unwrap_or("POST").to_ascii_uppercase();
+        if trigger_type == "webhook" && !valid_http_method(&method) {
+            return Err(Error::Invalid("invalid webhook HTTP method".into()));
+        }
+        let path = if trigger_type == "webhook" {
+            Some(validate_webhook_path(webhook_path.ok_or_else(|| {
+                Error::Invalid("webhook triggers require a path".into())
+            })?)?)
+        } else {
+            None
+        };
+        let auth = if trigger_type == "webhook" {
+            validate_auth_env(auth_env_var)?
+        } else {
+            None
+        };
+        let schedule = if trigger_type == "schedule" {
+            let expr = schedule_expr
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
+            parse_trigger_schedule(expr)?;
+            Some(expr.to_owned())
+        } else {
+            None
+        };
+        if let Some(path) = &path {
+            let conflict: Option<String> = self
+                .connection
+                .query_row(
+                    "SELECT id FROM trigger_registrations
+                     WHERE webhook_path=?1 AND NOT (workspace_id=?2 AND workflow_id=?3 AND node_id=?4)",
+                    params![path, workspace_id, workflow.id, node_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if conflict.is_some() {
+                return Err(Error::Conflict("webhook path is already registered".into()));
+            }
+        }
+        let next_run = match (&schedule, enabled) {
+            (Some(expr), true) => Some(next_trigger_fire_ms(expr, now)?),
+            _ => None,
+        };
+        let existing: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT id FROM trigger_registrations
+                 WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3",
+                params![workspace_id, workflow.id, node_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let tx = self.write()?;
+        if let Some(id) = existing {
+            tx.execute(
+                "UPDATE trigger_registrations SET
+                    workflow_name=?2, trigger_type=?3, webhook_path=?4, http_method=?5,
+                    auth_env_var=?6, schedule_expr=?7, enabled=?8, workflow_json=?9,
+                    next_run_at=?10, updated_at=?11
+                 WHERE id=?1",
+                params![
+                    id,
+                    workflow.name,
+                    trigger_type,
+                    path,
+                    method,
+                    auth,
+                    schedule,
+                    i64::from(enabled),
+                    snapshot,
+                    next_run,
+                    now
+                ],
+            )?;
+            tx.commit()?;
+            return self.trigger_registration(&id);
+        }
+        let id = new_id("trg", now);
+        tx.execute(
+            "INSERT INTO trigger_registrations(
+                id,workspace_id,workflow_id,workflow_name,node_id,trigger_type,webhook_path,
+                http_method,auth_env_var,schedule_expr,enabled,last_triggered_at,trigger_count,
+                workflow_json,next_run_at,created_at,updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL,0,?12,?13,?14,?14)",
+            params![
+                id,
+                workspace_id,
+                workflow.id,
+                workflow.name,
+                node_id,
+                trigger_type,
+                path,
+                method,
+                auth,
+                schedule,
+                i64::from(enabled),
+                snapshot,
+                next_run,
+                now
+            ],
+        )?;
+        tx.commit()?;
+        self.trigger_registration(&id)
+    }
+
+    pub fn patch_trigger(
+        &mut self,
+        id: &str,
+        patch: TriggerPatch,
+        now: i64,
+    ) -> Result<TriggerRegistration> {
+        let current = self.trigger_registration(id)?;
+        let enabled = patch.enabled.unwrap_or(current.enabled);
+        let method = patch
+            .http_method
+            .as_deref()
+            .unwrap_or(&current.http_method)
+            .to_ascii_uppercase();
+        if current.trigger_type == "webhook" && !valid_http_method(&method) {
+            return Err(Error::Invalid("invalid webhook HTTP method".into()));
+        }
+        let path = if current.trigger_type == "webhook" {
+            Some(validate_webhook_path(
+                patch
+                    .webhook_path
+                    .as_deref()
+                    .or(current.webhook_path.as_deref())
+                    .unwrap_or(""),
+            )?)
+        } else {
+            None
+        };
+        let auth = if current.trigger_type == "webhook" {
+            if patch.auth_env_var.is_some() {
+                validate_auth_env(patch.auth_env_var.as_deref())?
+            } else {
+                current.auth_env_var.clone()
+            }
+        } else {
+            None
+        };
+        let schedule = if current.trigger_type == "schedule" {
+            let expr = patch
+                .schedule_expr
+                .as_deref()
+                .or(current.schedule_expr.as_deref())
+                .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
+            parse_trigger_schedule(expr)?;
+            Some(expr.trim().to_owned())
+        } else {
+            None
+        };
+        if let Some(path) = &path {
+            let conflict: Option<String> = self
+                .connection
+                .query_row(
+                    "SELECT id FROM trigger_registrations WHERE webhook_path=?1 AND id<>?2",
+                    params![path, id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if conflict.is_some() {
+                return Err(Error::Conflict("webhook path is already registered".into()));
+            }
+        }
+        let next_run = match (&schedule, enabled) {
+            (Some(expr), true) => Some(next_trigger_fire_ms(expr, now)?),
+            _ => None,
+        };
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE trigger_registrations SET
+                webhook_path=?2, http_method=?3, auth_env_var=?4, schedule_expr=?5,
+                enabled=?6, next_run_at=?7, updated_at=?8
+             WHERE id=?1",
+            params![
+                id,
+                path,
+                method,
+                auth,
+                schedule,
+                i64::from(enabled),
+                next_run,
+                now.max(current.created_at)
+            ],
+        )?;
+        tx.commit()?;
+        self.trigger_registration(id)
+    }
+
+    pub fn delete_trigger(&mut self, id: &str) -> Result<()> {
+        let _ = self.trigger_registration(id)?;
+        let tx = self.write()?;
+        tx.execute("DELETE FROM trigger_events WHERE registration_id=?1", [id])?;
+        tx.execute("DELETE FROM trigger_registrations WHERE id=?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_trigger_events(&self, id: &str, limit: u32) -> Result<Vec<TriggerEvent>> {
+        let _ = self.trigger_registration(id)?;
+        let limit = limit.clamp(1, MAX_HISTORY);
+        let mut statement = self.connection.prepare(
+            "SELECT id,registration_id,workspace_id,trigger_type,status,run_id,payload_preview,
+                    error_message,duration_ms,created_at
+             FROM trigger_events WHERE registration_id=?1
+             ORDER BY created_at DESC, id DESC LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![id, limit], event_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn prepare_webhook_fire(
+        &self,
+        path: &str,
+        method: &str,
+        headers: Map<String, Value>,
+        query: Map<String, Value>,
+        body: Value,
+    ) -> Result<PreparedFire> {
+        let registration = self.trigger_registration_by_path(path)?;
+        if registration.trigger_type != "webhook" {
+            return Err(Error::NotFound);
+        }
+        if !registration.enabled {
+            return Err(Error::Conflict("trigger is paused".into()));
+        }
+        if registration.http_method != method {
+            return Err(Error::Invalid(format!(
+                "webhook expects HTTP {}",
+                registration.http_method
+            )));
+        }
+        let input = webhook_payload(
+            registration.webhook_path.as_deref().unwrap_or(path),
+            method,
+            headers,
+            query,
+            body,
+            None,
+        )?;
+        Ok(PreparedFire {
+            workflow_id: registration.workflow_id.clone(),
+            preview: preview_payload(&input),
+            registration,
+            input,
+        })
+    }
+
+    pub fn prepare_test_fire(
+        &self,
+        id: &str,
+        payload: Option<Value>,
+        now: i64,
+    ) -> Result<PreparedFire> {
+        let registration = self.trigger_registration(id)?;
+        let extra = payload.unwrap_or_else(|| json!({ "test": true }));
+        let input = match registration.trigger_type.as_str() {
+            "webhook" => webhook_payload(
+                registration.webhook_path.as_deref().unwrap_or("test"),
+                &registration.http_method,
+                Map::new(),
+                Map::new(),
+                extra.clone(),
+                Some(extra),
+            )?,
+            "schedule" => schedule_payload(
+                registration.schedule_expr.as_deref().unwrap_or("@every 5m"),
+                now,
+                Some(extra),
+            )?,
+            _ => {
+                let mut input = Payload::new();
+                input.insert("input".into(), extra);
+                validate_payload(&input)?;
+                input
+            }
+        };
+        Ok(PreparedFire {
+            workflow_id: registration.workflow_id.clone(),
+            preview: preview_payload(&input),
+            registration,
+            input,
+        })
+    }
+
+    pub fn due_schedule_triggers(&self, now: i64) -> Result<Vec<TriggerRegistration>> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {REGISTRATION_COLUMNS} FROM trigger_registrations
+             WHERE enabled=1 AND trigger_type='schedule' AND next_run_at IS NOT NULL AND next_run_at<=?1
+             ORDER BY next_run_at, id"
+        ))?;
+        let rows = statement.query_map([now], registration_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn submit_trigger_run(
+        &mut self,
+        workflow_id: &str,
+        input: Payload,
+        source: &str,
+        now: i64,
+    ) -> Result<i64> {
+        if WorkflowStore::revision(self, workflow_id, None).is_err() {
+            return Err(Error::NotFound);
+        }
+        let admission = ExecutionQueue::submit(
+            self,
+            StartRun {
+                workflow_id: workflow_id.to_owned(),
+                input,
+                idempotency_key: None,
+                revision: None,
+            },
+            now,
+        )?;
+        self.set_run_trigger_source(admission.run_id, source)?;
+        Ok(admission.run_id)
+    }
+
+    pub fn set_run_trigger_source(&mut self, run_id: i64, source: &str) -> Result<()> {
+        if !matches!(source, "manual" | "webhook" | "schedule" | "api") {
+            return Err(Error::Invalid("invalid trigger source".into()));
+        }
+        self.connection.execute(
+            "UPDATE runs SET trigger_source=?2 WHERE id=?1",
+            params![run_id, source],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_trigger_event(
+        &mut self,
+        registration: &TriggerRegistration,
+        event: TriggerEventDraft<'_>,
+        now: i64,
+        advance_schedule: bool,
+    ) -> Result<TriggerEvent> {
+        let status = event.status;
+        let run_id = event.run_id;
+        let preview = event.preview;
+        let error = event.error;
+        let duration_ms = event.duration_ms;
+        if !matches!(status, "succeeded" | "failed" | "rejected") {
+            return Err(Error::Invalid("invalid trigger event status".into()));
+        }
+        let id = new_id("tev", now);
+        let next_run = if advance_schedule && registration.trigger_type == "schedule" {
+            registration
+                .schedule_expr
+                .as_deref()
+                .map(|expr| next_trigger_fire_ms(expr, now))
+                .transpose()?
+        } else {
+            registration.next_run_at
+        };
+        let tx = self.write()?;
+        tx.execute(
+            "INSERT INTO trigger_events(
+                id,registration_id,workspace_id,trigger_type,status,run_id,payload_preview,
+                error_message,duration_ms,created_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                id,
+                registration.id,
+                registration.workspace_id,
+                registration.trigger_type,
+                status,
+                run_id,
+                preview.map(sanitize_text),
+                error.map(sanitize_text),
+                duration_ms,
+                now
+            ],
+        )?;
+        if status != "rejected" {
+            tx.execute(
+                "UPDATE trigger_registrations SET
+                    last_triggered_at=?2, trigger_count=trigger_count+1, next_run_at=?3, updated_at=?2
+                 WHERE id=?1",
+                params![registration.id, now.max(registration.created_at), next_run],
+            )?;
+        }
+        tx.commit()?;
+        self.connection
+            .query_row(
+                "SELECT id,registration_id,workspace_id,trigger_type,status,run_id,payload_preview,
+                        error_message,duration_ms,created_at
+                 FROM trigger_events WHERE id=?1",
+                [&id],
+                event_from_row,
+            )
+            .map_err(Into::into)
+    }
+
+    pub fn run_history(
+        &self,
+        workspace_id: Option<&str>,
+        status: Option<&str>,
+        trigger_type: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<Vec<RunHistoryItem>> {
+        let workspace_id = workspace_id
+            .map(|value| resolve_workspace_id(Some(value)))
+            .transpose()?;
+        let limit = limit.unwrap_or(DEFAULT_HISTORY).clamp(1, MAX_HISTORY);
+        let mut statement = self.connection.prepare(
+            "SELECT r.id, r.workflow_id, w.name, COALESCE(r.trigger_source,'manual'), r.state,
+                    r.created_ms, r.finished_ms, COALESCE(r.estimated_cost_usd,0),
+                    (SELECT COUNT(*) FROM steps s WHERE s.run_id=r.id)
+             FROM runs r
+             JOIN workflows w ON w.id=r.workflow_id
+             WHERE (?1 IS NULL OR COALESCE(w.workspace_id,'default')=?1)
+             ORDER BY r.id DESC
+             LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![workspace_id, limit.saturating_mul(4)], |row| {
+            let state: String = row.get(4)?;
+            let created: i64 = row.get(5)?;
+            let finished: Option<i64> = row.get(6)?;
+            let status = match state.as_str() {
+                "succeeded" => "succeeded",
+                "dead_letter" | "cancelled" => "failed",
+                other => other,
+            };
+            Ok(RunHistoryItem {
+                run_id: row.get(0)?,
+                workflow_id: row.get(1)?,
+                workflow_name: row.get(2)?,
+                trigger_type: row.get(3)?,
+                status: status.into(),
+                state,
+                duration_ms: finished.unwrap_or(created).saturating_sub(created),
+                total_cost_usd: row.get(7)?,
+                node_count: row.get(8)?,
+                created_at: created,
+            })
+        })?;
+        let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        if let Some(status) = status.filter(|value| !value.is_empty() && *value != "all") {
+            items.retain(|item| item.status == status || item.state == status);
+        }
+        if let Some(trigger_type) =
+            trigger_type.filter(|value| !value.is_empty() && *value != "all")
+        {
+            if !matches!(trigger_type, "manual" | "webhook" | "schedule" | "api") {
+                return Err(Error::Invalid("invalid trigger_type filter".into()));
+            }
+            items.retain(|item| item.trigger_type == trigger_type);
+        }
+        items.truncate(limit as usize);
+        Ok(items)
+    }
+
+    pub fn ensure_registered_workflow(&mut self, registration_id: &str) -> Result<()> {
+        let registration = self.trigger_registration(registration_id)?;
+        if WorkflowStore::revision(self, &registration.workflow_id, None).is_ok() {
+            return Ok(());
+        }
+        let snapshot = self.stored_workflow_json(registration_id)?;
+        let workflow: Workflow = serde_json::from_str(&snapshot)
+            .map_err(|_| Error::Invalid("stored trigger workflow is invalid".into()))?;
+        WorkflowStore::publish(
+            self,
+            crate::model::Publication {
+                workflow,
+                expected_revision: None,
+                version_note: None,
+            },
+        )?;
+        self.assign_workflow_workspace(&registration.workflow_id, &registration.workspace_id)?;
+        Ok(())
+    }
+}
+
+pub fn fire_status(state: &str) -> &'static str {
+    if state == "succeeded" {
+        "succeeded"
+    } else {
+        "failed"
+    }
+}
+
+pub fn outputs_from_run(run: &crate::model::RunView) -> Value {
+    crate::published_apps::run_output_value(run)
+}
+
+pub fn query_value(raw: Option<&str>, name: &str) -> Option<String> {
+    let raw = raw?;
+    for pair in raw.split('&') {
+        if let Some((key, value)) = pair.split_once('=')
+            && key == name
+        {
+            return Some(percent_decode(&value.replace('+', " ")));
+        }
+    }
+    None
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (from_hex(bytes[index + 1]), from_hex(bytes[index + 2]))
+        {
+            out.push((hi << 4) | lo);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn from_hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub fn query_workspace_optional(raw: Option<&str>) -> Result<Option<String>> {
+    match query_value(raw, "workspace_id") {
+        Some(value) if !value.is_empty() => Ok(Some(resolve_workspace_id(Some(&value))?)),
+        _ => Ok(None),
+    }
+}
+
+pub fn query_limit(raw: Option<&str>) -> Result<Option<u32>> {
+    query_value(raw, "limit")
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|limit| *limit > 0)
+                .ok_or_else(|| Error::Invalid("limit must be a positive integer".into()))
+        })
+        .transpose()
+}
+
+pub fn history_filters(raw: Option<&str>) -> Result<HistoryFilters> {
+    Ok((
+        query_workspace_optional(raw)?,
+        query_value(raw, "status"),
+        query_value(raw, "trigger_type"),
+        query_limit(raw)?,
+    ))
+}
+
+pub fn webhook_triage_template() -> crate::workflow_resilience::WorkflowTemplate {
+    let workflow: Workflow = serde_json::from_value(json!({
+        "schema_version": 21,
+        "id": "webhook-triage-smart-router",
+        "name": "Webhook Triage & Smart Router",
+        "permission_mode": "full_access",
+        "nodes": [
+            {"id":"start","kind":"trigger","trigger":{
+                "trigger_type":"webhook",
+                "path":"triage-hook",
+                "method":"POST"
+            },"position":{"x":40,"y":140}},
+            {"id":"filter","kind":"guardrail","guardrail":{
+                "redact_pii": true,
+                "blocked_patterns": [],
+                "required_patterns": [],
+                "max_length": 4000,
+                "action": "redact"
+            },"position":{"x":260,"y":130}},
+            {"id":"router","kind":"router","router":{
+                "strategy":"content_route",
+                "fallback_on_refusal": true,
+                "provider_chain":["llama-local"],
+                "default_provider_id":"llama-local",
+                "prompt":"Triage this inbound webhook: {{input.prompt}}",
+                "rules":[
+                    {"match_type":"contains","pattern":"creative","provider_id":"llama-local","label":"abliterated"}
+                ]
+            },
+            "pin_enabled":true,
+            "pinned_output":{"reply":"Webhook triage routed through the standard to abliterated router."},
+            "position":{"x":500,"y":130}},
+            {"id":"result","kind":"set","fields":{"status":"triaged","route":"smart-router"},"position":{"x":760,"y":130}}
+        ],
+        "edges": [
+            {"from":"start","from_port":"main","to":"filter","to_port":"main"},
+            {"from":"filter","from_port":"main","to":"router","to_port":"main"},
+            {"from":"router","from_port":"main","to":"result","to_port":"main"}
+        ]
+    }))
+    .expect("webhook triage template");
+    crate::workflow_resilience::WorkflowTemplate {
+        id: "webhook-triage-smart-router".into(),
+        name: "Webhook Triage & Smart Router".into(),
+        summary: "Register a live webhook, redact PII, route standard to abliterated, and write a triage result.".into(),
+        schema_version: 21,
+        workflow,
+        supporting: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_interval_and_cron_schedules() {
+        assert_eq!(parse_trigger_schedule("interval:60").unwrap(), 60_000);
+        parse_trigger_schedule("@every 5m").unwrap();
+        parse_trigger_schedule("*/15 * * * *").unwrap();
+        let next = next_trigger_fire_ms("interval:60", 1_000).unwrap();
+        assert_eq!(next, 61_000);
+        let cron = next_trigger_fire_ms("0 9 * * *", 0).unwrap();
+        assert!(cron > 0);
+    }
+}

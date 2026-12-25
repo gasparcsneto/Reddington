@@ -49,6 +49,7 @@
       <button id="publish-open" type="button">Publish</button>
       <button id="generate-open" type="button">Generate Workflow</button>
       <button id="preflight-open" type="button">Preflight</button>
+      <button id="triggers-history-open" type="button">Triggers</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -254,6 +255,27 @@
     <div id="analytics-node-kinds" class="analytics-kinds" aria-label="Per-node-kind breakdown"></div>
     <h3>Recent runs</h3>
     <div id="analytics-recent-runs" class="analytics-runs" aria-label="Recent runs"></div>
+  </aside>
+  <aside id="triggers-history-panel" class="triggers-drawer" hidden aria-label="Triggers and run history">
+    <div class="output-header">
+      <h2 id="triggers-history-title">Triggers &amp; Run History</h2>
+      <div class="chat-actions">
+        <button id="triggers-history-refresh" type="button">Refresh</button>
+        <button id="triggers-history-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>Registered webhooks and schedules stay inspectable on the canvas. Replay any past run in the Visual Replay Scrubber.</p>
+    <h3>Triggers</h3>
+    <div id="triggers-panel-list" class="triggers-panel-list" aria-label="Registered triggers"></div>
+    <h3>Run History</h3>
+    <div class="history-filters" role="group" aria-label="Run history source filter">
+      <button type="button" data-history-filter="all" aria-pressed="true">All</button>
+      <button type="button" data-history-filter="manual" aria-pressed="false">Manual</button>
+      <button type="button" data-history-filter="webhook" aria-pressed="false">Webhook</button>
+      <button type="button" data-history-filter="schedule" aria-pressed="false">Schedule</button>
+      <button type="button" data-history-filter="api" aria-pressed="false">API</button>
+    </div>
+    <div id="triggers-history-list" class="triggers-history-list" aria-label="Recent workflow runs"></div>
   </aside>
   <aside id="version-history" class="history-drawer" hidden aria-label="Workflow version history">
     <div class="output-header">
@@ -1793,6 +1815,37 @@
         <label for="trigger-secret">Secret environment variable
           <input id="trigger-secret" maxlength="64" spellcheck="false" placeholder="ROUTINE_WEBHOOK_SECRET" autocomplete="off">
         </label>
+      </section>
+      <section id="trigger-runtime-fields" hidden>
+        <p class="trigger-live-row">Runtime <span id="trigger-live-badge" class="status-pill" data-state="idle">Unregistered</span></p>
+        <div id="trigger-webhook-runtime" hidden>
+          <label for="trigger-webhook-url">Webhook URL
+            <input id="trigger-webhook-url" readonly spellcheck="false">
+          </label>
+          <label for="trigger-curl-snippet">curl snippet
+            <textarea id="trigger-curl-snippet" rows="4" readonly spellcheck="false"></textarea>
+          </label>
+          <div class="chat-actions">
+            <button id="trigger-copy-url" type="button">Copy URL</button>
+            <button id="trigger-copy-curl" type="button">Copy curl</button>
+          </div>
+        </div>
+        <div id="trigger-schedule-runtime" hidden>
+          <div class="chat-actions">
+            <button type="button" data-schedule-preset="@every 5m">Every 5m</button>
+            <button type="button" data-schedule-preset="@every 1h">Every 1h</button>
+            <button type="button" data-schedule-preset="0 9 * * *">Daily 09:00</button>
+          </div>
+          <p id="trigger-next-run">Register a schedule to preview the next run.</p>
+        </div>
+        <div class="chat-actions">
+          <button id="trigger-sync" type="button">Register / Sync Trigger</button>
+          <button id="trigger-test-fire" type="button">Test Fire</button>
+        </div>
+        <label for="trigger-test-payload">Test payload JSON
+          <textarea id="trigger-test-payload" rows="4" spellcheck="false"></textarea>
+        </label>
+        <pre id="trigger-test-result" aria-label="Trigger test fire result">Test-fire a webhook or schedule to inspect the run.</pre>
       </section>
       <section id="switch-fields" hidden>
         <label for="switch-rules">Ordered rules JSON

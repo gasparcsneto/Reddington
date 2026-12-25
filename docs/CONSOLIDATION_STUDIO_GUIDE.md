@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–21 landed, including visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–21 landed, including live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,7 +30,7 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Triggers & Run History, Register Active Workflow Triggers, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note
 - **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `loop`, `guardrail`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step. **Insert Loop Node** adds a schema-20 for-each / map-over-items step. **Insert Guardrail Node** adds a schema-21 policy and PII filter.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
@@ -355,3 +355,11 @@ The canvas card shows `GUARDRAIL · REDACT · PII` chips. The Inspector edits th
 ## Live cost and token budget tracker
 
 Each finished step records estimated `prompt_tokens`, `completion_tokens`, and `estimated_cost_usd` in SQLite. Local providers stay at `$0.00`. Cloud cost uses the provider's per-1M token rates. Workspace budgets warn or exceed from the Analytics **Costs & Budget** editor without exposing secret values.
+
+## Live webhook and schedule trigger runtime
+
+Schema-9 `trigger` nodes can be registered as live automations. `POST /api/triggers/sync` stores workspace-scoped `trigger_registrations` for webhook, schedule, and manual starts. Inbound `POST /api/webhooks/{path}` (or `GET` when the node method is GET) looks up the enabled registration, optionally checks `X-Reddington-Secret` or `Authorization: Bearer` against `auth_env_var` / `secret_env`, and runs the workflow with a sanitized webhook context. Paused triggers return 409. Missing or mismatched secrets return 401 and never echo the secret value.
+
+Schedules accept `@every 5m`, `interval:60`, or a 5-field cron expression. `POST /api/triggers/tick` fires due schedules; a lightweight background loop does the same unless `REDDINGTON_TRIGGER_SCHEDULER=off`. `POST /api/triggers/{id}/test` fires a webhook or schedule immediately with a custom JSON payload. `GET /api/runs/history` lists manual, webhook, schedule, and API runs with duration, cost, and node count so **Replay in Canvas** can open the Visual Replay Scrubber.
+
+The Trigger Inspector shows Manual / Webhook / Schedule, a copyable webhook URL and curl snippet, Register / Sync Trigger, Active / Paused, and Test Fire. Canvas cards show `WEBHOOK • LIVE`, `CRON • 5m`, `PAUSED`, or `MANUAL`. The **Triggers** toolbar button opens Triggers & Run History. The Templates gallery includes **Webhook Triage & Smart Router**. `Cmd/Ctrl+K` includes **Open Triggers & Run History** and **Register Active Workflow Triggers**. Offline generate pre-configures the `trigger` node when the prompt mentions webhook, agendado, cron, todo dia, or schedule.

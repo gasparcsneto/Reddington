@@ -460,7 +460,7 @@ impl SqliteStore {
         now: i64,
     ) -> Result<crate::model::Admission> {
         validate_payload(&input)?;
-        self.submit(
+        let admission = self.submit(
             crate::model::StartRun {
                 workflow_id: app.workflow_id.clone(),
                 input,
@@ -468,7 +468,9 @@ impl SqliteStore {
                 revision: None,
             },
             now,
-        )
+        )?;
+        self.set_run_trigger_source(admission.run_id, "api")?;
+        Ok(admission)
     }
 }
 
