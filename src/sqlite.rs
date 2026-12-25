@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_resilience::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::studio_workspaces::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -265,6 +265,10 @@ impl SqliteStore {
         if version < crate::workflow_resilience::SCHEMA_VERSION {
             tx.execute_batch(crate::workflow_resilience::SCHEMA)?;
         }
+        if version < crate::studio_workspaces::SCHEMA_VERSION {
+            crate::studio_workspaces::migrate(&tx, 0)?;
+        }
+        crate::studio_workspaces::migrate(&tx, 0)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -312,6 +316,12 @@ impl SqliteStore {
              ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision",
             params![workflow.id, workflow.name, revision],
         )?;
+        if current.is_none() {
+            tx.execute(
+                "UPDATE workflows SET workspace_id=COALESCE(workspace_id, 'default') WHERE id=?1",
+                [&workflow.id],
+            )?;
+        }
         tx.execute(
             "INSERT INTO revisions(workflow_id,revision,document,ir_version) VALUES(?1,?2,?3,?4)",
             params![workflow.id, revision, document, workflow.schema_version],
@@ -963,7 +973,8 @@ impl SqliteStore {
             WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
         let dry_run =
             crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
-        match self.apply_memory_node(binding, claim.input.clone(), now, dry_run) {
+        let workspace_id = self.workflow_workspace_id(&view.workflow_id)?;
+        match self.apply_memory_node_in(binding, claim.input.clone(), now, dry_run, &workspace_id) {
             Ok(output) => self.finish(claim, &output, now),
             Err(_) => self.fail(claim, Failure::InvalidOutput, now),
         }

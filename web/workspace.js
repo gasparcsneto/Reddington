@@ -1,10 +1,10 @@
-export function workspaceStudio(request) {
+export function workspaceStudio(request, scoped = path => path) {
   const state = { routines: [], memory: [], history: [] }
 
   async function refresh() {
     const [routines, memory] = await Promise.all([
-      request('/api/routines', undefined, 'GET'),
-      request('/api/workspace-memory', undefined, 'GET'),
+      request(scoped('/api/routines'), undefined, 'GET'),
+      request(scoped('/api/workspace-memory'), undefined, 'GET'),
     ])
     state.routines = routines
     state.memory = memory
@@ -12,13 +12,13 @@ export function workspaceStudio(request) {
   }
 
   async function createRoutine(draft) {
-    const created = await request('/api/routines', draft)
+    const created = await request(scoped('/api/routines'), draft)
     await refresh()
     return created
   }
 
   async function createMemory(draft) {
-    const created = await request('/api/workspace-memory', draft)
+    const created = await request(scoped('/api/workspace-memory'), draft)
     await refresh()
     return created
   }

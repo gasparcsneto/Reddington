@@ -14,6 +14,7 @@ import { skillRegistry } from './skill-registry.js'
 import { mcpConnectors } from './mcp-connectors.js'
 import { workflowResilience } from './workflow-resilience.js'
 import { workflowTemplates } from './workflow-templates.js'
+import { studioLive } from './studio-live.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -24,19 +25,22 @@ const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revisio
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const providers = modelProviders(request)
 const agents = agentProfiles(request)
-const workspace = workspaceStudio(request)
-const checkpoints = checkpointStudio(request)
-const sideChat = sideChatStudio(request)
+let live
+const scoped = path => live ? live.withWorkspace(path) : path
+const workspace = workspaceStudio(request, scoped)
+const checkpoints = checkpointStudio(request, scoped)
+const sideChat = sideChatStudio(request, scoped)
 const skills = skillRegistry(request)
 const connectors = mcpConnectors(request)
 const resilience = workflowResilience({ request })
-const templates = workflowTemplates({ request })
+const templates = workflowTemplates({ request, scoped })
 const views = studioViews()
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
 })
 const explorer = visualExplorer({
   request,
+  scoped,
   onAdd: (entry) => addExplorerNode(entry),
   onOpenWorkflow: (id) => openWorkflow(id),
   onCreateCheckpoint: async (draft) => {
@@ -150,6 +154,33 @@ const svg = 'http://www.w3.org/2000/svg'
 const canvas = byId('canvas')
 const wires = byId('wires')
 const graph = byId('nodes')
+live = studioLive({
+  request,
+  apiFetch: (...args) => apiFetch(...args),
+  graph: () => graph,
+  onWorkspaceChange: async (_id, workspaceView) => {
+    await explorer.refresh()
+    await workspace.refresh()
+    await checkpoints.refresh()
+    await refreshSideChat()
+    await renderWorkspacePanels()
+    const saved = await listWorkflows()
+    if (!saved.some(entry => entry.id === state.doc?.id)) {
+      newDocument()
+      if (workspaceView?.default_permission_mode) {
+        byId('permission-mode').value = workspaceView.default_permission_mode
+        if (state.doc) state.doc.permission_mode = workspaceView.default_permission_mode
+      }
+    }
+  },
+  onApprovalsChange: async (_pending, item, action) => {
+    if (item && action === 'approve') await watch(item.run_id)
+    else if (item) {
+      await watch(item.run_id)
+    }
+    await refreshPermissionApprovals(state.run)
+  },
+})
 const viewport = document.querySelector('.canvas-viewport')
 const view = { scale: 1, x: 0, y: 0 }
 const minScale = 0.4
@@ -861,6 +892,7 @@ function moveJoinInput(from, to) {
 function stopStream() {
   state.stream?.close()
   state.stream = null
+  live?.stopLive()
 }
 
 function resetRun() {
@@ -907,7 +939,7 @@ function newDocument() {
   const suffix = Date.now().toString(36)
   useDocument({
     schema_version: 1, id: `workflow-${suffix}`, name: 'New workflow',
-    permission_mode: 'auto',
+    permission_mode: live?.currentWorkspace()?.default_permission_mode ?? 'auto',
     nodes: [
       { id: 'trigger', kind: 'manual', position: { x: 60, y: 105 } },
       { id: 'result', kind: 'set', fields: { status: 'ready' }, position: { x: 284, y: 105 } },
@@ -931,7 +963,7 @@ async function openWorkflow(id) {
 }
 
 async function listWorkflows() {
-  const entries = await request('/api/workflows')
+  const entries = await request(scoped('/api/workflows'), undefined, 'GET')
   const nav = byId('workflows')
   nav.replaceChildren()
   for (const entry of entries) {
@@ -1565,7 +1597,7 @@ async function save() {
   state.doc.name = byId('workflow-name').value.trim()
   state.doc.permission_mode = byId('permission-mode').value
   if (!state.dirty && state.revision) return
-  const saved = await request('/api/workflows', { workflow: state.doc, expected_revision: state.revision })
+  const saved = await request(scoped('/api/workflows'), { workflow: state.doc, expected_revision: state.revision })
   state.revision = saved.revision
   state.dirty = false
   showRevision()
@@ -1640,7 +1672,9 @@ function renderBatches(steps) {
 
 function appendEvent(event) {
   const line = document.createElement('li')
-  line.textContent = event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
+  line.textContent = event.type
+    ? `${event.type}${event.node_id ? ` · ${event.node_id}` : ''}${event.status ? ` · ${event.status}` : ''}`
+    : event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
   if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
   if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : event.branch === 'false' ? 'False' : event.branch}`
   if (event.kind === 'step.switch_selected' && event.decision) line.textContent += ` · Switch ${event.decision}`
@@ -1659,14 +1693,15 @@ function appendEvent(event) {
 
 async function updateRunEvent(id, source, event) {
   if (state.stream !== source) return
+  live?.applyLiveEvent(event)
   appendEvent(event)
-  if (!event.kind.startsWith('run.') && !event.kind.startsWith('step.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind)) return
+  if (!event.kind?.startsWith('run.') && !event.kind?.startsWith('step.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind) && !event.type) return
   const current = await readWorkflowApi(`/api/runs/${id}`)
   if (state.stream !== source) return
   drawRun(current)
   await refreshPermissionApprovals(id)
   await renderDelegationTraces(id)
-  if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
+  if ((event.type === 'run_completed' || terminal.has((event.kind ?? '').slice(4))) && terminal.has(current.state)) {
     stopStream()
     await refreshHistory()
     await renderWorkspacePanels()
@@ -1721,28 +1756,23 @@ async function watch(id) {
   await renderDelegationTraces(id)
   if (terminal.has(run.state)) {
     const events = await request(`/api/runs/${id}/events`)
-    if (state.run === id) events.forEach(appendEvent)
+    if (state.run === id) {
+      events.forEach(event => {
+        live.applyLiveEvent(event)
+        appendEvent(event)
+      })
+    }
     await refreshHistory()
+    await live.refreshApprovals()
     return
   }
-  if (session) {
-    const controller = new AbortController()
-    const source = { close: () => controller.abort() }
-    state.stream = source
-    signedEvents(id, source, controller.signal).catch((error) => {
-      if (!controller.signal.aborted && state.stream === source) {
-        stopStream()
-        message(error.message, true)
-      }
-    })
-    return
-  }
-  const source = new EventSource(`/api/runs/${id}/stream`)
+  const source = { close: () => live.stopLive() }
   state.stream = source
-  source.onmessage = action(({ data }) => updateRunEvent(id, source, JSON.parse(data)))
-  source.addEventListener('store_error', () => {
-    stopStream()
-    message('Live updates paused. Open the run in history to refresh.', true)
+  live.watchRun(id, event => updateRunEvent(id, source, event)).catch((error) => {
+    if (state.stream === source) {
+      stopStream()
+      message(error.message, true)
+    }
   })
 }
 
@@ -4166,6 +4196,8 @@ async function startWorkspace() {
     await skills.refresh()
     await connectors.refresh()
     fillAgentSelects()
+    await live.refreshWorkspaces()
+    await live.refreshApprovals()
     await explorer.refresh()
     await workspace.refresh()
     await checkpoints.refresh()

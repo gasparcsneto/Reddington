@@ -12,6 +12,14 @@
     <img src="/brand.png" width="118" height="39" alt="Reddington">
     <div class="toolbar" id="workflow-actions">
       <span id="revision-label">Draft</span>
+      <label class="toolbar-field" for="workspace-switcher">Workspace
+        <select id="workspace-switcher" aria-label="Workspace switcher"></select>
+      </label>
+      <button id="workspace-create" type="button">New workspace</button>
+      <button id="toggle-approvals" type="button" aria-pressed="false">
+        Approvals
+        <span id="approvals-badge" class="approvals-badge" hidden>0</span>
+      </button>
       <label class="toolbar-field" for="permission-mode">Permission
         <select id="permission-mode">
           <option value="manual">Manual</option>
@@ -35,6 +43,40 @@
     </div>
     <button id="sign-out" type="button" hidden>Sign out</button>
   </header>
+  <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
+    <form id="workspace-form" method="dialog">
+      <h2 id="workspace-dialog-title">Create workspace</h2>
+      <label for="workspace-create-id">Workspace ID
+        <input id="workspace-create-id" maxlength="64" spellcheck="false" required>
+      </label>
+      <label for="workspace-create-name">Name
+        <input id="workspace-create-name" maxlength="120" required>
+      </label>
+      <label for="workspace-create-description">Description
+        <textarea id="workspace-create-description" rows="2" maxlength="512"></textarea>
+      </label>
+      <label for="workspace-create-mode">Default permission mode
+        <select id="workspace-create-mode">
+          <option value="manual">Manual</option>
+          <option value="auto" selected>Auto</option>
+          <option value="plan">Plan</option>
+          <option value="full_access">Full access</option>
+        </select>
+      </label>
+      <div class="chat-actions">
+        <button class="primary" type="submit">Create workspace</button>
+        <button id="workspace-dialog-cancel" type="button">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <aside id="approvals-inbox" class="approvals-drawer" hidden aria-label="Approvals inbox">
+    <div class="output-header">
+      <h2>Approvals Inbox</h2>
+      <button id="approvals-close" type="button">Close</button>
+    </div>
+    <p>Human-in-the-loop gates pause a run until you approve and resume, or deny.</p>
+    <ol id="approvals-inbox-list" aria-label="Pending and recent approval gates"></ol>
+  </aside>
   <section class="signin" id="signin" hidden aria-labelledby="signin-title">
     <h1 id="signin-title">Sign in to Reddington</h1>
     <form id="signin-form">

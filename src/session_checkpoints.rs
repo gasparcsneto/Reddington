@@ -189,6 +189,8 @@ pub struct CheckpointQuery {
     pub query: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -511,11 +513,14 @@ fn payload_from_state(state: &Value) -> Payload {
 
 impl SqliteStore {
     pub fn list_session_checkpoints(&self, query: &CheckpointQuery) -> Result<Vec<CheckpointView>> {
+        let workspace_id =
+            crate::studio_workspaces::resolve_workspace_id(query.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
         let limit = query.limit.unwrap_or(50).clamp(1, 100) as usize;
-        let mut statement = self
-            .connection
-            .prepare(&format!("{SELECT} ORDER BY created_ms DESC, id"))?;
-        let rows = statement.query_map([], row_checkpoint)?;
+        let mut statement = self.connection.prepare(&format!(
+            "{SELECT} WHERE COALESCE(workspace_id, 'default')=?1 ORDER BY created_ms DESC, id"
+        ))?;
+        let rows = statement.query_map([&workspace_id], row_checkpoint)?;
         let needle = query
             .query
             .as_deref()
@@ -585,12 +590,18 @@ impl SqliteStore {
         let state = redacted_json(draft.state);
         let variables = redacted_json(draft.variables);
         let memory_keys = draft.memory_keys.unwrap_or_default();
+        let workspace_id = if let Some(workflow_id) = &draft.workflow_id {
+            self.workflow_workspace_id(workflow_id)
+                .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.into())
+        } else {
+            crate::studio_workspaces::DEFAULT_WORKSPACE.into()
+        };
         self.connection.execute(
             "INSERT INTO session_checkpoints(
                 id,label,workflow_id,workflow_revision,run_id,active_node_id,paused_node_id,
                 agent_profile_id,provider_id,classification,locality,permission_mode,state,variables,
-                memory_keys,chat_summary,parent_checkpoint_id,created_ms,updated_ms
-             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?18)",
+                memory_keys,chat_summary,parent_checkpoint_id,created_ms,updated_ms,workspace_id
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?18,?19)",
             params![
                 id,
                 draft.label,
@@ -609,7 +620,8 @@ impl SqliteStore {
                 encode_json(&json!(memory_keys))?,
                 draft.chat_summary,
                 draft.parent_checkpoint_id,
-                now
+                now,
+                workspace_id
             ],
         )?;
         self.session_checkpoint(&id)

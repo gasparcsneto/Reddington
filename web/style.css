@@ -164,6 +164,20 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="switch"] { border-left-color: var(--node-switch); width: 190px; min-height: 92px; padding-right: 58px; padding-bottom: 28px; }
 .graph-node[data-kind="subworkflow"] { border-left-color: var(--node-subworkflow); width: 180px; }
 .graph-node[data-kind="mcp_tool"] { border-left-color: var(--node-mcp); }
+.graph-node.run-running { box-shadow: 0 0 0 3px #3d6f8a88, 0 2px 6px #32201518; animation: node-pulse 1.1s ease-in-out infinite; }
+.graph-node.run-awaiting { box-shadow: 0 0 0 3px #c4922acc, 0 2px 6px #32201518; }
+.graph-node.run-live-ok, .graph-node.run-ok { box-shadow: 0 0 0 3px #2f8f5b88, 0 2px 6px #32201518; }
+.graph-node.run-live-retried { box-shadow: 0 0 0 3px #c4922a88, 0 2px 6px #32201518; }
+.graph-node.run-live-error { box-shadow: 0 0 0 3px #b4231888, 0 2px 6px #32201518; }
+@keyframes node-pulse { 50% { transform: translateY(-1px); box-shadow: 0 0 0 5px #3d6f8a55, 0 4px 12px #32201530; } }
+.approvals-badge { display: inline-block; min-width: 1.1rem; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: #ad3523; color: #fffdfa; font-size: .68rem; }
+.approvals-drawer { position: fixed; z-index: 20; top: 66px; right: 0; width: min(420px, 100vw); height: calc(100vh - 66px); overflow: auto; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
+.approvals-drawer[hidden] { display: none !important; }
+.approvals-item { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfa; }
+.approvals-item[data-state="awaiting_approval"] { border-color: #c4922a; }
+.approvals-actions, .approvals-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+#workspace-dialog { border: 1px solid var(--edge); border-radius: 10px; padding: 16px; background: #fffdfa; }
+#workspace-dialog form { display: grid; gap: 8px; min-width: min(360px, 80vw); }
 .graph-node.run-ok { box-shadow: 0 0 0 3px #2f8f5b88, 0 2px 6px #32201518; }
 .graph-node.run-retried, .graph-node.run-planned { box-shadow: 0 0 0 3px #c4922a88, 0 2px 6px #32201518; }
 .graph-node.run-error { box-shadow: 0 0 0 3px #b4231888, 0 2px 6px #32201518; }

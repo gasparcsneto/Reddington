@@ -1,13 +1,13 @@
-export function checkpointStudio(request) {
+export function checkpointStudio(request, scoped = path => path) {
   const state = { checkpoints: [] }
 
   async function refresh() {
-    state.checkpoints = await request('/api/checkpoints', undefined, 'GET')
+    state.checkpoints = await request(scoped('/api/checkpoints'), undefined, 'GET')
     return state.checkpoints
   }
 
   async function create(draft) {
-    const created = await request('/api/checkpoints', draft)
+    const created = await request(scoped('/api/checkpoints'), draft)
     await refresh()
     return created
   }

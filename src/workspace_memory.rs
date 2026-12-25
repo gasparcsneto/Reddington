@@ -54,6 +54,8 @@ pub struct MemoryQuery {
     pub scope: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -103,19 +105,26 @@ fn row_entry(row: &Row<'_>) -> rusqlite::Result<MemoryEntry> {
     })
 }
 
-fn memory_id(namespace: &str, key: &str, scope: &str) -> String {
-    format!("{scope}:{namespace}:{key}")
+fn memory_id_in(workspace_id: &str, namespace: &str, key: &str, scope: &str) -> String {
+    crate::studio_workspaces::memory_entry_id(workspace_id, namespace, key, scope)
+}
+
+fn query_workspace(query: &MemoryQuery) -> crate::model::Result<String> {
+    crate::studio_workspaces::resolve_workspace_id(query.workspace_id.as_deref())
 }
 
 impl SqliteStore {
     pub fn list_workspace_memory(&self, query: &MemoryQuery) -> Result<Vec<MemoryEntry>> {
+        let workspace_id = query_workspace(query)?;
+        self.require_workspace(&workspace_id)?;
         let limit = query.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         let mut statement = self.connection.prepare(
             "SELECT id, namespace, key, value, tags, scope, updated_ms
              FROM workspace_memory
+             WHERE COALESCE(workspace_id, 'default')=?1
              ORDER BY updated_ms DESC, id",
         )?;
-        let rows = statement.query_map([], row_entry)?;
+        let rows = statement.query_map([&workspace_id], row_entry)?;
         let mut entries = Vec::new();
         for row in rows {
             let entry = row?;
@@ -142,8 +151,19 @@ impl SqliteStore {
     }
 
     pub fn upsert_workspace_memory(&mut self, draft: MemoryDraft, now: i64) -> Result<MemoryEntry> {
+        self.upsert_workspace_memory_in(draft, crate::studio_workspaces::DEFAULT_WORKSPACE, now)
+    }
+
+    pub fn upsert_workspace_memory_in(
+        &mut self,
+        draft: MemoryDraft,
+        workspace_id: &str,
+        now: i64,
+    ) -> Result<MemoryEntry> {
         draft.validate()?;
-        let id = memory_id(&draft.namespace, &draft.key, &draft.scope);
+        let workspace_id = crate::studio_workspaces::resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
+        let id = memory_id_in(&workspace_id, &draft.namespace, &draft.key, &draft.scope);
         let count: i64 =
             self.connection
                 .query_row("SELECT COUNT(*) FROM workspace_memory", [], |row| {
@@ -162,8 +182,8 @@ impl SqliteStore {
         let tags = serde_json::to_string(&draft.tags)
             .map_err(|_| Error::Invalid("invalid memory tags".into()))?;
         self.connection.execute(
-            "INSERT INTO workspace_memory(id, namespace, key, value, tags, scope, updated_ms)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)
+            "INSERT INTO workspace_memory(id, namespace, key, value, tags, scope, updated_ms, workspace_id)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
              ON CONFLICT(id) DO UPDATE SET
                 value=excluded.value, tags=excluded.tags, updated_ms=excluded.updated_ms",
             params![
@@ -173,7 +193,8 @@ impl SqliteStore {
                 value,
                 tags,
                 draft.scope,
-                now
+                now,
+                workspace_id
             ],
         )?;
         self.workspace_memory(&id)
@@ -211,11 +232,29 @@ impl SqliteStore {
     pub fn apply_memory_node(
         &mut self,
         binding: &MemoryBinding,
-        mut input: crate::model::Payload,
+        input: crate::model::Payload,
         now: i64,
         dry_run: bool,
     ) -> Result<crate::model::Payload> {
+        self.apply_memory_node_in(
+            binding,
+            input,
+            now,
+            dry_run,
+            crate::studio_workspaces::DEFAULT_WORKSPACE,
+        )
+    }
+
+    pub fn apply_memory_node_in(
+        &mut self,
+        binding: &MemoryBinding,
+        mut input: crate::model::Payload,
+        now: i64,
+        dry_run: bool,
+        workspace_id: &str,
+    ) -> Result<crate::model::Payload> {
         binding.validate()?;
+        let workspace_id = crate::studio_workspaces::resolve_workspace_id(Some(workspace_id))?;
         input.insert("memory_operation".into(), json!(binding.operation.as_str()));
         input.insert("memory_namespace".into(), json!(binding.namespace));
         input.insert("memory_scope".into(), json!(binding.scope()));
@@ -225,7 +264,7 @@ impl SqliteStore {
                 MemoryOp::Read | MemoryOp::Delete => {
                     if let Some(key) = &binding.key {
                         input.insert("memory_key".into(), json!(key));
-                        if let Ok(entry) = self.lookup_memory(binding, key) {
+                        if let Ok(entry) = self.lookup_memory_in(binding, key, &workspace_id) {
                             input.insert("memory_value".into(), entry.value);
                             input.insert("memory_found".into(), json!(true));
                         } else {
@@ -250,6 +289,7 @@ impl SqliteStore {
                         scope: Some(binding.scope().into()),
                         limit: Some(16),
                         key: binding.key.clone(),
+                        workspace_id: Some(workspace_id.clone()),
                     })?;
                     input.insert("memory_hits".into(), json!(hits));
                 }
@@ -261,7 +301,7 @@ impl SqliteStore {
             MemoryOp::Read => {
                 let key = binding.key.as_deref().unwrap();
                 input.insert("memory_key".into(), json!(key));
-                match self.lookup_memory(binding, key) {
+                match self.lookup_memory_in(binding, key, &workspace_id) {
                     Ok(entry) => {
                         input.insert("memory_value".into(), entry.value);
                         input.insert("memory_found".into(), json!(true));
@@ -276,7 +316,7 @@ impl SqliteStore {
             MemoryOp::Write => {
                 let key = binding.key.clone().unwrap();
                 let value = preview_write_value(binding, &input)?;
-                let entry = self.upsert_workspace_memory(
+                let entry = self.upsert_workspace_memory_in(
                     MemoryDraft {
                         namespace: binding.namespace.clone(),
                         key: key.clone(),
@@ -284,6 +324,7 @@ impl SqliteStore {
                         tags: binding.tags.clone().unwrap_or_default(),
                         scope: binding.scope().into(),
                     },
+                    &workspace_id,
                     now,
                 )?;
                 input.insert("memory_key".into(), json!(key));
@@ -299,12 +340,13 @@ impl SqliteStore {
                     scope: Some(binding.scope().into()),
                     limit: Some(16),
                     key: binding.key.clone(),
+                    workspace_id: Some(workspace_id.clone()),
                 })?;
                 input.insert("memory_hits".into(), json!(hits));
             }
             MemoryOp::Delete => {
                 let key = binding.key.as_deref().unwrap();
-                let id = memory_id(&binding.namespace, key, binding.scope());
+                let id = memory_id_in(&workspace_id, &binding.namespace, key, binding.scope());
                 let existed = self.workspace_memory(&id).is_ok();
                 if existed {
                     self.delete_workspace_memory(&id)?;
@@ -317,8 +359,13 @@ impl SqliteStore {
         Ok(input)
     }
 
-    fn lookup_memory(&self, binding: &MemoryBinding, key: &str) -> Result<MemoryEntry> {
-        let id = memory_id(&binding.namespace, key, binding.scope());
+    fn lookup_memory_in(
+        &self,
+        binding: &MemoryBinding,
+        key: &str,
+        workspace_id: &str,
+    ) -> Result<MemoryEntry> {
+        let id = memory_id_in(workspace_id, &binding.namespace, key, binding.scope());
         self.workspace_memory(&id)
     }
 }

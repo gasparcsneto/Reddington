@@ -231,6 +231,18 @@ impl SqliteStore {
             .map_err(Into::into)
     }
 
+    pub fn list_workspace_routines_in(&self, workspace_id: &str) -> Result<Vec<RoutineView>> {
+        let workspace_id = crate::studio_workspaces::resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {ROUTINE_COLUMNS} FROM workspace_routines
+             WHERE COALESCE(workspace_id, 'default')=?1 ORDER BY id"
+        ))?;
+        let rows = statement.query_map([&workspace_id], read_routine)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
     pub fn workspace_routine(&self, id: &str) -> Result<RoutineView> {
         if !valid_id(id) {
             return Err(Error::Invalid("invalid routine id".into()));
@@ -250,7 +262,18 @@ impl SqliteStore {
         draft: RoutineDraft,
         now: i64,
     ) -> Result<RoutineView> {
+        self.create_workspace_routine_in(draft, crate::studio_workspaces::DEFAULT_WORKSPACE, now)
+    }
+
+    pub fn create_workspace_routine_in(
+        &mut self,
+        draft: RoutineDraft,
+        workspace_id: &str,
+        now: i64,
+    ) -> Result<RoutineView> {
         draft.validate()?;
+        let workspace_id = crate::studio_workspaces::resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
         WorkflowStore::revision(self, &draft.workflow_id, draft.revision)?;
         let count: i64 =
             self.connection
@@ -269,8 +292,9 @@ impl SqliteStore {
         self.connection.execute(
             "INSERT INTO workspace_routines(
                 id,name,workflow_id,revision,trigger_type,schedule,webhook_path,webhook_method,
-                secret_env,permission_mode,enabled,input,next_ms,last_run_ms,created_ms,updated_ms
-             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,?14)",
+                secret_env,permission_mode,enabled,input,next_ms,last_run_ms,created_ms,updated_ms,
+                workspace_id
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,?14,?15)",
             params![
                 draft.id,
                 draft.name,
@@ -287,7 +311,8 @@ impl SqliteStore {
                 i64::from(draft.enabled),
                 input,
                 next_ms,
-                now
+                now,
+                workspace_id
             ],
         )?;
         self.workspace_routine(&draft.id)
