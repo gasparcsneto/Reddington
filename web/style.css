@@ -284,3 +284,23 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #side-chat-messages { margin: 0; padding-left: 18px; max-height: 160px; overflow: auto; font-size: .78rem; }
 #checkpoint-fields { display: grid; gap: 4px; }
 .explorer-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.explorer-item.is-focused { border-color: #ad3523; box-shadow: 0 0 0 2px #ad352340; }
+#command-palette-trigger { display: inline-flex; align-items: center; gap: 8px; }
+#command-palette-trigger kbd { font: inherit; font-size: .68rem; padding: 1px 6px; border: 1px solid #6a6a6c; border-radius: 4px; color: #c4bdb1; }
+.command-palette { width: min(640px, calc(100vw - 24px)); padding: 0; border: 1px solid #3a3c40; border-radius: 12px; background: #202226; color: #f4f2ed; box-shadow: 0 18px 48px #00000066; }
+.command-palette::backdrop { background: #0d0e10aa; }
+.command-palette h2 { padding: 14px 16px 0; color: #f4f2ed; }
+.command-palette-search { display: block; padding: 10px 16px 8px; color: #c4bdb1; }
+.command-palette-search input { background: #2a2c30; color: #f4f2ed; border-color: #565657; }
+.command-palette-results { max-height: min(52vh, 420px); overflow: auto; padding: 4px 8px 8px; }
+.command-palette-group { padding: 8px 8px 4px; font-size: .68rem; letter-spacing: .04em; text-transform: uppercase; color: #9a948a; }
+.command-palette-item { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; text-align: left; margin: 0 0 4px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #f4f2ed; }
+.command-palette-item span { grid-column: 1; color: #c4bdb1; font-size: .72rem; }
+.command-palette-item[aria-selected="true"], .command-palette-item:hover { background: #3a2a24; border-color: #ad3523; }
+.command-palette-badge { display: inline-block; margin: 2px 4px 0 0; padding: 1px 6px; border-radius: 999px; font-size: .66rem; background: #2f3238; color: #eeeae3; }
+.command-palette-badge-abliterated { background: #5a3428; }
+.command-palette-badge-standard { background: #2a4454; }
+.command-palette-badge-local { background: #2d4630; }
+.command-palette-badge-cloud { background: #43324c; }
+.command-palette-empty, .command-palette-help { margin: 0; padding: 8px 16px 14px; color: #c4bdb1; font-size: .75rem; }
+.command-palette-empty { padding: 16px; }

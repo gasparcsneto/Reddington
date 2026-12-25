@@ -293,6 +293,14 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
     })
   }
 
+  async function openInbox() {
+    const inbox = document.getElementById('approvals-inbox')
+    const toggle = document.getElementById('toggle-approvals')
+    if (inbox) inbox.hidden = false
+    toggle?.setAttribute('aria-pressed', 'true')
+    await refreshApprovals()
+  }
+
   bindChrome()
 
   return {
@@ -300,6 +308,7 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
     withWorkspace,
     refreshWorkspaces,
     refreshApprovals,
+    openInbox,
     switchWorkspace,
     createWorkspace,
     watchRun,

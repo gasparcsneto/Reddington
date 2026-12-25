@@ -24,6 +24,18 @@ Studio views:
 - **Split** — canvas plus Chat / command panel
 - **Chat** — Cloudroom-style prompt, plan preview, comparison cards, Side Chat
 
+Every capability stays visually navigable on the canvas and usable from Chat / Split.
+
+## Command Palette
+
+`Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
+
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Export / Import Workflow JSON
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`
+- **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces
+
+Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
+
 ## Schema 1–13 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
