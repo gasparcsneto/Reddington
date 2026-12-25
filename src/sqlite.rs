@@ -2,6 +2,7 @@ use crate::agent::{
     AgentProvider, MAX_MEMORIES_PER_PROFILE, MAX_MEMORY_BYTES, MemoryNote, MemoryRetention,
     MemorySearchPage, RecalledMemory, ToolRegistry, TurnContext, TurnRecord, TurnRequest,
 };
+use crate::agent_profiles;
 use crate::model::{
     Admission, BatchProgress, Claim, EngineStats, Error, Event, LEASE_MS, MAX_ATTEMPTS,
     MAX_OPEN_RUNS, NodeKind, Payload, Publication, Result, Revision, RunSummary, RunView, StartRun,
@@ -19,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = permission::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = agent_profiles::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -249,7 +250,11 @@ impl SqliteStore {
         if version < permission::SCHEMA_VERSION {
             tx.execute_batch(permission::SCHEMA)?;
         }
+        if version < agent_profiles::SCHEMA_VERSION {
+            tx.execute_batch(agent_profiles::SCHEMA)?;
+        }
         model_providers::seed(&tx)?;
+        agent_profiles::seed(&tx)?;
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -308,6 +313,7 @@ impl WorkflowStore for SqliteStore {
     fn publish(&mut self, publication: Publication) -> Result<Revision> {
         publication.workflow.validate_manual()?;
         self.validate_workflow_models(&publication.workflow)?;
+        self.validate_workflow_agents(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -551,6 +557,7 @@ impl SqliteStore {
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
         tx.commit()?;
+        self.refresh_delegation_traces(run_id, now)?;
         Ok(Admission {
             run_id,
             revision: selected.revision,
@@ -589,7 +596,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=7, _) => Ok(()),
+        (1 | 3..=8, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -794,7 +801,7 @@ impl ExecutionQueue for SqliteStore {
         } else {
             run_input
         };
-        let lease_ms = if node.kind == NodeKind::Llm {
+        let lease_ms = if matches!(node.kind, NodeKind::Llm | NodeKind::Agent) {
             crate::model_providers::MODEL_LEASE_MS
         } else {
             LEASE_MS
@@ -817,6 +824,7 @@ impl ExecutionQueue for SqliteStore {
             params![run_id,node_id,now,worker],
         )?;
         tx.commit()?;
+        self.refresh_delegation_traces(run_id, now)?;
         Ok(Some(Claim {
             run_id,
             node,
@@ -831,7 +839,7 @@ impl ExecutionQueue for SqliteStore {
     fn heartbeat(&mut self, claim: &Claim, now: i64) -> Result<i64> {
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
-        let lease_ms = if claim.node.kind == NodeKind::Llm {
+        let lease_ms = if matches!(claim.node.kind, NodeKind::Llm | NodeKind::Agent) {
             crate::model_providers::MODEL_LEASE_MS
         } else {
             LEASE_MS
@@ -865,6 +873,7 @@ impl ExecutionQueue for SqliteStore {
             finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
         }
         tx.commit()?;
+        self.refresh_delegation_traces(claim.run_id, clock())?;
         Ok(())
     }
 
@@ -889,6 +898,7 @@ impl ExecutionQueue for SqliteStore {
             terminal_failure(&tx, claim.run_id, &claim.node.id, cause.code(), now)?;
         }
         tx.commit()?;
+        self.refresh_delegation_traces(claim.run_id, now)?;
         Ok(())
     }
 }

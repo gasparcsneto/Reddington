@@ -87,6 +87,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::agent_profiles::AgentBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -101,6 +103,7 @@ pub enum NodeKind {
     Join,
     Batch,
     Llm,
+    Agent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,7 +165,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=7 => self.schema_version,
+            3..=8 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -204,6 +207,11 @@ impl Workflow {
             if node.kind != NodeKind::Llm && node.model.is_some() {
                 return Err(Error::Invalid(
                     "model configuration requires an LLM node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Agent && node.agent.is_some() {
+                return Err(Error::Invalid(
+                    "agent configuration requires an agent node".into(),
                 ));
             }
             if node
@@ -266,6 +274,14 @@ impl Workflow {
                         .ok_or_else(|| Error::Invalid("LLM nodes require a model binding".into()))?
                         .validate()?;
                 }
+                (NodeKind::Agent, None, None, None, None, None) if expected_version >= 8 => {
+                    node.agent
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("agent nodes require an agent binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -290,15 +306,15 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
-                (3..=7, NodeKind::Condition, Some(Port::True | Port::False))
+                (3..=8, NodeKind::Condition, Some(Port::True | Port::False))
                     | (
-                        3..=7,
-                        NodeKind::Manual | NodeKind::Set | NodeKind::Llm,
+                        3..=8,
+                        NodeKind::Manual | NodeKind::Set | NodeKind::Llm | NodeKind::Agent,
                         Some(Port::Main)
                     )
-                    | (4..=7, NodeKind::Wait, Some(Port::Main))
-                    | (5..=7, NodeKind::Join, Some(Port::Main))
-                    | (6 | 7, NodeKind::Batch, Some(Port::Main))
+                    | (4..=8, NodeKind::Wait, Some(Port::Main))
+                    | (5..=8, NodeKind::Join, Some(Port::Main))
+                    | (6..=8, NodeKind::Batch, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -307,10 +323,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=7, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=8, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=7, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=8, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
