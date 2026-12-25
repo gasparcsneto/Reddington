@@ -698,3 +698,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .cloudroom-message[data-streaming="true"] p::after { content: "▍"; margin-left: 1px; opacity: .6; }
 .arena-result-card[data-status="streaming"] { border-color: #b5651d; }
 #cloudroom-send[data-streaming="true"], #arena-run[data-streaming="true"] { background: #8a2b1d; border-color: #8a2b1d; color: #fff; }
+
+/* Phase 38: agent tool hint and skill version history */
+.field-hint { display: block; color: var(--muted, #6b7280); font-size: 11px; line-height: 1.4; }
+.skill-versions { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; }
+.skill-versions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

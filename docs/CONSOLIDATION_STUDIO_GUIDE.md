@@ -548,3 +548,26 @@ Step output adds `mcp_status: "called"`, `mcp_server`, `mcp_arguments`, `mcp_tex
 - **Builtin connectors** keep recording their health status without a remote call.
 - `POST /api/mcp-connectors/{id}/tools` runs a live `tools/list`; the node editor's **Discover tools** button fills the tool-name suggestions from it, next to the new arguments, timeout, and fail-on-error fields.
 
+## Phase 38 agent tool loop, agent memory, and skill versions
+
+SQLite `user_version` is 54 (`agent_memories`, `studio_skill_versions`); workflows stay on schema-26.
+
+**Tool loop.** An `agent` node whose binding (`allowed_tools`) or profile lists native tools runs an iterative loop: the model replies with `{"tool": "<id>", "arguments": {…}}`, the worker runs the tool, and the result goes back to the model until it answers in prose. The protocol is plain JSON in the reply, so it works with any chat model (standard or abliterated, local or cloud) without provider-specific function calling. The loop stops after `max_tool_iterations` calls (1–16, default 6) or the step's time budget, and cancelling the run aborts it. Every call is recorded in the Agent Step Trace with `invoked: true`, its arguments, result, duration, and status; tools that were only listed keep `invoked: false`. Agents without tools make a single model call exactly as before.
+
+| Tool | Effect | Notes |
+| --- | --- | --- |
+| `fs_list`, `fs_read`, `fs_write` | read / write | Confined to `REDDINGTON_AGENT_WORKSPACE`; `..`, absolute paths, and symlinks that leave it are refused. Files up to 256 KiB; content that looks like a secret is not written. |
+| `shell_run` | exec | Off unless the server runs with `REDDINGTON_AGENT_SHELL=1` **and** the node's permission mode is `full_access`. Runs `sh -c` in the workspace with a cleared environment, CPU/file-size limits, and a 1–60 s timeout. It is not an OS sandbox. |
+| `web_fetch` | read | Uses the `web_extract` runtime and its SSRF policy. |
+| `mcp_list`, `mcp_call` | read / write | Bridge to registered MCP connectors (same transport rules as `mcp_tool`). |
+| `memory_read`, `memory_search`, `memory_write`, `memory_delete` | read / write | Per workspace and agent (the profile id, or the node id without a profile). |
+| `skill_list`, `skill_read`, `skill_create`, `skill_update`, `skill_rollback` | read / write | Studio skills with version history. |
+
+Plan mode never runs tools. Tool arguments and results pass through secret redaction before they reach the trace, and the model only ever sees tool ids it is allowed to use: a call to any other tool is treated as the final answer, not executed.
+
+**Agent memory.** Memories are stored in `agent_memories` (256 per agent, values up to 4000 bytes, secret material refused). When an agent has a `memory_*` tool, its most recent memories (bounded to 12 entries / 2400 characters) are injected into the system prompt of later runs. `GET /api/agent-memory?workspace_id=&agent_id=&q=` lists them and `DELETE /api/agent-memory?workspace_id=&agent_id=&key=` removes one.
+
+**Skill versions.** Every create or update of a Studio skill — by an operator through the API or by an agent through `skill_create` / `skill_update` — records a snapshot in `studio_skill_versions` with its author and optional note. `GET /api/studio-skills/{id}/versions` lists them, and `POST /api/studio-skills/{id}/rollback {"version": n}` restores one (the restore is itself a new version). The Explorer **Skills** tab shows a **Versions** button per skill with **Restore** actions.
+
+**Studio.** The agent node editor has **Agent tools** and **Max tool calls per step** fields with a hint listing the catalog from `GET /api/agent-tools` and which tools are switched off on this server.
+

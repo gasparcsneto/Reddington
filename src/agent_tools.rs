@@ -1,0 +1,582 @@
+//! Native tools for the agent tool loop: catalog, turn parsing, and the
+//! workspace-scoped file and shell tools. Tools that need the store or the
+//! network (memory, skills, web, MCP) are dispatched by the worker.
+use crate::model::{Error, Result};
+use crate::permission::PermissionMode;
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+/// Directory the file and shell tools are confined to. Unset disables them.
+pub const WORKSPACE_ENV: &str = "REDDINGTON_AGENT_WORKSPACE";
+/// Must be `1` for `shell_run` to execute anything.
+pub const SHELL_ENV: &str = "REDDINGTON_AGENT_SHELL";
+pub const DEFAULT_ITERATIONS: u32 = 6;
+pub const MAX_ITERATIONS: u32 = 16;
+const MAX_FILE_BYTES: u64 = 262_144;
+const MAX_READ_CHARS: usize = 24_000;
+const MAX_LIST_ENTRIES: usize = 200;
+const MAX_SHELL_OUTPUT: usize = 16_000;
+const MAX_RESULT_CHARS: usize = 6_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    Read,
+    Write,
+    Exec,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct ToolSpec {
+    pub id: &'static str,
+    pub description: &'static str,
+    /// JSON shape of the arguments object, shown to the model and the Studio.
+    pub arguments: &'static str,
+    pub effect: Effect,
+}
+
+pub const NATIVE_TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        id: "fs_list",
+        description: "List a directory inside the agent workspace.",
+        arguments: r#"{"path": "relative dir, default ."}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "fs_read",
+        description: "Read a UTF-8 text file inside the agent workspace.",
+        arguments: r#"{"path": "relative file"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "fs_write",
+        description: "Create or replace a text file inside the agent workspace.",
+        arguments: r#"{"path": "relative file", "content": "text", "append": false}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "shell_run",
+        description: "Run a shell command in the agent workspace (operator opt-in, full_access only).",
+        arguments: r#"{"command": "sh command", "timeout_s": 10}"#,
+        effect: Effect::Exec,
+    },
+    ToolSpec {
+        id: "web_fetch",
+        description: "Fetch a public web page and return its readable text.",
+        arguments: r#"{"url": "https://…", "mode": "markdown|text|links|metadata"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "mcp_list",
+        description: "List the tools of a registered MCP connector.",
+        arguments: r#"{"connector_id": "id"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "mcp_call",
+        description: "Call a tool on a registered MCP connector.",
+        arguments: r#"{"connector_id": "id", "tool": "name", "arguments": {}}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "memory_read",
+        description: "Read one of your saved memories by key.",
+        arguments: r#"{"key": "name"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "memory_search",
+        description: "Search your saved memories by text.",
+        arguments: r#"{"query": "text", "limit": 5}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "memory_write",
+        description: "Save or replace a memory that later sessions will see.",
+        arguments: r#"{"key": "name", "value": "text"}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "memory_delete",
+        description: "Delete one of your saved memories.",
+        arguments: r#"{"key": "name"}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "skill_list",
+        description: "List the reusable skills in the Studio.",
+        arguments: r#"{"query": "optional text"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "skill_read",
+        description: "Read a skill and its version history.",
+        arguments: r#"{"id": "skill id"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "skill_create",
+        description: "Create a reusable skill (versioned).",
+        arguments: r#"{"id": "skill-id", "name": "…", "description": "…", "prompt_template": "…"}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "skill_update",
+        description: "Update a skill, recording a new version.",
+        arguments: r#"{"id": "skill-id", "name": "…", "description": "…", "prompt_template": "…", "note": "why"}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "skill_rollback",
+        description: "Restore a skill to an earlier version.",
+        arguments: r#"{"id": "skill-id", "version": 1}"#,
+        effect: Effect::Write,
+    },
+];
+
+pub fn spec(id: &str) -> Option<&'static ToolSpec> {
+    NATIVE_TOOLS.iter().find(|tool| tool.id == id)
+}
+
+/// The native tools an agent may use: the known ids among its allow-list.
+pub fn enabled(allowed: &[String]) -> Vec<&'static ToolSpec> {
+    NATIVE_TOOLS
+        .iter()
+        .filter(|tool| allowed.iter().any(|id| id == tool.id))
+        .collect()
+}
+
+/// Permission gate applied before every invocation.
+pub fn permits(tool: &ToolSpec, mode: PermissionMode) -> Result<()> {
+    match (tool.effect, mode) {
+        (_, PermissionMode::Plan) => Err(Error::Invalid("plan mode does not run tools".into())),
+        (Effect::Exec, PermissionMode::FullAccess) => Ok(()),
+        (Effect::Exec, _) => Err(Error::Invalid(
+            "shell_run requires the full_access permission mode".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// One executed tool call, as recorded in the agent step trace.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Invocation {
+    pub tool: String,
+    pub arguments: Value,
+    pub ok: bool,
+    pub result: Value,
+    pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Turn {
+    Call {
+        tool: String,
+        arguments: Map<String, Value>,
+    },
+    Final(String),
+}
+
+fn fenced(reply: &str) -> Option<&str> {
+    let start = reply.find("```")?;
+    let rest = &reply[start + 3..];
+    let rest = rest.strip_prefix("json").unwrap_or(rest);
+    let end = rest.find("```")?;
+    Some(rest[..end].trim())
+}
+
+/// Reads a model reply as a tool call (`{"tool": …, "arguments": {…}}`, bare
+/// or in a code fence) or as the final answer.
+pub fn parse_turn(reply: &str, tools: &[&ToolSpec]) -> Turn {
+    let trimmed = reply.trim();
+    let candidates = [Some(trimmed), fenced(trimmed)];
+    for candidate in candidates.into_iter().flatten() {
+        let Ok(Value::Object(object)) = serde_json::from_str::<Value>(candidate) else {
+            continue;
+        };
+        if let Some(Value::String(text)) = object.get("final") {
+            return Turn::Final(text.clone());
+        }
+        let Some(name) = object.get("tool").and_then(Value::as_str) else {
+            continue;
+        };
+        if !tools.iter().any(|tool| tool.id == name) {
+            continue;
+        }
+        let arguments = match object.get("arguments") {
+            Some(Value::Object(arguments)) => arguments.clone(),
+            _ => Map::new(),
+        };
+        return Turn::Call {
+            tool: name.to_owned(),
+            arguments,
+        };
+    }
+    Turn::Final(trimmed.to_owned())
+}
+
+/// System text that teaches the model the tool protocol.
+pub fn preamble(tools: &[&ToolSpec], memories: &[(String, String)]) -> String {
+    let mut text = String::from(
+        "You can use tools. To call one, reply with ONLY a JSON object and nothing else:\n\
+         {\"tool\": \"<name>\", \"arguments\": {…}}\n\
+         You will then receive the result and may call another tool. When you are done, \
+         reply with the final answer as plain text (not JSON).\n\nTools:\n",
+    );
+    for tool in tools {
+        text.push_str(&format!(
+            "- {}: {} Arguments: {}\n",
+            tool.id, tool.description, tool.arguments
+        ));
+    }
+    if !memories.is_empty() {
+        text.push_str("\nYour saved memories from earlier sessions:\n");
+        for (key, value) in memories {
+            text.push_str(&format!("- {key}: {value}\n"));
+        }
+    }
+    text
+}
+
+/// Truncates a tool result for the transcript and the trace.
+pub fn clip(value: &Value) -> Value {
+    let encoded = value.to_string();
+    if encoded.len() <= MAX_RESULT_CHARS {
+        return value.clone();
+    }
+    let kept: String = encoded.chars().take(MAX_RESULT_CHARS).collect();
+    json!({ "truncated": true, "preview": kept })
+}
+
+/// The user prompt for the next model turn: the task plus every tool result so far.
+pub fn transcript(prompt: &str, calls: &[Invocation]) -> String {
+    let mut text = prompt.to_owned();
+    if calls.is_empty() {
+        return text;
+    }
+    text.push_str("\n\n## Tool results so far\n");
+    for (index, call) in calls.iter().enumerate() {
+        text.push_str(&format!(
+            "[{}] {} {} -> {} {}\n",
+            index + 1,
+            call.tool,
+            call.arguments,
+            if call.ok { "ok" } else { "error" },
+            call.result
+        ));
+    }
+    text.push_str("\nCall another tool with a JSON object, or reply with the final answer.");
+    text
+}
+
+/// The configured agent workspace directory, canonicalised.
+pub fn workspace_root() -> Result<PathBuf> {
+    let raw = std::env::var(WORKSPACE_ENV).unwrap_or_default();
+    if raw.trim().is_empty() {
+        return Err(Error::Invalid(format!(
+            "agent workspace is not configured; set {WORKSPACE_ENV}"
+        )));
+    }
+    let root = Path::new(raw.trim())
+        .canonicalize()
+        .map_err(|_| Error::Invalid("agent workspace directory does not exist".into()))?;
+    if !root.is_dir() || root == Path::new("/") {
+        return Err(Error::Invalid(
+            "agent workspace must be a dedicated directory".into(),
+        ));
+    }
+    Ok(root)
+}
+
+/// Resolves a relative path inside `root`, refusing `..`, absolute paths, and
+/// symlinks that leave the workspace.
+pub fn resolve_path(root: &Path, relative: &str) -> Result<PathBuf> {
+    let outside = || Error::Invalid("path must stay inside the agent workspace".into());
+    if relative.len() > 512 || relative.contains('\0') {
+        return Err(outside());
+    }
+    let mut joined = root.to_path_buf();
+    for part in Path::new(relative).components() {
+        match part {
+            Component::Normal(name) => joined.push(name),
+            Component::CurDir => {}
+            _ => return Err(outside()),
+        }
+    }
+    // Canonicalise the deepest existing ancestor so symlinks cannot escape.
+    let mut existing = joined.as_path();
+    while !existing.exists() {
+        existing = existing.parent().ok_or_else(outside)?;
+    }
+    let canonical = existing.canonicalize().map_err(|_| outside())?;
+    if !canonical.starts_with(root) {
+        return Err(outside());
+    }
+    Ok(joined)
+}
+
+fn text_arg<'a>(arguments: &'a Map<String, Value>, name: &str) -> Result<&'a str> {
+    arguments
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Invalid(format!("missing string argument `{name}`")))
+}
+
+pub fn fs_list(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    let relative = arguments.get("path").and_then(Value::as_str).unwrap_or(".");
+    let directory = resolve_path(root, relative)?;
+    let mut entries = Vec::new();
+    let listing = std::fs::read_dir(&directory)
+        .map_err(|_| Error::Invalid("directory cannot be listed".into()))?;
+    for entry in listing.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        entries.push(json!({
+            "name": entry.file_name().to_string_lossy(),
+            "kind": if metadata.is_dir() { "dir" } else { "file" },
+            "bytes": metadata.len(),
+        }));
+    }
+    entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    let truncated = entries.len() > MAX_LIST_ENTRIES;
+    entries.truncate(MAX_LIST_ENTRIES);
+    Ok(json!({ "path": relative, "entries": entries, "truncated": truncated }))
+}
+
+pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    let relative = text_arg(arguments, "path")?;
+    let path = resolve_path(root, relative)?;
+    let metadata =
+        std::fs::metadata(&path).map_err(|_| Error::Invalid("file does not exist".into()))?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Err(Error::Invalid(
+            "only regular files up to 256 KiB can be read".into(),
+        ));
+    }
+    let content = std::fs::read_to_string(&path)
+        .map_err(|_| Error::Invalid("file is not UTF-8 text".into()))?;
+    let truncated = content.chars().count() > MAX_READ_CHARS;
+    let content: String = content.chars().take(MAX_READ_CHARS).collect();
+    Ok(json!({ "path": relative, "content": content, "truncated": truncated }))
+}
+
+pub fn fs_write(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    let relative = text_arg(arguments, "path")?;
+    let content = text_arg(arguments, "content")?;
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(Error::Invalid("content exceeds 256 KiB".into()));
+    }
+    if crate::model_providers::contains_secret_material(content) {
+        return Err(Error::Invalid(
+            "content looks like secret material and was not written".into(),
+        ));
+    }
+    let path = resolve_path(root, relative)?;
+    if path == root || path.is_dir() {
+        return Err(Error::Invalid("path must name a file".into()));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|_| Error::Invalid("parent directory cannot be created".into()))?;
+    }
+    let append = arguments.get("append").and_then(Value::as_bool) == Some(true);
+    let written = if append {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(content.as_bytes()))
+    } else {
+        std::fs::write(&path, content)
+    };
+    written.map_err(|_| Error::Invalid("file cannot be written".into()))?;
+    Ok(json!({ "path": relative, "bytes": content.len(), "appended": append }))
+}
+
+pub fn shell_enabled() -> bool {
+    std::env::var(SHELL_ENV).is_ok_and(|value| value == "1")
+}
+
+fn tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let skip = text.chars().count().saturating_sub(MAX_SHELL_OUTPUT);
+    text.chars().skip(skip).collect()
+}
+
+/// Runs `sh -c` in the workspace with a cleared environment, CPU and file-size
+/// limits, and a hard timeout. Not an OS sandbox: the operator opts in.
+pub async fn shell_run(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    if !shell_enabled() {
+        return Err(Error::Invalid(format!(
+            "shell_run is disabled; the operator must start the server with {SHELL_ENV}=1"
+        )));
+    }
+    let command = text_arg(arguments, "command")?;
+    if command.len() > 4_000 || command.contains('\0') {
+        return Err(Error::Invalid("invalid shell command".into()));
+    }
+    let timeout_s = arguments
+        .get("timeout_s")
+        .and_then(Value::as_u64)
+        .unwrap_or(10)
+        .clamp(1, 60);
+    let script = format!("ulimit -t {timeout_s} -f 65536 2>/dev/null; {command}");
+    let mut child = tokio::process::Command::new("/bin/sh");
+    child
+        .arg("-c")
+        .arg(script)
+        .current_dir(root)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let running = child
+        .spawn()
+        .map_err(|_| Error::Invalid("shell could not start".into()))?;
+    match tokio::time::timeout(Duration::from_secs(timeout_s), running.wait_with_output()).await {
+        Ok(Ok(output)) => Ok(json!({
+            "exit_code": output.status.code(),
+            "stdout": tail(&output.stdout),
+            "stderr": tail(&output.stderr),
+        })),
+        Ok(Err(_)) => Err(Error::Invalid("shell command failed to run".into())),
+        Err(_) => Err(Error::Invalid(format!(
+            "shell command timed out after {timeout_s}s"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace() -> PathBuf {
+        let unique = format!(
+            "reddington-agent-tools-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        let root = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root.canonicalize().unwrap()
+    }
+
+    fn args(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn turns_parse_bare_and_fenced_calls_and_fall_back_to_final_text() {
+        let tools = enabled(&["fs_read".into(), "unknown_tool".into()]);
+        assert_eq!(tools.len(), 1);
+        let bare = parse_turn(
+            r#"{"tool": "fs_read", "arguments": {"path": "a.txt"}}"#,
+            &tools,
+        );
+        assert_eq!(
+            bare,
+            Turn::Call {
+                tool: "fs_read".into(),
+                arguments: args(json!({"path": "a.txt"}))
+            }
+        );
+        let fenced = parse_turn("Sure:\n```json\n{\"tool\": \"fs_read\"}\n```", &tools);
+        assert!(matches!(fenced, Turn::Call { arguments, .. } if arguments.is_empty()));
+        // A tool the agent is not allowed to use is never executed.
+        let denied = r#"{"tool": "shell_run", "arguments": {"command": "id"}}"#;
+        assert_eq!(parse_turn(denied, &tools), Turn::Final(denied.into()));
+        assert_eq!(
+            parse_turn(r#"{"final": "done"}"#, &tools),
+            Turn::Final("done".into())
+        );
+        assert_eq!(
+            parse_turn(" plain answer ", &tools),
+            Turn::Final("plain answer".into())
+        );
+    }
+
+    #[test]
+    fn permission_modes_gate_tool_effects() {
+        let shell = spec("shell_run").unwrap();
+        let write = spec("fs_write").unwrap();
+        assert!(permits(shell, PermissionMode::FullAccess).is_ok());
+        assert!(permits(shell, PermissionMode::Auto).is_err());
+        assert!(permits(write, PermissionMode::Auto).is_ok());
+        assert!(permits(spec("fs_read").unwrap(), PermissionMode::Plan).is_err());
+    }
+
+    #[test]
+    fn file_tools_stay_inside_the_workspace() {
+        let root = workspace();
+        let written = fs_write(
+            &root,
+            &args(json!({"path": "notes/a.txt", "content": "hello"})),
+        )
+        .unwrap();
+        assert_eq!(written["bytes"], json!(5));
+        fs_write(
+            &root,
+            &args(json!({"path": "notes/a.txt", "content": " world", "append": true})),
+        )
+        .unwrap();
+        let read = fs_read(&root, &args(json!({"path": "notes/a.txt"}))).unwrap();
+        assert_eq!(read["content"], json!("hello world"));
+        let listed = fs_list(&root, &args(json!({"path": "notes"}))).unwrap();
+        assert_eq!(listed["entries"][0]["name"], json!("a.txt"));
+
+        for escape in ["../outside.txt", "/etc/passwd", "notes/../../x"] {
+            assert!(
+                fs_read(&root, &args(json!({"path": escape}))).is_err(),
+                "{escape}"
+            );
+            assert!(fs_write(&root, &args(json!({"path": escape, "content": "x"}))).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc", root.join("link")).unwrap();
+            assert!(fs_read(&root, &args(json!({"path": "link/hostname"}))).is_err());
+            assert!(fs_write(&root, &args(json!({"path": "link/x", "content": "x"}))).is_err());
+        }
+        let secret = json!({"path": "k.txt", "content": "sk-abcdefghijklmnopqrstuvwxyz123456"});
+        assert!(fs_write(&root, &args(secret)).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn transcript_and_preamble_carry_tools_results_and_memories() {
+        let tools = enabled(&["memory_write".into()]);
+        let text = preamble(&tools, &[("tone".into(), "be brief".into())]);
+        assert!(text.contains("memory_write") && text.contains("tone: be brief"));
+        let call = Invocation {
+            tool: "fs_read".into(),
+            arguments: json!({"path": "a"}),
+            ok: true,
+            result: json!({"content": "x"}),
+            duration_ms: 1,
+        };
+        let next = transcript("Do it", &[call]);
+        assert!(next.starts_with("Do it") && next.contains("[1] fs_read"));
+        assert_eq!(transcript("Do it", &[]), "Do it");
+        let big = json!("x".repeat(MAX_RESULT_CHARS * 2));
+        assert_eq!(clip(&big)["truncated"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn shell_is_refused_without_the_operator_opt_in() {
+        if !shell_enabled() {
+            let root = workspace();
+            let refused = shell_run(&root, &args(json!({"command": "echo hi"}))).await;
+            assert!(refused.is_err());
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+}

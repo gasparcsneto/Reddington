@@ -1,5 +1,7 @@
 pub mod agent;
+pub mod agent_memory;
 pub mod agent_profiles;
+pub mod agent_tools;
 pub mod approvals_inbox;
 pub mod backup;
 pub mod credential_profiles;

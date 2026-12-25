@@ -34,7 +34,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onOpenAudit, renderAudit, onUsePrompt }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSkillVersions, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onOpenAudit, renderAudit, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -93,7 +93,14 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         event.stopPropagation()
         onToggleSkill?.(entry.skill)
       }
-      actions.append(edit, toggle)
+      const versions = document.createElement('button')
+      versions.type = 'button'
+      versions.textContent = 'Versions'
+      versions.onclick = event => {
+        event.stopPropagation()
+        onSkillVersions?.(entry.skill, button)
+      }
+      actions.append(edit, toggle, versions)
       button.append(actions)
     }
     if (entry.tab === 'tools') {

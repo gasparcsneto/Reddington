@@ -147,5 +147,6 @@ jobs:
           python3 tests/studio_phase35_ui_redesign_smoke.py
           python3 tests/studio_phase36_streaming_cancel_smoke.py
           python3 tests/studio_phase37_subworkflow_mcp_smoke.py
+          python3 tests/studio_phase38_hermes_agent_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py

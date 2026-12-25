@@ -1,4 +1,5 @@
 mod agent_profiles_api;
+mod agent_runtime;
 mod credential_profiles_api;
 mod delegation_api;
 mod eval_suites_api;
@@ -1477,6 +1478,7 @@ fn app(
         .merge(studio_dlq_api::routes())
         .merge(studio_chat_api::routes())
         .merge(token_streams::routes())
+        .merge(agent_runtime::routes())
         .merge(credential_profiles_api::routes())
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())
@@ -1611,7 +1613,22 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             };
             let started = now_ms();
             let outcome = match prepared {
-                Ok(dispatch) => {
+                Ok(mut dispatch) => {
+                    let tooling = {
+                        let run_id = claim.run_id;
+                        match db(store.clone(), move |s| Ok(s.run(run_id)?.workflow_id)).await {
+                            Ok(workflow_id) => {
+                                agent_runtime::prepare(
+                                    store.clone(),
+                                    workflow_id,
+                                    &claim.node,
+                                    &mut dispatch,
+                                )
+                                .await
+                            }
+                            Err(_) => None,
+                        }
+                    };
                     let mut used_fallback = false;
                     let reply = if reddington::agent_profiles::can_dispatch(&dispatch.provider) {
                         match reddington::workflow_model::dispatch(
@@ -1659,6 +1676,30 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                             &dispatch.route,
                             &claim.input,
                         ))
+                    };
+                    // Tool loop: run what the model asks for until it answers in prose.
+                    let (reply, tool_calls) = match (reply, &tooling) {
+                        (Ok(first), Some(context)) => {
+                            let fallback = used_fallback;
+                            let dispatch_ref = &dispatch;
+                            let (answer, calls) = agent_runtime::run(
+                                &store,
+                                context,
+                                &dispatch.prompt,
+                                first,
+                                |transcript| async move {
+                                    let mut request = reddington::agent_profiles::dispatch_request(
+                                        dispatch_ref,
+                                        fallback,
+                                    );
+                                    request.prompt = transcript;
+                                    reddington::workflow_model::dispatch(&request).await.ok()
+                                },
+                            )
+                            .await;
+                            (Ok(answer), calls)
+                        }
+                        (reply, _) => (reply, Vec::new()),
                     };
                     match reply {
                         Ok(text) => {
@@ -1716,6 +1757,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                         duration_ms: duration,
                                         status: "ok",
                                         now: now_ms(),
+                                        tool_calls: &tool_calls,
                                     },
                                 ) {
                                     let _ = reddington::sqlite::SqliteStore::attach_agent_steps(
