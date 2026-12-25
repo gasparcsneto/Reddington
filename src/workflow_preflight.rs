@@ -48,6 +48,7 @@ impl SqliteStore {
         check_providers(self, &request.graph, &mut checks)?;
         check_http_env(&request.graph, &mut checks);
         check_variables(self, &workspace_id, &request.graph, &mut checks)?;
+        check_code_scripts(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
         {
@@ -220,6 +221,21 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                         Some(node.id.clone()),
                         format!("Human input node {} has no form fields.", node.id),
                         "Add at least one form field in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::Code => {
+                let empty = node
+                    .code
+                    .as_ref()
+                    .map(|binding| binding.script.trim().is_empty())
+                    .unwrap_or(true);
+                if empty {
+                    checks.push(fail(
+                        "empty_code_script",
+                        Some(node.id.clone()),
+                        format!("Code node {} has an empty script.", node.id),
+                        "Write a Python snippet that assigns result or defines run(input, vars).",
                     ));
                 }
             }
@@ -473,6 +489,31 @@ fn has_cycle(graph: &Workflow) -> bool {
         }
     }
     seen != graph.nodes.len()
+}
+
+fn check_code_scripts(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::Code {
+            continue;
+        }
+        let Some(binding) = node.code.as_ref() else {
+            continue;
+        };
+        match crate::workflow_code::validate_script(&binding.script, binding.timeout_ms()) {
+            Ok(()) => checks.push(pass(
+                "code_ast_ok",
+                Some(node.id.clone()),
+                format!("Code node {} passed AST safety validation.", node.id),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "unsafe_code_script",
+                Some(node.id.clone()),
+                format!("Code node {} failed AST validation: {error}", node.id),
+                "Remove blocked imports, dunder attributes, and dangerous calls such as open, eval, or exec.",
+            )),
+        }
+    }
 }
 
 fn pass(

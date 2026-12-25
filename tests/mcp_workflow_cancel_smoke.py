@@ -30,7 +30,7 @@ def build_slow_fixture(root):
     """Build a separately pinned test binary. The production checkout is read-only here."""
     source = root / "source"
     source.mkdir()
-    for name in ("src", "integrations", "web", "branding"):
+    for name in ("src", "integrations", "web", "branding", "studio"):
         shutil.copytree(REPO / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("Cargo.toml", "Cargo.lock"):
         shutil.copyfile(REPO / name, source / name)

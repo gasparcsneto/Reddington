@@ -669,7 +669,8 @@ impl SqliteStore {
             };
             match binding.strategy {
                 RouterStrategy::FallbackChain | RouterStrategy::ContentRoute => {
-                    binding.provider_chain = vec![standard.clone(), abliterated.clone()];
+                    binding.provider_chain =
+                        unique_provider_chain(vec![standard.clone(), abliterated.clone()]);
                     binding.default_provider_id = Some(standard.clone());
                     for rule in &mut binding.rules {
                         let label = rule.label.to_ascii_lowercase();
@@ -684,14 +685,24 @@ impl SqliteStore {
                     }
                 }
                 RouterStrategy::LocalFirst => {
-                    binding.provider_chain = vec![local.clone(), cloud.clone()];
+                    binding.provider_chain =
+                        unique_provider_chain(vec![local.clone(), cloud.clone()]);
                     binding.default_provider_id = Some(local.clone());
                 }
             }
         }
         Ok(())
     }
+}
 
+fn unique_provider_chain(ids: Vec<String>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    ids.into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .collect()
+}
+
+impl SqliteStore {
     pub fn record_router_attempt(
         &mut self,
         run_id: i64,

@@ -29,6 +29,7 @@
   --node-crew: #0f766e;
   --node-router: #b45309;
   --node-human-input: #be185d;
+  --node-code: #0f766e;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100vh; max-width: 100%; overflow-x: hidden; }
@@ -85,6 +86,7 @@ button:hover:enabled { border-color: #ad3523; }
 .explorer-item[data-kind="crew"] { border-left: 3px solid var(--node-crew); }
 .explorer-item[data-kind="router"] { border-left: 3px solid var(--node-router); }
 .explorer-item[data-kind="human_input"] { border-left: 3px solid var(--node-human-input); }
+.explorer-item[data-kind="code"] { border-left: 3px solid var(--node-code); }
 .explorer-item[data-kind="mcp_tool"] { border-left: 3px solid var(--node-mcp); }
 .explorer-badge { display: inline-block; margin: 2px 4px 0 0; padding: 1px 6px; border-radius: 999px; font-size: .68rem; background: #efeae2; color: #3d3a36; }
 .explorer-badge-abliterated, .node-badge-abliterated { background: #f3d7c8; }
@@ -149,6 +151,7 @@ h1 { font-size: 1rem; }
 .node-palette button[data-kind="crew"] { border-left: 3px solid var(--node-crew); }
 .node-palette button[data-kind="router"] { border-left: 3px solid var(--node-router); }
 .node-palette button[data-kind="human_input"] { border-left: 3px solid var(--node-human-input); }
+.node-palette button[data-kind="code"] { border-left: 3px solid var(--node-code); }
 label { display: block; min-width: 0; font-size: .8rem; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px; color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; background: #fffdfa; }
 label > input, label > textarea, label > select { margin-top: 4px; }
@@ -201,6 +204,24 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="crew"] { border-left-color: var(--node-crew); width: 210px; }
 .graph-node[data-kind="router"] { border-left-color: var(--node-router); width: 220px; }
 .graph-node[data-kind="human_input"] { border-left-color: var(--node-human-input); width: 210px; }
+.graph-node[data-kind="code"] { border-left-color: var(--node-code); width: 200px; }
+.graph-node[data-kind="code"] .node-badge { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#annotations { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+#wires { z-index: 1; }
+#nodes { z-index: 2; }
+.canvas-sticky { pointer-events: auto; position: absolute; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 8px; border-radius: 8px; box-shadow: 0 2px 8px #32201522; touch-action: none; }
+.canvas-sticky-amber { background: #fde68a; border: 1px solid #d97706; }
+.canvas-sticky-blue { background: #bfdbfe; border: 1px solid #2563eb; }
+.canvas-sticky-purple { background: #ddd6fe; border: 1px solid #7c3aed; }
+.canvas-sticky-emerald { background: #a7f3d0; border: 1px solid #059669; }
+.canvas-sticky header { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title delete" "colors colors"; gap: 4px; align-items: center; }
+.canvas-sticky-title { grid-area: title; min-width: 0; width: 100%; border: 0; background: transparent; font-weight: 650; }
+.canvas-sticky-colors { grid-area: colors; display: flex; gap: 3px; }
+.canvas-sticky-swatch { width: 12px; height: 12px; padding: 0; border-radius: 999px; }
+.canvas-sticky-delete { grid-area: delete; padding: 1px 6px; font-size: .68rem; }
+.canvas-sticky-body { width: 100%; height: 100%; resize: none; border: 0; background: transparent; }
+.code-editor { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78rem; }
+.code-test-result { min-height: 72px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: #17181b; color: #eeeae3; font-size: .75rem; }
 .graph-node.human-waiting { animation: node-pulse 1.1s ease-in-out infinite; box-shadow: 0 0 0 3px #be185d88, 0 2px 6px #32201518; }
 .human-input-field-card, .human-input-form-card { display: grid; gap: 6px; margin: 8px 0; padding: 10px; border: 1px solid var(--edge); border-left: 4px solid var(--node-human-input); border-radius: 8px; background: #fffdfa; }
 .human-input-forms { display: grid; gap: 8px; margin: 10px 0; }

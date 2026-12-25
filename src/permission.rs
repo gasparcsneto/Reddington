@@ -202,6 +202,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Crew
         | NodeKind::Router => ActionClass::External,
         NodeKind::HumanInput => ActionClass::Safe,
+        NodeKind::Code => ActionClass::Safe,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -525,6 +526,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_router::planned_router_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::HumanInput {
                     crate::workflow_human_input::planned_human_input_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Code {
+                    crate::workflow_code::planned_code_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };

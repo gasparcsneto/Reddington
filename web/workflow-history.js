@@ -47,6 +47,9 @@ export function workflowHistory({ request, getWorkflowId, onRestored }) {
       ['Modified nodes', payload.modified_nodes, 'modified'],
       ['Added edges', payload.added_edges, 'added'],
       ['Removed edges', payload.removed_edges, 'removed'],
+      ['Added notes', payload.added_annotations, 'added'],
+      ['Removed notes', payload.removed_annotations, 'removed'],
+      ['Modified notes', payload.modified_annotations, 'modified'],
     ]
     for (const [title, items, kind] of groups) {
       const heading = document.createElement('h3')

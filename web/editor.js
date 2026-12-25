@@ -35,6 +35,8 @@ import { routerStudio } from './router-studio.js'
 import { workspaceBundle } from './workspace-bundle.js'
 import { humanInputStudio } from './human-input-studio.js'
 import { preflightHealth } from './preflight-health.js'
+import { codeStudio } from './code-studio.js'
+import { canvasAnnotations } from './canvas-annotations.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -71,6 +73,8 @@ let replay
 let crew
 let router
 let humanInput
+let codeNode
+let annotations
 let preflight
 let bundle
 let ergonomics
@@ -158,11 +162,16 @@ const explorer = visualExplorer({
     await inspectRoutineResult(result)
   },
   onUseTemplate: async (template) => {
-    const created = await templates.instantiate(template.id)
-    useDocument(created.workflow.workflow, created.workflow.revision)
-    await listWorkflows()
-    await explorer.refresh()
-    message(`Loaded template ${template.name}.`)
+    try {
+      const created = await templates.instantiate(template.id)
+      useDocument(created.workflow.workflow, created.workflow.revision)
+      await listWorkflows()
+      await explorer.refresh()
+      message(`Loaded template ${template.name}.`)
+    } catch (error) {
+      message(error.message, true)
+      throw error
+    }
   },
   onOpenAnalytics: () => analytics?.open(),
   onOpenHistory: async (id) => {
@@ -276,6 +285,7 @@ humanInput = humanInputStudio({
   selectNode: (id) => jumpToNode(id),
   watchRun: (id) => watch(id),
 })
+codeNode = codeStudio({ request, scoped, message })
 published = publishedApps({
   request,
   scoped,
@@ -680,7 +690,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -836,6 +846,14 @@ function draw() {
         badge.textContent = text
         badges.append(badge)
       }
+    }
+    if (node.kind === 'code') {
+      for (const text of codeNode?.badges(node) ?? []) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
       if (state.runView?.steps?.some(step => step.node_id === node.id && step.state === 'waiting_human')) {
         element.classList.add('human-waiting')
       }
@@ -908,6 +926,7 @@ function draw() {
     }))
     graph.append(element)
   }
+  annotations?.render()
   drawWires()
   renderInspector()
   resilience.paint()
@@ -972,6 +991,7 @@ function renderInspector() {
   crew?.fillInspector(selected)
   router?.fillInspector(selected)
   humanInput?.fillInspector(selected)
+  codeNode?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
   renderHttpTrace(selected)
@@ -1084,6 +1104,7 @@ function renderInspector() {
   byId('add-crew-node').hidden = state.doc.schema_version === 2
   byId('add-router-node').hidden = state.doc.schema_version === 2
   byId('add-human-input-node').hidden = state.doc.schema_version === 2
+  byId('add-code-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1233,7 +1254,7 @@ function applyGeneratedWorkflow(workflow) {
   const next = {
     ...workflow,
     id: state.doc?.id ?? workflow.id,
-    schema_version: 18,
+    schema_version: workflow.schema_version ?? 18,
     permission_mode: workflow.permission_mode ?? state.doc?.permission_mode ?? 'auto',
   }
   state.doc = next
@@ -1416,6 +1437,7 @@ function storeInspector() {
   storeCrew()
   storeRouter()
   storeHumanInput()
+  storeCode()
   storeResilience()
   storeNodePermission()
   pinning.storeInspector()
@@ -1526,6 +1548,16 @@ function storeHumanInput() {
   if (JSON.stringify(node.human_input) !== JSON.stringify(next)) ergonomics?.record()
   node.human_input = next
   bumpSchema(18)
+  markDirty()
+}
+
+function storeCode() {
+  const node = selectedNode()
+  if (node?.kind !== 'code') return
+  const next = codeNode.readInspector()
+  if (JSON.stringify(node.code) !== JSON.stringify(next)) ergonomics?.record()
+  node.code = next
+  bumpSchema(19)
   markDirty()
 }
 
@@ -2726,6 +2758,14 @@ ergonomics = canvasErgonomics({
   point,
 })
 ergonomics.bind()
+annotations = canvasAnnotations({
+  getDoc: () => state.doc,
+  record: () => ergonomics?.record(),
+  markDirty,
+  bumpSchema,
+  draw,
+  view,
+})
 
 const NODE_BUTTONS = {
   trigger: 'add-trigger-node',
@@ -2739,6 +2779,7 @@ const NODE_BUTTONS = {
   crew: 'add-crew-node',
   router: 'add-router-node',
   human_input: 'add-human-input-node',
+  code: 'add-code-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2797,7 +2838,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
-    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
+    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18 or schema-19 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Run Workflow Preflight Check', hint: 'Validate providers, env vars, variables, and topology', keywords: ['preflight', 'health', 'validate'], run: () => preflight.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
@@ -2805,6 +2846,8 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Crew Node', hint: 'Orchestrate a sequential, parallel, or debate agent team', keywords: ['crew', 'team', 'debate', 'agents', 'insert'], run: () => insertStudioNode('crew') },
     { group: 'Add Nodes', title: 'Insert Router Node', hint: 'Fallback, content-route, or local-first model routing', keywords: ['router', 'fallback', 'route', 'insert'], run: () => insertStudioNode('router') },
     { group: 'Add Nodes', title: 'Insert Human Input Node', hint: 'Pause for a human form and approval gate', keywords: ['human', 'input', 'form', 'approval', 'insert'], run: () => insertStudioNode('human_input') },
+    { group: 'Add Nodes', title: 'Insert Code Node', hint: 'Run a sandboxed Python snippet', keywords: ['code', 'python', 'script', 'insert'], run: () => insertStudioNode('code') },
+    { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
@@ -2975,6 +3018,7 @@ function addNode(config) {
   if (config.kind === 'crew' && state.doc.schema_version < 16) bumpSchema(16)
   if (config.kind === 'router' && state.doc.schema_version < 17) bumpSchema(17)
   if (config.kind === 'human_input' && state.doc.schema_version < 18) bumpSchema(18)
+  if (config.kind === 'code' && state.doc.schema_version < 19) bumpSchema(19)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -3263,6 +3307,25 @@ byId('add-human-input-node').onclick = action(() => {
   })
   byId('human-input-title').focus()
 })
+byId('add-code-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'code',
+    code: codeNode.defaultBinding(),
+  })
+  byId('code-script').focus()
+})
+byId('add-sticky-note')?.addEventListener('click', action(() => {
+  annotations.addNote()
+}))
+byId('code-test-snippet')?.addEventListener('click', action(() => codeNode.testSnippet()))
+for (const id of ['code-timeout', 'code-script']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeCode()
+    codeNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
 for (const id of ['human-input-title', 'human-input-instructions', 'human-input-require-decision', 'human-input-on-reject']) {
   byId(id)?.addEventListener('change', action(() => {
     storeHumanInput()

@@ -68,6 +68,12 @@ pub struct WorkflowDiff {
     pub modified_nodes: Vec<NodeChange>,
     pub added_edges: Vec<Value>,
     pub removed_edges: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_annotations: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_annotations: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modified_annotations: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -189,6 +195,38 @@ pub fn diff_workflows(from: &Workflow, to: &Workflow) -> WorkflowDiff {
         .filter(|edge| !to_edges.contains(&edge_key(edge)))
         .map(|edge| serde_json::to_value(edge).unwrap_or(Value::Null))
         .collect();
+    let from_notes: BTreeMap<_, _> = from
+        .annotations
+        .iter()
+        .map(|note| (note.id.as_str(), note))
+        .collect();
+    let to_notes: BTreeMap<_, _> = to
+        .annotations
+        .iter()
+        .map(|note| (note.id.as_str(), note))
+        .collect();
+    let added_annotations = to
+        .annotations
+        .iter()
+        .filter(|note| !from_notes.contains_key(note.id.as_str()))
+        .map(|note| serde_json::to_value(note).unwrap_or(Value::Null))
+        .collect();
+    let removed_annotations = from
+        .annotations
+        .iter()
+        .filter(|note| !to_notes.contains_key(note.id.as_str()))
+        .map(|note| serde_json::to_value(note).unwrap_or(Value::Null))
+        .collect();
+    let modified_annotations = to
+        .annotations
+        .iter()
+        .filter(|note| {
+            from_notes
+                .get(note.id.as_str())
+                .is_some_and(|previous| *previous != *note)
+        })
+        .map(|note| serde_json::to_value(note).unwrap_or(Value::Null))
+        .collect();
     WorkflowDiff {
         workflow_id: from.id.clone(),
         from_version: 0,
@@ -199,6 +237,9 @@ pub fn diff_workflows(from: &Workflow, to: &Workflow) -> WorkflowDiff {
         modified_nodes,
         added_edges,
         removed_edges,
+        added_annotations,
+        removed_annotations,
+        modified_annotations,
     }
 }
 
