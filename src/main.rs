@@ -34,6 +34,7 @@ mod workflow_versions_api;
 mod workflow_webhook_http;
 mod workspace_api;
 mod workspace_supervisor;
+mod workspace_vars_api;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -977,6 +978,15 @@ fn app(
             }),
         )
         .route(
+            "/workspace-variables.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workspace-variables.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1022,6 +1032,7 @@ fn app(
         .merge(workflow_versions_api::routes())
         .merge(prompt_library_api::routes())
         .merge(eval_suites_api::routes())
+        .merge(workspace_vars_api::routes())
         .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
@@ -1244,6 +1255,63 @@ async fn work(store: Store, id: String) {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Transform => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_transform_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a transform step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Http => {
+                let authorized = {
+                    let run_id = claim.run_id;
+                    let node_id = claim.node.id.clone();
+                    db(store.clone(), move |s| {
+                        s.authorize_llm_dispatch(run_id, &node_id)
+                    })
+                    .await
+                };
+                if authorized.is_err() {
+                    let claim_for_fail = claim.clone();
+                    let _ = db(store.clone(), move |s| {
+                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    continue;
+                }
+                let prepared = {
+                    let run_id = claim.run_id;
+                    let node = claim.node.clone();
+                    let input = claim.input.clone();
+                    db(store.clone(), move |s| {
+                        let view = s.run(run_id)?;
+                        s.prepare_http(&view.workflow_id, &node, &input)
+                    })
+                    .await
+                };
+                let outcome = match prepared {
+                    Ok(request) => match reddington::workflow_http::dispatch(&request).await {
+                        Ok(response) => {
+                            reddington::workflow_http::apply_response(claim.input.clone(), response)
+                                .map_err(|_| Failure::InvalidOutput)
+                        }
+                        Err(failure) => Err(failure),
+                    },
+                    Err(_) => Err(Failure::InvalidOutput),
+                };
+                let finished = db(store.clone(), move |s| match outcome {
+                    Ok(output) => s.finish(&claim, &output, now_ms()),
+                    Err(failure) => s.fail(&claim, failure, now_ms()),
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle an HTTP step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Memory => {
                 let finished = db(store.clone(), move |s| {
                     s.execute_memory_claim(&claim, now_ms())
@@ -1378,10 +1446,18 @@ async fn work(store: Store, id: String) {
                     continue;
                 }
                 let prepared = {
+                    let run_id = claim.run_id;
                     let node = claim.node.clone();
                     let input = claim.input.clone();
                     db(store.clone(), move |s| {
-                        reddington::workflow_model::prepare(s, &node, &input)
+                        let view = s.run(run_id)?;
+                        let mut request = reddington::workflow_model::prepare(s, &node, &input)?;
+                        request.prompt = s.interpolate_workflow_text(
+                            &view.workflow_id,
+                            &request.prompt,
+                            &input,
+                        )?;
+                        Ok(request)
                     })
                     .await
                 };

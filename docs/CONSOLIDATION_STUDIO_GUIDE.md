@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–13 landed. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–14 landed. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,13 +30,13 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–13 node catalog
+## Schema 1–14 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -55,8 +55,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 11 | Switch, Subworkflow, MCP tool |
 | 12 | Per-node `retry` and `on_error` (`fail`, `continue`, `route_error`) |
 | 13 | Compare / Arena |
+| 14 | HTTP request, Transform |
 
-Schema 1–12 documents remain valid. Compare nodes require schema 13.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14.
 
 ## Provider registry and secret hygiene
 
@@ -146,7 +147,7 @@ Open **Version History** from the Studio topbar, the Workflow Explorer **History
 
 ## Node output pinning
 
-Nodes may carry optional `pin_enabled` (default `false`) and `pinned_output`. Schema 1–13 graphs stay valid. When pinning is enabled, live execution skips the node's LLM, agent, HTTP, or other work and emits the mock payload downstream. Run telemetry and SSE node events include `pinned: true` and `duration_ms: 0`. Plan preview steps also set `pinned: true`. Raw secrets cannot be pinned.
+Nodes may carry optional `pin_enabled` (default `false`) and `pinned_output`. Schema 1–14 graphs stay valid. When pinning is enabled, live execution skips the node's LLM, agent, HTTP, or other work and emits the mock payload downstream. Run telemetry and SSE node events include `pinned: true` and `duration_ms: 0`. Plan preview steps also set `pinned: true`. Raw secrets cannot be pinned.
 
 The canvas shows a **PIN** badge. The Node Inspector offers **Pin Last Output**, an editable JSON payload, and **Unpin**. Split / Chat traces label pinned steps. `Cmd/Ctrl+K` includes **Pin Selected Node Output** and **Unpin All Nodes**.
 
@@ -171,3 +172,20 @@ Suites persist in `eval_suites` and runs in `eval_runs`. Each case carries `id`,
 - `GET /api/evals/runs?suite_id=...&workspace_id=...`, `GET /api/evals/runs/{run_id}`
 
 Open the Explorer **Evals** tab, the Chat / Split **Evals** button, or `Cmd/Ctrl+K` → **Open Eval Suites**. The drawer lists target providers with `standard` / `abliterated` and `local` / `cloud` badges, runs the suite, and shows a side-by-side Evaluation Matrix. Click a green or red cell to inspect output and failed assertions.
+
+## HTTP request and transform nodes
+
+Schema-14 `http` nodes call an HTTP endpoint. Config fields: `method` (`GET` / `POST` / `PUT` / `PATCH` / `DELETE`), `url` (supports `{{vars.KEY}}` and `{{input.*}}`), non-secret `headers`, `query_params`, `body_json` or `body_text`, optional `auth_env_var`, `timeout_ms`, and `allow_private_hosts` (default `false`). Raw bearer tokens and `Authorization` headers are rejected. Live output is `{ status, ok, headers_subset, body_json_or_text, duration_ms }`. Authorization values are redacted in telemetry and SSE.
+
+`plan` mode resolves method and URL and returns a preview with zero network calls. `manual` mode waits for approval before mutating methods `POST` / `PUT` / `PATCH` / `DELETE`. Pinning skips the request and emits the mock payload.
+
+Schema-14 `transform` nodes reshape JSON with `pick`, `rename`, `template`, `filter_array`, and `merge`. They honor plan preview, pinning, and canvas telemetry.
+
+## Workspace variables and secret env-var status
+
+Non-secret values live in `workspace_variables` and interpolate as `{{vars.KEY}}` in HTTP, transform, LLM, agent, and compare nodes.
+
+- `GET /api/variables?workspace_id=...`, `POST /api/variables`, `PUT /api/variables/{id}`, `DELETE /api/variables/{id}`
+- `GET /api/variables/env-status?workspace_id=...` reports `{ name, is_set, used_by }` for provider, MCP, and HTTP env refs. Values are never returned.
+
+Open the Explorer **Variables** tab, the Chat / Split **Variables** button, or `Cmd/Ctrl+K` → **Open Variables**.

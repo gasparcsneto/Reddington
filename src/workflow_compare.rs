@@ -458,6 +458,7 @@ impl SqliteStore {
             .ok_or_else(|| Error::Invalid("compare nodes require a compare binding".into()))?;
         binding.validate()?;
         let prompt = assemble_prompt(&binding, input)?;
+        let prompt = self.interpolate_workflow_text(&workflow.id, &prompt, input)?;
         let mut prepared = Vec::new();
         for candidate in &binding.candidates {
             let resolved = self.resolve_candidate(workflow, node, candidate)?;

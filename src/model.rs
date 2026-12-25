@@ -103,6 +103,10 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compare: Option<crate::workflow_compare::CompareBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<crate::workflow_http::HttpBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<crate::workflow_transform::TransformBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<crate::workflow_resilience::RetryPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_error: Option<crate::workflow_resilience::OnError>,
@@ -133,6 +137,8 @@ pub enum NodeKind {
     Subworkflow,
     McpTool,
     Compare,
+    Http,
+    Transform,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,7 +200,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=13 => self.schema_version,
+            3..=14 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -276,6 +282,16 @@ impl Workflow {
             if node.kind != NodeKind::Compare && node.compare.is_some() {
                 return Err(Error::Invalid(
                     "compare configuration requires a compare node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Http && node.http.is_some() {
+                return Err(Error::Invalid(
+                    "HTTP configuration requires an HTTP node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Transform && node.transform.is_some() {
+                return Err(Error::Invalid(
+                    "transform configuration requires a transform node".into(),
                 ));
             }
             if node
@@ -407,6 +423,20 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Http, None, None, None, None, None) if expected_version >= 14 => {
+                    node.http
+                        .as_ref()
+                        .ok_or_else(|| Error::Invalid("HTTP nodes require an HTTP binding".into()))?
+                        .validate()?;
+                }
+                (NodeKind::Transform, None, None, None, None, None) if expected_version >= 14 => {
+                    node.transform
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("transform nodes require a transform binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -431,9 +461,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=13, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=14, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=13,
+                    3..=14,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -443,13 +473,15 @@ impl Workflow {
                     | NodeKind::Checkpoint
                     | NodeKind::Subworkflow
                     | NodeKind::McpTool
-                    | NodeKind::Compare,
+                    | NodeKind::Compare
+                    | NodeKind::Http
+                    | NodeKind::Transform,
                     Some(Port::Main),
                 ) => true,
-                (4..=13, NodeKind::Wait, Some(Port::Main))
-                | (5..=13, NodeKind::Join, Some(Port::Main))
-                | (6..=13, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=13, NodeKind::Switch, Some(port)) => {
+                (4..=14, NodeKind::Wait, Some(Port::Main))
+                | (5..=14, NodeKind::Join, Some(Port::Main))
+                | (6..=14, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=14, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -457,7 +489,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12 | 13, _, Some(port))
+                (12..=14, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -471,10 +503,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=13, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=14, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=13, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=14, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),

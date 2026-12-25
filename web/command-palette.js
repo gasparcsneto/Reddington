@@ -4,6 +4,8 @@ const NODE_KINDS = [
   { kind: 'llm', title: 'LLM model', hint: 'Call a registered provider' },
   { kind: 'agent', title: 'Agent', hint: 'Delegate to an agent profile' },
   { kind: 'compare', title: 'Compare / Arena', hint: 'Fan a prompt across candidates' },
+  { kind: 'http', title: 'HTTP request', hint: 'Call an HTTP endpoint with env-only auth' },
+  { kind: 'transform', title: 'Transform', hint: 'Pick, rename, template, filter, or merge JSON' },
   { kind: 'switch', title: 'Switch', hint: 'Route by named branches' },
   { kind: 'subworkflow', title: 'Subworkflow', hint: 'Invoke another saved workflow' },
   { kind: 'checkpoint', title: 'Checkpoint', hint: 'Save or restore a session snapshot' },

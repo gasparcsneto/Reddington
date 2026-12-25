@@ -198,6 +198,8 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         NodeKind::Llm | NodeKind::Agent | NodeKind::Subworkflow | NodeKind::Compare => {
             ActionClass::External
         }
+        NodeKind::Http => ActionClass::External,
+        NodeKind::Transform => ActionClass::Safe,
         NodeKind::McpPure | NodeKind::McpTool => ActionClass::Mutating,
         NodeKind::Memory | NodeKind::Checkpoint => ActionClass::Mutating,
     }
@@ -210,6 +212,12 @@ pub fn action_class_for(node: &Node) -> ActionClass {
                 crate::workflow_nodes::MemoryOp::Read | crate::workflow_nodes::MemoryOp::Search,
             ) => ActionClass::Safe,
             _ => ActionClass::Mutating,
+        };
+    }
+    if node.kind == NodeKind::Http {
+        return match node.http.as_ref().map(|binding| binding.method.mutating()) {
+            Some(true) => ActionClass::Mutating,
+            _ => ActionClass::Safe,
         };
     }
     action_class(node.kind)
@@ -494,6 +502,10 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_pin::pinned_payload(node)?
                 } else if node.kind == NodeKind::Compare {
                     crate::workflow_compare::planned_compare_tx(tx, &workflow, node, input, run)?
+                } else if node.kind == NodeKind::Http {
+                    crate::workflow_http::planned_http_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Transform {
+                    crate::workflow_transform::planned_transform_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };

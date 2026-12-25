@@ -1,0 +1,519 @@
+//! Workspace-scoped non-secret variables and `{{vars.KEY}}` / `{{input.*}}` interpolation.
+use crate::model::{Error, Payload, Result, valid_id, valid_text};
+use crate::model_providers::{contains_secret_material, secret_configured, valid_env_name};
+use crate::sqlite::SqliteStore;
+use crate::studio_workspaces::{DEFAULT_WORKSPACE, resolve_workspace_id};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) const SCHEMA_VERSION: i64 = 37;
+const _: () = assert!(SCHEMA_VERSION > crate::prompt_library::SCHEMA_VERSION);
+pub const MAX_VARIABLES: i64 = 128;
+const MAX_KEY: usize = 64;
+const MAX_VALUE: usize = 4_096;
+const MAX_DESCRIPTION: usize = 512;
+const MAX_TEMPLATE: usize = 16_384;
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS workspace_variables (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    description TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL CHECK(updated_at >= created_at),
+    UNIQUE(workspace_id, key)
+);
+CREATE INDEX IF NOT EXISTS workspace_variables_workspace
+    ON workspace_variables(workspace_id, key);
+PRAGMA user_version=37;
+";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VariableDraft {
+    pub id: String,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    pub key: String,
+    pub value: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VariableUpdate {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    pub key: String,
+    pub value: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WorkspaceVariable {
+    pub id: String,
+    pub workspace_id: String,
+    pub key: String,
+    pub value: String,
+    pub description: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EnvStatusItem {
+    pub name: String,
+    pub is_set: bool,
+    pub used_by: Vec<EnvUsage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EnvUsage {
+    pub kind: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+}
+
+const SELECT: &str =
+    "SELECT id,workspace_id,key,value,description,created_at,updated_at FROM workspace_variables";
+
+pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+pub fn valid_variable_key(key: &str) -> bool {
+    let mut bytes = key.bytes();
+    matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
+        && key.len() <= MAX_KEY
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+pub fn looks_like_secret_key(key: &str) -> bool {
+    let lowered = key.to_ascii_lowercase();
+    lowered.contains("secret")
+        || lowered.contains("token")
+        || lowered.contains("password")
+        || lowered.contains("passwd")
+        || lowered.contains("api_key")
+        || lowered.contains("apikey")
+        || lowered.contains("authorization")
+        || lowered.ends_with("_key")
+}
+
+pub fn looks_like_secret_value(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if contains_secret_material(trimmed) {
+        return true;
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    if lowered.starts_with("sk-")
+        || lowered.starts_with("ghp_")
+        || lowered.starts_with("xox")
+        || lowered.contains("bearer ")
+    {
+        return true;
+    }
+    trimmed.len() >= 32
+        && trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'='))
+        && trimmed.bytes().any(|byte| byte.is_ascii_digit())
+        && trimmed.bytes().any(|byte| byte.is_ascii_alphabetic())
+}
+
+fn reject_secret_binding(key: &str, value: &str) -> Result<()> {
+    if looks_like_secret_key(key) || looks_like_secret_value(value) {
+        return Err(Error::Invalid(
+            "workspace variables cannot store raw secrets; use env_refs / auth_env_var instead"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_draft(id: &str, key: &str, value: &str, description: &str) -> Result<()> {
+    if !valid_id(id) {
+        return Err(Error::Invalid("invalid variable id".into()));
+    }
+    if !valid_variable_key(key) {
+        return Err(Error::Invalid(
+            "variable keys must be 1 to 64 letters, digits, or underscores".into(),
+        ));
+    }
+    if value.len() > MAX_VALUE || contains_secret_material(value) {
+        return Err(Error::Invalid(
+            "variable value is too large or contains secret material".into(),
+        ));
+    }
+    if !description.is_empty() && !valid_text(description, MAX_DESCRIPTION, true) {
+        return Err(Error::Invalid("invalid variable description".into()));
+    }
+    reject_secret_binding(key, value)?;
+    Ok(())
+}
+
+fn row_variable(row: &Row<'_>) -> rusqlite::Result<WorkspaceVariable> {
+    Ok(WorkspaceVariable {
+        id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        key: row.get(2)?,
+        value: row.get(3)?,
+        description: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+fn payload_lookup<'a>(input: &'a Payload, path: &str) -> Option<&'a Value> {
+    let mut parts = path.split('.');
+    let first = parts.next()?;
+    let mut current = input.get(first)?;
+    for part in parts {
+        current = current.as_object()?.get(part)?;
+    }
+    Some(current)
+}
+
+fn stringify(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+pub fn interpolate(
+    template: &str,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+) -> Result<String> {
+    if template.len() > MAX_TEMPLATE {
+        return Err(Error::Invalid("template exceeds 16 KiB".into()));
+    }
+    let mut output = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        output.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find("}}") {
+            let raw = after[..end].trim();
+            let replacement = if let Some(key) = raw.strip_prefix("vars.") {
+                vars.get(key).cloned().unwrap_or_default()
+            } else if let Some(path) = raw.strip_prefix("input.") {
+                payload_lookup(input, path)
+                    .map(stringify)
+                    .unwrap_or_default()
+            } else if valid_variable_key(raw) {
+                vars.get(raw)
+                    .cloned()
+                    .or_else(|| input.get(raw).map(stringify))
+                    .unwrap_or_default()
+            } else {
+                format!("{{{{{raw}}}}}")
+            };
+            output.push_str(&replacement);
+            rest = &after[end + 2..];
+        } else {
+            output.push_str(&rest[start..]);
+            rest = "";
+            break;
+        }
+    }
+    output.push_str(rest);
+    if output.len() > MAX_TEMPLATE {
+        return Err(Error::Invalid("interpolated text exceeds 16 KiB".into()));
+    }
+    Ok(output)
+}
+
+pub fn interpolate_value(
+    value: &Value,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+) -> Result<Value> {
+    match value {
+        Value::String(text) => Ok(Value::String(interpolate(text, vars, input)?)),
+        Value::Array(items) => Ok(Value::Array(
+            items
+                .iter()
+                .map(|item| interpolate_value(item, vars, input))
+                .collect::<Result<Vec<_>>>()?,
+        )),
+        Value::Object(map) => {
+            let mut next = Map::new();
+            for (key, item) in map {
+                next.insert(key.clone(), interpolate_value(item, vars, input)?);
+            }
+            Ok(Value::Object(next))
+        }
+        other => Ok(other.clone()),
+    }
+}
+
+impl SqliteStore {
+    pub fn list_workspace_variables(&self, workspace_id: &str) -> Result<Vec<WorkspaceVariable>> {
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
+        let mut statement = self
+            .connection
+            .prepare(&format!("{SELECT} WHERE workspace_id=?1 ORDER BY key, id"))?;
+        let rows = statement.query_map([&workspace_id], row_variable)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn workspace_variable(&self, id: &str, workspace_id: &str) -> Result<WorkspaceVariable> {
+        if !valid_id(id) {
+            return Err(Error::Invalid("invalid variable id".into()));
+        }
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        self.connection
+            .query_row(
+                &format!("{SELECT} WHERE id=?1 AND workspace_id=?2"),
+                params![id, workspace_id],
+                row_variable,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    pub fn variable_map(&self, workspace_id: &str) -> Result<BTreeMap<String, String>> {
+        Ok(self
+            .list_workspace_variables(workspace_id)?
+            .into_iter()
+            .map(|item| (item.key, item.value))
+            .collect())
+    }
+
+    pub fn vars_for_workflow(&self, workflow_id: &str) -> Result<BTreeMap<String, String>> {
+        let workspace_id = self
+            .workflow_workspace_id(workflow_id)
+            .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned());
+        self.variable_map(&workspace_id)
+    }
+
+    pub fn interpolate_workflow_text(
+        &self,
+        workflow_id: &str,
+        text: &str,
+        input: &Payload,
+    ) -> Result<String> {
+        let vars = self.vars_for_workflow(workflow_id)?;
+        interpolate(text, &vars, input)
+    }
+
+    pub fn create_workspace_variable(
+        &mut self,
+        draft: VariableDraft,
+        now: i64,
+    ) -> Result<WorkspaceVariable> {
+        let workspace_id = resolve_workspace_id(draft.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
+        validate_draft(&draft.id, &draft.key, &draft.value, &draft.description)?;
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM workspace_variables WHERE workspace_id=?1",
+            [&workspace_id],
+            |row| row.get(0),
+        )?;
+        if count >= MAX_VARIABLES {
+            return Err(Error::Capacity);
+        }
+        let tx = self.write()?;
+        let inserted = tx.execute(
+            "INSERT INTO workspace_variables(id,workspace_id,key,value,description,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?6)",
+            params![
+                draft.id,
+                workspace_id,
+                draft.key,
+                draft.value,
+                draft.description,
+                now
+            ],
+        );
+        match inserted {
+            Ok(_) => {}
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                return Err(Error::Conflict(
+                    "variable id or key already exists in this workspace".into(),
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        }
+        tx.commit()?;
+        self.workspace_variable(&draft.id, &workspace_id)
+    }
+
+    pub fn update_workspace_variable(
+        &mut self,
+        id: &str,
+        update: VariableUpdate,
+        now: i64,
+    ) -> Result<WorkspaceVariable> {
+        let workspace_id = resolve_workspace_id(update.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
+        validate_draft(id, &update.key, &update.value, &update.description)?;
+        let current = self.workspace_variable(id, &workspace_id)?;
+        let tx = self.write()?;
+        let updated = tx.execute(
+            "UPDATE workspace_variables SET key=?3,value=?4,description=?5,updated_at=?6
+             WHERE id=?1 AND workspace_id=?2",
+            params![
+                id,
+                workspace_id,
+                update.key,
+                update.value,
+                update.description,
+                now.max(current.created_at)
+            ],
+        );
+        match updated {
+            Ok(0) => return Err(Error::NotFound),
+            Ok(_) => {}
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                return Err(Error::Conflict(
+                    "variable key already exists in this workspace".into(),
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        }
+        tx.commit()?;
+        self.workspace_variable(id, &workspace_id)
+    }
+
+    pub fn delete_workspace_variable(&mut self, id: &str, workspace_id: &str) -> Result<()> {
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        self.workspace_variable(id, &workspace_id)?;
+        let tx = self.write()?;
+        tx.execute(
+            "DELETE FROM workspace_variables WHERE id=?1 AND workspace_id=?2",
+            params![id, workspace_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn env_status(&self, workspace_id: &str) -> Result<Vec<EnvStatusItem>> {
+        let workspace_id = resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
+        let mut usage: BTreeMap<String, Vec<EnvUsage>> = BTreeMap::new();
+        for provider in self.list_model_providers()? {
+            if let Some(name) = provider.api_key_env.filter(|name| valid_env_name(name)) {
+                usage.entry(name).or_default().push(EnvUsage {
+                    kind: "provider".into(),
+                    id: provider.id,
+                    workflow_id: None,
+                    node_id: None,
+                });
+            }
+        }
+        for connector in
+            self.list_mcp_connectors(&crate::mcp_connectors::ConnectorQuery::default())?
+        {
+            if let Some(name) = connector.api_key_env.filter(|name| valid_env_name(name)) {
+                usage.entry(name).or_default().push(EnvUsage {
+                    kind: "mcp_connector".into(),
+                    id: connector.id,
+                    workflow_id: None,
+                    node_id: None,
+                });
+            }
+        }
+        for summary in self.workflows_in_workspace(&workspace_id)? {
+            let revision = crate::ports::WorkflowStore::revision(self, &summary.id, None)?;
+            for node in revision.workflow.nodes {
+                if let Some(name) = node
+                    .http
+                    .as_ref()
+                    .and_then(|binding| binding.auth_env_var.clone())
+                    .filter(|name| valid_env_name(name))
+                {
+                    usage.entry(name).or_default().push(EnvUsage {
+                        kind: "http_node".into(),
+                        id: format!("{}:{}", summary.id, node.id),
+                        workflow_id: Some(summary.id.clone()),
+                        node_id: Some(node.id),
+                    });
+                }
+            }
+        }
+        let mut items = Vec::new();
+        for (name, used_by) in usage {
+            items.push(EnvStatusItem {
+                is_set: secret_configured(Some(&name)),
+                name,
+                used_by,
+            });
+        }
+        Ok(items)
+    }
+}
+
+pub fn referenced_env_names(workflow: &crate::model::Workflow) -> BTreeSet<String> {
+    workflow
+        .nodes
+        .iter()
+        .filter_map(|node| node.http.as_ref()?.auth_env_var.clone())
+        .collect()
+}
+
+pub fn vars_for_run_tx(tx: &Transaction<'_>, run: i64) -> Result<BTreeMap<String, String>> {
+    let workspace_id: String = tx.query_row(
+        "SELECT COALESCE(w.workspace_id, 'default')
+         FROM runs r JOIN workflows w ON w.id=r.workflow_id
+         WHERE r.id=?1",
+        [run],
+        |row| row.get(0),
+    )?;
+    let mut statement =
+        tx.prepare("SELECT key, value FROM workspace_variables WHERE workspace_id=?1")?;
+    let rows = statement.query_map([&workspace_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn interpolates_vars_and_input_paths() {
+        let mut vars = BTreeMap::new();
+        vars.insert("API_BASE".into(), "https://example.test".into());
+        let input = json!({"user":{"id":"42"},"q":"hello"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let rendered = interpolate(
+            "{{vars.API_BASE}}/users/{{input.user.id}}?q={{input.q}}",
+            &vars,
+            &input,
+        )
+        .unwrap();
+        assert_eq!(rendered, "https://example.test/users/42?q=hello");
+    }
+
+    #[test]
+    fn rejects_secret_looking_variable_values() {
+        assert!(looks_like_secret_value("sk-live-secret-token"));
+        assert!(looks_like_secret_key("OPENAI_API_KEY"));
+        assert!(!looks_like_secret_value("https://example.test"));
+    }
+}

@@ -240,7 +240,21 @@ fn execute_pure_graph(
                         );
                     }
                 }
-                NodeKind::Memory | NodeKind::Checkpoint | NodeKind::McpPure | NodeKind::McpTool => {
+                NodeKind::Memory
+                | NodeKind::Checkpoint
+                | NodeKind::McpPure
+                | NodeKind::McpTool
+                | NodeKind::Http => {
+                    if plan {
+                        output.insert("planned".into(), Value::Bool(true));
+                    }
+                }
+                NodeKind::Transform => {
+                    if let Some(binding) = &node.transform {
+                        let vars = store.vars_for_workflow(&workflow.id).unwrap_or_default();
+                        output =
+                            crate::workflow_transform::apply_transform(binding, &vars, &output)?;
+                    }
                     if plan {
                         output.insert("planned".into(), Value::Bool(true));
                     }

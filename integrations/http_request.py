@@ -1,0 +1,175 @@
+"""Call a bounded HTTP endpoint for workflow `http` nodes.
+
+The helper reads a JSON request from stdin. Bearer tokens are taken only from
+the named environment variable and are never written to stdout or stderr.
+"""
+
+import ipaddress
+import json
+import os
+import socket
+import sys
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlparse
+
+MAX_REQUEST = 65_536
+MAX_RESPONSE = 32_768
+HEADER_SUBSET = {
+    "content-type",
+    "content-length",
+    "cache-control",
+    "etag",
+    "location",
+    "x-request-id",
+}
+
+
+def fail(message):
+    json.dump({"ok_helper": False, "error": message}, sys.stdout)
+    sys.stdout.write("\n")
+    return 1
+
+
+def private_host(host):
+    lowered = host.lower().strip("[]")
+    if lowered in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
+        return True
+    try:
+        address = ipaddress.ip_address(lowered)
+        return (
+            address.is_loopback
+            or address.is_private
+            or address.is_link_local
+            or address.is_unspecified
+        )
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        ip = info[4][0]
+        try:
+            address = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if (
+            address.is_loopback
+            or address.is_private
+            or address.is_link_local
+            or address.is_unspecified
+        ):
+            return True
+    return False
+
+
+def redact_headers(headers):
+    subset = {}
+    for key, value in headers.items():
+        lowered = key.lower()
+        if "authorization" in lowered or "cookie" in lowered:
+            subset[key] = "[redacted]"
+        elif lowered in HEADER_SUBSET:
+            subset[key] = value
+    return subset
+
+
+def decode_body(raw, content_type):
+    text = raw.decode("utf-8", "replace")
+    if "json" in (content_type or "").lower():
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def main():
+    raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
+    if len(raw) > MAX_REQUEST:
+        return fail("request exceeds 64 KiB")
+    try:
+        request = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return fail("invalid request JSON")
+    if not isinstance(request, dict):
+        return fail("invalid request JSON")
+    method = str(request.get("method", "GET")).upper()
+    url = request.get("url")
+    headers = request.get("headers") or {}
+    body = request.get("body")
+    env_name = request.get("auth_env_var")
+    timeout_ms = request.get("timeout_ms", 10_000)
+    allow_private = bool(request.get("allow_private_hosts"))
+    if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+        return fail("invalid HTTP method")
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        return fail("invalid HTTP URL")
+    parsed = urlparse(url)
+    if parsed.username or parsed.password:
+        return fail("HTTP URL must not include credentials")
+    host = parsed.hostname or ""
+    if not host:
+        return fail("HTTP URL is missing a host")
+    if not allow_private and private_host(host):
+        return fail("private or loopback hosts require allow_private_hosts")
+    if not isinstance(headers, dict):
+        return fail("headers must be an object")
+    if type(timeout_ms) is not int or not 100 <= timeout_ms <= 30_000:
+        return fail("invalid timeout")
+    outbound = {}
+    for key, value in headers.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            return fail("headers must be strings")
+        if key.lower() in {"authorization", "proxy-authorization", "cookie"}:
+            return fail("raw authorization headers are not allowed")
+        outbound[key] = value
+    if env_name is not None:
+        if not isinstance(env_name, str) or env_name not in os.environ or not os.environ[env_name]:
+            return fail("referenced secret is not configured")
+        outbound["Authorization"] = f"Bearer {os.environ[env_name]}"
+    data = None
+    if body is not None:
+        if not isinstance(body, str):
+            return fail("body must be text")
+        data = body.encode("utf-8")
+        outbound.setdefault("Content-Type", "application/json")
+    started = time.monotonic()
+    http_request = urllib.request.Request(url, data=data, headers=outbound, method=method)
+    try:
+        with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
+            payload = response.read(MAX_RESPONSE + 1)
+            status = response.status
+            response_headers = {key: value for key, value in response.headers.items()}
+    except urllib.error.HTTPError as error:
+        payload = error.read(MAX_RESPONSE + 1)
+        status = error.code
+        response_headers = {key: value for key, value in error.headers.items()} if error.headers else {}
+    except Exception:
+        return fail("HTTP request failed")
+    if len(payload) > MAX_RESPONSE:
+        return fail("HTTP response exceeds 32 KiB")
+    content_type = response_headers.get("Content-Type") or response_headers.get("content-type")
+    json.dump(
+        {
+            "ok_helper": True,
+            "status": status,
+            "ok": 200 <= status < 300,
+            "headers_subset": redact_headers(response_headers),
+            "body_json_or_text": decode_body(payload, content_type),
+            "duration_ms": int((time.monotonic() - started) * 1000),
+        },
+        sys.stdout,
+    )
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
