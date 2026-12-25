@@ -766,6 +766,7 @@
           <button id="add-media-node" type="button" data-kind="media">＋ Media / File</button>
           <button id="add-notify-node" type="button" data-kind="notify">＋ Notify / Alert</button>
           <button id="add-cache-node" type="button" data-kind="cache">＋ Cache / TTL</button>
+          <button id="add-web-extract-node" type="button" data-kind="web_extract">＋ Web Extract</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -785,6 +786,13 @@
         <div id="canvas">
           <div id="annotations" aria-label="Canvas sticky notes"></div>
           <svg id="wires" aria-hidden="true"></svg>
+          <div id="edge-inserts" aria-label="Insert a node on a connection"></div>
+          <div id="edge-insert-popover" class="edge-insert-popover" hidden>
+            <label for="edge-insert-search">Quick Insert Node
+              <input id="edge-insert-search" type="search" placeholder="Search nodes" autocomplete="off">
+            </label>
+            <div id="edge-insert-list"></div>
+          </div>
           <div id="nodes"></div>
         </div>
         <canvas id="canvas-minimap" class="canvas-minimap" width="180" height="120" aria-label="Canvas minimap"></canvas>
@@ -1828,6 +1836,47 @@
         <button id="cache-test-action" type="button">Test Cache Action</button>
         <article id="cache-preview-card" class="notify-preview-card" hidden></article>
         <pre id="cache-test-result" class="code-test-result" aria-label="Cache action preview">Test Cache Action to preview HIT, MISS, STORED, or INVALIDATE.</pre>
+      </section>
+      <section id="web-extract-fields" hidden>
+        <label for="web-extract-url">URL template
+          <input id="web-extract-url" maxlength="2048" spellcheck="false" placeholder="{{input.url}}">
+        </label>
+        <label class="checkbox-row" for="web-extract-html-toggle">
+          <input id="web-extract-html-toggle" type="checkbox">
+          Use inline HTML (offline / webhook)
+        </label>
+        <div id="web-extract-html-fields" hidden>
+          <label for="web-extract-html">Inline HTML
+            <textarea id="web-extract-html" rows="6" maxlength="65536" spellcheck="false" placeholder="<article><h1>Title</h1><p>Body</p></article>"></textarea>
+          </label>
+        </div>
+        <label for="web-extract-mode">Mode
+          <select id="web-extract-mode">
+            <option value="markdown">Markdown</option>
+            <option value="text">Plain Text</option>
+            <option value="links">Links Only</option>
+            <option value="metadata">Metadata</option>
+          </select>
+        </label>
+        <label for="web-extract-selector">Selector filter
+          <input id="web-extract-selector" maxlength="80" spellcheck="false" placeholder="article, main, .content, #main">
+        </label>
+        <label for="web-extract-max-chars">Max characters
+          <input id="web-extract-max-chars" type="number" min="1" max="48000" step="1" value="12000">
+        </label>
+        <label for="web-extract-timeout">Timeout seconds
+          <input id="web-extract-timeout" type="number" min="1" max="30" step="1" value="12">
+        </label>
+        <label class="checkbox-row" for="web-extract-auto-ingest">
+          <input id="web-extract-auto-ingest" type="checkbox">
+          Auto-Ingest to Knowledge Base
+        </label>
+        <label for="web-extract-collection">Knowledge collection
+          <input id="web-extract-collection" maxlength="32" spellcheck="false" placeholder="web-research">
+        </label>
+        <button id="web-extract-test" type="button">Test Extract</button>
+        <article id="web-extract-preview-card" class="notify-preview-card" hidden></article>
+        <pre id="web-extract-test-result" class="code-test-result" aria-label="Web extract preview">Test Extract to preview the page title, markdown snippet, and link count.</pre>
       </section>
       <section id="code-fields" hidden>
         <label for="code-timeout">Timeout (ms)

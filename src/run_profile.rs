@@ -71,6 +71,7 @@ fn cache_status_of(kind: &str, output: Option<&Value>) -> Option<String> {
 fn node_label(kind: &str, node_id: &str) -> String {
     match kind {
         "cache" => format!("Cache · {node_id}"),
+        "web_extract" => format!("Web extract · {node_id}"),
         "router" => format!("Router · {node_id}"),
         "notify" => format!("Notify · {node_id}"),
         "llm" => format!("LLM · {node_id}"),

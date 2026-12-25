@@ -64,6 +64,8 @@ jobs:
           node --input-type=module --check < web/cache-studio.js
           node --input-type=module --check < web/cache-manager.js
           node --input-type=module --check < web/run-profiler.js
+          node --input-type=module --check < web/web-extract-studio.js
+          node --input-type=module --check < web/edge-insert.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust
@@ -118,5 +120,6 @@ jobs:
           python3 tests/studio_phase25_api_smoke.py
           python3 tests/studio_phase26_api_smoke.py
           python3 tests/studio_phase27_api_smoke.py
+          python3 tests/studio_phase28_api_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py

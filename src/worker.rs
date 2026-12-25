@@ -42,7 +42,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Guardrail
             | NodeKind::Media
             | NodeKind::Notify
-            | NodeKind::Cache => {
+            | NodeKind::Cache
+            | NodeKind::WebExtract => {
                 return Err(Failure::InvalidOutput);
             }
         }
