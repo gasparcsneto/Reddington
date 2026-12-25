@@ -29,6 +29,7 @@ mod session_api;
 mod skill_registry_api;
 mod skills_api;
 mod studio_analytics_api;
+mod studio_arena_api;
 mod studio_budget_api;
 mod studio_chat_api;
 mod studio_dlq_api;
@@ -50,6 +51,7 @@ mod workflow_preflight_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
+mod workflow_tests_api;
 mod workflow_versions_api;
 mod workflow_web_extract_api;
 mod workflow_webhook_http;
@@ -1335,6 +1337,24 @@ fn app(
             }),
         )
         .route(
+            "/model-arena.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/model-arena.js"),
+                )
+            }),
+        )
+        .route(
+            "/workflow-tests.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-tests.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1406,6 +1426,8 @@ fn app(
         .merge(studio_dlq_api::routes())
         .merge(studio_chat_api::routes())
         .merge(credential_profiles_api::routes())
+        .merge(studio_arena_api::routes())
+        .merge(workflow_tests_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
         .merge(workspace_bundle_api::routes())

@@ -50,6 +50,8 @@
       <button id="version-history-open" type="button">Version History</button>
       <button id="prompt-library-open" type="button">Prompts</button>
       <button id="eval-suites-open" type="button">Evals</button>
+      <button id="model-arena-open" type="button">Arena</button>
+      <button id="workflow-tests-open" type="button">Tests</button>
       <button id="variables-open" type="button">Variables</button>
       <button id="knowledge-open" type="button">Knowledge</button>
       <button id="publish-open" type="button">Publish</button>
@@ -564,6 +566,64 @@
       <button class="primary" type="submit">Save suite</button>
     </form>
   </aside>
+  <aside id="model-arena" class="arena-drawer" hidden aria-label="Multi-model Arena">
+    <div class="output-header">
+      <h2 id="model-arena-title">Model Arena</h2>
+      <div class="chat-actions">
+        <button id="arena-refresh" type="button">Refresh</button>
+        <button id="model-arena-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>Compare 2–4 registered providers side by side. Secrets stay in <code>api_key_env</code>.</p>
+    <p id="model-arena-status" role="status"></p>
+    <div id="arena-candidate-list" class="arena-candidate-list" aria-label="Arena candidates"></div>
+    <label for="arena-prompt">Prompt
+      <textarea id="arena-prompt" rows="4" maxlength="8192" spellcheck="false">Compare candidate replies for the same prompt.</textarea>
+    </label>
+    <label for="arena-system-prompt">System prompt (optional)
+      <textarea id="arena-system-prompt" rows="2" maxlength="8192" spellcheck="false" placeholder="Optional system instructions"></textarea>
+    </label>
+    <label for="arena-notes">Winner notes
+      <input id="arena-notes" maxlength="400" spellcheck="false" placeholder="Optional vote notes">
+    </label>
+    <div class="chat-actions">
+      <button id="arena-run" class="primary" type="button">Run Arena</button>
+    </div>
+    <h3>Side-by-side results</h3>
+    <div id="arena-result-cards" class="arena-result-cards" aria-label="Arena comparison cards"></div>
+    <h3>Arena History</h3>
+    <div id="arena-history-list" class="arena-history-list" aria-label="Arena history"></div>
+  </aside>
+  <aside id="workflow-tests" class="tests-drawer" hidden aria-label="Workflow tests">
+    <div class="output-header">
+      <h2 id="workflow-tests-title">Workflow Tests</h2>
+      <div class="chat-actions">
+        <button id="workflow-tests-run-all" class="primary" type="button">Run All Tests</button>
+        <button id="workflow-tests-export" type="button">Export JSON</button>
+        <button id="workflow-tests-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>Save regression cases for the open workflow, run them, and inspect failures in Canvas Replay.</p>
+    <p id="workflow-tests-status" role="status"></p>
+    <div id="workflow-tests-list" class="workflow-tests-list" aria-label="Saved workflow tests"></div>
+    <div id="workflow-tests-results" class="workflow-tests-results" aria-label="Latest test results"></div>
+    <h3>Regression history</h3>
+    <div id="workflow-tests-history" class="workflow-tests-history" aria-label="Historical test runs"></div>
+    <form id="workflow-test-form" class="agent-create">
+      <label for="workflow-test-name">Name
+        <input id="workflow-test-name" maxlength="120" required>
+      </label>
+      <label for="workflow-test-description">Description
+        <input id="workflow-test-description" maxlength="512">
+      </label>
+      <label for="workflow-test-input">Input payload (JSON)
+        <textarea id="workflow-test-input" rows="5" maxlength="16384" spellcheck="false">{ "prompt": "hello" }</textarea>
+      </label>
+      <div id="workflow-test-assertions" class="workflow-test-assertions" aria-label="Assertion rows"></div>
+      <button id="workflow-test-add-assertion" type="button">Add assertion</button>
+      <button id="workflow-test-save" class="primary" type="submit">Save test</button>
+    </form>
+  </aside>
   <aside id="approvals-inbox" class="approvals-drawer" hidden aria-label="Approvals inbox">
     <div class="output-header">
       <h2>Approvals Inbox</h2>
@@ -860,6 +920,7 @@
           <button id="add-group-frame" type="button">+ Group</button>
           <button id="canvas-undo" type="button" disabled>Undo</button>
           <button id="canvas-redo" type="button" disabled>Redo</button>
+          <button id="workflow-tests-pill" class="workflow-tests-pill" type="button" hidden>Tests</button>
         </div>
         <div id="profiler-summary-bar" class="profiler-summary-bar" hidden aria-live="polite"></div>
         <div id="canvas">

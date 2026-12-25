@@ -60,6 +60,8 @@ import { expressionPicker } from './expression-picker.js'
 import { dlqStudio } from './dlq-studio.js'
 import { cloudroomChat } from './cloudroom-chat.js'
 import { credentialProfiles } from './credential-profiles.js'
+import { modelArena } from './model-arena.js'
+import { workflowTests } from './workflow-tests.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -123,6 +125,8 @@ let mapper
 let dlq
 let credentials
 let cloudroom
+let arena
+let workflowTestLab
 let workflowCatalog = []
 let failedNodeHalo = null
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
@@ -247,6 +251,10 @@ const explorer = visualExplorer({
   onOpenCredentials: () => credentials?.refresh(),
   renderCredentials: host => {
     credentials?.refresh().then(() => credentials.renderExplorer(host)).catch(() => credentials?.renderExplorer(host))
+  },
+  onOpenTests: () => workflowTestLab?.open(),
+  renderTests: host => {
+    workflowTestLab?.refresh().then(() => workflowTestLab.renderExplorer(host)).catch(() => workflowTestLab?.renderExplorer(host))
   },
   onOpenEvals: () => evals?.open(),
   onUsePrompt: (template) => {
@@ -429,6 +437,25 @@ dlq = dlqStudio({
 })
 dlq.refresh().catch(() => {})
 credentials = credentialProfiles({ request, scoped, message })
+arena = modelArena({
+  request,
+  scoped,
+  providers,
+  message,
+  getSelectedNode: () => selectedNode(),
+  applyCandidate: applyArenaCandidate,
+})
+workflowTestLab = workflowTests({
+  request,
+  scoped,
+  message,
+  getWorkflow: () => state.doc,
+  saveWorkflow: async () => {
+    if (state.dirty || !state.revision) await save()
+  },
+  watchRun: (id) => watch(id),
+  openReplay: (id) => replay.open(id),
+})
 cloudroom = cloudroomChat({
   request,
   scoped,
@@ -440,6 +467,7 @@ cloudroom = cloudroomChat({
 })
 credentials.refresh().catch(() => {})
 cloudroom.refresh().catch(() => {})
+workflowTestLab.refresh().catch(() => {})
 preflight = preflightHealth({
   request,
   scoped,
@@ -1172,6 +1200,52 @@ function selectedNode() {
   return state.doc.nodes.find((node) => node.id === state.selected)
 }
 
+function applyArenaCandidate({ provider_id, model_id }) {
+  const node = selectedNode()
+  if (!node) {
+    message('Select an llm, agent, router, or crew node on the Canvas.', true)
+    return false
+  }
+  if (node.kind === 'crew' && !(node.crew?.members ?? []).length) {
+    message('Add a crew member before applying an Arena candidate.', true)
+    return false
+  }
+  ergonomics?.record()
+  if (node.kind === 'llm') {
+    node.model = {
+      ...(node.model ?? { prompt: 'Respond using the workflow input.', output_field: 'reply' }),
+      provider_id,
+      ...(model_id ? { model_id } : {}),
+    }
+    bumpSchema(7)
+  } else if (node.kind === 'agent') {
+    node.agent = { ...(node.agent ?? { output_field: 'reply' }), provider_id }
+    bumpSchema(8)
+  } else if (node.kind === 'router') {
+    const chain = [...(node.router?.provider_chain ?? [])]
+    if (!chain.includes(provider_id)) chain.unshift(provider_id)
+    node.router = {
+      ...(node.router ?? { strategy: 'fallback_chain', output_field: 'reply' }),
+      default_provider_id: provider_id,
+      provider_chain: chain,
+    }
+    bumpSchema(17)
+  } else if (node.kind === 'crew') {
+    const members = [...(node.crew?.members ?? [])]
+    members[0] = { ...members[0], provider_id }
+    node.crew = { ...(node.crew ?? {}), members }
+    bumpSchema(16)
+  } else {
+    message('Select an llm, agent, router, or crew node on the Canvas.', true)
+    return false
+  }
+  markDirty()
+  draw()
+  renderInspector()
+  message(`Applied ${provider_id} to ${node.id}. Undo restores the previous binding.`)
+  return true
+}
+
 function availableSources(selected) {
   const descendants = new Set([selected.id])
   const pending = [selected.id]
@@ -1547,6 +1621,7 @@ function useDocument(doc, revision) {
   dlq?.fillErrorWorkflowSelect()
   syncRunLabel()
   showRevision()
+  workflowTestLab?.refresh().catch(() => {})
   draw()
   ergonomics?.resetHistory()
   ergonomics?.renderMinimap()
@@ -3282,6 +3357,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Dead-Letter Queue', hint: 'Inspect, replay, or dismiss failed workflow runs', keywords: ['dlq', 'dead letter', 'replay', 'error', 'recovery'], run: () => dlq.open() },
     { group: 'Actions', title: 'Open Cloudroom Threads', hint: 'Open persisted Chat threads, forks, and node traces', keywords: ['chat', 'thread', 'cloudroom', 'fork'], run: () => { views.apply('chat'); return cloudroom.refresh() } },
     { group: 'Actions', title: 'Open Credentials', hint: 'Manage env-only credential profiles and .env templates', keywords: ['credentials', 'api_key_env', 'secret', 'profile'], run: () => { explorer.showTab('credentials'); return credentials.refresh() } },
+    { group: 'Actions', title: 'Open Model Arena', hint: 'Compare standard, abliterated, local, and cloud models side by side', keywords: ['arena', 'compare', 'models', 'abliterated'], run: () => arena.open() },
+    { group: 'Actions', title: 'Open Workflow Tests', hint: 'Create regression cases, run the suite, and inspect failures', keywords: ['tests', 'regression', 'qa', 'assertions'], run: () => { explorer.showTab('tests'); return workflowTestLab.open() } },
     { group: 'Actions', title: 'Map Data Expression', hint: 'Insert upstream, variable, or trigger tokens into the selected field', keywords: ['expression', 'mapper', 'template', 'upstream'], run: () => mapper.attach() },
     { group: 'Actions', title: 'Compare Recent Runs', hint: 'Open Triggers & Run History and compare two runs side by side', keywords: ['compare', 'runs', 'diff', 'history'], run: async () => { await triggerNode.open(); message('Select two runs, then click Compare Runs.') } },
     { group: 'Actions', title: 'Register Active Workflow Triggers', hint: 'Sync canvas trigger nodes into the live webhook and schedule runtime', keywords: ['register', 'sync', 'trigger', 'webhook'], run: () => triggerNode.syncActiveWorkflow() },

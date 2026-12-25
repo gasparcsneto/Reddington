@@ -588,8 +588,27 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .analytics-bar span { display: block; height: 100%; background: #3d6f8a; }
 .analytics-run { border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; padding: 6px 8px; font-size: .75rem; }
 #analytics-status[data-error="true"], #discover-models-status[data-error="true"] { color: #8a2b1d; }
-.prompt-drawer, .eval-drawer, .variables-drawer, .knowledge-drawer { position: fixed; z-index: 22; top: 7.6rem; right: 0; width: min(520px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
-.prompt-drawer[hidden], .eval-drawer[hidden], .variables-drawer[hidden], .knowledge-drawer[hidden] { display: none !important; }
+.prompt-drawer, .eval-drawer, .variables-drawer, .knowledge-drawer, .arena-drawer, .tests-drawer { position: fixed; z-index: 22; top: 7.6rem; right: 0; width: min(520px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
+.arena-drawer { width: min(920px, 100vw); }
+.prompt-drawer[hidden], .eval-drawer[hidden], .variables-drawer[hidden], .knowledge-drawer[hidden], .arena-drawer[hidden], .tests-drawer[hidden] { display: none !important; }
+.arena-candidate-list, .arena-history-list, .workflow-tests-list, .workflow-tests-history, .workflow-test-assertions { display: grid; gap: 6px; }
+.arena-candidate-option { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .78rem; }
+.arena-candidate-option input { width: auto; margin: 0; padding: 0; }
+.arena-result-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.arena-result-card { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfa; }
+.arena-result-card[data-winner="true"] { border-color: #215c2e; box-shadow: 0 0 0 2px #dcead8; }
+.arena-result-card[data-status="error"] { border-color: #8a2b1d; }
+.arena-result-card pre { margin: 0; min-height: 96px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.arena-card-badges, .arena-history-row, .workflow-test-row, .workflow-test-assertion { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.arena-card-meta { margin: 0; color: var(--muted); font-size: .75rem; }
+.arena-history-row button:first-child, .workflow-test-history-row { flex: 1; text-align: left; }
+.workflow-tests-pill { font-weight: 700; }
+.workflow-tests-pill[data-fail="true"], .workflow-tests-summary[data-fail="true"], .workflow-test-history-row[data-fail="true"] { color: #8a2b1d; }
+.workflow-test-result { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfa; }
+.workflow-test-result[data-passed="false"] { border-color: #8a2b1d; }
+.workflow-assert-pass { color: #215c2e; margin: 0; }
+.workflow-assert-fail { color: #8a2b1d; margin: 0; }
+#model-arena-status[data-error="true"], #workflow-tests-status[data-error="true"] { color: #8a2b1d; }
 .knowledge-citations { display: grid; gap: 8px; margin: 10px 0; }
 .knowledge-citation { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfa; }
 .crew-transcript { display: grid; gap: 8px; margin: 10px 0; }
