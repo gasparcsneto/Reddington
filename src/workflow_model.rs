@@ -250,6 +250,8 @@ mod tests {
             switch: None,
             subworkflow: None,
             mcp_tool: None,
+            retry: None,
+            on_error: None,
             position: None,
         };
         let input = json!({"text":"hello world"}).as_object().unwrap().clone();

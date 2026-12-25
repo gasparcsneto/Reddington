@@ -32,6 +32,7 @@ mod workflow_join;
 pub mod workflow_mcp;
 pub mod workflow_model;
 pub mod workflow_nodes;
+pub mod workflow_resilience;
 pub mod workflow_schedule;
 pub mod workflow_subworkflow;
 pub mod workflow_switch;

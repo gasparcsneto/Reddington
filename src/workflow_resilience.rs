@@ -1,0 +1,836 @@
+//! Schema-12 per-node retry, on-error routing, run telemetry, templates, and secret-safe export.
+use crate::model::{
+    Error, Node, NodeKind, Payload, Publication, Result, Revision, Workflow, valid_id,
+};
+use crate::model_providers::{Classification, contains_secret_material};
+use crate::permission::{PermissionMode, effective_mode};
+use crate::ports::WorkflowStore;
+use crate::sqlite::{SqliteStore, decode, encode, event, revision};
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+pub const IR_VERSION: u32 = 12;
+pub(crate) const SCHEMA_VERSION: i64 = 32;
+pub const MAX_RETRIES: u32 = 3;
+pub const MAX_BACKOFF_MS: i64 = 250;
+const MAX_SUMMARY: usize = 240;
+const BUNDLE_KIND: &str = "reddington.workflow";
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE workflow_node_telemetry (
+    run_id INTEGER NOT NULL,
+    node_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('ok','retried','error','skipped','planned')),
+    attempts INTEGER NOT NULL CHECK(attempts >= 0),
+    retry_count INTEGER NOT NULL CHECK(retry_count >= 0),
+    duration_ms INTEGER NOT NULL CHECK(duration_ms >= 0),
+    provider_id TEXT,
+    model_class TEXT CHECK(model_class IS NULL OR model_class IN ('standard','abliterated')),
+    permission_decision TEXT,
+    error_summary TEXT,
+    output_summary TEXT,
+    on_error TEXT CHECK(on_error IS NULL OR on_error IN ('fail','continue','route_error')),
+    routed_port TEXT,
+    started_ms INTEGER,
+    finished_ms INTEGER,
+    PRIMARY KEY (run_id, node_id)
+);
+CREATE INDEX workflow_node_telemetry_run ON workflow_node_telemetry(run_id, node_id);
+PRAGMA user_version=32;
+";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetryPolicy {
+    pub max_retries: u32,
+    pub backoff_ms: i64,
+}
+
+impl RetryPolicy {
+    pub fn validate(&self) -> Result<()> {
+        if self.max_retries > MAX_RETRIES {
+            return Err(Error::Invalid(format!(
+                "max_retries must be between 0 and {MAX_RETRIES}"
+            )));
+        }
+        if !(0..=MAX_BACKOFF_MS).contains(&self.backoff_ms) {
+            return Err(Error::Invalid(format!(
+                "backoff_ms must be between 0 and {MAX_BACKOFF_MS}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn max_attempts(&self) -> u32 {
+        1 + self.max_retries
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnError {
+    #[default]
+    Fail,
+    Continue,
+    RouteError,
+}
+
+impl OnError {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fail => "fail",
+            Self::Continue => "continue",
+            Self::RouteError => "route_error",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeTelemetry {
+    pub node_id: String,
+    pub kind: String,
+    pub status: String,
+    pub attempts: u32,
+    pub retry_count: u32,
+    pub duration_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_decision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed_port: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunTelemetry {
+    pub run_id: i64,
+    pub workflow_id: String,
+    pub revision: i64,
+    pub state: String,
+    pub nodes: Vec<NodeTelemetry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowTemplate {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub schema_version: u32,
+    pub workflow: Workflow,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supporting: Vec<Workflow>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InstantiatedTemplate {
+    pub template_id: String,
+    pub workflow: Revision,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supporting: Vec<Revision>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowBundle {
+    pub format: String,
+    pub workflow: Workflow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportRequest {
+    pub bundle: WorkflowBundle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_id: Option<String>,
+}
+
+pub fn validate_node(node: &Node, schema_version: u32) -> Result<()> {
+    if node.retry.is_none() && node.on_error.is_none() {
+        return Ok(());
+    }
+    if schema_version < IR_VERSION {
+        return Err(Error::Invalid(
+            "retry and on_error require workflow schema 12".into(),
+        ));
+    }
+    if matches!(node.kind, NodeKind::Manual | NodeKind::Trigger) && node.retry.is_some() {
+        return Err(Error::Invalid(
+            "root trigger nodes cannot configure retry".into(),
+        ));
+    }
+    if let Some(retry) = &node.retry {
+        retry.validate()?;
+    }
+    if node.on_error == Some(OnError::RouteError)
+        && matches!(node.kind, NodeKind::Manual | NodeKind::Trigger)
+    {
+        return Err(Error::Invalid(
+            "root trigger nodes cannot route errors".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn error_port_allowed(node: &Node, port: &str) -> bool {
+    port == "error" && node.on_error == Some(OnError::RouteError)
+}
+
+pub fn max_attempts(node: &Node) -> u32 {
+    node.retry
+        .as_ref()
+        .map(RetryPolicy::max_attempts)
+        .unwrap_or(crate::model::MAX_ATTEMPTS)
+}
+
+pub fn retry_backoff_ms(node: &Node, attempt: u32) -> i64 {
+    node.retry
+        .as_ref()
+        .map(|policy| policy.backoff_ms)
+        .unwrap_or_else(|| 100 * 2_i64.pow(attempt.saturating_sub(1)))
+}
+
+pub fn should_retry(node: &Node, retryable: bool, attempt: u32) -> bool {
+    if let Some(policy) = &node.retry {
+        attempt < policy.max_attempts()
+    } else {
+        retryable && attempt < crate::model::MAX_ATTEMPTS
+    }
+}
+
+pub fn on_error(node: &Node) -> OnError {
+    node.on_error.unwrap_or_default()
+}
+
+pub fn redact_summary(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if contains_secret_material(trimmed) {
+        return "[redacted]".into();
+    }
+    trimmed.chars().take(MAX_SUMMARY).collect()
+}
+
+fn summarize_payload(payload: &Payload) -> String {
+    let encoded = serde_json::to_string(payload).unwrap_or_default();
+    redact_summary(&encoded)
+}
+
+fn kind_name(kind: NodeKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|value| value.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn node_provider(node: &Node) -> (Option<String>, Option<String>) {
+    if let Some(binding) = &node.model {
+        return (Some(binding.provider_id.clone()), None);
+    }
+    if let Some(binding) = &node.agent {
+        let class = binding.routing_classification.map(|value| match value {
+            Classification::Standard => "standard".into(),
+            Classification::Abliterated => "abliterated".into(),
+        });
+        return (binding.provider_id.clone(), class);
+    }
+    (None, None)
+}
+
+fn permission_decision(workflow: &Workflow, node: &Node, planned: bool) -> String {
+    let mode = effective_mode(workflow, node);
+    if planned || mode == PermissionMode::Plan {
+        "plan".into()
+    } else {
+        mode.as_str().into()
+    }
+}
+
+pub(crate) fn mark_started(tx: &Transaction<'_>, run: i64, node: &str, now: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO workflow_node_telemetry(
+            run_id,node_id,kind,status,attempts,retry_count,duration_ms,started_ms
+         ) VALUES(?1,?2,'unknown','ok',0,0,0,?3)
+         ON CONFLICT(run_id,node_id) DO UPDATE SET started_ms=COALESCE(workflow_node_telemetry.started_ms, excluded.started_ms)",
+        params![run, node, now],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
+    let (workflow_id, revision_number): (String, i64) = tx.query_row(
+        "SELECT workflow_id, revision FROM runs WHERE id=?1",
+        [run],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let workflow = revision(tx, &workflow_id, Some(revision_number))?.workflow;
+    let mut statement = tx.prepare(
+        "SELECT node_id,state,attempt,output,failure,chosen_branch FROM steps WHERE run_id=?1",
+    )?;
+    let rows = statement.query_map([run], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, u32>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, Option<String>>(5)?,
+        ))
+    })?;
+    let steps = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    for (node_id, state, attempt, output, failure, chosen_branch) in steps {
+        let Some(node) = workflow.node(&node_id) else {
+            continue;
+        };
+        let status = match state.as_str() {
+            "skipped" => "skipped",
+            "dead_letter" => "error",
+            "succeeded" => {
+                let planned = output
+                    .as_deref()
+                    .and_then(|value| decode::<Payload>(value).ok())
+                    .is_some_and(|payload| payload.get("planned") == Some(&Value::Bool(true)));
+                if planned {
+                    "planned"
+                } else if failure.is_some() {
+                    "error"
+                } else if attempt > 1 {
+                    "retried"
+                } else {
+                    "ok"
+                }
+            }
+            _ => continue,
+        };
+        let started: Option<i64> = tx
+            .query_row(
+                "SELECT started_ms FROM workflow_node_telemetry WHERE run_id=?1 AND node_id=?2",
+                params![run, node_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let duration = started.map(|start| now.saturating_sub(start)).unwrap_or(0);
+        let decoded = output
+            .as_deref()
+            .and_then(|value| decode::<Payload>(value).ok());
+        let (provider_id, model_class) = node_provider(node);
+        let planned = status == "planned";
+        tx.execute(
+            "INSERT INTO workflow_node_telemetry(
+                run_id,node_id,kind,status,attempts,retry_count,duration_ms,provider_id,model_class,
+                permission_decision,error_summary,output_summary,on_error,routed_port,started_ms,finished_ms
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+             ON CONFLICT(run_id,node_id) DO UPDATE SET
+                kind=excluded.kind, status=excluded.status, attempts=excluded.attempts,
+                retry_count=excluded.retry_count, duration_ms=excluded.duration_ms,
+                provider_id=excluded.provider_id, model_class=excluded.model_class,
+                permission_decision=excluded.permission_decision, error_summary=excluded.error_summary,
+                output_summary=excluded.output_summary, on_error=excluded.on_error,
+                routed_port=excluded.routed_port, finished_ms=excluded.finished_ms",
+            params![
+                run,
+                node_id,
+                kind_name(node.kind),
+                status,
+                attempt,
+                attempt.saturating_sub(1),
+                duration,
+                provider_id,
+                model_class,
+                permission_decision(&workflow, node, planned),
+                failure.as_deref().map(redact_summary),
+                decoded.as_ref().map(summarize_payload),
+                node.on_error.map(OnError::as_str),
+                chosen_branch,
+                started,
+                now
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn skip_descendants(
+    tx: &Transaction<'_>,
+    workflow: &Workflow,
+    run: i64,
+    node: &str,
+    roots: &[String],
+    now: i64,
+) -> Result<()> {
+    let mut skipped = BTreeSet::new();
+    let mut pending = roots.to_vec();
+    while let Some(child) = pending.pop() {
+        if !skipped.insert(child.clone()) {
+            continue;
+        }
+        pending.extend(
+            workflow
+                .edges
+                .iter()
+                .filter(|edge| edge.from == child)
+                .map(|edge| edge.to.clone()),
+        );
+    }
+    for child in skipped {
+        let changed = tx.execute(
+            "UPDATE steps SET state='skipped',skipped_by=?3 WHERE run_id=?1 AND node_id=?2 AND state='waiting' AND attempt=0",
+            params![run, child, node],
+        )?;
+        if changed == 1 {
+            tx.execute(
+                "INSERT INTO events(run_id,node_id,kind,time_ms,decision) VALUES (?1,?2,'step.skipped',?3,?4)",
+                params![run, child, now, node],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn settle_node_failure(
+    tx: &Transaction<'_>,
+    workflow: &Workflow,
+    run: i64,
+    node: &Node,
+    input: &Payload,
+    failure: &str,
+    now: i64,
+) -> Result<bool> {
+    match on_error(node) {
+        OnError::Fail => Ok(false),
+        OnError::Continue => {
+            let mut output = input.clone();
+            output.insert("error".into(), Value::Bool(true));
+            output.insert("error_code".into(), Value::String(redact_summary(failure)));
+            output.insert("continued".into(), Value::Bool(true));
+            tx.execute(
+                "UPDATE steps SET state='succeeded',output=?3,failure=?4,worker=NULL,deadline_ms=NULL,chosen_branch='continue'
+                 WHERE run_id=?1 AND node_id=?2",
+                params![run, node.id, encode(&output)?, redact_summary(failure)],
+            )?;
+            event(tx, run, Some(&node.id), "step.continued", now)?;
+            if crate::workflow_join::enabled(tx, run)? {
+                crate::workflow_join::resolve(tx, run, &node.id, None, now)?;
+            } else {
+                tx.execute(
+                    "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND parent_id=?2 AND state='waiting'",
+                    params![run, node.id, now],
+                )?;
+            }
+            crate::permission::settle_run(tx, run, now)?;
+            refresh_run_telemetry(tx, run, now)?;
+            complete_if_idle(tx, run, now)?;
+            Ok(true)
+        }
+        OnError::RouteError => {
+            let error_targets: Vec<String> = workflow
+                .edges
+                .iter()
+                .filter(|edge| {
+                    edge.from == node.id
+                        && edge.from_port.as_ref().map(|port| port.as_str()) == Some("error")
+                })
+                .map(|edge| edge.to.clone())
+                .collect();
+            if error_targets.is_empty() {
+                return Ok(false);
+            }
+            let mut output = input.clone();
+            output.insert("error".into(), Value::Bool(true));
+            output.insert("error_code".into(), Value::String(redact_summary(failure)));
+            output.insert("routed_port".into(), Value::String("error".into()));
+            tx.execute(
+                "UPDATE steps SET state='succeeded',output=?3,failure=?4,worker=NULL,deadline_ms=NULL,chosen_branch='error'
+                 WHERE run_id=?1 AND node_id=?2",
+                params![run, node.id, encode(&output)?, redact_summary(failure)],
+            )?;
+            event(tx, run, Some(&node.id), "step.error_routed", now)?;
+            if crate::workflow_join::enabled(tx, run)? {
+                crate::workflow_join::resolve(
+                    tx,
+                    run,
+                    &node.id,
+                    crate::workflow_conditions::Port::parse("error").ok(),
+                    now,
+                )?;
+            } else {
+                let mut skip = Vec::new();
+                for edge in workflow.edges.iter().filter(|edge| edge.from == node.id) {
+                    let port = edge
+                        .from_port
+                        .as_ref()
+                        .map(|port| port.as_str())
+                        .unwrap_or("main");
+                    if port == "error" {
+                        tx.execute(
+                            "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND node_id=?2 AND state='waiting'",
+                            params![run, edge.to, now],
+                        )?;
+                    } else {
+                        skip.push(edge.to.clone());
+                    }
+                }
+                skip_descendants(tx, workflow, run, &node.id, &skip, now)?;
+            }
+            crate::permission::settle_run(tx, run, now)?;
+            refresh_run_telemetry(tx, run, now)?;
+            complete_if_idle(tx, run, now)?;
+            Ok(true)
+        }
+    }
+}
+
+fn complete_if_idle(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
+    let complete = tx.execute(
+        "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
+         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped'))",
+        params![run, now],
+    )?;
+    if complete != 0 {
+        event(tx, run, None, "run.succeeded", now)?;
+    }
+    Ok(())
+}
+
+pub fn reject_secrets(value: &Value) -> Result<()> {
+    match value {
+        Value::String(text) if contains_secret_material(text) => Err(Error::Invalid(
+            "workflow bundles cannot include raw secret material".into(),
+        )),
+        Value::Array(items) => {
+            for item in items {
+                reject_secrets(item)?;
+            }
+            Ok(())
+        }
+        Value::Object(map) => {
+            for (key, item) in map {
+                let lowered = key.to_ascii_lowercase();
+                if matches!(
+                    lowered.as_str(),
+                    "api_key" | "secret" | "token" | "password" | "authorization"
+                ) {
+                    return Err(Error::Invalid(
+                        "workflow bundles may only reference secrets through api_key_env".into(),
+                    ));
+                }
+                if contains_secret_material(key) {
+                    return Err(Error::Invalid(
+                        "workflow bundles cannot include raw secret material".into(),
+                    ));
+                }
+                reject_secrets(item)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn unique_id(store: &SqliteStore, base: &str) -> Result<String> {
+    if store.revision(base, None).is_err() {
+        return Ok(base.to_owned());
+    }
+    for index in 2..1000 {
+        let candidate = format!("{base}-{index}");
+        if valid_id(&candidate) && store.revision(&candidate, None).is_err() {
+            return Ok(candidate);
+        }
+    }
+    Err(Error::Conflict("could not allocate a workflow id".into()))
+}
+
+fn rewrite_workflow_id(workflow: &mut Workflow, id: String) {
+    workflow.id = id;
+}
+
+pub fn templates() -> Vec<WorkflowTemplate> {
+    vec![hybrid_router(), research_routine(), resilient_pipeline()]
+}
+
+pub fn template(id: &str) -> Result<WorkflowTemplate> {
+    templates()
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or(Error::NotFound)
+}
+
+fn hybrid_router() -> WorkflowTemplate {
+    let workflow: Workflow = serde_json::from_value(json!({
+        "schema_version": 12,
+        "id": "hybrid-standard-abliterated-router",
+        "name": "Hybrid Standard + Abliterated Router",
+        "permission_mode": "auto",
+        "nodes": [
+            {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"},"position":{"x":24,"y":150}},
+            {"id":"route","kind":"switch","switch":{
+                "rules":[{"branch":"abliterated","path":["task"],"op":"equals","value":"creative"}],
+                "default_branch":"standard"
+            },"position":{"x":200,"y":140}},
+            {"id":"writer","kind":"agent","agent":{
+                "profile_id":"local-writer","routing_classification":"standard","prompt":"Write a structured reply."
+            },"retry":{"max_retries":1,"backoff_ms":20},"position":{"x":400,"y":36}},
+            {"id":"creative","kind":"agent","agent":{
+                "profile_id":"local-reviewer","routing_classification":"abliterated","prompt":"Write a freer creative reply."
+            },"retry":{"max_retries":1,"backoff_ms":20},"position":{"x":400,"y":240}},
+            {"id":"remember-standard","kind":"memory","memory":{
+                "operation":"write","namespace":"studio","key":"hybrid-standard","value_path":["reply"],"scope":"workspace"
+            },"on_error":"continue","position":{"x":590,"y":36}},
+            {"id":"remember-abliterated","kind":"memory","memory":{
+                "operation":"write","namespace":"studio","key":"hybrid-abliterated","value_path":["reply"],"scope":"workspace"
+            },"on_error":"continue","position":{"x":590,"y":240}}
+        ],
+        "edges": [
+            {"from":"start","from_port":"main","to":"route","to_port":"main"},
+            {"from":"route","from_port":"standard","to":"writer","to_port":"main"},
+            {"from":"route","from_port":"abliterated","to":"creative","to_port":"main"},
+            {"from":"writer","from_port":"main","to":"remember-standard","to_port":"main"},
+            {"from":"creative","from_port":"main","to":"remember-abliterated","to_port":"main"}
+        ]
+    }))
+    .expect("hybrid template");
+    WorkflowTemplate {
+        id: "hybrid-standard-abliterated-router".into(),
+        name: "Hybrid Standard + Abliterated Router".into(),
+        summary:
+            "Routes a task through standard or abliterated agent branches, then stores the result."
+                .into(),
+        schema_version: 12,
+        workflow,
+        supporting: Vec::new(),
+    }
+}
+
+fn research_routine() -> WorkflowTemplate {
+    let workflow: Workflow = serde_json::from_value(json!({
+        "schema_version": 12,
+        "id": "autonomous-research-routine",
+        "name": "Autonomous Research Routine",
+        "permission_mode": "auto",
+        "nodes": [
+            {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"},"position":{"x":40,"y":140}},
+            {"id":"recall","kind":"memory","memory":{
+                "operation":"read","namespace":"studio","key":"research-brief","scope":"workspace"
+            },"on_error":"continue","position":{"x":250,"y":140}},
+            {"id":"research","kind":"agent","agent":{
+                "profile_id":"local-writer","prompt":"Research the brief and return findings."
+            },"retry":{"max_retries":2,"backoff_ms":25},"position":{"x":470,"y":140}},
+            {"id":"pause","kind":"checkpoint","checkpoint":{"label":"research-findings","action":"save"},"position":{"x":700,"y":140}},
+            {"id":"store","kind":"memory","memory":{
+                "operation":"write","namespace":"studio","key":"research-findings","value_path":["reply"],"scope":"workspace"
+            },"position":{"x":920,"y":140}}
+        ],
+        "edges": [
+            {"from":"start","from_port":"main","to":"recall","to_port":"main"},
+            {"from":"recall","from_port":"main","to":"research","to_port":"main"},
+            {"from":"research","from_port":"main","to":"pause","to_port":"main"},
+            {"from":"pause","from_port":"main","to":"store","to_port":"main"}
+        ]
+    }))
+    .expect("research template");
+    WorkflowTemplate {
+        id: "autonomous-research-routine".into(),
+        name: "Autonomous Research Routine".into(),
+        summary:
+            "Reads workspace memory, runs a research agent, checkpoints, then writes findings."
+                .into(),
+        schema_version: 12,
+        workflow,
+        supporting: Vec::new(),
+    }
+}
+
+fn resilient_pipeline() -> WorkflowTemplate {
+    let child: Workflow = serde_json::from_value(json!({
+        "schema_version": 12,
+        "id": "resilient-child-pipeline",
+        "name": "Resilient child pipeline",
+        "permission_mode": "full_access",
+        "nodes": [
+            {"id":"start","kind":"manual","position":{"x":60,"y":120}},
+            {"id":"mark","kind":"set","fields":{"nested":true},"retry":{"max_retries":1,"backoff_ms":10},"position":{"x":280,"y":120}}
+        ],
+        "edges":[{"from":"start","from_port":"main","to":"mark","to_port":"main"}]
+    }))
+    .expect("child template");
+    let workflow: Workflow = serde_json::from_value(json!({
+        "schema_version": 12,
+        "id": "resilient-subworkflow-pipeline",
+        "name": "Resilient Subworkflow Pipeline",
+        "permission_mode": "auto",
+        "nodes": [
+            {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"},"position":{"x":40,"y":150}},
+            {"id":"nest","kind":"subworkflow","subworkflow":{
+                "workflow_id":"resilient-child-pipeline","max_depth":4
+            },"retry":{"max_retries":2,"backoff_ms":20},"on_error":"route_error","position":{"x":270,"y":140}},
+            {"id":"worker","kind":"agent","agent":{
+                "profile_id":"local-writer","prompt":"Continue the nested pipeline."
+            },"retry":{"max_retries":1,"backoff_ms":20},"on_error":"continue","position":{"x":530,"y":60}},
+            {"id":"recover","kind":"set","fields":{"recovered":true},"position":{"x":530,"y":250}}
+        ],
+        "edges": [
+            {"from":"start","from_port":"main","to":"nest","to_port":"main"},
+            {"from":"nest","from_port":"main","to":"worker","to_port":"main"},
+            {"from":"nest","from_port":"error","to":"recover","to_port":"main"}
+        ]
+    }))
+    .expect("pipeline template");
+    WorkflowTemplate {
+        id: "resilient-subworkflow-pipeline".into(),
+        name: "Resilient Subworkflow Pipeline".into(),
+        summary: "Runs a nested workflow with retries and routes failures onto a recovery branch."
+            .into(),
+        schema_version: 12,
+        workflow,
+        supporting: vec![child],
+    }
+}
+
+impl SqliteStore {
+    pub fn run_telemetry(&self, run_id: i64) -> Result<RunTelemetry> {
+        let view = crate::ports::ExecutionQueue::run(self, run_id)?;
+        let workflow =
+            WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
+        let mut statement = self.connection.prepare(
+            "SELECT node_id,kind,status,attempts,retry_count,duration_ms,provider_id,model_class,
+                    permission_decision,error_summary,output_summary,on_error,routed_port
+             FROM workflow_node_telemetry WHERE run_id=?1",
+        )?;
+        let rows = statement.query_map([run_id], |row| {
+            Ok(NodeTelemetry {
+                node_id: row.get(0)?,
+                kind: row.get(1)?,
+                status: row.get(2)?,
+                attempts: row.get(3)?,
+                retry_count: row.get(4)?,
+                duration_ms: row.get(5)?,
+                provider_id: row.get(6)?,
+                model_class: row.get(7)?,
+                permission_decision: row.get(8)?,
+                error_summary: row.get(9)?,
+                output_summary: row.get(10)?,
+                on_error: row.get(11)?,
+                routed_port: row.get(12)?,
+            })
+        })?;
+        let mut nodes = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        nodes.sort_by_key(|node| {
+            workflow
+                .nodes
+                .iter()
+                .position(|candidate| candidate.id == node.node_id)
+                .unwrap_or(usize::MAX)
+        });
+        Ok(RunTelemetry {
+            run_id,
+            workflow_id: view.workflow_id,
+            revision: view.revision,
+            state: view.state,
+            nodes,
+        })
+    }
+
+    pub fn export_workflow(
+        &self,
+        id: &str,
+        revision_number: Option<i64>,
+    ) -> Result<WorkflowBundle> {
+        if !valid_id(id) {
+            return Err(Error::Invalid("invalid workflow id".into()));
+        }
+        let revision = WorkflowStore::revision(self, id, revision_number)?;
+        let bundle = WorkflowBundle {
+            format: BUNDLE_KIND.into(),
+            workflow: revision.workflow,
+            revision: Some(revision.revision),
+        };
+        reject_secrets(&serde_json::to_value(&bundle).unwrap_or(Value::Null))?;
+        Ok(bundle)
+    }
+
+    pub fn import_workflow(&mut self, request: ImportRequest) -> Result<Revision> {
+        if request.bundle.format != BUNDLE_KIND {
+            return Err(Error::Invalid("unsupported workflow bundle format".into()));
+        }
+        reject_secrets(
+            &serde_json::to_value(&request.bundle)
+                .map_err(|_| Error::Invalid("invalid workflow bundle".into()))?,
+        )?;
+        let mut workflow = request.bundle.workflow;
+        workflow.validate_manual()?;
+        if let Some(id) = request.workflow_id {
+            if !valid_id(&id) {
+                return Err(Error::Invalid("invalid workflow id".into()));
+            }
+            rewrite_workflow_id(&mut workflow, id);
+        } else if self.revision(&workflow.id, None).is_ok() {
+            let next = unique_id(self, &workflow.id)?;
+            rewrite_workflow_id(&mut workflow, next);
+        }
+        WorkflowStore::publish(
+            self,
+            Publication {
+                workflow,
+                expected_revision: None,
+            },
+        )
+    }
+
+    pub fn instantiate_template(&mut self, id: &str) -> Result<InstantiatedTemplate> {
+        let template = template(id)?;
+        let mut supporting = Vec::new();
+        let mut remap = Vec::new();
+        for mut child in template.supporting {
+            child.validate_manual()?;
+            let assigned = unique_id(self, &child.id)?;
+            remap.push((child.id.clone(), assigned.clone()));
+            rewrite_workflow_id(&mut child, assigned);
+            supporting.push(WorkflowStore::publish(
+                self,
+                Publication {
+                    workflow: child,
+                    expected_revision: None,
+                },
+            )?);
+        }
+        let mut workflow = template.workflow;
+        for node in &mut workflow.nodes {
+            if let Some(binding) = &mut node.subworkflow
+                && let Some((_, assigned)) =
+                    remap.iter().find(|(from, _)| from == &binding.workflow_id)
+            {
+                binding.workflow_id = assigned.clone();
+            }
+        }
+        let assigned = unique_id(self, &workflow.id)?;
+        rewrite_workflow_id(&mut workflow, assigned);
+        let published = WorkflowStore::publish(
+            self,
+            Publication {
+                workflow,
+                expected_revision: None,
+            },
+        )?;
+        Ok(InstantiatedTemplate {
+            template_id: template.id,
+            workflow: published,
+            supporting,
+        })
+    }
+}

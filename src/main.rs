@@ -21,6 +21,7 @@ mod session_api;
 mod skill_registry_api;
 mod skills_api;
 mod supervision_cadence;
+mod workflow_resilience_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
 mod workflow_webhook_http;
@@ -803,6 +804,24 @@ fn app(
             }),
         )
         .route(
+            "/workflow-resilience.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-resilience.js"),
+                )
+            }),
+        )
+        .route(
+            "/workflow-templates.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-templates.js"),
+                )
+            }),
+        )
+        .route(
             "/agent-profiles.js",
             get(|| async {
                 (
@@ -850,6 +869,7 @@ fn app(
         .merge(session_api::routes())
         .merge(skill_registry_api::routes())
         .merge(mcp_connectors_api::routes())
+        .merge(workflow_resilience_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
