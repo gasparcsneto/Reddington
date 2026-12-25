@@ -1558,765 +1558,568 @@ fn app(
 async fn work(store: Store, id: String) {
     loop {
         let worker = id.clone();
-        match db(store.clone(), move |s| s.claim(&worker, now_ms())).await {
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Agent => {
-                let authorized = {
-                    let run_id = claim.run_id;
-                    let node_id = claim.node.id.clone();
-                    db(store.clone(), move |s| {
-                        s.authorize_agent_dispatch(run_id, &node_id)
-                    })
-                    .await
-                };
-                if authorized.is_err() {
-                    let claim_for_fail = claim.clone();
-                    let _ = db(store.clone(), move |s| {
-                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
-                    })
-                    .await;
-                    continue;
-                }
-                let prepared = {
-                    let run_id = claim.run_id;
-                    let node = claim.node.clone();
-                    let input = claim.input.clone();
-                    db(store.clone(), move |s| {
-                        let view = s.run(run_id)?;
-                        let workflow =
-                            WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
-                                .workflow;
-                        s.prepare_agent_dispatch(&workflow, &node, &input)
-                    })
-                    .await
-                };
-                let started = now_ms();
-                let outcome = match prepared {
-                    Ok(dispatch) => {
-                        let mut used_fallback = false;
-                        let reply = if reddington::agent_profiles::can_dispatch(&dispatch.provider)
+        let claimed = db(store.clone(), move |s| s.claim(&worker, now_ms())).await;
+        let run_id = match &claimed {
+            Ok(Some(claim)) => claim.run_id,
+            _ => {
+                settle_claim(store.clone(), claimed).await;
+                continue;
+            }
+        };
+        // Cancelling the run drops the step future, which kills any model,
+        // HTTP or sandbox helper process the step still has in flight.
+        tokio::select! {
+            _ = settle_claim(store.clone(), claimed) => {}
+            _ = token_streams::run_cancelled(store.clone(), run_id) => {
+                token_streams::abandon_run(run_id);
+            }
+        }
+    }
+}
+
+async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
+    match claimed {
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Agent => {
+            let authorized = {
+                let run_id = claim.run_id;
+                let node_id = claim.node.id.clone();
+                db(store.clone(), move |s| {
+                    s.authorize_agent_dispatch(run_id, &node_id)
+                })
+                .await
+            };
+            if authorized.is_err() {
+                let claim_for_fail = claim.clone();
+                let _ = db(store.clone(), move |s| {
+                    s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                })
+                .await;
+                return;
+            }
+            let prepared = {
+                let run_id = claim.run_id;
+                let node = claim.node.clone();
+                let input = claim.input.clone();
+                db(store.clone(), move |s| {
+                    let view = s.run(run_id)?;
+                    let workflow =
+                        WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
+                            .workflow;
+                    s.prepare_agent_dispatch(&workflow, &node, &input)
+                })
+                .await
+            };
+            let started = now_ms();
+            let outcome = match prepared {
+                Ok(dispatch) => {
+                    let mut used_fallback = false;
+                    let reply = if reddington::agent_profiles::can_dispatch(&dispatch.provider) {
+                        match reddington::workflow_model::dispatch(
+                            &reddington::agent_profiles::dispatch_request(&dispatch, false),
+                        )
+                        .await
                         {
-                            match reddington::workflow_model::dispatch(
-                                &reddington::agent_profiles::dispatch_request(&dispatch, false),
-                            )
-                            .await
+                            Ok(text) => Ok(text),
+                            Err(_)
+                                if dispatch
+                                    .fallback
+                                    .as_ref()
+                                    .is_some_and(reddington::agent_profiles::can_dispatch) =>
                             {
-                                Ok(text) => Ok(text),
-                                Err(_)
-                                    if dispatch
-                                        .fallback
-                                        .as_ref()
-                                        .is_some_and(reddington::agent_profiles::can_dispatch) =>
-                                {
-                                    used_fallback = true;
-                                    reddington::workflow_model::dispatch(
-                                        &reddington::agent_profiles::dispatch_request(
-                                            &dispatch, true,
-                                        ),
-                                    )
-                                    .await
-                                }
-                                Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
-                                    &dispatch.route,
-                                    &claim.input,
-                                )),
+                                used_fallback = true;
+                                reddington::workflow_model::dispatch(
+                                    &reddington::agent_profiles::dispatch_request(&dispatch, true),
+                                )
+                                .await
                             }
-                        } else if dispatch
-                            .fallback
-                            .as_ref()
-                            .is_some_and(reddington::agent_profiles::can_dispatch)
-                        {
-                            used_fallback = true;
-                            match reddington::workflow_model::dispatch(
-                                &reddington::agent_profiles::dispatch_request(&dispatch, true),
-                            )
-                            .await
-                            {
-                                Ok(text) => Ok(text),
-                                Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
-                                    &dispatch.route,
-                                    &claim.input,
-                                )),
-                            }
-                        } else {
-                            Ok(reddington::sqlite::SqliteStore::local_agent_reply(
+                            Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
                                 &dispatch.route,
                                 &claim.input,
-                            ))
-                        };
-                        match reply {
-                            Ok(text) => {
-                                let repaired =
-                                    repair_schema_reply(store.clone(), &claim.node, text).await;
-                                let route = dispatch.route.clone();
-                                let prompt = dispatch.prompt.clone();
-                                let node = claim.node.clone();
-                                let input = claim.input.clone();
-                                let run_id = claim.run_id;
-                                let duration = now_ms().saturating_sub(started);
-                                db(store.clone(), move |s| {
-                                    let mut output = s.apply_agent_reply(
-                                        &node,
-                                        input,
-                                        &route,
-                                        &repaired,
-                                        used_fallback,
-                                    )?;
-                                    let workflow = {
-                                        let view = s.run(run_id)?;
-                                        WorkflowStore::revision(
-                                            s,
-                                            &view.workflow_id,
-                                            Some(view.revision),
-                                        )?
-                                        .workflow
-                                    };
-                                    let depth = reddington::agent_profiles::guard_delegation(
-                                        &workflow,
-                                        &node,
-                                        route.max_depth,
-                                    )
-                                    .unwrap_or(1);
-                                    s.record_delegation_trace(
-                                        reddington::agent_profiles::TraceWrite {
-                                            run_id,
-                                            node_id: &node.id,
-                                            route: &route,
-                                            status: "succeeded",
-                                            depth,
-                                            duration_ms: Some(duration),
-                                            summary: Some(&repaired),
-                                            output: Some(&output),
-                                            now: now_ms(),
-                                        },
-                                    )?;
-                                    if let Ok(steps) = s.record_agent_node_steps(
-                                        reddington::run_agent_steps::AgentNodeTrace {
-                                            run_id,
-                                            node: &node,
-                                            route: &route,
-                                            prompt: &prompt,
-                                            reply: &repaired,
-                                            duration_ms: duration,
-                                            status: "ok",
-                                            now: now_ms(),
-                                        },
-                                    ) {
-                                        let _ = reddington::sqlite::SqliteStore::attach_agent_steps(
-                                            &mut output,
-                                            &steps,
-                                        );
-                                    }
-                                    Ok(output)
-                                })
-                                .await
-                                .map_err(|_| Failure::InvalidOutput)
-                            }
-                            Err(failure) => Err(failure),
+                            )),
                         }
-                    }
-                    Err(_) => Err(Failure::InvalidOutput),
-                };
-                let finished = db(store.clone(), move |s| match outcome {
-                    Ok(output) => s.finish(&claim, &output, now_ms()),
-                    Err(failure) => s.fail(&claim, failure, now_ms()),
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle an agent step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Crew => {
-                if reddington::workflow_pin::is_pinned(&claim.node) {
-                    let finished = db(store.clone(), move |s| {
-                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
-                        s.finish(&claim, &output, now_ms())
-                    })
-                    .await;
-                    if finished.is_err() {
-                        eprintln!("worker could not settle a pinned crew step");
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                    continue;
-                }
-                let authorized = {
-                    let run_id = claim.run_id;
-                    let node_id = claim.node.id.clone();
-                    db(store.clone(), move |s| {
-                        s.authorize_llm_dispatch(run_id, &node_id)
-                    })
-                    .await
-                };
-                if authorized.is_err() {
-                    let claim_for_fail = claim.clone();
-                    let _ = db(store.clone(), move |s| {
-                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
-                    })
-                    .await;
-                    continue;
-                }
-                let crew_started = now_ms();
-                let outcome = run_crew_claim(store.clone(), &claim).await;
-                let finished = db(store.clone(), move |s| match outcome {
-                    Ok((binding, transcript, members_ran, final_output)) => {
-                        let duration = now_ms().saturating_sub(crew_started);
-                        if let Ok(view) = s.run(claim.run_id)
-                            && let Ok(task) =
-                                s.crew_task(&view.workflow_id, &claim.node, &claim.input)
-                        {
-                            let _ = s.record_crew_node_steps(
-                                reddington::run_agent_steps::CrewNodeTrace {
-                                    run_id: claim.run_id,
-                                    node: &claim.node,
-                                    task: &task,
-                                    transcript: &transcript,
-                                    final_output: &final_output,
-                                    duration_ms: duration,
-                                    now: now_ms(),
-                                },
-                            );
-                        }
-                        s.finish_crew(
-                            &claim,
-                            &binding,
-                            transcript,
-                            members_ran,
-                            &final_output,
-                            now_ms(),
-                        )
-                    }
-                    Err(failure) => s.fail(&claim, failure, now_ms()),
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a crew step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Router => {
-                if reddington::workflow_pin::is_pinned(&claim.node) {
-                    let finished = db(store.clone(), move |s| {
-                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
-                        s.finish(&claim, &output, now_ms())
-                    })
-                    .await;
-                    if finished.is_err() {
-                        eprintln!("worker could not settle a pinned router step");
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                    continue;
-                }
-                let authorized = {
-                    let run_id = claim.run_id;
-                    let node_id = claim.node.id.clone();
-                    db(store.clone(), move |s| {
-                        s.authorize_llm_dispatch(run_id, &node_id)
-                    })
-                    .await
-                };
-                if authorized.is_err() {
-                    let claim_for_fail = claim.clone();
-                    let _ = db(store.clone(), move |s| {
-                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
-                    })
-                    .await;
-                    continue;
-                }
-                let outcome = run_router_claim(store.clone(), &claim).await;
-                let outcome = match outcome {
-                    Ok((binding, routed_to, attempts, output)) => {
-                        let repaired =
-                            repair_schema_reply(store.clone(), &claim.node, output).await;
-                        Ok((binding, routed_to, attempts, repaired))
-                    }
-                    Err(failure) => Err(failure),
-                };
-                let finished = db(store.clone(), move |s| match outcome {
-                    Ok((binding, routed_to, attempts, output)) => {
-                        s.finish_router(&claim, &binding, &routed_to, attempts, &output, now_ms())
-                    }
-                    Err(failure) => s.fail(&claim, failure, now_ms()),
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a router step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Knowledge => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_knowledge_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a knowledge step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Transform => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_transform_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a transform step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Code => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_code_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a code step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Guardrail => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_guardrail_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a guardrail step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Media => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_media_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a media step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Cache => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_cache_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a cache step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::DataTable => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_data_table_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a data_table step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::WebExtract => {
-                if reddington::workflow_pin::is_pinned(&claim.node) {
-                    let finished = db(store.clone(), move |s| {
-                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
-                        s.finish(&claim, &output, now_ms())
-                    })
-                    .await;
-                    if finished.is_err() {
-                        eprintln!("worker could not settle a pinned web_extract step");
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                    continue;
-                }
-                let authorized = {
-                    let run_id = claim.run_id;
-                    let node_id = claim.node.id.clone();
-                    db(store.clone(), move |s| {
-                        s.authorize_llm_dispatch(run_id, &node_id)
-                    })
-                    .await
-                };
-                if authorized.is_err() {
-                    let claim_for_fail = claim.clone();
-                    let _ = db(store.clone(), move |s| {
-                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
-                    })
-                    .await;
-                    continue;
-                }
-                let prepared = {
-                    let run_id = claim.run_id;
-                    let node = claim.node.clone();
-                    let input = claim.input.clone();
-                    db(store.clone(), move |s| {
-                        let view = s.run(run_id)?;
-                        s.prepare_web_extract(&view.workflow_id, &node, &input)
-                    })
-                    .await
-                };
-                match prepared {
-                    Ok(request) => match reddington::workflow_web_extract::dispatch(&request).await
+                    } else if dispatch
+                        .fallback
+                        .as_ref()
+                        .is_some_and(reddington::agent_profiles::can_dispatch)
                     {
-                        Ok(extracted) => {
-                            let finished = db(store.clone(), move |s| {
-                                s.settle_web_extract_claim(&claim, &extracted, now_ms())
+                        used_fallback = true;
+                        match reddington::workflow_model::dispatch(
+                            &reddington::agent_profiles::dispatch_request(&dispatch, true),
+                        )
+                        .await
+                        {
+                            Ok(text) => Ok(text),
+                            Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
+                                &dispatch.route,
+                                &claim.input,
+                            )),
+                        }
+                    } else {
+                        Ok(reddington::sqlite::SqliteStore::local_agent_reply(
+                            &dispatch.route,
+                            &claim.input,
+                        ))
+                    };
+                    match reply {
+                        Ok(text) => {
+                            let repaired =
+                                repair_schema_reply(store.clone(), &claim.node, text).await;
+                            let route = dispatch.route.clone();
+                            let prompt = dispatch.prompt.clone();
+                            let node = claim.node.clone();
+                            let input = claim.input.clone();
+                            let run_id = claim.run_id;
+                            let duration = now_ms().saturating_sub(started);
+                            db(store.clone(), move |s| {
+                                let mut output = s.apply_agent_reply(
+                                    &node,
+                                    input,
+                                    &route,
+                                    &repaired,
+                                    used_fallback,
+                                )?;
+                                let workflow = {
+                                    let view = s.run(run_id)?;
+                                    WorkflowStore::revision(
+                                        s,
+                                        &view.workflow_id,
+                                        Some(view.revision),
+                                    )?
+                                    .workflow
+                                };
+                                let depth = reddington::agent_profiles::guard_delegation(
+                                    &workflow,
+                                    &node,
+                                    route.max_depth,
+                                )
+                                .unwrap_or(1);
+                                s.record_delegation_trace(
+                                    reddington::agent_profiles::TraceWrite {
+                                        run_id,
+                                        node_id: &node.id,
+                                        route: &route,
+                                        status: "succeeded",
+                                        depth,
+                                        duration_ms: Some(duration),
+                                        summary: Some(&repaired),
+                                        output: Some(&output),
+                                        now: now_ms(),
+                                    },
+                                )?;
+                                if let Ok(steps) = s.record_agent_node_steps(
+                                    reddington::run_agent_steps::AgentNodeTrace {
+                                        run_id,
+                                        node: &node,
+                                        route: &route,
+                                        prompt: &prompt,
+                                        reply: &repaired,
+                                        duration_ms: duration,
+                                        status: "ok",
+                                        now: now_ms(),
+                                    },
+                                ) {
+                                    let _ = reddington::sqlite::SqliteStore::attach_agent_steps(
+                                        &mut output,
+                                        &steps,
+                                    );
+                                }
+                                Ok(output)
                             })
-                            .await;
-                            if finished.is_err() {
-                                eprintln!("worker could not settle a web_extract step");
-                                tokio::time::sleep(Duration::from_millis(250)).await;
-                            }
+                            .await
+                            .map_err(|_| Failure::InvalidOutput)
                         }
-                        Err(failure) => {
-                            let finished =
-                                db(store.clone(), move |s| s.fail(&claim, failure, now_ms())).await;
-                            if finished.is_err() {
-                                eprintln!("worker could not fail a web_extract step");
-                                tokio::time::sleep(Duration::from_millis(250)).await;
-                            }
-                        }
-                    },
-                    Err(_) => {
+                        Err(failure) => Err(failure),
+                    }
+                }
+                Err(_) => Err(Failure::InvalidOutput),
+            };
+            let finished = db(store.clone(), move |s| match outcome {
+                Ok(output) => s.finish(&claim, &output, now_ms()),
+                Err(failure) => s.fail(&claim, failure, now_ms()),
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle an agent step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Crew => {
+            if reddington::workflow_pin::is_pinned(&claim.node) {
+                let finished = db(store.clone(), move |s| {
+                    let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                    s.finish(&claim, &output, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a pinned crew step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                return;
+            }
+            let authorized = {
+                let run_id = claim.run_id;
+                let node_id = claim.node.id.clone();
+                db(store.clone(), move |s| {
+                    s.authorize_llm_dispatch(run_id, &node_id)
+                })
+                .await
+            };
+            if authorized.is_err() {
+                let claim_for_fail = claim.clone();
+                let _ = db(store.clone(), move |s| {
+                    s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                })
+                .await;
+                return;
+            }
+            let crew_started = now_ms();
+            let outcome = run_crew_claim(store.clone(), &claim).await;
+            let finished = db(store.clone(), move |s| match outcome {
+                Ok((binding, transcript, members_ran, final_output)) => {
+                    let duration = now_ms().saturating_sub(crew_started);
+                    if let Ok(view) = s.run(claim.run_id)
+                        && let Ok(task) = s.crew_task(&view.workflow_id, &claim.node, &claim.input)
+                    {
+                        let _ =
+                            s.record_crew_node_steps(reddington::run_agent_steps::CrewNodeTrace {
+                                run_id: claim.run_id,
+                                node: &claim.node,
+                                task: &task,
+                                transcript: &transcript,
+                                final_output: &final_output,
+                                duration_ms: duration,
+                                now: now_ms(),
+                            });
+                    }
+                    s.finish_crew(
+                        &claim,
+                        &binding,
+                        transcript,
+                        members_ran,
+                        &final_output,
+                        now_ms(),
+                    )
+                }
+                Err(failure) => s.fail(&claim, failure, now_ms()),
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a crew step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Router => {
+            if reddington::workflow_pin::is_pinned(&claim.node) {
+                let finished = db(store.clone(), move |s| {
+                    let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                    s.finish(&claim, &output, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a pinned router step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                return;
+            }
+            let authorized = {
+                let run_id = claim.run_id;
+                let node_id = claim.node.id.clone();
+                db(store.clone(), move |s| {
+                    s.authorize_llm_dispatch(run_id, &node_id)
+                })
+                .await
+            };
+            if authorized.is_err() {
+                let claim_for_fail = claim.clone();
+                let _ = db(store.clone(), move |s| {
+                    s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                })
+                .await;
+                return;
+            }
+            let outcome = run_router_claim(store.clone(), &claim).await;
+            let outcome = match outcome {
+                Ok((binding, routed_to, attempts, output)) => {
+                    let repaired = repair_schema_reply(store.clone(), &claim.node, output).await;
+                    Ok((binding, routed_to, attempts, repaired))
+                }
+                Err(failure) => Err(failure),
+            };
+            let finished = db(store.clone(), move |s| match outcome {
+                Ok((binding, routed_to, attempts, output)) => {
+                    s.finish_router(&claim, &binding, &routed_to, attempts, &output, now_ms())
+                }
+                Err(failure) => s.fail(&claim, failure, now_ms()),
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a router step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Knowledge => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_knowledge_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a knowledge step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Transform => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_transform_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a transform step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Code => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_code_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a code step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Guardrail => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_guardrail_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a guardrail step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Media => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_media_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a media step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Cache => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_cache_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a cache step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::DataTable => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_data_table_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a data_table step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::WebExtract => {
+            if reddington::workflow_pin::is_pinned(&claim.node) {
+                let finished = db(store.clone(), move |s| {
+                    let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                    s.finish(&claim, &output, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a pinned web_extract step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                return;
+            }
+            let authorized = {
+                let run_id = claim.run_id;
+                let node_id = claim.node.id.clone();
+                db(store.clone(), move |s| {
+                    s.authorize_llm_dispatch(run_id, &node_id)
+                })
+                .await
+            };
+            if authorized.is_err() {
+                let claim_for_fail = claim.clone();
+                let _ = db(store.clone(), move |s| {
+                    s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                })
+                .await;
+                return;
+            }
+            let prepared = {
+                let run_id = claim.run_id;
+                let node = claim.node.clone();
+                let input = claim.input.clone();
+                db(store.clone(), move |s| {
+                    let view = s.run(run_id)?;
+                    s.prepare_web_extract(&view.workflow_id, &node, &input)
+                })
+                .await
+            };
+            match prepared {
+                Ok(request) => match reddington::workflow_web_extract::dispatch(&request).await {
+                    Ok(extracted) => {
                         let finished = db(store.clone(), move |s| {
-                            s.fail(&claim, Failure::InvalidOutput, now_ms())
+                            s.settle_web_extract_claim(&claim, &extracted, now_ms())
                         })
                         .await;
                         if finished.is_err() {
-                            eprintln!("worker could not fail a web_extract prepare");
+                            eprintln!("worker could not settle a web_extract step");
                             tokio::time::sleep(Duration::from_millis(250)).await;
                         }
                     }
+                    Err(failure) => {
+                        let finished =
+                            db(store.clone(), move |s| s.fail(&claim, failure, now_ms())).await;
+                        if finished.is_err() {
+                            eprintln!("worker could not fail a web_extract step");
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    }
+                },
+                Err(_) => {
+                    let finished = db(store.clone(), move |s| {
+                        s.fail(&claim, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not fail a web_extract prepare");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
                 }
             }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Notify => {
-                if reddington::workflow_pin::is_pinned(&claim.node) {
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Notify => {
+            if reddington::workflow_pin::is_pinned(&claim.node) {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_notify_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a pinned notify step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                return;
+            }
+            let prepared = {
+                let claim_for_prepare = claim.clone();
+                db(store.clone(), move |s| {
+                    s.prepare_notify_claim_result(&claim_for_prepare)
+                })
+                .await
+            };
+            match prepared {
+                Ok(Ok(prepared)) if !prepared.live => {
                     let finished = db(store.clone(), move |s| {
                         s.execute_notify_claim(&claim, now_ms())
                     })
                     .await;
                     if finished.is_err() {
-                        eprintln!("worker could not settle a pinned notify step");
+                        eprintln!("worker could not settle a notify step");
                         tokio::time::sleep(Duration::from_millis(250)).await;
                     }
-                    continue;
                 }
-                let prepared = {
-                    let claim_for_prepare = claim.clone();
-                    db(store.clone(), move |s| {
-                        s.prepare_notify_claim_result(&claim_for_prepare)
-                    })
-                    .await
-                };
-                match prepared {
-                    Ok(Ok(prepared)) if !prepared.live => {
-                        let finished = db(store.clone(), move |s| {
-                            s.execute_notify_claim(&claim, now_ms())
-                        })
-                        .await;
-                        if finished.is_err() {
-                            eprintln!("worker could not settle a notify step");
-                            tokio::time::sleep(Duration::from_millis(250)).await;
-                        }
-                    }
-                    Ok(Ok(prepared)) => {
-                        let dispatched =
-                            reddington::workflow_notify::dispatch_live(&prepared).await;
-                        let finished = db(store.clone(), move |s| {
-                            let view = s.run(claim.run_id)?;
-                            let workspace_id = s
-                                .workflow_workspace_id(&view.workflow_id)
-                                .unwrap_or_else(|_| {
-                                    reddington::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
-                                });
-                            match dispatched {
-                                Ok(code) if (200..300).contains(&code) => {
-                                    let output = s.settle_notify(
-                                        &workspace_id,
-                                        claim.run_id,
-                                        &claim.node.id,
-                                        &prepared,
-                                        Some(code),
-                                        None,
-                                        &claim.input,
-                                    )?;
-                                    s.finish(&claim, &output, now_ms())
-                                }
-                                Ok(code) => s.fail_notify_claim(
-                                    &claim,
-                                    Some(&prepared),
-                                    format!("notify HTTP dispatch returned status {code}"),
-                                    now_ms(),
-                                ),
-                                Err(error) => {
-                                    s.fail_notify_claim(&claim, Some(&prepared), error, now_ms())
-                                }
-                            }
-                        })
-                        .await;
-                        if finished.is_err() {
-                            eprintln!("worker could not settle a live notify step");
-                            tokio::time::sleep(Duration::from_millis(250)).await;
-                        }
-                    }
-                    Ok(Err(message)) => {
-                        let finished = db(store.clone(), move |s| {
-                            s.fail_notify_claim(&claim, None, message, now_ms())
-                        })
-                        .await;
-                        if finished.is_err() {
-                            eprintln!("worker could not fail a notify step");
-                            tokio::time::sleep(Duration::from_millis(250)).await;
-                        }
-                    }
-                    Err(_) => {
-                        let finished = db(store.clone(), move |s| {
-                            s.fail_notify_claim(
-                                &claim,
-                                None,
-                                "notify node could not be prepared".into(),
-                                now_ms(),
-                            )
-                        })
-                        .await;
-                        if finished.is_err() {
-                            eprintln!("worker could not fail a notify step");
-                            tokio::time::sleep(Duration::from_millis(250)).await;
-                        }
-                    }
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Loop => {
-                if reddington::workflow_pin::is_pinned(&claim.node) {
+                Ok(Ok(prepared)) => {
+                    let dispatched = reddington::workflow_notify::dispatch_live(&prepared).await;
                     let finished = db(store.clone(), move |s| {
-                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
-                        s.finish(&claim, &output, now_ms())
-                    })
-                    .await;
-                    if finished.is_err() {
-                        eprintln!("worker could not settle a pinned loop step");
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                    continue;
-                }
-                let action = claim
-                    .node
-                    .loop_node
-                    .as_ref()
-                    .map(|binding| binding.action_kind);
-                if matches!(
-                    action,
-                    Some(
-                        reddington::workflow_loop::LoopActionKind::Llm
-                            | reddington::workflow_loop::LoopActionKind::Router
-                    )
-                ) {
-                    let authorized = {
-                        let run_id = claim.run_id;
-                        let node_id = claim.node.id.clone();
-                        db(store.clone(), move |s| {
-                            s.authorize_llm_dispatch(run_id, &node_id)
-                        })
-                        .await
-                    };
-                    if authorized.is_err() {
-                        let claim_for_fail = claim.clone();
-                        let _ = db(store.clone(), move |s| {
-                            s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
-                        })
-                        .await;
-                        continue;
-                    }
-                    let outcome = run_loop_provider_claim(store.clone(), &claim).await;
-                    let finished = db(store.clone(), move |s| match outcome {
-                        Ok(output) => {
-                            s.record_loop_progress(
-                                claim.run_id,
-                                &claim.node.id,
-                                &output,
-                                now_ms(),
-                            )?;
-                            s.finish(&claim, &output, now_ms())
-                        }
-                        Err(failure) => s.fail(&claim, failure, now_ms()),
-                    })
-                    .await;
-                    if finished.is_err() {
-                        eprintln!("worker could not settle a loop step");
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                } else {
-                    let finished = db(store.clone(), move |s| {
-                        s.execute_loop_claim(&claim, now_ms())
-                    })
-                    .await;
-                    if finished.is_err() {
-                        eprintln!("worker could not settle a loop step");
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Http => {
-                let authorized = {
-                    let run_id = claim.run_id;
-                    let node_id = claim.node.id.clone();
-                    db(store.clone(), move |s| {
-                        s.authorize_llm_dispatch(run_id, &node_id)
-                    })
-                    .await
-                };
-                if authorized.is_err() {
-                    let claim_for_fail = claim.clone();
-                    let _ = db(store.clone(), move |s| {
-                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
-                    })
-                    .await;
-                    continue;
-                }
-                let prepared = {
-                    let run_id = claim.run_id;
-                    let node = claim.node.clone();
-                    let input = claim.input.clone();
-                    db(store.clone(), move |s| {
-                        let view = s.run(run_id)?;
-                        s.prepare_http(&view.workflow_id, &node, &input)
-                    })
-                    .await
-                };
-                let outcome = match prepared {
-                    Ok(request) => match reddington::workflow_http::dispatch(&request).await {
-                        Ok(response) => {
-                            reddington::workflow_http::apply_response(claim.input.clone(), response)
-                                .map_err(|_| Failure::InvalidOutput)
-                        }
-                        Err(failure) => Err(failure),
-                    },
-                    Err(_) => Err(Failure::InvalidOutput),
-                };
-                let finished = db(store.clone(), move |s| match outcome {
-                    Ok(output) => s.finish(&claim, &output, now_ms()),
-                    Err(failure) => s.fail(&claim, failure, now_ms()),
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle an HTTP step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Memory => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_memory_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a memory step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Checkpoint => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_checkpoint_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a checkpoint step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Subworkflow => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_subworkflow_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle a subworkflow step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::McpTool => {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_mcp_tool_claim(&claim, now_ms())
-                })
-                .await;
-                if finished.is_err() {
-                    eprintln!("worker could not settle an MCP tool step");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
-            }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Compare => {
-                let authorized = {
-                    let run_id = claim.run_id;
-                    let node_id = claim.node.id.clone();
-                    db(store.clone(), move |s| {
-                        s.authorize_llm_dispatch(run_id, &node_id)
-                    })
-                    .await
-                };
-                if authorized.is_err() {
-                    let claim_for_fail = claim.clone();
-                    let _ = db(store.clone(), move |s| {
-                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
-                    })
-                    .await;
-                    continue;
-                }
-                let prepared = {
-                    let run_id = claim.run_id;
-                    let node = claim.node.clone();
-                    let input = claim.input.clone();
-                    db(store.clone(), move |s| {
-                        let view = s.run(run_id)?;
-                        let workflow =
-                            WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
-                                .workflow;
-                        s.prepare_compare(&workflow, &node, &input)
-                    })
-                    .await
-                };
-                let outcome = match prepared {
-                    Ok((binding, _prompt, candidates)) => {
-                        let mut outcomes = Vec::new();
-                        for candidate in &candidates {
-                            outcomes.push(
-                                reddington::workflow_compare::dispatch_candidate(
-                                    candidate,
+                        let view = s.run(claim.run_id)?;
+                        let workspace_id = s
+                            .workflow_workspace_id(&view.workflow_id)
+                            .unwrap_or_else(|_| {
+                                reddington::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
+                            });
+                        match dispatched {
+                            Ok(code) if (200..300).contains(&code) => {
+                                let output = s.settle_notify(
+                                    &workspace_id,
+                                    claim.run_id,
+                                    &claim.node.id,
+                                    &prepared,
+                                    Some(code),
+                                    None,
                                     &claim.input,
-                                )
-                                .await,
-                            );
-                        }
-                        match reddington::workflow_compare::apply_strategy(
-                            &claim.node,
-                            &claim.input,
-                            &binding,
-                            outcomes,
-                        ) {
-                            Ok((output, results)) => {
-                                let run_id = claim.run_id;
-                                let node_id = claim.node.id.clone();
-                                let persisted = db(store.clone(), move |s| {
-                                    s.persist_compare_results(run_id, &node_id, &results)
-                                })
-                                .await;
-                                if persisted.is_err() {
-                                    Err(Failure::InvalidOutput)
-                                } else {
-                                    Ok(output)
-                                }
+                                )?;
+                                s.finish(&claim, &output, now_ms())
                             }
-                            Err(_) => Err(Failure::InvalidOutput),
+                            Ok(code) => s.fail_notify_claim(
+                                &claim,
+                                Some(&prepared),
+                                format!("notify HTTP dispatch returned status {code}"),
+                                now_ms(),
+                            ),
+                            Err(error) => {
+                                s.fail_notify_claim(&claim, Some(&prepared), error, now_ms())
+                            }
                         }
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a live notify step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
                     }
-                    Err(_) => Err(Failure::InvalidOutput),
-                };
-                let finished = db(store.clone(), move |s| match outcome {
-                    Ok(output) => s.finish(&claim, &output, now_ms()),
-                    Err(failure) => s.fail(&claim, failure, now_ms()),
+                }
+                Ok(Err(message)) => {
+                    let finished = db(store.clone(), move |s| {
+                        s.fail_notify_claim(&claim, None, message, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not fail a notify step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                }
+                Err(_) => {
+                    let finished = db(store.clone(), move |s| {
+                        s.fail_notify_claim(
+                            &claim,
+                            None,
+                            "notify node could not be prepared".into(),
+                            now_ms(),
+                        )
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not fail a notify step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                }
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Loop => {
+            if reddington::workflow_pin::is_pinned(&claim.node) {
+                let finished = db(store.clone(), move |s| {
+                    let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                    s.finish(&claim, &output, now_ms())
                 })
                 .await;
                 if finished.is_err() {
-                    eprintln!("worker could not settle a compare step");
+                    eprintln!("worker could not settle a pinned loop step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
+                return;
             }
-            Ok(Some(claim)) if claim.node.kind == NodeKind::Llm => {
+            let action = claim
+                .node
+                .loop_node
+                .as_ref()
+                .map(|binding| binding.action_kind);
+            if matches!(
+                action,
+                Some(
+                    reddington::workflow_loop::LoopActionKind::Llm
+                        | reddington::workflow_loop::LoopActionKind::Router
+                )
+            ) {
                 let authorized = {
                     let run_id = claim.run_id;
                     let node_id = claim.node.id.clone();
@@ -2331,79 +2134,279 @@ async fn work(store: Store, id: String) {
                         s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
                     })
                     .await;
-                    continue;
+                    return;
                 }
-                let prepared = {
-                    let run_id = claim.run_id;
-                    let node = claim.node.clone();
-                    let input = claim.input.clone();
-                    db(store.clone(), move |s| {
-                        let view = s.run(run_id)?;
-                        let mut request = reddington::workflow_model::prepare(s, &node, &input)?;
-                        request.prompt = s.interpolate_workflow_text(
-                            &view.workflow_id,
-                            &request.prompt,
-                            &input,
-                        )?;
-                        Ok(request)
-                    })
-                    .await
-                };
-                let outcome = match prepared {
-                    Ok(request) => {
-                        let (run_id, node_id) = (claim.run_id, claim.node.id.clone());
-                        token_streams::begin_run_node(run_id, &node_id);
-                        let streamed = reddington::workflow_model::dispatch_stream(
-                            &request,
-                            |delta| token_streams::publish_run(run_id, &node_id, delta),
-                            token_streams::run_closed(store.clone(), run_id),
-                        )
-                        .await;
-                        token_streams::finish_run_node(run_id, &node_id);
-                        match streamed {
-                            Ok(reddington::workflow_model::StreamEnd::Completed(text)) => {
-                                let repaired =
-                                    repair_schema_reply(store.clone(), &claim.node, text).await;
-                                reddington::workflow_model::apply_reply(
-                                    &claim.node,
-                                    claim.input.clone(),
-                                    &repaired,
-                                )
-                                .map_err(|_| Failure::InvalidOutput)
-                            }
-                            // The run was cancelled or closed; its steps are already settled.
-                            Ok(reddington::workflow_model::StreamEnd::Cancelled(_)) => continue,
-                            Err(failure) => Err(failure),
-                        }
-                    }
-                    Err(_) => Err(Failure::InvalidOutput),
-                };
+                let outcome = run_loop_provider_claim(store.clone(), &claim).await;
                 let finished = db(store.clone(), move |s| match outcome {
-                    Ok(output) => s.finish(&claim, &output, now_ms()),
+                    Ok(output) => {
+                        s.record_loop_progress(claim.run_id, &claim.node.id, &output, now_ms())?;
+                        s.finish(&claim, &output, now_ms())
+                    }
                     Err(failure) => s.fail(&claim, failure, now_ms()),
                 })
                 .await;
                 if finished.is_err() {
-                    eprintln!("worker could not settle a model step");
+                    eprintln!("worker could not settle a loop step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            } else {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_loop_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a loop step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
-            Ok(Some(claim)) => {
-                if db(store.clone(), move |s| {
-                    finish_claim(s, &PureExecutor, &claim, now_ms)
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Http => {
+            let authorized = {
+                let run_id = claim.run_id;
+                let node_id = claim.node.id.clone();
+                db(store.clone(), move |s| {
+                    s.authorize_llm_dispatch(run_id, &node_id)
                 })
                 .await
-                .is_err()
-                {
-                    eprintln!("worker could not advance the queue");
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
+            };
+            if authorized.is_err() {
+                let claim_for_fail = claim.clone();
+                let _ = db(store.clone(), move |s| {
+                    s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                })
+                .await;
+                return;
             }
-            Ok(None) => tokio::time::sleep(Duration::from_millis(35)).await,
-            Err(_) => {
+            let prepared = {
+                let run_id = claim.run_id;
+                let node = claim.node.clone();
+                let input = claim.input.clone();
+                db(store.clone(), move |s| {
+                    let view = s.run(run_id)?;
+                    s.prepare_http(&view.workflow_id, &node, &input)
+                })
+                .await
+            };
+            let outcome = match prepared {
+                Ok(request) => match reddington::workflow_http::dispatch(&request).await {
+                    Ok(response) => {
+                        reddington::workflow_http::apply_response(claim.input.clone(), response)
+                            .map_err(|_| Failure::InvalidOutput)
+                    }
+                    Err(failure) => Err(failure),
+                },
+                Err(_) => Err(Failure::InvalidOutput),
+            };
+            let finished = db(store.clone(), move |s| match outcome {
+                Ok(output) => s.finish(&claim, &output, now_ms()),
+                Err(failure) => s.fail(&claim, failure, now_ms()),
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle an HTTP step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Memory => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_memory_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a memory step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Checkpoint => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_checkpoint_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a checkpoint step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Subworkflow => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_subworkflow_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a subworkflow step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::McpTool => {
+            let finished = db(store.clone(), move |s| {
+                s.execute_mcp_tool_claim(&claim, now_ms())
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle an MCP tool step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Compare => {
+            let authorized = {
+                let run_id = claim.run_id;
+                let node_id = claim.node.id.clone();
+                db(store.clone(), move |s| {
+                    s.authorize_llm_dispatch(run_id, &node_id)
+                })
+                .await
+            };
+            if authorized.is_err() {
+                let claim_for_fail = claim.clone();
+                let _ = db(store.clone(), move |s| {
+                    s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                })
+                .await;
+                return;
+            }
+            let prepared = {
+                let run_id = claim.run_id;
+                let node = claim.node.clone();
+                let input = claim.input.clone();
+                db(store.clone(), move |s| {
+                    let view = s.run(run_id)?;
+                    let workflow =
+                        WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
+                            .workflow;
+                    s.prepare_compare(&workflow, &node, &input)
+                })
+                .await
+            };
+            let outcome = match prepared {
+                Ok((binding, _prompt, candidates)) => {
+                    let mut outcomes = Vec::new();
+                    for candidate in &candidates {
+                        outcomes.push(
+                            reddington::workflow_compare::dispatch_candidate(
+                                candidate,
+                                &claim.input,
+                            )
+                            .await,
+                        );
+                    }
+                    match reddington::workflow_compare::apply_strategy(
+                        &claim.node,
+                        &claim.input,
+                        &binding,
+                        outcomes,
+                    ) {
+                        Ok((output, results)) => {
+                            let run_id = claim.run_id;
+                            let node_id = claim.node.id.clone();
+                            let persisted = db(store.clone(), move |s| {
+                                s.persist_compare_results(run_id, &node_id, &results)
+                            })
+                            .await;
+                            if persisted.is_err() {
+                                Err(Failure::InvalidOutput)
+                            } else {
+                                Ok(output)
+                            }
+                        }
+                        Err(_) => Err(Failure::InvalidOutput),
+                    }
+                }
+                Err(_) => Err(Failure::InvalidOutput),
+            };
+            let finished = db(store.clone(), move |s| match outcome {
+                Ok(output) => s.finish(&claim, &output, now_ms()),
+                Err(failure) => s.fail(&claim, failure, now_ms()),
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a compare step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) if claim.node.kind == NodeKind::Llm => {
+            let authorized = {
+                let run_id = claim.run_id;
+                let node_id = claim.node.id.clone();
+                db(store.clone(), move |s| {
+                    s.authorize_llm_dispatch(run_id, &node_id)
+                })
+                .await
+            };
+            if authorized.is_err() {
+                let claim_for_fail = claim.clone();
+                let _ = db(store.clone(), move |s| {
+                    s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                })
+                .await;
+                return;
+            }
+            let prepared = {
+                let run_id = claim.run_id;
+                let node = claim.node.clone();
+                let input = claim.input.clone();
+                db(store.clone(), move |s| {
+                    let view = s.run(run_id)?;
+                    let mut request = reddington::workflow_model::prepare(s, &node, &input)?;
+                    request.prompt =
+                        s.interpolate_workflow_text(&view.workflow_id, &request.prompt, &input)?;
+                    Ok(request)
+                })
+                .await
+            };
+            let outcome = match prepared {
+                Ok(request) => {
+                    let (run_id, node_id) = (claim.run_id, claim.node.id.clone());
+                    token_streams::begin_run_node(run_id, &node_id);
+                    let streamed = reddington::workflow_model::dispatch_stream(
+                        &request,
+                        |delta| token_streams::publish_run(run_id, &node_id, delta),
+                        token_streams::run_cancelled(store.clone(), run_id),
+                    )
+                    .await;
+                    token_streams::finish_run_node(run_id, &node_id);
+                    match streamed {
+                        Ok(reddington::workflow_model::StreamEnd::Completed(text)) => {
+                            let repaired =
+                                repair_schema_reply(store.clone(), &claim.node, text).await;
+                            reddington::workflow_model::apply_reply(
+                                &claim.node,
+                                claim.input.clone(),
+                                &repaired,
+                            )
+                            .map_err(|_| Failure::InvalidOutput)
+                        }
+                        // The run was cancelled or closed; its steps are already settled.
+                        Ok(reddington::workflow_model::StreamEnd::Cancelled(_)) => return,
+                        Err(failure) => Err(failure),
+                    }
+                }
+                Err(_) => Err(Failure::InvalidOutput),
+            };
+            let finished = db(store.clone(), move |s| match outcome {
+                Ok(output) => s.finish(&claim, &output, now_ms()),
+                Err(failure) => s.fail(&claim, failure, now_ms()),
+            })
+            .await;
+            if finished.is_err() {
+                eprintln!("worker could not settle a model step");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(Some(claim)) => {
+            if db(store.clone(), move |s| {
+                finish_claim(s, &PureExecutor, &claim, now_ms)
+            })
+            .await
+            .is_err()
+            {
                 eprintln!("worker could not advance the queue");
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
+        }
+        Ok(None) => tokio::time::sleep(Duration::from_millis(35)).await,
+        Err(_) => {
+            eprintln!("worker could not advance the queue");
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
 }
@@ -2449,6 +2452,7 @@ async fn repair_schema_reply(store: Store, node: &model::Node, reply: String) ->
         db(store, move |s| {
             let provider = s.model_provider(&provider_id)?;
             Ok(reddington::workflow_model::DispatchRequest {
+                system_prompt: None,
                 model_id: provider.model_id.clone(),
                 provider,
                 prompt,
@@ -2576,6 +2580,7 @@ async fn dispatch_loop_item(
                 db(store, move |s| {
                     let provider = s.model_provider(&provider_id)?;
                     Ok(reddington::workflow_model::DispatchRequest {
+                        system_prompt: None,
                         model_id: provider.model_id.clone(),
                         provider,
                         prompt,
@@ -2611,6 +2616,7 @@ async fn dispatch_loop_item(
                     db(store.clone(), move |s| {
                         let provider = s.model_provider(&provider_id)?;
                         Ok(reddington::workflow_model::DispatchRequest {
+                            system_prompt: None,
                             model_id: provider.model_id.clone(),
                             provider,
                             prompt,

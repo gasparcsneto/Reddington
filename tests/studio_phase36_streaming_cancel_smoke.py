@@ -1,6 +1,8 @@
 """Exercise token streaming and cancellation for chat, Arena, and llm nodes."""
 
+import base64
 import json
+import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +15,12 @@ from server_harness import launch, test_binary
 
 WORDS = ["alpha ", "beta ", "gamma ", "delta"]
 SLOW_CHUNKS = 200
-STATS = {"aborted": 0, "slow_chunks": 0}
+STATS = {"aborted": 0, "slow_chunks": 0, "http_started": 0, "http_finished": 0}
+SEEN = []
+PNG_1X1 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+PERSONA = "You are Raymond, a terse concierge."
 
 
 class MockHandler(BaseHTTPRequestHandler):
@@ -22,8 +29,33 @@ class MockHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
+    def do_GET(self):
+        """Slow endpoint for the http node: answers after 8 s unless the caller hangs up."""
+        STATS["http_started"] += 1
+        try:
+            for _ in range(80):
+                time.sleep(0.1)
+                self.connection.settimeout(0.001)
+                try:
+                    if self.connection.recv(1, 2) == b"":  # MSG_PEEK: peer closed
+                        STATS["aborted"] += 1
+                        return
+                except (BlockingIOError, TimeoutError, OSError):
+                    pass
+            self.connection.settimeout(None)
+            body = b'{"slow": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            STATS["http_finished"] += 1
+        except (BrokenPipeError, ConnectionResetError):
+            STATS["aborted"] += 1
+
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        SEEN.append(request)
         model = str(request.get("model", ""))
         if "plain" in model or not request.get("stream"):
             body = json.dumps({"choices": [{"message": {"content": "plain reply"}}]}).encode()
@@ -263,6 +295,70 @@ def main():
             assert [item["delta"] for item in named(flow, "token")] == WORDS, flow
             assert named(flow, "done")[0]["assistant"]["run_id"] == run_id, flow
             call(base, "/api/runs/999999/tokens/stream", status=404)
+
+            # The classic endpoint streams too when the client asks for SSE.
+            negotiated = sse(base, f"/api/chat/sessions/{session['id']}/messages", {"content": "negotiate"})
+            assert [item["delta"] for item in named(negotiated, "token")] == WORDS, negotiated
+
+            # Persona: stored on the session, sent as a system message, kept by forks.
+            persona = call(base, "/api/chat/sessions", method="POST", status=201, payload={
+                "title": "Persona", "mode": "direct_model", "provider_id": "phase36-fast",
+                "model_id": "fast-standard", "system_prompt": PERSONA})
+            assert persona["system_prompt"] == PERSONA, persona
+            turn = call(base, f"/api/chat/sessions/{persona['id']}/messages", method="POST",
+                        payload={"content": "who are you"})
+            assert SEEN[-1]["messages"][0] == {"role": "system", "content": PERSONA}, SEEN[-1]
+            assert SEEN[-1]["messages"][1]["role"] == "user", SEEN[-1]
+            fork = call(base, f"/api/chat/sessions/{persona['id']}/fork", method="POST",
+                        payload={"from_message_id": turn["user"]["id"]}, status=201)
+            forked = fork.get("session", fork)
+            assert call(base, f"/api/chat/sessions/{forked['id']}")["system_prompt"] == PERSONA, fork
+            cleared = call(base, f"/api/chat/sessions/{persona['id']}", method="PATCH", payload={"system_prompt": ""})
+            assert "system_prompt" not in cleared, cleared
+            call(base, f"/api/chat/sessions/{persona['id']}", method="PATCH", status=400,
+                 payload={"system_prompt": "use sk-phase36secretsecretsecret"})
+            sse(base, f"/api/chat/sessions/{persona['id']}/messages/stream", {"content": "no persona"})
+            assert SEEN[-1]["messages"][0]["role"] == "user", SEEN[-1]
+
+            # Direct chat sends vault images to the model and documents as prompt text.
+            image = call(base, "/api/files/upload", method="POST", payload={
+                "filename": "dot.png", "mime_type": "image/png", "content_base64": PNG_1X1})
+            note = call(base, "/api/files/upload", method="POST", payload={
+                "filename": "note.txt", "mime_type": "text/plain",
+                "content_base64": base64.b64encode(b"The vault note says heliotrope.").decode()})
+            ids = [item["file"]["id"] if "file" in item else item["id"] for item in (image, note)]
+            sse(base, f"/api/chat/sessions/{persona['id']}/messages/stream", {
+                "content": "describe the attachments",
+                "attachments": [{"file_id": ids[0], "kind": "image"}, {"file_id": ids[1]}]})
+            content = SEEN[-1]["messages"][0]["content"]
+            assert isinstance(content, list), SEEN[-1]
+            assert any(block.get("type") == "image_url"
+                       and block["image_url"]["url"].startswith("data:image/png;base64,") for block in content), content
+            assert "heliotrope" in content[0]["text"], content
+
+            # Cancelling a run aborts an http node request that is still in flight.
+            call(base, "/api/workflows", method="POST", status=201, payload={"expected_revision": None, "workflow": {
+                "schema_version": 26, "id": "phase36-http-slow", "name": "slow http", "permission_mode": "full_access",
+                "nodes": [
+                    {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                    {"id": "fetch", "kind": "http", "http": {
+                        "method": "GET", "url": f"{mock_base}/slow", "timeout_ms": 20000,
+                        "allow_private_hosts": True}},
+                ],
+                "edges": [{"from": "start", "from_port": "main", "to": "fetch", "to_port": "main"}]}})
+            fetch = call(base, "/api/runs", method="POST", status=202,
+                         payload={"workflow_id": "phase36-http-slow", "input": {}})
+            deadline = time.time() + 10
+            while STATS["http_started"] < 1 and time.time() < deadline:
+                time.sleep(0.02)
+            assert STATS["http_started"] == 1, STATS
+            aborted = STATS["aborted"]
+            call(base, f"/api/runs/{fetch['run_id']}/cancel", method="POST", payload={})
+            wait_aborted(aborted + 1)
+            assert STATS["http_finished"] == 0, STATS
+
+            version = sqlite3.connect(Path(tmp) / "phase36.sqlite").execute("PRAGMA user_version").fetchone()[0]
+            assert version == 52, version
     finally:
         mock.shutdown()
 

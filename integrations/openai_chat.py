@@ -124,9 +124,15 @@ def main():
     stream = request.get("stream", False)
     if type(stream) is not bool:
         return fail("stream must be a boolean")
+    system = request.get("system")
+    if system is not None and (not isinstance(system, str) or len(system) > 8_192):
+        return fail("invalid system prompt")
+    messages = [{"role": "user", "content": content}]
+    if system and system.strip():
+        messages.insert(0, {"role": "system", "content": system})
     completion = {
         "model": model,
-        "messages": [{"role": "user", "content": content}],
+        "messages": messages,
         "temperature": 0,
     }
     if stream:

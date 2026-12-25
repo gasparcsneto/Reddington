@@ -44,13 +44,24 @@ class PhaseThirtySixContractTests(unittest.TestCase):
         html = (ROOT / "web" / "index.html").read_text()
         self.assertNotIn("token-stream", html)
 
+    def test_chat_persona_migration_and_generic_cancel(self):
+        chat = (ROOT / "src" / "studio_chat.rs").read_text()
+        self.assertIn("SCHEMA_VERSION: i64 = 52", chat)
+        self.assertIn("ADD COLUMN system_prompt", chat)
+        self.assertIn("contains_secret_material(text)", chat)
+        main = (ROOT / "src" / "main.rs").read_text()
+        self.assertIn("token_streams::run_cancelled(store.clone(), run_id)", main)
+        self.assertIn("async fn settle_claim", main)
+        self.assertIn('"system": request.system_prompt', (ROOT / "src" / "workflow_model.rs").read_text())
+        self.assertIn("multimodal_context", (ROOT / "src" / "studio_chat_api.rs").read_text())
+
     def test_docs_and_ci_cover_phase_36(self):
         guide = (ROOT / "docs" / "CONSOLIDATION_STUDIO_GUIDE.md").read_text()
         self.assertIn("Phase 36", guide)
         self.assertIn("/api/streams/{stream_id}/cancel", guide)
         self.assertIn("schema-26", guide.lower())
         workflow = (ROOT / ".github" / "workflows" / "phase-0.yml").read_text()
-        self.assertIn("tests/studio_phase36_api_smoke.py", workflow)
+        self.assertIn("tests/studio_phase36_streaming_cancel_smoke.py", workflow)
         self.assertIn("web/token-stream.js", workflow)
 
 

@@ -221,16 +221,21 @@ async fn post_message(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
     Json(draft): Json<ChatMessageDraft>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Response> {
     operator(&access, &identity)?;
+    // The same endpoint streams when the client asks for server-sent events.
+    if crate::studio_live_api::wants_sse(&headers) {
+        return Ok(stream_message(store, id, draft).await?.into_response());
+    }
     let (session, user, content, attachments) =
         admit_user_message(store.clone(), &id, draft).await?;
 
     let (reply, run_id, traces, provider_id, model_id) = if session.mode == "workflow" {
         execute_workflow_turn(store.clone(), &session, &content, &attachments).await?
     } else {
-        execute_model_turn(store.clone(), &session, &content).await?
+        execute_model_turn(store.clone(), &session, &content, &attachments).await?
     };
 
     let assistant = db(store.clone(), {
@@ -261,7 +266,8 @@ async fn post_message(
         "messages": detail.messages,
         "user": user,
         "assistant": assistant,
-    })))
+    }))
+    .into_response())
 }
 
 async fn execute_workflow_turn(
@@ -327,6 +333,7 @@ async fn prepare_model_turn(
     store: Store,
     session: &ChatSession,
     content: &str,
+    attachments: &Value,
 ) -> ApiResult<Result<(DispatchRequest, String, String), EarlyReply>> {
     let provider_id = session
         .provider_id
@@ -376,12 +383,25 @@ async fn prepare_model_turn(
         }
         prompt = prompt[start..].to_owned();
     }
+    // Vault attachments: images go to multimodal models, documents join the prompt as text.
+    let (extra, images) = db(store, {
+        let mut input = reddington::model::Payload::new();
+        input.insert("attachments".into(), attachments.clone());
+        move |store| {
+            Ok(reddington::workflow_media::multimodal_context(
+                store, &input,
+            ))
+        }
+    })
+    .await?;
+    let prompt = reddington::workflow_media::append_multimodal_text(prompt, &extra);
     let request = DispatchRequest {
+        system_prompt: session.system_prompt.clone(),
         provider,
         model_id: model_id.clone(),
         prompt,
         skill_markdown: None,
-        images: Vec::new(),
+        images,
     };
     Ok(Ok((request, provider_id, model_id)))
 }
@@ -392,6 +412,7 @@ async fn execute_model_turn(
     store: Store,
     session: &ChatSession,
     content: &str,
+    attachments: &Value,
 ) -> ApiResult<(
     String,
     Option<i64>,
@@ -399,13 +420,13 @@ async fn execute_model_turn(
     Option<String>,
     Option<String>,
 )> {
-    let (request, provider_id, model_id) = match prepare_model_turn(store, session, content).await?
-    {
-        Ok(prepared) => prepared,
-        Err((reply, provider_id, model_id)) => {
-            return Ok((reply, None, Vec::new(), provider_id, model_id));
-        }
-    };
+    let (request, provider_id, model_id) =
+        match prepare_model_turn(store, session, content, attachments).await? {
+            Ok(prepared) => prepared,
+            Err((reply, provider_id, model_id)) => {
+                return Ok((reply, None, Vec::new(), provider_id, model_id));
+            }
+        };
     let reply = match workflow_model::dispatch(&request).await {
         Ok(text) => text,
         Err(_) => NO_COMPLETION.into(),
@@ -430,24 +451,25 @@ async fn stream_model_turn(
     store: Store,
     session: &ChatSession,
     content: &str,
+    attachments: &Value,
     sender: &mpsc::Sender<SseEvent>,
     handle: &mut token_streams::StreamHandle,
 ) -> ApiResult<StreamedTurn> {
-    let (request, provider_id, model_id) = match prepare_model_turn(store, session, content).await?
-    {
-        Ok(prepared) => prepared,
-        Err((reply, provider_id, model_id)) => {
-            forward(sender, "token", json!({"delta": reply}));
-            return Ok(StreamedTurn {
-                reply,
-                run_id: None,
-                traces: Vec::new(),
-                provider_id,
-                model_id,
-                cancelled: false,
-            });
-        }
-    };
+    let (request, provider_id, model_id) =
+        match prepare_model_turn(store, session, content, attachments).await? {
+            Ok(prepared) => prepared,
+            Err((reply, provider_id, model_id)) => {
+                forward(sender, "token", json!({"delta": reply}));
+                return Ok(StreamedTurn {
+                    reply,
+                    run_id: None,
+                    traces: Vec::new(),
+                    provider_id,
+                    model_id,
+                    cancelled: false,
+                });
+            }
+        };
     let end = workflow_model::dispatch_stream(
         &request,
         |delta| forward(sender, "token", json!({"delta": delta})),
@@ -561,6 +583,14 @@ async fn post_message_stream(
     Json(draft): Json<ChatMessageDraft>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     operator(&access, &identity)?;
+    stream_message(store, id, draft).await
+}
+
+async fn stream_message(
+    store: Store,
+    id: String,
+    draft: ChatMessageDraft,
+) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     let (session, user, content, attachments) =
         admit_user_message(store.clone(), &id, draft).await?;
     let mut handle = token_streams::register();
@@ -582,7 +612,15 @@ async fn post_message_stream(
             )
             .await
         } else {
-            stream_model_turn(store.clone(), &session, &content, &sender, &mut handle).await
+            stream_model_turn(
+                store.clone(),
+                &session,
+                &content,
+                &attachments,
+                &sender,
+                &mut handle,
+            )
+            .await
         };
         let stored = match turn {
             Ok(turn) => {

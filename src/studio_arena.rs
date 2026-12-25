@@ -180,6 +180,7 @@ fn assemble_prompt(system_prompt: &str, prompt: &str) -> String {
 
 pub fn dispatch_request(prepared: &PreparedArenaCandidate) -> DispatchRequest {
     DispatchRequest {
+        system_prompt: None,
         provider: prepared.provider.clone(),
         model_id: prepared.candidate.model_id.clone(),
         prompt: prepared.prompt.clone(),

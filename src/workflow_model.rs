@@ -22,6 +22,8 @@ pub struct DispatchRequest {
     pub prompt: String,
     pub skill_markdown: Option<String>,
     pub images: Vec<String>,
+    /// Optional system message sent ahead of the prompt.
+    pub system_prompt: Option<String>,
 }
 
 pub fn assemble_prompt(
@@ -97,6 +99,7 @@ pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<Disp
         ));
     }
     Ok(DispatchRequest {
+        system_prompt: None,
         model_id: binding
             .model_id
             .clone()
@@ -175,6 +178,7 @@ fn helper_command(
         },
         "timeout_ms": 35_000,
         "images": request.images,
+        "system": request.system_prompt,
         "stream": stream
     });
     let encoded = serde_json::to_vec(&payload).map_err(|_| Failure::InvalidOutput)?;

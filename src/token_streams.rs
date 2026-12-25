@@ -165,18 +165,28 @@ pub(crate) fn release_run(run_id: i64) {
     }
 }
 
-/// Resolves when the run stops being open, so an in-flight model call can be
-/// killed. It polls the store, which also covers a cancel issued by another
+/// Resolves once the run is cancelled, so work still in flight for it can be
+/// dropped. It polls the store, which also covers a cancel issued by another
 /// process sharing the database.
-pub(crate) async fn run_closed(store: Store, run_id: i64) {
+pub(crate) async fn run_cancelled(store: Store, run_id: i64) {
     loop {
         tokio::time::sleep(RUN_POLL).await;
-        let open = db(store.clone(), move |s| s.run(run_id))
+        let cancelled = db(store.clone(), move |s| s.run(run_id))
             .await
-            .map(|view| matches!(view.state.as_str(), "queued" | "running" | "waiting_human"))
-            .unwrap_or(true);
-        if !open {
+            .is_ok_and(|view| view.state == "cancelled");
+        if cancelled {
             return;
+        }
+    }
+}
+
+/// Forgets the nodes of a run whose step was dropped mid-stream.
+pub(crate) fn abandon_run(run_id: i64) {
+    let mut runs = hub().runs.lock().unwrap();
+    if let Some(tokens) = runs.get_mut(&run_id) {
+        tokens.streaming = 0;
+        if tokens.sender.receiver_count() == 0 {
+            runs.remove(&run_id);
         }
     }
 }
