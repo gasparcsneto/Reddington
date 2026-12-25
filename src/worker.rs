@@ -40,7 +40,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Code
             | NodeKind::Loop
             | NodeKind::Guardrail
-            | NodeKind::Media => {
+            | NodeKind::Media
+            | NodeKind::Notify => {
                 return Err(Failure::InvalidOutput);
             }
         }

@@ -43,6 +43,9 @@ import { mediaStudio } from './media-studio.js'
 import { workspaceFiles } from './workspace-files.js'
 import { outputSchemaStudio } from './output-schema.js'
 import { triggerRuntime } from './trigger-runtime.js'
+import { notifyStudio } from './notify-studio.js'
+import { notificationsFeed } from './notifications-feed.js'
+import { runDiff } from './run-diff.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -83,6 +86,9 @@ let codeNode
 let loopNode
 let guardrailNode
 let mediaNode
+let notifyNode
+let notifications
+let runDiffModal
 let files
 let triggerNode
 let outputSchema
@@ -307,6 +313,19 @@ guardrailNode = guardrailStudio({ request, scoped, message })
 files = workspaceFiles({ request, scoped, message })
 mediaNode = mediaStudio({ request, scoped, message, files })
 mediaNode.bindDropzone()
+notifyNode = notifyStudio({ request, scoped, message })
+notifications = notificationsFeed({ request, scoped, message })
+runDiffModal = runDiff({
+  request,
+  message,
+  highlightNodes: (ids) => {
+    for (const element of document.querySelectorAll('.graph-node')) {
+      element.classList.toggle('diff-changed', ids.includes(element.dataset.node))
+    }
+    const first = ids[0]
+    if (first) jumpToNode(first)
+  },
+})
 files.bindComposer('chat-attach', 'chat-file-input')
 files.bindComposer('side-chat-attach', 'side-chat-file-input')
 outputSchema = outputSchemaStudio()
@@ -372,6 +391,7 @@ triggerNode = triggerRuntime({
   openReplay: (id) => replay.open(id),
   openWorkflow: (id) => openWorkflow(id),
   draw,
+  onCompareToggle: (runId, checked) => runDiffModal?.toggle(runId, checked),
 })
 let inference
 let effect
@@ -728,7 +748,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -917,6 +937,14 @@ function draw() {
         badges.append(badge)
       }
     }
+    if (node.kind === 'notify') {
+      for (const text of notifyNode?.badges(node) ?? ['IN-APP']) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     const schemaBadge = outputSchema?.badge(state.runView?.steps?.find(step => step.node_id === node.id)?.output)
     if (schemaBadge) {
       const badge = document.createElement('span')
@@ -1061,6 +1089,7 @@ function renderInspector() {
   loopNode?.fillInspector(selected)
   guardrailNode?.fillInspector(selected)
   mediaNode?.fillInspector(selected)
+  notifyNode?.fillInspector(selected)
   outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
@@ -1179,6 +1208,7 @@ function renderInspector() {
   byId('add-loop-node').hidden = state.doc.schema_version === 2
   byId('add-guardrail-node').hidden = state.doc.schema_version === 2
   byId('add-media-node').hidden = state.doc.schema_version === 2
+  byId('add-notify-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1515,6 +1545,7 @@ function storeInspector() {
   storeLoop()
   storeGuardrail()
   storeMedia()
+  storeNotify()
   storeOutputSchema()
   storeResilience()
   storeNodePermission()
@@ -1666,6 +1697,16 @@ function storeMedia() {
   if (JSON.stringify(node.media) !== JSON.stringify(next)) ergonomics?.record()
   node.media = next
   bumpSchema(22)
+  markDirty()
+}
+
+function storeNotify() {
+  const node = selectedNode()
+  if (node?.kind !== 'notify') return
+  const next = notifyNode.readInspector()
+  if (JSON.stringify(node.notify) !== JSON.stringify(next)) ergonomics?.record()
+  node.notify = next
+  bumpSchema(23)
   markDirty()
 }
 
@@ -2906,6 +2947,7 @@ const NODE_BUTTONS = {
   loop: 'add-loop-node',
   guardrail: 'add-guardrail-node',
   media: 'add-media-node',
+  notify: 'add-notify-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2969,6 +3011,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Run Workflow Preflight Check', hint: 'Validate providers, env vars, variables, and topology', keywords: ['preflight', 'health', 'validate'], run: () => preflight.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Triggers & Run History', hint: 'Inspect live webhooks, schedules, and replay past runs', keywords: ['triggers', 'webhook', 'schedule', 'history', 'replay'], run: () => triggerNode.open() },
+    { group: 'Actions', title: 'Open Notifications Feed', hint: 'Inspect in-app and outbound notify deliveries', keywords: ['notifications', 'notify', 'alert', 'slack', 'feed'], run: () => notifications.open() },
+    { group: 'Actions', title: 'Compare Recent Runs', hint: 'Open Triggers & Run History and compare two runs side by side', keywords: ['compare', 'runs', 'diff', 'history'], run: async () => { await triggerNode.open(); message('Select two runs, then click Compare Runs.') } },
     { group: 'Actions', title: 'Register Active Workflow Triggers', hint: 'Sync canvas trigger nodes into the live webhook and schedule runtime', keywords: ['register', 'sync', 'trigger', 'webhook'], run: () => triggerNode.syncActiveWorkflow() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
     { group: 'Add Nodes', title: 'Insert Knowledge Node', hint: 'Search or ingest the workspace knowledge base', keywords: ['knowledge', 'rag', 'insert'], run: () => insertStudioNode('knowledge') },
@@ -2979,6 +3023,7 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Loop Node', hint: 'For-each / map over items', keywords: ['loop', 'foreach', 'batch', 'items', 'insert'], run: () => insertStudioNode('loop') },
     { group: 'Add Nodes', title: 'Insert Guardrail Node', hint: 'Policy and PII filter for redact, flag, or block', keywords: ['guardrail', 'pii', 'policy', 'redact', 'insert'], run: () => insertStudioNode('guardrail') },
     { group: 'Add Nodes', title: 'Insert Media Node', hint: 'Extract documents, tables, vision payloads, or ingest files', keywords: ['media', 'file', 'pdf', 'csv', 'vision', 'insert'], run: () => insertStudioNode('media') },
+    { group: 'Add Nodes', title: 'Insert Notify Node', hint: 'Deliver an in-app or outbound alert', keywords: ['notify', 'alert', 'slack', 'discord', 'telegram', 'insert'], run: () => insertStudioNode('notify') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
@@ -3154,6 +3199,7 @@ function addNode(config) {
   if (config.kind === 'loop' && state.doc.schema_version < 20) bumpSchema(20)
   if (config.kind === 'guardrail' && state.doc.schema_version < 21) bumpSchema(21)
   if (config.kind === 'media' && state.doc.schema_version < 22) bumpSchema(22)
+  if (config.kind === 'notify' && state.doc.schema_version < 23) bumpSchema(23)
   if ((config.output_schema || config.repair_on_invalid) && state.doc.schema_version < 20) bumpSchema(20)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
@@ -3475,6 +3521,14 @@ byId('add-media-node').onclick = action(() => {
   })
   byId('media-mode').focus()
 })
+byId('add-notify-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'notify',
+    notify: notifyNode.defaultBinding(),
+  })
+  byId('notify-channel').focus()
+})
 byId('add-sticky-note')?.addEventListener('click', action(() => {
   annotations.addNote()
 }))
@@ -3495,6 +3549,14 @@ for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-m
 }
 byId('guardrail-test-policy')?.addEventListener('click', action(() => guardrailNode.testPolicy()))
 byId('media-test-extract')?.addEventListener('click', action(() => mediaNode.testExtract()))
+byId('notify-test-payload')?.addEventListener('click', action(() => notifyNode.testPayload()))
+for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-message', 'notify-webhook-env', 'notify-bot-token-env', 'notify-chat-id', 'notify-dry-run']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeNotify()
+    notifyNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
 for (const id of ['media-file-id', 'media-mode', 'media-max-chars', 'media-collection', 'media-auto-ingest']) {
   byId(id)?.addEventListener('change', action(() => {
     storeMedia()

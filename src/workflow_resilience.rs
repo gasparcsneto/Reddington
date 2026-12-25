@@ -617,6 +617,7 @@ pub fn templates() -> Vec<WorkflowTemplate> {
         crate::workflow_guardrail::pii_safe_template(),
         crate::studio_triggers::webhook_triage_template(),
         crate::workflow_media::document_vision_template(),
+        crate::workflow_notify::alert_triage_template(),
     ]
 }
 

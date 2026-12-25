@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workspace_files::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_notify::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -309,6 +309,10 @@ impl SqliteStore {
             crate::workspace_files::migrate(&tx)?;
         }
         crate::workspace_files::migrate(&tx)?;
+        if version < crate::workflow_notify::SCHEMA_VERSION {
+            crate::workflow_notify::migrate(&tx)?;
+        }
+        crate::workflow_notify::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -399,6 +403,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_loop(&publication.workflow)?;
         self.validate_workflow_guardrail(&publication.workflow)?;
         self.validate_workflow_media(&publication.workflow)?;
+        self.validate_workflow_notify(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -690,7 +695,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=22, _) => Ok(()),
+        (1 | 3..=23, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -929,6 +934,8 @@ impl ExecutionQueue for SqliteStore {
                 .unwrap_or(crate::workflow_http::DEFAULT_TIMEOUT_MS as i64)
                 .saturating_add(2_000)
                 .max(LEASE_MS)
+        } else if node.kind == NodeKind::Notify {
+            10_000.max(LEASE_MS)
         } else if node.kind == NodeKind::Code {
             node.code
                 .as_ref()
@@ -1014,6 +1021,8 @@ impl ExecutionQueue for SqliteStore {
                 .unwrap_or(crate::workflow_http::DEFAULT_TIMEOUT_MS as i64)
                 .saturating_add(2_000)
                 .max(LEASE_MS)
+        } else if claim.node.kind == NodeKind::Notify {
+            10_000.max(LEASE_MS)
         } else {
             LEASE_MS
         };

@@ -271,6 +271,7 @@ mod tests {
             loop_node: None,
             guardrail: None,
             media: None,
+            notify: None,
             output_schema: None,
             repair_on_invalid: false,
             retry: None,
