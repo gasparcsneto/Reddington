@@ -46,6 +46,8 @@ jobs:
           node --input-type=module --check < web/model-discovery.js
           node --input-type=module --check < web/studio-analytics.js
           node --input-type=module --check < web/model-picker.js
+          node --input-type=module --check < web/workflow-history.js
+          node --input-type=module --check < web/node-pinning.js
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Test Rust
@@ -90,5 +92,6 @@ jobs:
           python3 tests/studio_phase7_api_smoke.py
           python3 tests/studio_e2e_consolidation_smoke.py
           python3 tests/studio_phase11_api_smoke.py
+          python3 tests/studio_phase12_api_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py

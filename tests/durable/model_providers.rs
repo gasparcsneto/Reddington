@@ -170,6 +170,7 @@ fn llm_workflow_validates_serializes_and_binds_a_registered_provider() {
         .publish(Publication {
             workflow: serde_json::from_value(workflow.clone()).unwrap(),
             expected_revision: None,
+            version_note: None,
         })
         .unwrap();
     let saved = store.revision("ask-model", None).unwrap();
@@ -185,6 +186,7 @@ fn llm_workflow_validates_serializes_and_binds_a_registered_provider() {
             .publish(Publication {
                 workflow: serde_json::from_value(missing).unwrap(),
                 expected_revision: Some(1),
+                version_note: None,
             })
             .is_err()
     );

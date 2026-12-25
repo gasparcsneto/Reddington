@@ -110,6 +110,8 @@ pub struct NodeTelemetry {
     pub on_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routed_port: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -325,7 +327,11 @@ pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) ->
             )
             .optional()?
             .flatten();
-        let duration = started.map(|start| now.saturating_sub(start)).unwrap_or(0);
+        let duration = if crate::workflow_pin::is_pinned(node) {
+            0
+        } else {
+            started.map(|start| now.saturating_sub(start)).unwrap_or(0)
+        };
         let decoded = output
             .as_deref()
             .and_then(|value| decode::<Payload>(value).ok());
@@ -732,9 +738,19 @@ impl SqliteStore {
                 output_summary: row.get(10)?,
                 on_error: row.get(11)?,
                 routed_port: row.get(12)?,
+                pinned: false,
             })
         })?;
         let mut nodes = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        for node in &mut nodes {
+            if workflow
+                .node(&node.node_id)
+                .is_some_and(crate::workflow_pin::is_pinned)
+            {
+                node.pinned = true;
+                node.duration_ms = 0;
+            }
+        }
         nodes.sort_by_key(|node| {
             workflow
                 .nodes
@@ -793,6 +809,7 @@ impl SqliteStore {
             Publication {
                 workflow,
                 expected_revision: None,
+                version_note: None,
             },
         )
     }
@@ -811,6 +828,7 @@ impl SqliteStore {
                 Publication {
                     workflow: child,
                     expected_revision: None,
+                    version_note: None,
                 },
             )?);
         }
@@ -830,6 +848,7 @@ impl SqliteStore {
             Publication {
                 workflow,
                 expected_revision: None,
+                version_note: None,
             },
         )?;
         Ok(InstantiatedTemplate {

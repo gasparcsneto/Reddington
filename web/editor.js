@@ -21,6 +21,8 @@ import { commandPalette, NODE_KINDS } from './command-palette.js'
 import { modelDiscovery } from './model-discovery.js'
 import { studioAnalytics } from './studio-analytics.js'
 import { modelPicker } from './model-picker.js'
+import { workflowHistory } from './workflow-history.js'
+import { nodePinning } from './node-pinning.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -45,6 +47,8 @@ const compare = modelCompare({ request, providers, agents })
 const picker = modelPicker(providers)
 let discovery
 let analytics
+let history
+let pinning
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -137,6 +141,10 @@ const explorer = visualExplorer({
     message(`Loaded template ${template.name}.`)
   },
   onOpenAnalytics: () => analytics?.open(),
+  onOpenHistory: async (id) => {
+    if (id && state.doc?.id !== id) await openWorkflow(id)
+    await history.open()
+  },
 })
 discovery = modelDiscovery({
   request,
@@ -161,6 +169,24 @@ byId('analytics-open')?.addEventListener('click', () => {
   explorer.showTab('analytics')
   analytics.open()
 })
+pinning = nodePinning({
+  getSelected: () => selectedNode(),
+  getRun: () => state.runView,
+  markDirty,
+  draw,
+  message,
+})
+history = workflowHistory({
+  request,
+  getWorkflowId: () => state.doc?.id,
+  onRestored: async (restored) => {
+    useDocument(restored.revision.workflow, restored.revision.revision)
+    await listWorkflows()
+    await explorer.refresh()
+    message(`Restored from v${restored.restored_from}.`)
+  },
+})
+byId('version-history-open')?.addEventListener('click', () => history.open())
 let inference
 let effect
 let effectRequest
@@ -615,6 +641,12 @@ function draw() {
       skillBadge.textContent = node.model.skill_id
       badges.append(skillBadge)
     }
+    if (node.pin_enabled) {
+      const pinBadge = document.createElement('span')
+      pinBadge.className = 'node-badge node-badge-pin'
+      pinBadge.textContent = 'PIN'
+      badges.append(pinBadge)
+    }
     element.append(badges)
     const switchPorts = node.kind === 'switch'
       ? ['input', ...((node.switch?.rules ?? []).map(rule => rule.branch)), node.switch?.default_branch ?? 'default']
@@ -724,6 +756,7 @@ function renderInspector() {
   byId('subworkflow-fields').hidden = selected?.kind !== 'subworkflow'
   byId('mcp-tool-fields').hidden = selected?.kind !== 'mcp_tool'
   compare.fillInspector(selected)
+  pinning.fillInspector(selected)
   byId('routine-inspector').hidden = !(selected?.kind === 'trigger' || selected?.kind === 'memory')
   byId('resilience-fields').hidden = !selected || selected.kind === 'manual' || selected.kind === 'trigger'
   byId('node-max-retries').value = selected?.retry?.max_retries ?? ''
@@ -1114,6 +1147,7 @@ function storeInspector() {
   storeCompare()
   storeResilience()
   storeNodePermission()
+  pinning.storeInspector()
 }
 
 function storeCompare() {
@@ -1665,12 +1699,15 @@ async function save() {
   state.doc.name = byId('workflow-name').value.trim()
   state.doc.permission_mode = byId('permission-mode').value
   if (!state.dirty && state.revision) return
-  const saved = await request(scoped('/api/workflows'), { workflow: state.doc, expected_revision: state.revision })
+  const versionNote = byId('version-note')?.value.trim()
+  const saved = await request(scoped('/api/workflows'), { workflow: state.doc, expected_revision: state.revision, ...(versionNote ? { version_note: versionNote } : {}) })
   state.revision = saved.revision
   state.dirty = false
   showRevision()
   await listWorkflows()
   await explorer.refresh()
+  if (byId('version-note')) byId('version-note').value = ''
+  if (!byId('version-history')?.hidden) await history.refresh()
   message(`Saved revision ${state.revision}.`)
 }
 
@@ -1692,6 +1729,7 @@ function drawRun(run) {
       ...(chosen_port ? { chosen_port } : {}), ...(skipped_by ? { skipped_by } : {}),
       ...(wake_ms !== undefined ? { wake_ms, timer_state } : {}),
       ...(batch ? { batch } : {}),
+      ...(output?.pinned ? { pinned: true } : {}),
     })),
   }, null, 2)
   renderWaits(run.steps)
@@ -1746,6 +1784,7 @@ function appendEvent(event) {
     : event.node_id ? `${event.kind} · ${event.node_id}` : event.kind
   if (event.approval_generation) line.textContent += ` · #${event.approval_generation} · ${event.operator}`
   if (event.branch) line.textContent += ` · ${event.branch === 'true' ? 'True' : event.branch === 'false' ? 'False' : event.branch}`
+  if (event.pinned) line.textContent += ' · Pinned'
   if (event.kind === 'step.switch_selected' && event.decision) line.textContent += ` · Switch ${event.decision}`
   if (event.decision) line.textContent += ` · Branch of ${event.decision}`
   if (event.kind === 'step.batch_checkpoint') {
@@ -2294,6 +2333,9 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Approvals Inbox', hint: 'Review awaiting_approval gates', keywords: ['approvals', 'inbox'], run: () => live.openInbox() },
     { group: 'Actions', title: 'Discover Models', hint: 'Probe local or remote model endpoints', keywords: ['discover', 'ollama', 'models'], run: () => discovery.open() },
     { group: 'Actions', title: 'Open Analytics Dashboard', hint: 'Workspace KPIs, provider usage, and recent runs', keywords: ['analytics', 'telemetry', 'usage'], run: () => { explorer.showTab('analytics'); return analytics.open() } },
+    { group: 'Actions', title: 'Open Version History', hint: 'Inspect diffs and restore a saved revision', keywords: ['version', 'history', 'diff', 'restore'], run: () => history.open() },
+    { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
+    { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
     { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
     { group: 'Actions', title: 'Import Workflow JSON', hint: 'Import the bundle in the JSON field', keywords: ['import'], run: () => byId('import-workflow')?.click() },

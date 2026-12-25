@@ -106,6 +106,10 @@ pub struct Node {
     pub retry: Option<crate::workflow_resilience::RetryPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_error: Option<crate::workflow_resilience::OnError>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pin_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_output: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
@@ -282,6 +286,7 @@ impl Workflow {
                 return Err(Error::Invalid("invalid agent id".into()));
             }
             crate::workflow_resilience::validate_node(node, self.schema_version)?;
+            crate::workflow_pin::validate_node(node)?;
             match (
                 node.kind,
                 &node.fields,
@@ -538,6 +543,8 @@ impl Workflow {
 pub struct Publication {
     pub workflow: Workflow,
     pub expected_revision: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

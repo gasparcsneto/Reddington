@@ -23,7 +23,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -116,6 +116,19 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         onExportCheckpoint?.(entry.checkpoint)
       }
       actions.append(teleport, exportButton)
+      button.append(actions)
+    }
+    if (entry.tab === 'workflows') {
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const historyButton = document.createElement('button')
+      historyButton.type = 'button'
+      historyButton.textContent = 'History'
+      historyButton.onclick = event => {
+        event.stopPropagation()
+        onOpenHistory?.(entry.id)
+      }
+      actions.append(historyButton)
       button.append(actions)
     }
     if (entry.tab === 'templates') {

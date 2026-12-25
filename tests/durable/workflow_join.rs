@@ -27,6 +27,7 @@ fn publication(document: Value, expected_revision: Option<i64>) -> Publication {
     Publication {
         workflow: serde_json::from_value(document).unwrap(),
         expected_revision,
+        version_note: None,
     }
 }
 

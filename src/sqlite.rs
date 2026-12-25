@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_compare::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_versions::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -270,6 +270,10 @@ impl SqliteStore {
         }
         crate::studio_workspaces::migrate(&tx, 0)?;
         tx.execute_batch(crate::workflow_compare::SCHEMA)?;
+        if version < crate::workflow_versions::SCHEMA_VERSION {
+            crate::workflow_versions::migrate(&tx)?;
+        }
+        crate::workflow_versions::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -299,6 +303,7 @@ impl SqliteStore {
 
     fn persist_revision(&mut self, publication: Publication) -> Result<Revision> {
         let workflow = publication.workflow;
+        let note = crate::workflow_versions::validate_note(publication.version_note.as_deref())?;
         let document = encode(&workflow)?;
         let tx = self.write()?;
         let current: Option<i64> = tx
@@ -328,7 +333,17 @@ impl SqliteStore {
             params![workflow.id, revision, document, workflow.schema_version],
         )?;
         tx.commit()?;
-        Ok(Revision { revision, workflow })
+        let saved = Revision {
+            revision,
+            workflow: workflow.clone(),
+        };
+        let default_note = format!("Saved revision {revision}");
+        self.record_workflow_version(
+            &saved.workflow,
+            revision,
+            note.as_deref().or(Some(default_note.as_str())),
+        )?;
+        Ok(saved)
     }
 }
 
@@ -800,6 +815,7 @@ impl ExecutionQueue for SqliteStore {
         reclaim(&tx, now)?;
         workflow_wait::resume_due(&tx, now)?;
         permission::settle_open_runs(&tx, now)?;
+        crate::workflow_pin::settle_pinned_nodes(&tx, now)?;
         let row = tx
             .query_row(
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt

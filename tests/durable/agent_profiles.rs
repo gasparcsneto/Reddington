@@ -64,6 +64,7 @@ fn publish(store: &mut reddington::sqlite::SqliteStore, workflow: serde_json::Va
         .publish(Publication {
             workflow: serde_json::from_value(workflow).unwrap(),
             expected_revision: None,
+            version_note: None,
         })
         .unwrap();
 }
@@ -242,6 +243,7 @@ fn rejects_delegation_cycles_and_records_schema_migration() {
             .publish(Publication {
                 workflow: serde_json::from_value(workflow).unwrap(),
                 expected_revision: None,
+                version_note: None,
             })
             .is_err()
     );

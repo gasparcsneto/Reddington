@@ -36,6 +36,7 @@ fn publication(document: Value, expected_revision: Option<i64>) -> Publication {
     Publication {
         workflow: serde_json::from_value(document).unwrap(),
         expected_revision,
+        version_note: None,
     }
 }
 
@@ -78,6 +79,7 @@ fn conditions_migrate_v21_runs_of_both_legacy_versions_without_changes() {
             Publication {
                 workflow: doc,
                 expected_revision: None,
+                version_note: None,
             },
             MCP_FIXTURE,
         )

@@ -316,6 +316,22 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .discover-model-row span { color: var(--muted); font-size: .72rem; grid-column: 2 / -1; }
 .discover-model-row .explorer-badge { grid-column: auto; color: #3d3a36; }
 .model-picker-badges { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.history-drawer { position: fixed; z-index: 21; top: 7.6rem; right: 0; width: min(440px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
+.history-drawer[hidden] { display: none !important; }
+#version-history-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.history-version { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; cursor: pointer; }
+.history-version.is-selected { border-color: #ad3523; box-shadow: 0 0 0 2px #ad352340; }
+.history-version span { font-size: .72rem; color: var(--muted); }
+.history-actions { display: flex; gap: 6px; }
+.history-diff-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.history-badge { font-size: .68rem; padding: 2px 6px; border-radius: 999px; background: #efeae2; }
+.history-badge-added { background: #dcead8; }
+.history-badge-removed { background: #f3d7c8; }
+.history-badge-modified { background: #dce8ef; }
+.history-badge-empty { color: var(--muted); }
+#version-history-status[data-error="true"], #pin-status[data-error="true"] { color: #8a2b1d; }
+#pin-fields { display: grid; gap: 6px; margin: 8px 0; }
+.graph-node .node-badge-pin { background: #f4d48a; color: #5a3b00; font-weight: 700; }
 .analytics-drawer { position: fixed; z-index: 20; top: 7.6rem; right: 0; width: min(420px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
 .analytics-drawer[hidden] { display: none !important; }
 .analytics-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

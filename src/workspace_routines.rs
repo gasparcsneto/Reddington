@@ -649,6 +649,7 @@ impl SqliteStore {
             crate::model::Publication {
                 workflow: next,
                 expected_revision: Some(current.revision),
+                version_note: None,
             },
         )?;
         Ok(())

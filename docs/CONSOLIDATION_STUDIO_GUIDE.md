@@ -30,7 +30,7 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Export / Import Workflow JSON
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
 - **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces
 
@@ -133,3 +133,19 @@ Canvas badges show candidate count, `standard` / `abliterated` mix, and strategy
 - **Fit to view** / **Reset view** — frame the graph or restore 100% zoom
 - **Minimap** — bottom-right overview; click to pan
 - **Undo / Redo** — toolbar buttons and `Ctrl+Z` / `Ctrl+Shift+Z` for add, delete, move, connect, layout, and inspector edits
+
+## Version history, diff, and rollback
+
+Every workflow save writes an immutable `workflow_versions` snapshot (`workflow_id`, `workspace_id`, `version`, `note`, `graph_json`, `node_count`, `edge_count`, `created_at`). Optional `version_note` is stored with the snapshot.
+
+- `GET /api/workflows/{id}/versions` — newest-first metadata
+- `GET /api/workflows/{id}/versions/{version}/diff?compare_to={other_version|current}` — `added_nodes`, `removed_nodes`, `modified_nodes`, `added_edges`, `removed_edges`
+- `POST /api/workflows/{id}/versions/{version}/restore` — restores that graph and records a new revision noted `Restored from vN`
+
+Open **Version History** from the Studio topbar, the Workflow Explorer **History** button, or `Cmd/Ctrl+K` → **Open Version History**. The drawer lists revisions, shows inline node/edge diff badges, and restores onto the N8N canvas in one click.
+
+## Node output pinning
+
+Nodes may carry optional `pin_enabled` (default `false`) and `pinned_output`. Schema 1–13 graphs stay valid. When pinning is enabled, live execution skips the node's LLM, agent, HTTP, or other work and emits the mock payload downstream. Run telemetry and SSE node events include `pinned: true` and `duration_ms: 0`. Plan preview steps also set `pinned: true`. Raw secrets cannot be pinned.
+
+The canvas shows a **PIN** badge. The Node Inspector offers **Pin Last Output**, an editable JSON payload, and **Unpin**. Split / Chat traces label pinned steps. `Cmd/Ctrl+K` includes **Pin Selected Node Output** and **Unpin All Nodes**.

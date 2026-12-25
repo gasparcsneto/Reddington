@@ -199,88 +199,91 @@ fn execute_pure_graph(
             .unwrap_or_else(|| input.clone());
         let mut output = parent_input;
         let mut branch = None;
-        match node.kind {
-            NodeKind::Manual
-            | NodeKind::Trigger
-            | NodeKind::Wait
-            | NodeKind::Join
-            | NodeKind::Batch => {}
-            NodeKind::Set => {
-                if let Some(fields) = &node.fields {
-                    output.extend(fields.clone());
+        if crate::workflow_pin::is_pinned(node) {
+            output = crate::workflow_pin::pinned_payload(node)?;
+        } else {
+            match node.kind {
+                NodeKind::Manual
+                | NodeKind::Trigger
+                | NodeKind::Wait
+                | NodeKind::Join
+                | NodeKind::Batch => {}
+                NodeKind::Set => {
+                    if let Some(fields) = &node.fields {
+                        output.extend(fields.clone());
+                    }
                 }
-            }
-            NodeKind::Condition => {
-                if let Some(predicate) = &node.predicate {
-                    let port = if predicate_matches(predicate, &output) {
-                        "true"
+                NodeKind::Condition => {
+                    if let Some(predicate) = &node.predicate {
+                        let port = if predicate_matches(predicate, &output) {
+                            "true"
+                        } else {
+                            "false"
+                        };
+                        branch = Some(port.to_string());
+                    }
+                }
+                NodeKind::Switch => {
+                    if let Some(binding) = &node.switch {
+                        let (selected, _) = binding.select(&output);
+                        output = crate::workflow_switch::preview_switch(node, output)?;
+                        branch = Some(selected);
+                    }
+                }
+                NodeKind::Llm | NodeKind::Agent | NodeKind::Compare => {
+                    if plan {
+                        output.insert("planned".into(), Value::Bool(true));
                     } else {
-                        "false"
-                    };
-                    branch = Some(port.to_string());
+                        output.insert(
+                            "reply".into(),
+                            Value::String("subworkflow local reply".into()),
+                        );
+                    }
                 }
-            }
-            NodeKind::Switch => {
-                if let Some(binding) = &node.switch {
-                    let (selected, _) = binding.select(&output);
-                    output = crate::workflow_switch::preview_switch(node, output)?;
-                    branch = Some(selected);
+                NodeKind::Memory | NodeKind::Checkpoint | NodeKind::McpPure | NodeKind::McpTool => {
+                    if plan {
+                        output.insert("planned".into(), Value::Bool(true));
+                    }
                 }
-            }
-            NodeKind::Llm | NodeKind::Agent | NodeKind::Compare => {
-                if plan {
-                    output.insert("planned".into(), Value::Bool(true));
-                } else {
-                    output.insert(
-                        "reply".into(),
-                        Value::String("subworkflow local reply".into()),
-                    );
+                NodeKind::Subworkflow => {
+                    let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
+                        Error::Invalid("subworkflow nodes require a binding".into())
+                    })?;
+                    if stack.iter().any(|id| id == &nested_binding.workflow_id)
+                        || workflow.id == nested_binding.workflow_id
+                    {
+                        return Err(Error::Invalid(
+                            "subworkflow invocation would create a cycle".into(),
+                        ));
+                    }
+                    if depth + 1 > nested_binding.max_depth {
+                        return Err(Error::Invalid(
+                            "subworkflow invocation exceeded the max depth".into(),
+                        ));
+                    }
+                    let nested = store.revision(&nested_binding.workflow_id, None)?;
+                    let mapped = map_inputs(nested_binding, &output)?;
+                    let mut next_stack = stack.to_vec();
+                    next_stack.push(workflow.id.clone());
+                    let nested_plan = plan
+                        || is_plan(child_mode(workflow, node, nested_binding))
+                        || is_plan(
+                            nested
+                                .workflow
+                                .permission_mode
+                                .unwrap_or(PermissionMode::Auto),
+                        );
+                    let (nested_output, nested_steps) = execute_pure_graph(
+                        store,
+                        &nested.workflow,
+                        mapped,
+                        &next_stack,
+                        depth + 1,
+                        nested_plan,
+                    )?;
+                    output.extend(nested_output);
+                    steps.extend(nested_steps);
                 }
-            }
-            NodeKind::Memory | NodeKind::Checkpoint | NodeKind::McpPure | NodeKind::McpTool => {
-                if plan {
-                    output.insert("planned".into(), Value::Bool(true));
-                }
-            }
-            NodeKind::Subworkflow => {
-                let nested_binding = node
-                    .subworkflow
-                    .as_ref()
-                    .ok_or_else(|| Error::Invalid("subworkflow nodes require a binding".into()))?;
-                if stack.iter().any(|id| id == &nested_binding.workflow_id)
-                    || workflow.id == nested_binding.workflow_id
-                {
-                    return Err(Error::Invalid(
-                        "subworkflow invocation would create a cycle".into(),
-                    ));
-                }
-                if depth + 1 > nested_binding.max_depth {
-                    return Err(Error::Invalid(
-                        "subworkflow invocation exceeded the max depth".into(),
-                    ));
-                }
-                let nested = store.revision(&nested_binding.workflow_id, None)?;
-                let mapped = map_inputs(nested_binding, &output)?;
-                let mut next_stack = stack.to_vec();
-                next_stack.push(workflow.id.clone());
-                let nested_plan = plan
-                    || is_plan(child_mode(workflow, node, nested_binding))
-                    || is_plan(
-                        nested
-                            .workflow
-                            .permission_mode
-                            .unwrap_or(PermissionMode::Auto),
-                    );
-                let (nested_output, nested_steps) = execute_pure_graph(
-                    store,
-                    &nested.workflow,
-                    mapped,
-                    &next_stack,
-                    depth + 1,
-                    nested_plan,
-                )?;
-                output.extend(nested_output);
-                steps.extend(nested_steps);
             }
         }
         crate::model::validate_payload(&output)?;
