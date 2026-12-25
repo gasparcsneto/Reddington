@@ -688,7 +688,7 @@ When a node makes several calls, each one starts on its own line with `▸ provi
 
 **Changed behavior.** These nodes now ask the provider for a streamed reply (`stream: true`) on every call. A provider that ignores the flag still works: its whole reply arrives as one piece.
 
-Still not streamed: runs executed by an external worker (`REDDINGTON_WORKER=external`), the eval suites, the workflow generator, and the one-shot repair call that fixes a reply against a JSON schema.
+Still not streamed: the eval suites, the workflow generator, and the one-shot repair call that fixes a reply against a JSON schema.
 
 ## Phase 45 attach local files to a headless run
 
@@ -724,3 +724,24 @@ Rules:
 - A file that is not valid, is readable by other users, has no owner, or would drop the owner who is reloading it is refused, and the running members stay as they were.
 - Profile principals and memory-sharing settings still change only at restart.
 - Every change is recorded in the audit log with the owner who made it.
+
+## Phase 49 token streaming from a separate worker process
+
+SQLite `user_version` becomes 59 (one new table, `run_token_chunks`); workflows stay on schema-26.
+
+With `REDDINGTON_WORKER=external` the server executes nothing itself and one or more `reddington worker` processes do the work, sharing only the SQLite file. Until now the canvas and chat showed such a run's model text only when the step finished. Now the text streams as it does with local workers, through the same `GET /api/runs/{id}/tokens/stream` and chat streams; no client changes.
+
+How it travels:
+
+1. The worker gathers the text of each model call for about 120 ms and appends it to `run_token_chunks` as one row, so a fast model costs a few small writes a second, not one per token.
+2. The server reads new rows about five times a second while runs are active (once a second when idle) and republishes them to its subscribers.
+3. When a run ends, its stream waits a moment (about 200 ms, at most 2 s) for the last relayed text before sending `end`.
+
+Things to know:
+
+- Expect text to appear roughly 0.2–0.4 s later than with local workers.
+- Rows are a short-lived relay, not a record. They are deleted five minutes after they are written (on the next relay write), and the step's final output is stored as before. They hold model output only, never a credential.
+- A server that runs its own workers writes nothing to this table, and its streams end without the extra wait.
+- Cancelling a run already reached a worker process (it watches the run's state in the store) and still stops the model call in flight.
+- If a worker process dies in the middle of a model call, the partial text stays on screen until the run is retried or ends.
+- In a mixed setup (local workers plus separate worker processes), the very first run a separate worker executes after the server starts may end its stream without its last fraction of a second of text; the stored output is complete.

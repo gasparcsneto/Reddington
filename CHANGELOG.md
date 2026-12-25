@@ -14,6 +14,9 @@ Each phase landed as one pull request with its own smoke test in
 - Browser audit of the Studio's critical flows (`tests/studio_release_e2e.py`), run in CI.
 - Measured runtime figures in `docs/RELEASE_READINESS.md`, with the checklist of what is left before a release.
 
+### Streaming from worker processes (Phase 49)
+- With `REDDINGTON_WORKER=external`, model text from `reddington worker` processes now streams to the canvas and chat (SQLite `user_version` 59). Text arrives about 0.2–0.4 s later than with local workers.
+
 ### Fixed
 - The `+` and the hover actions (run, pin, delete) drawn on a canvas node did nothing on a real mouse click: the node captured the pointer for dragging and the click went to the node instead. They work now; dragging is unchanged.
 
@@ -52,7 +55,6 @@ Each phase landed as one pull request with its own smoke test in
 - Secrets: only environment variable names are stored; values are read at run time and kept out of SQLite, workflow JSON, logs, traces and exports.
 
 ### Known limits
-- With `REDDINGTON_WORKER=external`, node tokens are not streamed to the Studio; only the final output arrives.
 - OAuth2 tokens are held in memory and are lost on restart.
 - Community plugins are declarative (HTTP and MCP operations); WASM adapters are not implemented.
 - Channel gateways handle text only and were tested against local stand-in servers, not the real services.

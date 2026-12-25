@@ -181,7 +181,7 @@ def main():
                     assert call(base, f"/api/runs/{run_id}")["state"] == "cancelled"
             with sqlite3.connect(database) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                assert version == 58, version
+                assert version == 59, version
     finally:
         mock.shutdown()
     print(json.dumps({"studio_phase44_streaming_nodes": "passed"}))
