@@ -72,6 +72,7 @@ struct Intents {
     guardrail: bool,
     media: bool,
     notify: bool,
+    cache: bool,
     memory: bool,
     checkpoint: bool,
     webhook_trigger: bool,
@@ -140,7 +141,7 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
     format!(
         "You generate Reddington schema-18, schema-19, or schema-20 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, 22 when a media node is present, or 23 when a notify node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, notify, memory, checkpoint, set.\n
+         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, 22 when a media node is present, 23 when a notify node is present, or 24 when a cache node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, notify, cache, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -311,7 +312,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.loop_items
             && !intents.guardrail
             && !intents.media
-            && !intents.notify)
+            && !intents.notify
+            && !intents.cache)
     {
         chain.push(json!({
             "id": "shape",
@@ -367,6 +369,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
     }
     if intents.checkpoint && !intents.switch && !intents.condition {
         chain.push(checkpoint_node());
+    }
+    if intents.cache {
+        chain.push(cache_node());
     }
     if intents.notify {
         chain.push(notify_node());
@@ -907,6 +912,18 @@ fn detect_intents(prompt: &str) -> Intents {
                 "alert",
             ],
         ),
+        cache: contains_any(
+            &text,
+            &[
+                "cache",
+                "ttl",
+                "memorizar resposta",
+                "profiler",
+                "gargalo",
+                "bottleneck",
+                "cached",
+            ],
+        ),
         media: contains_any(
             &text,
             &[
@@ -1289,6 +1306,7 @@ fn node_label(node: &crate::model::Node) -> String {
         crate::model::NodeKind::Guardrail => "Policy and PII guardrail".into(),
         crate::model::NodeKind::Media => "Media / file extractor".into(),
         crate::model::NodeKind::Notify => "Notify / alert".into(),
+        crate::model::NodeKind::Cache => "Cache / TTL".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1302,6 +1320,12 @@ fn node_label(node: &crate::model::Node) -> String {
 
 fn generated_schema(workflow: &Workflow) -> u32 {
     if workflow
+        .nodes
+        .iter()
+        .any(|node| node.kind == crate::model::NodeKind::Cache || node.cache.is_some())
+    {
+        24
+    } else if workflow
         .nodes
         .iter()
         .any(|node| node.kind == crate::model::NodeKind::Notify || node.notify.is_some())
@@ -1336,6 +1360,20 @@ fn generated_schema(workflow: &Workflow) -> u32 {
     } else {
         18
     }
+}
+
+fn cache_node() -> Value {
+    json!({
+        "id": "cache",
+        "kind": "cache",
+        "cache": {
+            "mode": "get_or_pass",
+            "namespace": "default",
+            "key_template": "{{input.query}}",
+            "value_template": "{{input.reply}}",
+            "ttl_seconds": 3600
+        }
+    })
 }
 
 fn notify_node() -> Value {

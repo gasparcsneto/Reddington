@@ -46,6 +46,9 @@ import { triggerRuntime } from './trigger-runtime.js'
 import { notifyStudio } from './notify-studio.js'
 import { notificationsFeed } from './notifications-feed.js'
 import { runDiff } from './run-diff.js'
+import { cacheStudio } from './cache-studio.js'
+import { cacheManager } from './cache-manager.js'
+import { runProfiler } from './run-profiler.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -89,6 +92,9 @@ let mediaNode
 let notifyNode
 let notifications
 let runDiffModal
+let cacheNode
+let cacheStore
+let profiler
 let files
 let triggerNode
 let outputSchema
@@ -205,6 +211,10 @@ const explorer = visualExplorer({
   renderFiles: host => {
     files?.refresh().then(() => files.renderExplorer(host)).catch(() => files?.renderExplorer(host))
   },
+  onOpenCache: () => cacheStore?.open(),
+  renderCache: host => {
+    cacheStore?.refresh().then(() => cacheStore.renderExplorer(host)).catch(() => cacheStore?.renderExplorer(host))
+  },
   onOpenPublished: () => published?.refresh(),
   renderPublished: host => published?.renderExplorer(host),
   onOpenEvals: () => evals?.open(),
@@ -315,6 +325,14 @@ mediaNode = mediaStudio({ request, scoped, message, files })
 mediaNode.bindDropzone()
 notifyNode = notifyStudio({ request, scoped, message })
 notifications = notificationsFeed({ request, scoped, message })
+cacheNode = cacheStudio({ request, scoped, message })
+cacheStore = cacheManager({ request, scoped, message })
+profiler = runProfiler({
+  request,
+  message,
+  getRunId: () => state.runView?.id ?? state.run,
+  jumpToNode,
+})
 runDiffModal = runDiff({
   request,
   message,
@@ -748,7 +766,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert', cache: 'Cache / TTL' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -945,6 +963,14 @@ function draw() {
         badges.append(badge)
       }
     }
+    if (node.kind === 'cache') {
+      for (const text of cacheNode?.badges(node, state.runView) ?? ['CACHE • GET']) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     const schemaBadge = outputSchema?.badge(state.runView?.steps?.find(step => step.node_id === node.id)?.output)
     if (schemaBadge) {
       const badge = document.createElement('span')
@@ -1025,6 +1051,7 @@ function draw() {
   renderInspector()
   resilience.paint()
   replay?.paint()
+  profiler?.paint()
 }
 
 function selectedNode() {
@@ -1090,6 +1117,7 @@ function renderInspector() {
   guardrailNode?.fillInspector(selected)
   mediaNode?.fillInspector(selected)
   notifyNode?.fillInspector(selected)
+  cacheNode?.fillInspector(selected)
   outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
@@ -1209,6 +1237,7 @@ function renderInspector() {
   byId('add-guardrail-node').hidden = state.doc.schema_version === 2
   byId('add-media-node').hidden = state.doc.schema_version === 2
   byId('add-notify-node').hidden = state.doc.schema_version === 2
+  byId('add-cache-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1546,6 +1575,7 @@ function storeInspector() {
   storeGuardrail()
   storeMedia()
   storeNotify()
+  storeCache()
   storeOutputSchema()
   storeResilience()
   storeNodePermission()
@@ -1707,6 +1737,16 @@ function storeNotify() {
   if (JSON.stringify(node.notify) !== JSON.stringify(next)) ergonomics?.record()
   node.notify = next
   bumpSchema(23)
+  markDirty()
+}
+
+function storeCache() {
+  const node = selectedNode()
+  if (node?.kind !== 'cache') return
+  const next = cacheNode.readInspector()
+  if (JSON.stringify(node.cache) !== JSON.stringify(next)) ergonomics?.record()
+  node.cache = next
+  bumpSchema(24)
   markDirty()
 }
 
@@ -2384,6 +2424,9 @@ function drawRun(run) {
   outputSchema?.renderRun(run)
   humanInput?.refreshTasks().catch(() => {})
   draw()
+  if (profiler?.active() && ['succeeded', 'failed', 'dead_letter'].includes(run.state)) {
+    profiler.load(run.id).catch(() => {})
+  }
 }
 
 function renderWaits(steps) {
@@ -2948,6 +2991,7 @@ const NODE_BUTTONS = {
   guardrail: 'add-guardrail-node',
   media: 'add-media-node',
   notify: 'add-notify-node',
+  cache: 'add-cache-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -3012,6 +3056,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Triggers & Run History', hint: 'Inspect live webhooks, schedules, and replay past runs', keywords: ['triggers', 'webhook', 'schedule', 'history', 'replay'], run: () => triggerNode.open() },
     { group: 'Actions', title: 'Open Notifications Feed', hint: 'Inspect in-app and outbound notify deliveries', keywords: ['notifications', 'notify', 'alert', 'slack', 'feed'], run: () => notifications.open() },
+    { group: 'Actions', title: 'Toggle Execution Profiler', hint: 'Overlay latency, cost, and cache-hit heat on the canvas', keywords: ['profiler', 'heatmap', 'bottleneck', 'gargalo', 'latency'], run: () => profiler.toggle() },
+    { group: 'Actions', title: 'Open Workspace Cache', hint: 'Inspect SQLite TTL cache entries, hit counts, and remaining TTL', keywords: ['cache', 'ttl', 'hits', 'memorizar'], run: () => { explorer.showTab('cache'); return cacheStore.open() } },
     { group: 'Actions', title: 'Compare Recent Runs', hint: 'Open Triggers & Run History and compare two runs side by side', keywords: ['compare', 'runs', 'diff', 'history'], run: async () => { await triggerNode.open(); message('Select two runs, then click Compare Runs.') } },
     { group: 'Actions', title: 'Register Active Workflow Triggers', hint: 'Sync canvas trigger nodes into the live webhook and schedule runtime', keywords: ['register', 'sync', 'trigger', 'webhook'], run: () => triggerNode.syncActiveWorkflow() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
@@ -3024,6 +3070,7 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Guardrail Node', hint: 'Policy and PII filter for redact, flag, or block', keywords: ['guardrail', 'pii', 'policy', 'redact', 'insert'], run: () => insertStudioNode('guardrail') },
     { group: 'Add Nodes', title: 'Insert Media Node', hint: 'Extract documents, tables, vision payloads, or ingest files', keywords: ['media', 'file', 'pdf', 'csv', 'vision', 'insert'], run: () => insertStudioNode('media') },
     { group: 'Add Nodes', title: 'Insert Notify Node', hint: 'Deliver an in-app or outbound alert', keywords: ['notify', 'alert', 'slack', 'discord', 'telegram', 'insert'], run: () => insertStudioNode('notify') },
+    { group: 'Add Nodes', title: 'Insert Cache Node', hint: 'Get, set, or invalidate a workspace TTL cache', keywords: ['cache', 'ttl', 'insert'], run: () => insertStudioNode('cache') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
@@ -3200,6 +3247,7 @@ function addNode(config) {
   if (config.kind === 'guardrail' && state.doc.schema_version < 21) bumpSchema(21)
   if (config.kind === 'media' && state.doc.schema_version < 22) bumpSchema(22)
   if (config.kind === 'notify' && state.doc.schema_version < 23) bumpSchema(23)
+  if (config.kind === 'cache' && state.doc.schema_version < 24) bumpSchema(24)
   if ((config.output_schema || config.repair_on_invalid) && state.doc.schema_version < 20) bumpSchema(20)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
@@ -3529,6 +3577,14 @@ byId('add-notify-node').onclick = action(() => {
   })
   byId('notify-channel').focus()
 })
+byId('add-cache-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'cache',
+    cache: cacheNode.defaultBinding(),
+  })
+  byId('cache-mode').focus()
+})
 byId('add-sticky-note')?.addEventListener('click', action(() => {
   annotations.addNote()
 }))
@@ -3554,6 +3610,22 @@ for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-m
   byId(id)?.addEventListener('change', action(() => {
     storeNotify()
     notifyNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+byId('cache-test-action')?.addEventListener('click', action(() => cacheNode.testAction()))
+for (const id of ['cache-mode', 'cache-namespace', 'cache-key-template', 'cache-value-template', 'cache-ttl-seconds']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeCache()
+    cacheNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+for (const button of document.querySelectorAll('[data-cache-ttl]')) {
+  button.addEventListener('click', action(() => {
+    cacheNode.applyPreset(button.dataset.cacheTtl)
+    storeCache()
+    cacheNode?.fillInspector(selectedNode())
     draw()
   }))
 }

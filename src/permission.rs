@@ -207,6 +207,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         NodeKind::Guardrail => ActionClass::Safe,
         NodeKind::Media => ActionClass::Mutating,
         NodeKind::Notify => ActionClass::External,
+        NodeKind::Cache => ActionClass::Mutating,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -265,6 +266,14 @@ pub fn action_class_for(node: &Node) -> ActionClass {
                 ActionClass::Mutating
             }
             _ => ActionClass::Safe,
+        };
+    }
+    if node.kind == NodeKind::Cache {
+        return match node.cache.as_ref().map(|binding| binding.mode) {
+            Some(
+                crate::workflow_cache::CacheMode::Get | crate::workflow_cache::CacheMode::GetOrPass,
+            ) => ActionClass::Safe,
+            _ => ActionClass::Mutating,
         };
     }
     action_class(node.kind)
@@ -571,6 +580,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_media::planned_media_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::Notify {
                     crate::workflow_notify::planned_notify_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Cache {
+                    crate::workflow_cache::planned_cache_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };

@@ -41,7 +41,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Loop
             | NodeKind::Guardrail
             | NodeKind::Media
-            | NodeKind::Notify => {
+            | NodeKind::Notify
+            | NodeKind::Cache => {
                 return Err(Failure::InvalidOutput);
             }
         }

@@ -22,6 +22,7 @@ mod profile_routines_supervisor;
 mod prompt_library_api;
 mod published_apps_api;
 mod run_compare_api;
+mod run_profile_api;
 mod run_timeline_api;
 mod session_api;
 mod skill_registry_api;
@@ -31,6 +32,7 @@ mod studio_budget_api;
 mod studio_live_api;
 mod studio_triggers_api;
 mod supervision_cadence;
+mod workflow_cache_api;
 mod workflow_code_api;
 mod workflow_compare_api;
 mod workflow_generate_api;
@@ -1146,6 +1148,33 @@ fn app(
             }),
         )
         .route(
+            "/cache-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/cache-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/cache-manager.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/cache-manager.js"),
+                )
+            }),
+        )
+        .route(
+            "/run-profiler.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/run-profiler.js"),
+                )
+            }),
+        )
+        .route(
             "/workspace-files.js",
             get(|| async {
                 (
@@ -1240,7 +1269,9 @@ fn app(
         .merge(workflow_guardrail_api::routes())
         .merge(workflow_media_api::routes())
         .merge(workflow_notify_api::routes())
+        .merge(workflow_cache_api::routes())
         .merge(run_compare_api::routes())
+        .merge(run_profile_api::routes())
         .merge(workspace_files_api::routes())
         .merge(workflow_preflight_api::routes())
         .merge(run_timeline_api::routes())
@@ -1613,6 +1644,16 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle a media step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Cache => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_cache_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a cache step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
