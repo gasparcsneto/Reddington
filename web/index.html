@@ -677,6 +677,7 @@
           <button id="add-router-node" type="button" data-kind="router">＋ Router</button>
           <button id="add-human-input-node" type="button" data-kind="human_input">＋ Human input</button>
           <button id="add-code-node" type="button" data-kind="code">＋ Code</button>
+          <button id="add-loop-node" type="button" data-kind="loop">＋ Loop</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -714,6 +715,8 @@
           <div id="crew-transcript-replay" class="crew-transcript" hidden aria-label="Replay crew handoff transcript"></div>
           <div id="router-attempts-replay" class="router-attempts" hidden aria-label="Replay router attempts"></div>
           <div id="human-input-form-replay" class="human-input-forms" hidden aria-label="Replay human input"></div>
+          <div id="loop-results-replay" class="loop-results" hidden aria-label="Replay loop item results"></div>
+          <div id="output-schema-replay" class="output-schema-replay" hidden aria-label="Replay JSON schema badges"></div>
         </div>
       </div>
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
@@ -1520,6 +1523,62 @@
           <button id="router-add-rule" type="button">Add rule</button>
         </div>
         <div id="router-attempts-inspector" class="router-attempts" hidden aria-label="Inspector router attempts"></div>
+      </section>
+      <section id="loop-fields" hidden>
+        <label for="loop-items-path">Items path
+          <input id="loop-items-path" maxlength="80" spellcheck="false" placeholder="items">
+        </label>
+        <label for="loop-item-var">Item variable
+          <input id="loop-item-var" maxlength="64" spellcheck="false" value="item">
+        </label>
+        <label for="loop-mode">Mode
+          <select id="loop-mode">
+            <option value="sequential">sequential</option>
+            <option value="parallel">parallel</option>
+          </select>
+        </label>
+        <label for="loop-max-iterations">Max iterations
+          <input id="loop-max-iterations" type="number" min="1" max="100" value="25">
+        </label>
+        <label for="loop-action-kind">Action kind
+          <select id="loop-action-kind">
+            <option value="template">template</option>
+            <option value="code">code</option>
+            <option value="llm">llm</option>
+            <option value="router">router</option>
+          </select>
+        </label>
+        <label id="loop-continue-control" class="checkbox-row" for="loop-continue-on-error">
+          <input id="loop-continue-on-error" type="checkbox" checked>
+          Continue on item error
+        </label>
+        <label id="loop-template-control" for="loop-template">Template
+          <textarea id="loop-template" rows="4" maxlength="8192" spellcheck="false" placeholder='{"summary":"{{item.text}}"}'></textarea>
+        </label>
+        <label id="loop-code-control" for="loop-code-script" hidden>Python snippet
+          <textarea id="loop-code-script" class="code-editor" rows="8" maxlength="16384" spellcheck="false"></textarea>
+        </label>
+        <label id="loop-provider-control" for="loop-provider" hidden>Provider
+          <select id="loop-provider"></select>
+        </label>
+        <label id="loop-prompt-control" for="loop-prompt" hidden>Prompt
+          <textarea id="loop-prompt" rows="3" maxlength="4096" spellcheck="false" placeholder="Classify {{item}}"></textarea>
+        </label>
+        <label for="loop-fallback-items">Fallback items JSON
+          <textarea id="loop-fallback-items" rows="4" spellcheck="false">[]</textarea>
+        </label>
+        <div id="loop-results-inspector" class="loop-results" hidden aria-label="Inspector loop item results"></div>
+      </section>
+      <section id="output-schema-fields" hidden>
+        <h3>Structured JSON Output Schema</h3>
+        <label for="output-schema-json">JSON Schema or field-to-type map
+          <textarea id="output-schema-json" class="code-editor" rows="8" spellcheck="false" placeholder='{"summary":"string"}'></textarea>
+        </label>
+        <label class="checkbox-row" for="output-schema-repair">
+          <input id="output-schema-repair" type="checkbox">
+          Repair once when the live provider output is invalid
+        </label>
+        <div id="output-schema-run" hidden aria-label="Structured JSON validation results"></div>
       </section>
       <section id="code-fields" hidden>
         <label for="code-timeout">Timeout (ms)

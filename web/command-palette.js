@@ -11,6 +11,7 @@ const NODE_KINDS = [
   { kind: 'router', title: 'Router', hint: 'Route across standard, abliterated, local, and cloud models' },
   { kind: 'human_input', title: 'Human input', hint: 'Pause for a form and approval gate' },
   { kind: 'code', title: 'Code', hint: 'Run a sandboxed Python snippet' },
+  { kind: 'loop', title: 'Loop', hint: 'For-each / map over items' },
   { kind: 'switch', title: 'Switch', hint: 'Route by named branches' },
   { kind: 'subworkflow', title: 'Subworkflow', hint: 'Invoke another saved workflow' },
   { kind: 'checkpoint', title: 'Checkpoint', hint: 'Save or restore a session snapshot' },

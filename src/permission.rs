@@ -203,6 +203,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Router => ActionClass::External,
         NodeKind::HumanInput => ActionClass::Safe,
         NodeKind::Code => ActionClass::Safe,
+        NodeKind::Loop => ActionClass::Safe,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -230,6 +231,15 @@ pub fn action_class_for(node: &Node) -> ActionClass {
         return match node.knowledge.as_ref().map(|binding| binding.operation) {
             Some(crate::workflow_knowledge::KnowledgeOp::Search) => ActionClass::Safe,
             _ => ActionClass::Mutating,
+        };
+    }
+    if node.kind == NodeKind::Loop {
+        return match node.loop_node.as_ref().map(|binding| binding.action_kind) {
+            Some(
+                crate::workflow_loop::LoopActionKind::Llm
+                | crate::workflow_loop::LoopActionKind::Router,
+            ) => ActionClass::External,
+            _ => ActionClass::Safe,
         };
     }
     action_class(node.kind)
@@ -528,6 +538,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_human_input::planned_human_input_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::Code {
                     crate::workflow_code::planned_code_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Loop {
+                    crate::workflow_loop::planned_loop_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };
@@ -535,6 +547,7 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     output.insert("planned".into(), Value::Bool(true));
                     output.insert("pinned".into(), Value::Bool(true));
                 }
+                crate::workflow_output_schema::attach(node, &mut output)?;
                 finish_step(tx, run, &node_id, &output, now)?;
                 event(tx, run, Some(&node_id), "step.planned", now)?;
                 planned = true;

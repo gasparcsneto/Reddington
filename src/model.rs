@@ -118,6 +118,12 @@ pub struct Node {
     pub human_input: Option<crate::workflow_human_input::HumanInputBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<crate::workflow_code::CodeBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "loop")]
+    pub loop_node: Option<crate::workflow_loop::LoopBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repair_on_invalid: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<crate::workflow_resilience::RetryPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,6 +162,7 @@ pub enum NodeKind {
     Router,
     HumanInput,
     Code,
+    Loop,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,7 +224,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=19 => self.schema_version,
+            3..=20 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -336,6 +343,11 @@ impl Workflow {
                     "code configuration requires a code node".into(),
                 ));
             }
+            if node.kind != NodeKind::Loop && node.loop_node.is_some() {
+                return Err(Error::Invalid(
+                    "loop configuration requires a loop node".into(),
+                ));
+            }
             if node
                 .agent_id
                 .as_deref()
@@ -345,6 +357,7 @@ impl Workflow {
             }
             crate::workflow_resilience::validate_node(node, self.schema_version)?;
             crate::workflow_pin::validate_node(node)?;
+            crate::workflow_output_schema::validate_node(node, self.schema_version)?;
             match (
                 node.kind,
                 &node.fields,
@@ -515,6 +528,12 @@ impl Workflow {
                         .ok_or_else(|| Error::Invalid("code nodes require a code binding".into()))?
                         .validate()?;
                 }
+                (NodeKind::Loop, None, None, None, None, None) if expected_version >= 20 => {
+                    node.loop_node
+                        .as_ref()
+                        .ok_or_else(|| Error::Invalid("loop nodes require a loop binding".into()))?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -540,9 +559,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=19, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=20, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=19,
+                    3..=20,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -559,13 +578,14 @@ impl Workflow {
                     | NodeKind::Crew
                     | NodeKind::Router
                     | NodeKind::HumanInput
-                    | NodeKind::Code,
+                    | NodeKind::Code
+                    | NodeKind::Loop,
                     Some(Port::Main),
                 ) => true,
-                (4..=19, NodeKind::Wait, Some(Port::Main))
-                | (5..=19, NodeKind::Join, Some(Port::Main))
-                | (6..=19, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=19, NodeKind::Switch, Some(port)) => {
+                (4..=20, NodeKind::Wait, Some(Port::Main))
+                | (5..=20, NodeKind::Join, Some(Port::Main))
+                | (6..=20, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=20, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -573,7 +593,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=19, _, Some(port))
+                (12..=20, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -587,10 +607,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=19, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=20, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=19, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=20, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -1074,6 +1094,26 @@ mod tests {
         let mut legacy = workflow.clone();
         legacy.schema_version = 18;
         assert!(legacy.validate_manual().is_err());
+        let looped: Workflow = serde_json::from_value(json!({
+            "schema_version":20,"id":"foreach","name":"For each",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"each","kind":"loop","loop":{
+                    "items_path":"items",
+                    "item_var":"item",
+                    "mode":"sequential",
+                    "max_iterations":25,
+                    "action_kind":"template",
+                    "template":"{{item}}"
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"each","to_port":"main"}]
+        }))
+        .unwrap();
+        looped.validate_manual().unwrap();
+        let mut old_loop = looped.clone();
+        old_loop.schema_version = 19;
+        assert!(old_loop.validate_manual().is_err());
         let previous: Workflow = serde_json::from_value(json!({
             "schema_version":18,"id":"review","name":"Review",
             "nodes":[

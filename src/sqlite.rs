@@ -377,6 +377,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_router(&publication.workflow)?;
         self.validate_workflow_human_input(&publication.workflow)?;
         self.validate_workflow_code(&publication.workflow)?;
+        self.validate_workflow_loop(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -668,7 +669,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=19, _) => Ok(()),
+        (1 | 3..=20, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -914,6 +915,8 @@ impl ExecutionQueue for SqliteStore {
                 .unwrap_or(crate::workflow_code::DEFAULT_TIMEOUT_MS as i64)
                 .saturating_add(2_000)
                 .max(LEASE_MS)
+        } else if node.kind == NodeKind::Loop {
+            crate::workflow_loop::lease_ms(&node)
         } else {
             LEASE_MS
         };
@@ -979,6 +982,8 @@ impl ExecutionQueue for SqliteStore {
                 .unwrap_or(crate::workflow_code::DEFAULT_TIMEOUT_MS as i64)
                 .saturating_add(2_000)
                 .max(LEASE_MS)
+        } else if claim.node.kind == NodeKind::Loop {
+            crate::workflow_loop::lease_ms(&claim.node)
         } else if claim.node.kind == NodeKind::Http {
             claim
                 .node
@@ -1010,7 +1015,10 @@ impl ExecutionQueue for SqliteStore {
         output: &Payload,
         clock: &dyn Fn() -> i64,
     ) -> Result<()> {
-        validate_payload(output)?;
+        let mut validated = output.clone();
+        crate::workflow_output_schema::attach(&claim.node, &mut validated)?;
+        validate_payload(&validated)?;
+        let output = &validated;
         let tx = self.write()?;
         let now = clock();
         valid_lease(&tx, claim, now)?;

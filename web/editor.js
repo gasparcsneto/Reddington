@@ -37,6 +37,8 @@ import { humanInputStudio } from './human-input-studio.js'
 import { preflightHealth } from './preflight-health.js'
 import { codeStudio } from './code-studio.js'
 import { canvasAnnotations } from './canvas-annotations.js'
+import { loopStudio } from './loop-studio.js'
+import { outputSchemaStudio } from './output-schema.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -74,6 +76,8 @@ let crew
 let router
 let humanInput
 let codeNode
+let loopNode
+let outputSchema
 let annotations
 let preflight
 let bundle
@@ -286,6 +290,8 @@ humanInput = humanInputStudio({
   watchRun: (id) => watch(id),
 })
 codeNode = codeStudio({ request, scoped, message })
+loopNode = loopStudio({ providers, picker })
+outputSchema = outputSchemaStudio()
 published = publishedApps({
   request,
   scoped,
@@ -858,6 +864,21 @@ function draw() {
         element.classList.add('human-waiting')
       }
     }
+    if (node.kind === 'loop') {
+      for (const text of loopNode?.badges(node) ?? []) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
+    const schemaBadge = outputSchema?.badge(state.runView?.steps?.find(step => step.node_id === node.id)?.output)
+    if (schemaBadge) {
+      const badge = document.createElement('span')
+      badge.className = `node-badge ${schemaBadge.includes('✓') ? 'schema-badge-ok' : 'schema-badge-bad'}`
+      badge.textContent = schemaBadge
+      badges.append(badge)
+    }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
       skillBadge.className = 'node-badge'
@@ -992,6 +1013,8 @@ function renderInspector() {
   router?.fillInspector(selected)
   humanInput?.fillInspector(selected)
   codeNode?.fillInspector(selected)
+  loopNode?.fillInspector(selected)
+  outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
   renderHttpTrace(selected)
@@ -1105,6 +1128,7 @@ function renderInspector() {
   byId('add-router-node').hidden = state.doc.schema_version === 2
   byId('add-human-input-node').hidden = state.doc.schema_version === 2
   byId('add-code-node').hidden = state.doc.schema_version === 2
+  byId('add-loop-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1438,6 +1462,8 @@ function storeInspector() {
   storeRouter()
   storeHumanInput()
   storeCode()
+  storeLoop()
+  storeOutputSchema()
   storeResilience()
   storeNodePermission()
   pinning.storeInspector()
@@ -1559,6 +1585,29 @@ function storeCode() {
   node.code = next
   bumpSchema(19)
   markDirty()
+}
+
+function storeLoop() {
+  const node = selectedNode()
+  if (node?.kind !== 'loop') return
+  const next = loopNode.readInspector()
+  if (JSON.stringify(node.loop) !== JSON.stringify(next)) ergonomics?.record()
+  node.loop = next
+  bumpSchema(20)
+  markDirty()
+}
+
+function storeOutputSchema() {
+  const node = selectedNode()
+  if (!node || !['llm', 'agent', 'router'].includes(node.kind)) return
+  const before = JSON.stringify({ output_schema: node.output_schema, repair_on_invalid: node.repair_on_invalid })
+  outputSchema.readInspector(node)
+  const after = JSON.stringify({ output_schema: node.output_schema, repair_on_invalid: node.repair_on_invalid })
+  if (before !== after) {
+    ergonomics?.record()
+    if (node.output_schema || node.repair_on_invalid) bumpSchema(20)
+    markDirty()
+  }
 }
 
 function storeTransform() {
@@ -2218,6 +2267,8 @@ function drawRun(run) {
   crew?.renderRun(run)
   router?.renderRun(run)
   humanInput?.renderRun(run)
+  loopNode?.renderRun(run)
+  outputSchema?.renderRun(run)
   humanInput?.refreshTasks().catch(() => {})
   draw()
 }
@@ -2780,6 +2831,7 @@ const NODE_BUTTONS = {
   router: 'add-router-node',
   human_input: 'add-human-input-node',
   code: 'add-code-node',
+  loop: 'add-loop-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2838,7 +2890,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
-    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18 or schema-19 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
+    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18, schema-19, or schema-20 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Run Workflow Preflight Check', hint: 'Validate providers, env vars, variables, and topology', keywords: ['preflight', 'health', 'validate'], run: () => preflight.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
@@ -2847,6 +2899,7 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Router Node', hint: 'Fallback, content-route, or local-first model routing', keywords: ['router', 'fallback', 'route', 'insert'], run: () => insertStudioNode('router') },
     { group: 'Add Nodes', title: 'Insert Human Input Node', hint: 'Pause for a human form and approval gate', keywords: ['human', 'input', 'form', 'approval', 'insert'], run: () => insertStudioNode('human_input') },
     { group: 'Add Nodes', title: 'Insert Code Node', hint: 'Run a sandboxed Python snippet', keywords: ['code', 'python', 'script', 'insert'], run: () => insertStudioNode('code') },
+    { group: 'Add Nodes', title: 'Insert Loop Node', hint: 'For-each / map over items', keywords: ['loop', 'foreach', 'batch', 'items', 'insert'], run: () => insertStudioNode('loop') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
@@ -3019,6 +3072,8 @@ function addNode(config) {
   if (config.kind === 'router' && state.doc.schema_version < 17) bumpSchema(17)
   if (config.kind === 'human_input' && state.doc.schema_version < 18) bumpSchema(18)
   if (config.kind === 'code' && state.doc.schema_version < 19) bumpSchema(19)
+  if (config.kind === 'loop' && state.doc.schema_version < 20) bumpSchema(20)
+  if ((config.output_schema || config.repair_on_invalid) && state.doc.schema_version < 20) bumpSchema(20)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -3315,6 +3370,14 @@ byId('add-code-node').onclick = action(() => {
   })
   byId('code-script').focus()
 })
+byId('add-loop-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'loop',
+    loop: loopNode.defaultBinding(),
+  })
+  byId('loop-items-path').focus()
+})
 byId('add-sticky-note')?.addEventListener('click', action(() => {
   annotations.addNote()
 }))
@@ -3323,6 +3386,20 @@ for (const id of ['code-timeout', 'code-script']) {
   byId(id)?.addEventListener('change', action(() => {
     storeCode()
     codeNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+for (const id of ['loop-items-path', 'loop-item-var', 'loop-mode', 'loop-max-iterations', 'loop-action-kind', 'loop-continue-on-error', 'loop-template', 'loop-code-script', 'loop-provider', 'loop-prompt', 'loop-fallback-items']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeLoop()
+    loopNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+for (const id of ['output-schema-json', 'output-schema-repair']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeOutputSchema()
+    outputSchema?.fillInspector(selectedNode())
     draw()
   }))
 }

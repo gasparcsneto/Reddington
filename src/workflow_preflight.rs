@@ -49,6 +49,8 @@ impl SqliteStore {
         check_http_env(&request.graph, &mut checks);
         check_variables(self, &workspace_id, &request.graph, &mut checks)?;
         check_code_scripts(&request.graph, &mut checks);
+        check_loop_nodes(&request.graph, &mut checks);
+        check_output_schemas(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
         {
@@ -239,6 +241,17 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                     ));
                 }
             }
+            NodeKind::Loop => {
+                let empty = node.loop_node.is_none();
+                if empty {
+                    checks.push(fail(
+                        "empty_loop_binding",
+                        Some(node.id.clone()),
+                        format!("Loop node {} has no loop binding.", node.id),
+                        "Configure items_path, action_kind, and max_iterations in the inspector.",
+                    ));
+                }
+            }
             _ => {}
         }
     }
@@ -397,6 +410,14 @@ fn referenced_providers(node: &Node) -> Vec<String> {
             ids.push(rule.provider_id.clone());
         }
     }
+    if let Some(binding) = &node.loop_node {
+        if let Some(provider_id) = &binding.provider_id {
+            ids.push(provider_id.clone());
+        }
+        if let Some(router) = &binding.router {
+            ids.extend(router.provider_chain.iter().cloned());
+        }
+    }
     ids.sort();
     ids.dedup();
     ids
@@ -511,6 +532,82 @@ fn check_code_scripts(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                 Some(node.id.clone()),
                 format!("Code node {} failed AST validation: {error}", node.id),
                 "Remove blocked imports, dunder attributes, and dangerous calls such as open, eval, or exec.",
+            )),
+        }
+    }
+}
+
+fn check_loop_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::Loop {
+            continue;
+        }
+        let Some(binding) = node.loop_node.as_ref() else {
+            continue;
+        };
+        match binding.validate() {
+            Ok(()) => checks.push(pass(
+                "loop_ok",
+                Some(node.id.clone()),
+                format!("Loop node {} passed configuration validation.", node.id),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "invalid_loop",
+                Some(node.id.clone()),
+                format!("Loop node {} is invalid: {error}", node.id),
+                "Fix items_path, max_iterations, and the selected action binding.",
+            )),
+        }
+        if binding.action_kind == crate::workflow_loop::LoopActionKind::Code
+            && let Some(code) = &binding.code
+        {
+            match crate::workflow_code::validate_script(&code.script, code.timeout_ms()) {
+                Ok(()) => checks.push(pass(
+                    "loop_code_ast_ok",
+                    Some(node.id.clone()),
+                    format!("Loop node {} code action passed AST safety validation.", node.id),
+                    "No action needed.",
+                )),
+                Err(error) => checks.push(fail(
+                    "unsafe_code_script",
+                    Some(node.id.clone()),
+                    format!("Loop node {} code action failed AST validation: {error}", node.id),
+                    "Remove blocked imports, dunder attributes, and dangerous calls such as open, eval, or exec.",
+                )),
+            }
+        }
+    }
+}
+
+fn check_output_schemas(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        let Some(schema) = node.output_schema.as_ref() else {
+            if node.repair_on_invalid {
+                checks.push(fail(
+                    "repair_without_schema",
+                    Some(node.id.clone()),
+                    format!(
+                        "Node {} enables repair_on_invalid without an output_schema.",
+                        node.id
+                    ),
+                    "Add a Structured JSON Output Schema or turn repair_on_invalid off.",
+                ));
+            }
+            continue;
+        };
+        match crate::workflow_output_schema::validate_schema_syntax(schema) {
+            Ok(()) => checks.push(pass(
+                "output_schema_ok",
+                Some(node.id.clone()),
+                format!("Node {} output_schema is valid.", node.id),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "malformed_output_schema",
+                Some(node.id.clone()),
+                format!("Node {} has a malformed output_schema: {error}", node.id),
+                "Use a field-to-type map or a JSON Schema object with properties and required keys.",
             )),
         }
     }
