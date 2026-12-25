@@ -303,19 +303,30 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
 
   // Packages: export chosen workflows as a .reddington.json file, and import one
   // with an assistant that maps its providers, credentials and connectors.
-  function packageSection(installed) {
+  function packageSection(installed, available) {
     const field = (placeholder, value = '') => element('input', { type: 'text', placeholder, value, spellcheck: 'false' })
-    const split = input => input.value.split(',').map(item => item.trim()).filter(Boolean)
+    // One checklist per kind of thing a package can carry; `picked()` returns the chosen keys.
+    const checklist = (title, items, key = 'id') => {
+      const boxes = items.map(item => {
+        const box = element('input', { type: 'checkbox', value: item[key] })
+        return { box, label: element('label', { class: 'hub-check' }, [box, element('span', { text: `${item.name ?? item[key]}${item.name && item.name !== item[key] ? ` · ${item[key]}` : ''}` })]) }
+      })
+      const group = element('fieldset', { class: 'hub-checklist' }, [
+        element('legend', { text: `${title} (${items.length})` }),
+        ...(boxes.length ? boxes.map(entry => entry.label) : [element('span', { class: 'hub-meta', text: 'None in this workspace.' })]),
+      ])
+      return { group, picked: () => boxes.filter(entry => entry.box.checked).map(entry => entry.box.value) }
+    }
     const id = field('Package id (e.g. lead-kit)')
     const name = field('Package name')
-    const flows = field('Workflow ids to pack, comma separated')
-    const prompts = field('Prompt ids (optional)')
-    const skills = field('Skill ids (optional)')
-    const tables = field('Table names (optional)')
+    const flows = checklist('Workflows', available.workflows)
+    const prompts = checklist('Prompts', available.prompts)
+    const skills = checklist('Skills', available.skills)
+    const tables = checklist('Data tables (schema only)', available.tables, 'name')
     const exportButton = button('Export package', async () => {
       const made = await request(scoped('/api/packages/export'), {
-        id: id.value.trim(), name: name.value.trim() || id.value.trim(), workflow_ids: split(flows),
-        prompt_ids: split(prompts), skill_ids: split(skills), table_names: split(tables),
+        id: id.value.trim(), name: name.value.trim() || id.value.trim(), workflow_ids: flows.picked(),
+        prompt_ids: prompts.picked(), skill_ids: skills.picked(), table_names: tables.picked(),
       })
       const link = element('a', { href: URL.createObjectURL(new Blob([JSON.stringify(made, null, 2)], { type: 'application/json' })), download: `${made.id}.reddington.json` })
       link.click()
@@ -375,13 +386,22 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
     }
     return section(`Packages (${installed.packages.length} installed)`,
       'Share workflows with the prompts, skills, table schemas and variables they use. A package lists the providers and credentials it needs by name and never carries secret values.',
-      [id, name, flows, prompts, skills, tables, exportButton, source, file, inspect, assistant, list])
+      [id, name, flows.group, prompts.group, skills.group, tables.group, exportButton, source, file, inspect, assistant, list])
   }
 
-  async function refresh(host = state.host) {
-    if (!host) return
+  // The Explorer asks for a render twice when the tab opens; one load serves both,
+  // so a section the person has just opened is not replaced under them.
+  let loading = null
+  function refresh(host = state.host) {
+    if (!host) return Promise.resolve()
+    if (loading && state.host === host) return loading
     state.host = host
-    const [catalog, packages, templates, connections, plugins, channels, installed] = await Promise.all([
+    loading = load(host).finally(() => { loading = null })
+    return loading
+  }
+
+  async function load(host) {
+    const [catalog, packages, templates, connections, plugins, channels, installed, workflows, prompts, skills, tables] = await Promise.all([
       get('/api/integrations/mcp-catalog'),
       get('/api/integrations/packages'),
       get('/api/integrations/credential-templates'),
@@ -389,6 +409,10 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       get('/api/integrations/plugins'),
       get('/api/channels'),
       get(scoped('/api/packages')),
+      get(scoped('/api/workflows')),
+      get(scoped('/api/prompts')),
+      get('/api/studio-skills'),
+      get(scoped('/api/tables')),
     ])
     await loadActions()
     host.replaceChildren(element('div', { class: 'integrations-hub' }, [
@@ -398,7 +422,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       credentialSection(templates, connections),
       pluginSection(plugins),
       channelSection(channels),
-      packageSection(installed),
+      packageSection(installed, { workflows, prompts, skills, tables: tables.tables }),
       n8nSection(),
     ]))
   }

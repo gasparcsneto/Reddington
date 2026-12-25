@@ -712,6 +712,11 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .hub-section > button { margin: 6px 6px 0 0; }
 .hub-hint, .hub-meta { color: var(--muted); font-size: .78rem; }
 .hub-hint { margin: 6px 0 0; }
+.hub-checklist { display: grid; gap: 2px; margin: 6px 0; padding: 6px 8px; max-height: 132px; overflow: auto; border: 1px solid #e3dccd; border-radius: 6px; }
+.hub-checklist legend { padding: 0 4px; font-size: 11px; color: #6b6355; }
+.hub-check { display: flex; align-items: center; gap: 6px; font-size: 12px; text-align: left; }
+.hub-check input[type="checkbox"] { flex: none; width: auto; min-width: 0; margin: 0; padding: 0; }
+.hub-check span { flex: 1; min-width: 0; }
 .hub-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
 .hub-row { display: grid; gap: 2px; border-top: 1px solid var(--edge); padding-top: 6px; }
 

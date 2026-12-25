@@ -665,7 +665,7 @@ Import rules:
 - `mode` is `skip_existing` (default) or `overwrite`. Existing data tables always keep their columns and rows.
 - `dry_run: true` reports what would be created and changes nothing.
 
-In the Studio: Explorer > Integrations > Packages. Export by listing workflow ids; import by pasting or choosing a file, pressing **Inspect package**, picking a local provider and credential for each need, then **Preview import** or **Import**. With sign-in on, viewers can list packages and editors can export and import.
+In the Studio: Explorer > Integrations > Packages. Export by ticking workflows, prompts, skills and tables in the checklists; import by pasting or choosing a file, pressing **Inspect package**, picking a local provider and credential for each need, then **Preview import** or **Import**. With sign-in on, viewers can list packages and editors can export and import.
 
 ## Phase 44 token streaming for every model node
 

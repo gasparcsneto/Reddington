@@ -32,6 +32,8 @@ async function explorerTab(page, name) {
   const showsExplorer = await page.evaluate(() => ['ai', 'data', 'credentials', 'system'].includes(document.getElementById('workspace').dataset.panel))
   if (!showsExplorer) await page.click('[data-rail-panel="system"]')
   await page.locator('#explorer-tabs button', { hasText: new RegExp(`^\\s*${name}\\s*$`) }).click()
+  // Let the tab finish loading before touching what it rendered.
+  await page.waitForLoadState('networkidle')
 }
 
 async function openStudio(browser, base, label) {
@@ -111,6 +113,24 @@ async function audit(browser) {
       config.reply, { timeout: 30000 })
     await page.waitForFunction(() => /Run Arena/.test(document.getElementById('arena-run').textContent), null, { timeout: 30000 })
     return await page.locator('#model-arena-status').innerText()
+  })
+
+  await step('packages: pick a workflow from the checklist and export it', async () => {
+    await page.click('[data-studio-view="canvas"]')
+    await explorerTab(page, 'Integrations')
+    const section = page.locator('.hub-section', { has: page.locator('summary', { hasText: /^Packages/ }) })
+    await section.locator('summary').waitFor()
+    await section.evaluate(node => { node.open = true })
+    await section.locator('input[placeholder^="Package id"]').fill('picked-kit')
+    await section.locator('.hub-checklist', { hasText: 'Workflows' }).locator(`input[value="${config.workflow}"]`).check()
+    const download = page.waitForEvent('download')
+    await section.getByRole('button', { name: 'Export package' }).click()
+    const file = await download
+    const made = JSON.parse(require('fs').readFileSync(await file.path(), 'utf8'))
+    check(file.suggestedFilename() === 'picked-kit.reddington.json', file.suggestedFilename())
+    check(made.format === 'reddington.package' && made.contents.workflows.map(item => item.id).join() === config.workflow, 'unexpected package contents')
+    check(made.requirements.providers[0].id === config.provider, 'the package does not list its provider')
+    return `${file.suggestedFilename()} with ${made.contents.workflows.length} workflow`
   })
 
   await step('integrations: hub sections render and a package imports with mapping', async () => {

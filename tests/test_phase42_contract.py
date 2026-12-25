@@ -41,7 +41,8 @@ class Phase42ContractTests(unittest.TestCase):
         sqlite = (ROOT / "src" / "sqlite.rs").read_text()
         self.assertLess(sqlite.index("access_roles::migrate(&tx)"), sqlite.index("studio_packages::migrate(&tx)"))
         hub = (ROOT / "web" / "integrations-hub.js").read_text()
-        for needle in ("packageSection", "/api/packages/inspect", "/api/packages/import", ".reddington.json"):
+        for needle in ("packageSection", "/api/packages/inspect", "/api/packages/import", ".reddington.json",
+                       "hub-checklist", "flows.picked()"):
             self.assertIn(needle, hub)
         # The header stays as the redesign left it: packages live in Explorer > Integrations.
         page = (ROOT / "web" / "index.html").read_text()
