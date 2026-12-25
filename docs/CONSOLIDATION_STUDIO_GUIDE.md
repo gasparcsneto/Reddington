@@ -30,7 +30,7 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
 - **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
@@ -217,3 +217,17 @@ Saved workflows can be published as workspace-scoped apps in `published_apps` (`
 - `GET /app/{slug}` — standalone dark-theme runner (Chat or Form) backed by `POST /api/run/{slug}`
 
 Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published** tab, or `Cmd/Ctrl+K` → **Publish Current Workflow** / **Open Published Apps**.
+
+## AI workflow generator
+
+`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-15 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
+
+When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-15 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
+
+Open **Generate Workflow** in the topbar, Chat / Split **Generate**, `Cmd/Ctrl+K` → **Generate Workflow from Prompt**, or type `/generate <description>` in Chat. The modal shows the node summary and preview badges, then **Apply to Canvas** records Undo/Redo and keeps the auto-layout.
+
+## Visual execution replay
+
+`GET /api/runs/{id}/timeline` returns chronological steps: `step_index`, `node_id`, `node_kind`, `status`, `duration_ms`, `pinned`, `retries`, `input_preview`, `output_preview`, `error`, `started_at`, and `completed_at`. Secret material is redacted in previews.
+
+Open the bottom **Replay Scrubber** from Run History, Analytics recent runs, Split / Chat **Replay**, or `Cmd/Ctrl+K` → **Replay Last Run**. Use **Prev**, **Play / Pause**, **Next**, and the step slider. The canvas highlights the active node and dims completed versus upcoming nodes. **Pin Step Output** writes that historical payload onto the node for downstream testing.

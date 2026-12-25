@@ -21,6 +21,7 @@ mod profile_routines_api;
 mod profile_routines_supervisor;
 mod prompt_library_api;
 mod published_apps_api;
+mod run_timeline_api;
 mod session_api;
 mod skill_registry_api;
 mod skills_api;
@@ -28,6 +29,7 @@ mod studio_analytics_api;
 mod studio_live_api;
 mod supervision_cadence;
 mod workflow_compare_api;
+mod workflow_generate_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
@@ -1007,6 +1009,24 @@ fn app(
             }),
         )
         .route(
+            "/workflow-generate.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-generate.js"),
+                )
+            }),
+        )
+        .route(
+            "/run-replay.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/run-replay.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1056,6 +1076,8 @@ fn app(
         .merge(workspace_vars_api::routes())
         .merge(workspace_knowledge_api::routes())
         .merge(published_apps_api::management_routes())
+        .merge(workflow_generate_api::routes())
+        .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
