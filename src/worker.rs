@@ -11,11 +11,15 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Wait
             | NodeKind::Join
             | NodeKind::Batch => {}
+            NodeKind::Trigger => {
+                input = crate::workflow_nodes::apply_trigger_payload(node, input, 0)
+                    .map_err(|_| Failure::InvalidOutput)?;
+            }
             NodeKind::Set => {
                 let fields = node.fields.as_ref().ok_or(Failure::InvalidOutput)?;
                 input.extend(fields.clone());
             }
-            NodeKind::McpPure | NodeKind::Llm | NodeKind::Agent => {
+            NodeKind::McpPure | NodeKind::Llm | NodeKind::Agent | NodeKind::Memory => {
                 return Err(Failure::InvalidOutput);
             }
         }

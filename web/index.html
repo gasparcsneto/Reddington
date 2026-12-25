@@ -48,10 +48,64 @@
       <div class="line">
         <h1>Explorer</h1>
       </div>
-      <label for="explorer-search">Search AIs, agents, skills
+      <label for="explorer-search">Search AIs, agents, skills, routines, memory
         <input id="explorer-search" maxlength="80" spellcheck="false" autocomplete="off">
       </label>
       <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Explorer sections"></div>
+      <details id="routine-create-panel" class="agent-create-panel" hidden>
+        <summary>Create routine</summary>
+        <form id="routine-create" class="agent-create">
+          <label for="routine-create-id">Routine ID
+            <input id="routine-create-id" maxlength="64" spellcheck="false" required>
+          </label>
+          <label for="routine-create-name">Name
+            <input id="routine-create-name" maxlength="120" required>
+          </label>
+          <label for="routine-create-workflow">Workflow ID
+            <input id="routine-create-workflow" maxlength="64" spellcheck="false" required>
+          </label>
+          <label for="routine-create-trigger">Trigger
+            <select id="routine-create-trigger">
+              <option value="manual">Manual</option>
+              <option value="schedule">Schedule</option>
+              <option value="webhook">Webhook</option>
+            </select>
+          </label>
+          <label for="routine-create-schedule">Schedule
+            <input id="routine-create-schedule" maxlength="80" spellcheck="false" placeholder="@every 15m">
+          </label>
+          <label for="routine-create-path">Webhook path
+            <input id="routine-create-path" maxlength="80" spellcheck="false" placeholder="studio/hooks">
+          </label>
+          <label for="routine-create-mode">Permission
+            <select id="routine-create-mode">
+              <option value="auto">Auto</option>
+              <option value="manual">Manual</option>
+              <option value="plan">Plan</option>
+              <option value="full_access">Full access</option>
+            </select>
+          </label>
+          <button type="submit">Create routine</button>
+        </form>
+      </details>
+      <details id="memory-create-panel" class="agent-create-panel" hidden>
+        <summary>Create memory entry</summary>
+        <form id="memory-create" class="agent-create">
+          <label for="memory-create-namespace">Namespace
+            <input id="memory-create-namespace" maxlength="64" spellcheck="false" value="studio" required>
+          </label>
+          <label for="memory-create-key">Key
+            <input id="memory-create-key" maxlength="64" spellcheck="false" required>
+          </label>
+          <label for="memory-create-value">Value
+            <textarea id="memory-create-value" rows="3" maxlength="4096" required></textarea>
+          </label>
+          <label for="memory-create-tags">Tags
+            <input id="memory-create-tags" maxlength="128" spellcheck="false" placeholder="notes, studio">
+          </label>
+          <button type="submit">Save memory</button>
+        </form>
+      </details>
       <details id="agent-create-panel" class="agent-create-panel" hidden>
         <summary>Create agent</summary>
       <form id="agent-create" class="agent-create">
@@ -126,6 +180,8 @@
           <button id="add-batch-node" type="button" data-kind="batch">＋ Batch items</button>
           <button id="add-llm-node" type="button" data-kind="llm">＋ LLM model</button>
           <button id="add-agent-node" type="button" data-kind="agent">＋ Agent</button>
+          <button id="add-trigger-node" type="button" data-kind="trigger">＋ Trigger</button>
+          <button id="add-memory-node" type="button" data-kind="memory">＋ Memory</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -156,6 +212,14 @@
         <section id="delegation-traces" aria-labelledby="delegation-traces-title">
           <h3 id="delegation-traces-title">Delegation traces</h3>
           <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
+        </section>
+        <section id="routine-history-panel" aria-labelledby="routine-history-title">
+          <h3 id="routine-history-title">Routine run history</h3>
+          <ol id="routine-history-list" aria-label="Routine runs"></ol>
+        </section>
+        <section id="memory-activity-panel" aria-labelledby="memory-activity-title">
+          <h3 id="memory-activity-title">Workspace memory</h3>
+          <ol id="memory-activity-list" aria-label="Memory entries"></ol>
         </section>
         <section id="permission-approvals" hidden>
           <h3>Pending approvals</h3>
@@ -766,6 +830,71 @@
           <input id="agent-node-output" maxlength="64" spellcheck="false" value="reply">
         </label>
         <pre id="agent-node-trace" aria-label="Selected agent trace">Select a run to inspect this agent.</pre>
+      </section>
+      <section id="trigger-fields" hidden>
+        <label for="trigger-type">Trigger type
+          <select id="trigger-type">
+            <option value="manual">Manual</option>
+            <option value="schedule">Schedule</option>
+            <option value="webhook">Webhook</option>
+          </select>
+        </label>
+        <label for="trigger-schedule">Schedule
+          <input id="trigger-schedule" maxlength="80" spellcheck="false" placeholder="@every 15m or */15 * * * *">
+        </label>
+        <label for="trigger-path">Webhook path
+          <input id="trigger-path" maxlength="80" spellcheck="false" placeholder="studio/hooks">
+        </label>
+        <label for="trigger-method">HTTP method
+          <select id="trigger-method">
+            <option value="POST">POST</option>
+            <option value="GET">GET</option>
+            <option value="PUT">PUT</option>
+            <option value="PATCH">PATCH</option>
+            <option value="DELETE">DELETE</option>
+          </select>
+        </label>
+        <label for="trigger-secret">Secret environment variable
+          <input id="trigger-secret" maxlength="64" spellcheck="false" placeholder="ROUTINE_WEBHOOK_SECRET" autocomplete="off">
+        </label>
+      </section>
+      <section id="memory-node-fields" hidden>
+        <label for="memory-node-operation">Operation
+          <select id="memory-node-operation">
+            <option value="read">Read</option>
+            <option value="write">Write</option>
+            <option value="search">Search</option>
+            <option value="delete">Delete</option>
+          </select>
+        </label>
+        <label for="memory-node-namespace">Namespace
+          <input id="memory-node-namespace" maxlength="64" spellcheck="false" value="studio">
+        </label>
+        <label for="memory-node-key">Key
+          <input id="memory-node-key" maxlength="64" spellcheck="false">
+        </label>
+        <label for="memory-node-value">Value JSON
+          <textarea id="memory-node-value" rows="3" maxlength="4096"></textarea>
+        </label>
+        <label for="memory-node-query">Search query
+          <input id="memory-node-query" maxlength="256" spellcheck="false">
+        </label>
+        <label for="memory-node-scope">Scope
+          <input id="memory-node-scope" maxlength="64" spellcheck="false" value="workspace">
+        </label>
+        <label for="memory-node-tags">Tags
+          <input id="memory-node-tags" maxlength="128" spellcheck="false">
+        </label>
+      </section>
+      <section id="routine-inspector" hidden>
+        <label for="routine-inspector-id">Bound routine
+          <select id="routine-inspector-id"></select>
+        </label>
+        <div class="chat-actions">
+          <button id="routine-run" type="button">Run routine</button>
+          <button id="routine-plan" type="button">Plan routine</button>
+        </div>
+        <pre id="routine-inspector-history" aria-label="Selected routine history">Select a routine to inspect run history.</pre>
       </section>
       <div id="mcp-node-fields" hidden>
         <label for="mcp-node-text">Text to preview

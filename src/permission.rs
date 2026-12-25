@@ -161,6 +161,10 @@ pub struct NavigatorCatalog {
     pub agents: Vec<NavigatorAgent>,
     pub skills: Vec<NavigatorSkill>,
     pub workflows: Vec<crate::model::WorkflowSummary>,
+    #[serde(default)]
+    pub routines: Vec<crate::workspace_routines::RoutineView>,
+    #[serde(default)]
+    pub memory: Vec<crate::workspace_memory::MemoryEntry>,
 }
 
 pub fn action_class(kind: NodeKind) -> ActionClass {
@@ -170,10 +174,24 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Condition
         | NodeKind::Wait
         | NodeKind::Join
-        | NodeKind::Batch => ActionClass::Safe,
+        | NodeKind::Batch
+        | NodeKind::Trigger => ActionClass::Safe,
         NodeKind::Llm | NodeKind::Agent => ActionClass::External,
         NodeKind::McpPure => ActionClass::Mutating,
+        NodeKind::Memory => ActionClass::Mutating,
     }
+}
+
+pub fn action_class_for(node: &Node) -> ActionClass {
+    if node.kind == NodeKind::Memory {
+        return match node.memory.as_ref().map(|binding| binding.operation) {
+            Some(
+                crate::workflow_nodes::MemoryOp::Read | crate::workflow_nodes::MemoryOp::Search,
+            ) => ActionClass::Safe,
+            _ => ActionClass::Mutating,
+        };
+    }
+    action_class(node.kind)
 }
 
 pub fn workflow_mode(workflow: &Workflow) -> PermissionMode {
@@ -230,7 +248,7 @@ pub fn plan_workflow(workflow: &Workflow, revision: i64) -> Result<ExecutionPlan
         .into_iter()
         .map(|node| {
             let mode = effective_mode(workflow, node);
-            let class = action_class(node.kind);
+            let class = action_class_for(node);
             PlanNode {
                 id: node.id.clone(),
                 kind: node.kind,
@@ -359,6 +377,22 @@ fn planned_output(node: &Node, mut input: Payload) -> Result<Payload> {
             input.insert("skill_ids".into(), json!(skills));
         }
     }
+    if let Some(binding) = &node.trigger {
+        input.insert("trigger_type".into(), json!(binding.trigger_type.as_str()));
+        if let Some(schedule) = &binding.schedule {
+            input.insert("schedule".into(), json!(schedule));
+        }
+        if let Some(path) = &binding.path {
+            input.insert("path".into(), json!(path));
+        }
+    }
+    if let Some(binding) = &node.memory {
+        input.insert("memory_operation".into(), json!(binding.operation.as_str()));
+        input.insert("memory_namespace".into(), json!(binding.namespace));
+        if let Some(key) = &binding.key {
+            input.insert("memory_key".into(), json!(key));
+        }
+    }
     let encoded = serde_json::to_string(&input).unwrap_or_default();
     if contains_secret_material(&encoded) {
         return Err(Error::Invalid(
@@ -394,7 +428,7 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                 continue;
             }
             let mode = effective_mode(&workflow, node);
-            let class = action_class(node.kind);
+            let class = action_class_for(node);
             if is_plan(mode) {
                 let input = parent_input(tx, run, node, parent.as_deref())?;
                 let output = planned_output(node, input)?;
@@ -677,6 +711,11 @@ impl SqliteStore {
             agents,
             skills: self.published_skill_catalog()?,
             workflows: WorkflowStore::workflows(self)?,
+            routines: self.list_workspace_routines()?,
+            memory: self.list_workspace_memory(&crate::workspace_memory::MemoryQuery {
+                limit: Some(50),
+                ..crate::workspace_memory::MemoryQuery::default()
+            })?,
         })
     }
 
@@ -698,7 +737,7 @@ impl SqliteStore {
         if is_plan(mode) {
             return Err(Error::Forbidden);
         }
-        if requires_approval(mode, action_class(node.kind)) {
+        if requires_approval(mode, action_class_for(node)) {
             let approved = self
                 .connection
                 .query_row(

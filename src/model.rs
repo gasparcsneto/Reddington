@@ -89,6 +89,10 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<crate::agent_profiles::AgentBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<crate::workflow_nodes::TriggerBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::workflow_nodes::MemoryBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -104,6 +108,8 @@ pub enum NodeKind {
     Batch,
     Llm,
     Agent,
+    Trigger,
+    Memory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,7 +171,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=8 => self.schema_version,
+            3..=9 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -214,6 +220,16 @@ impl Workflow {
                     "agent configuration requires an agent node".into(),
                 ));
             }
+            if node.kind != NodeKind::Trigger && node.trigger.is_some() {
+                return Err(Error::Invalid(
+                    "trigger configuration requires a trigger node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Memory && node.memory.is_some() {
+                return Err(Error::Invalid(
+                    "memory configuration requires a memory node".into(),
+                ));
+            }
             if node
                 .agent_id
                 .as_deref()
@@ -230,6 +246,17 @@ impl Workflow {
                 node.inputs.as_deref(),
             ) {
                 (NodeKind::Manual, None, None, None, None, None) if root.is_none() => {
+                    root = Some(node.id.as_str())
+                }
+                (NodeKind::Trigger, None, None, None, None, None)
+                    if expected_version >= 9 && root.is_none() =>
+                {
+                    node.trigger
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("trigger nodes require a trigger binding".into())
+                        })?
+                        .validate()?;
                     root = Some(node.id.as_str())
                 }
                 (NodeKind::Set, Some(fields), None, None, None, None) => validate_payload(fields)?,
@@ -282,6 +309,14 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Memory, None, None, None, None, None) if expected_version >= 9 => {
+                    node.memory
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("memory nodes require a memory binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -292,7 +327,8 @@ impl Workflow {
         if fixture.is_some() && !has_preview {
             return Err(Error::Invalid("expected one MCP preview node".into()));
         }
-        let root = root.ok_or_else(|| Error::Invalid("manual root is required".into()))?;
+        let root =
+            root.ok_or_else(|| Error::Invalid("manual or trigger root is required".into()))?;
         let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let mut used_inputs = BTreeSet::new();
         let mut incoming: BTreeMap<_, usize> = nodes.keys().map(|&id| (id, 0)).collect();
@@ -306,15 +342,20 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
-                (3..=8, NodeKind::Condition, Some(Port::True | Port::False))
+                (3..=9, NodeKind::Condition, Some(Port::True | Port::False))
                     | (
-                        3..=8,
-                        NodeKind::Manual | NodeKind::Set | NodeKind::Llm | NodeKind::Agent,
+                        3..=9,
+                        NodeKind::Manual
+                            | NodeKind::Set
+                            | NodeKind::Llm
+                            | NodeKind::Agent
+                            | NodeKind::Trigger
+                            | NodeKind::Memory,
                         Some(Port::Main)
                     )
-                    | (4..=8, NodeKind::Wait, Some(Port::Main))
-                    | (5..=8, NodeKind::Join, Some(Port::Main))
-                    | (6..=8, NodeKind::Batch, Some(Port::Main))
+                    | (4..=9, NodeKind::Wait, Some(Port::Main))
+                    | (5..=9, NodeKind::Join, Some(Port::Main))
+                    | (6..=9, NodeKind::Batch, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -323,10 +364,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=8, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=9, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=8, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=9, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -374,7 +415,9 @@ impl Workflow {
     }
 
     pub fn root(&self) -> Option<&Node> {
-        self.nodes.iter().find(|node| node.kind == NodeKind::Manual)
+        self.nodes
+            .iter()
+            .find(|node| crate::workflow_nodes::node_is_root(node.kind))
     }
 }
 
@@ -556,6 +599,25 @@ mod tests {
         let encoded = serde_json::to_value(&workflow).unwrap();
         assert_eq!(encoded["nodes"][1]["model"]["provider_id"], "llama-local");
         assert!(!encoded.to_string().contains("api_key"));
+    }
+
+    #[test]
+    fn trigger_and_memory_nodes_require_schema_nine() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":9,"id":"remember","name":"Remember",
+            "nodes":[
+                {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"}},
+                {"id":"store","kind":"memory","memory":{
+                    "operation":"write","namespace":"studio","key":"note","value":"hello"
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"store","to_port":"main"}]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut legacy = workflow.clone();
+        legacy.schema_version = 8;
+        assert!(legacy.validate_manual().is_err());
     }
 
     #[test]

@@ -21,6 +21,8 @@ mod supervision_cadence;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
 mod workflow_webhook_http;
+mod workspace_api;
+mod workspace_supervisor;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -753,6 +755,15 @@ fn app(
             }),
         )
         .route(
+            "/workspace.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workspace.js"),
+                )
+            }),
+        )
+        .route(
             "/agent-profiles.js",
             get(|| async {
                 (
@@ -778,7 +789,9 @@ fn app(
                 .delete(identity::logout),
         );
 
-    let public = public.merge(workflow_webhook_http::delivery_routes(webhooks));
+    let public = public
+        .merge(workflow_webhook_http::delivery_routes(webhooks))
+        .merge(workspace_api::webhook_routes());
     let protected = Router::new()
         .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
@@ -794,6 +807,7 @@ fn app(
         .merge(model_providers_api::routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
+        .merge(workspace_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -1015,6 +1029,16 @@ async fn work(store: Store, id: String) {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Memory => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_memory_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a memory step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Llm => {
                 let authorized = {
                     let run_id = claim.run_id;
@@ -1223,6 +1247,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|profiles| tokio::spawn(profile_routines_supervisor::run(store.clone(), profiles)));
     let schedule_worker =
         workflow_scheduling.then(|| tokio::spawn(workflow_schedule_supervisor::run(store.clone())));
+    let workspace_routine_worker = tokio::spawn(workspace_supervisor::run(store.clone()));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
     let indexer = embeddings.clone().map(|runtime| {
         tokio::spawn(memory_semantic_api::index(
@@ -1264,6 +1289,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let result = server.await;
     collector.abort();
+    workspace_routine_worker.abort();
+    let _ = workspace_routine_worker.await;
     if let Some(schedule_worker) = schedule_worker {
         schedule_worker.abort();
         let _ = schedule_worker.await;

@@ -3,6 +3,8 @@ const tabs = [
   { id: 'agents', label: 'Agents' },
   { id: 'skills', label: 'Skills' },
   { id: 'workflows', label: 'Workflows' },
+  { id: 'routines', label: 'Routines' },
+  { id: 'memory', label: 'Memory' },
 ]
 
 function badge(text, kind) {
@@ -17,7 +19,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }) {
+export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onRunRoutine, onPlanRoutine }) {
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
   const tabList = document.getElementById('explorer-tabs')
@@ -25,7 +27,11 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }
   const status = document.getElementById('explorer-status')
   const createForm = document.getElementById('agent-create')
   const createPanel = document.getElementById('agent-create-panel')
-  const state = { catalog: { providers: [], agents: [], skills: [], workflows: [] }, tab: 'providers' }
+  const routinePanel = document.getElementById('routine-create-panel')
+  const routineForm = document.getElementById('routine-create')
+  const memoryPanel = document.getElementById('memory-create-panel')
+  const memoryForm = document.getElementById('memory-create')
+  const state = { catalog: { providers: [], agents: [], skills: [], workflows: [], routines: [], memory: [] }, tab: 'providers' }
 
   function setStatus(text, error = false) {
     status.textContent = text
@@ -46,6 +52,26 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }
     meta.textContent = entry.meta
     button.append(title, meta)
     for (const item of entry.badges ?? []) button.append(badge(item.text, item.kind))
+    if (entry.tab === 'routines') {
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const run = document.createElement('button')
+      run.type = 'button'
+      run.textContent = 'Run'
+      run.onclick = event => {
+        event.stopPropagation()
+        onRunRoutine?.(entry.id)
+      }
+      const plan = document.createElement('button')
+      plan.type = 'button'
+      plan.textContent = 'Plan'
+      plan.onclick = event => {
+        event.stopPropagation()
+        onPlanRoutine?.(entry.id)
+      }
+      actions.append(run, plan)
+      button.append(actions)
+    }
     button.onclick = () => {
       if (entry.tab === 'workflows') onOpenWorkflow(entry.id)
       else onAdd(entry)
@@ -105,6 +131,35 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }
           skill,
         }))
     }
+    if (state.tab === 'routines') {
+      return (state.catalog.routines ?? [])
+        .filter(routine => matches(query, [routine.id, routine.name, routine.workflow_id, routine.trigger?.trigger_type]))
+        .map(routine => ({
+          tab: 'routines',
+          id: routine.id,
+          kind: 'trigger',
+          title: routine.name,
+          meta: `${routine.workflow_id} · ${routine.trigger?.trigger_type ?? 'manual'}`,
+          badges: [
+            { text: routine.enabled ? 'enabled' : 'disabled', kind: 'workflow' },
+            { text: routine.permission_mode.replaceAll('_', ' '), kind: 'agent' },
+          ],
+          routine,
+        }))
+    }
+    if (state.tab === 'memory') {
+      return (state.catalog.memory ?? [])
+        .filter(entry => matches(query, [entry.id, entry.namespace, entry.key, entry.scope, ...(entry.tags ?? [])]))
+        .map(entry => ({
+          tab: 'memory',
+          id: entry.id,
+          kind: 'memory',
+          title: `${entry.namespace}/${entry.key}`,
+          meta: `${entry.scope} · ${new Date(entry.updated_at).toLocaleString()}`,
+          badges: (entry.tags ?? []).slice(0, 3).map(tag => ({ text: tag, kind: 'skill' })),
+          memory: entry,
+        }))
+    }
     return state.catalog.workflows
       .filter(workflow => matches(query, [workflow.id, workflow.name]))
       .map(workflow => ({
@@ -133,6 +188,8 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }
     }
     if (createPanel) createPanel.hidden = state.tab !== 'agents'
     if (createForm) createForm.hidden = false
+    if (routinePanel) routinePanel.hidden = state.tab !== 'routines'
+    if (memoryPanel) memoryPanel.hidden = state.tab !== 'memory'
     list.replaceChildren()
     const items = entries()
     if (!items.length) {
@@ -148,7 +205,9 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }
   async function refresh() {
     try {
       state.catalog = await request('/api/navigator', undefined, 'GET')
-      setStatus(`${state.catalog.providers.length} AIs · ${state.catalog.agents.length} agents · ${state.catalog.skills.length} skills`)
+      const routines = state.catalog.routines?.length ?? 0
+      const memory = state.catalog.memory?.length ?? 0
+      setStatus(`${state.catalog.providers.length} AIs · ${state.catalog.agents.length} agents · ${state.catalog.skills.length} skills · ${routines} routines · ${memory} memory`)
       render()
     } catch (error) {
       setStatus(error.message, true)
@@ -174,6 +233,59 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent }
         createForm.reset()
         await refresh()
         setStatus('Agent profile saved.')
+      } catch (error) {
+        setStatus(error.message, true)
+      }
+    }
+  }
+  if (routineForm) {
+    routineForm.onsubmit = async event => {
+      event.preventDefault()
+      if (!onCreateRoutine) return
+      const triggerType = document.getElementById('routine-create-trigger').value
+      const trigger = { trigger_type: triggerType }
+      if (triggerType === 'schedule') trigger.schedule = document.getElementById('routine-create-schedule').value.trim()
+      if (triggerType === 'webhook') {
+        trigger.path = document.getElementById('routine-create-path').value.trim()
+        trigger.method = 'POST'
+      }
+      try {
+        await onCreateRoutine({
+          id: document.getElementById('routine-create-id').value.trim(),
+          name: document.getElementById('routine-create-name').value.trim(),
+          workflow_id: document.getElementById('routine-create-workflow').value.trim(),
+          trigger,
+          permission_mode: document.getElementById('routine-create-mode').value,
+          enabled: true,
+          input: {},
+        })
+        routineForm.reset()
+        await refresh()
+        setStatus('Routine saved.')
+      } catch (error) {
+        setStatus(error.message, true)
+      }
+    }
+  }
+  if (memoryForm) {
+    memoryForm.onsubmit = async event => {
+      event.preventDefault()
+      if (!onCreateMemory) return
+      const raw = document.getElementById('memory-create-value').value
+      let value = raw
+      try { value = JSON.parse(raw) } catch { /* keep text */ }
+      try {
+        await onCreateMemory({
+          namespace: document.getElementById('memory-create-namespace').value.trim(),
+          key: document.getElementById('memory-create-key').value.trim(),
+          value,
+          tags: document.getElementById('memory-create-tags').value.split(',').map(item => item.trim()).filter(Boolean),
+          scope: 'workspace',
+        })
+        memoryForm.reset()
+        document.getElementById('memory-create-namespace').value = 'studio'
+        await refresh()
+        setStatus('Memory entry saved.')
       } catch (error) {
         setStatus(error.message, true)
       }
