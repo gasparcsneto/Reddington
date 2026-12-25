@@ -717,6 +717,12 @@ impl SqliteStore {
     }
 
     pub fn navigator_catalog(&self) -> Result<NavigatorCatalog> {
+        self.navigator_catalog_in(crate::studio_workspaces::DEFAULT_WORKSPACE)
+    }
+
+    pub fn navigator_catalog_in(&self, workspace_id: &str) -> Result<NavigatorCatalog> {
+        let workspace_id = crate::studio_workspaces::resolve_workspace_id(Some(workspace_id))?;
+        self.require_workspace(&workspace_id)?;
         let providers = self.list_model_providers()?;
         let mut agents = vec![NavigatorAgent {
             id: "local".into(),
@@ -766,15 +772,17 @@ impl SqliteStore {
             providers,
             agents,
             skills: self.published_skill_catalog()?,
-            workflows: WorkflowStore::workflows(self)?,
-            routines: self.list_workspace_routines()?,
+            workflows: self.workflows_in_workspace(&workspace_id)?,
+            routines: self.list_workspace_routines_in(&workspace_id)?,
             memory: self.list_workspace_memory(&crate::workspace_memory::MemoryQuery {
                 limit: Some(50),
+                workspace_id: Some(workspace_id.clone()),
                 ..crate::workspace_memory::MemoryQuery::default()
             })?,
             checkpoints: self.list_session_checkpoints(
                 &crate::session_checkpoints::CheckpointQuery {
                     limit: Some(50),
+                    workspace_id: Some(workspace_id),
                     ..crate::session_checkpoints::CheckpointQuery::default()
                 },
             )?,

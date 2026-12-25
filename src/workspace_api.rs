@@ -1,7 +1,7 @@
 //! Studio HTTP admission for autonomous routines and workspace memory.
 use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db, now_ms};
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -86,10 +86,15 @@ async fn list_routines(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Vec<RoutineView>>> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     Ok(Json(
-        db(store, |store| store.list_workspace_routines()).await?,
+        db(store, move |store| {
+            store.list_workspace_routines_in(&workspace_id)
+        })
+        .await?,
     ))
 }
 
@@ -109,11 +114,13 @@ async fn create_routine(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
     Json(draft): Json<RoutineDraft>,
 ) -> ApiResult<(StatusCode, Json<RoutineView>)> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     let created = db(store, move |store| {
-        store.create_workspace_routine(draft, now_ms())
+        store.create_workspace_routine_in(draft, &workspace_id, now_ms())
     })
     .await?;
     Ok((StatusCode::CREATED, Json(created)))
@@ -233,12 +240,15 @@ async fn list_memory(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Vec<MemoryEntry>>> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     Ok(Json(
-        db(store, |store| {
+        db(store, move |store| {
             store.list_workspace_memory(&MemoryQuery {
                 limit: Some(100),
+                workspace_id: Some(workspace_id),
                 ..MemoryQuery::default()
             })
         })
@@ -250,9 +260,13 @@ async fn search_memory(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(query): Json<MemoryQuery>,
+    RawQuery(raw): RawQuery,
+    Json(mut query): Json<MemoryQuery>,
 ) -> ApiResult<Json<Vec<MemoryEntry>>> {
     operator(&access, &identity)?;
+    if query.workspace_id.is_none() {
+        query.workspace_id = Some(crate::studio_live_api::query_workspace(raw.as_deref())?);
+    }
     Ok(Json(
         db(store, move |store| store.list_workspace_memory(&query)).await?,
     ))
@@ -274,11 +288,13 @@ async fn create_memory(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
     Json(draft): Json<MemoryDraft>,
 ) -> ApiResult<(StatusCode, Json<MemoryEntry>)> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     let created = db(store, move |store| {
-        store.upsert_workspace_memory(draft, now_ms())
+        store.upsert_workspace_memory_in(draft, &workspace_id, now_ms())
     })
     .await?;
     Ok((StatusCode::CREATED, Json(created)))

@@ -1,8 +1,8 @@
-export function sideChatStudio(request) {
+export function sideChatStudio(request, scoped = path => path) {
   const state = { threads: [], thread: null, messages: [], open: false }
 
   async function refresh(workflowId) {
-    const threads = await request('/api/side-chat/threads', undefined, 'GET')
+    const threads = await request(scoped('/api/side-chat/threads'), undefined, 'GET')
     state.threads = workflowId
       ? threads.filter(thread => !thread.workflow_id || thread.workflow_id === workflowId)
       : threads
@@ -20,7 +20,7 @@ export function sideChatStudio(request) {
   }
 
   async function create(draft) {
-    const created = await request('/api/side-chat/threads', draft)
+    const created = await request(scoped('/api/side-chat/threads'), draft)
     await refresh(draft.workflow_id)
     await openThread(created.id)
     return created

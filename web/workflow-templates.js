@@ -1,10 +1,10 @@
-export function workflowTemplates({ request }) {
+export function workflowTemplates({ request, scoped = path => path }) {
   async function list() {
     return request('/api/workflow-templates', undefined, 'GET')
   }
 
   async function instantiate(id) {
-    return request(`/api/workflow-templates/${encodeURIComponent(id)}/instantiate`, {})
+    return request(scoped(`/api/workflow-templates/${encodeURIComponent(id)}/instantiate`), {})
   }
 
   async function exportWorkflow(id, revision) {

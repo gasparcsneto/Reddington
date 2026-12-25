@@ -72,9 +72,16 @@ async fn instantiate_template(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     Path(id): Path<String>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<(StatusCode, Json<InstantiatedTemplate>)> {
     operator(&access, &identity)?;
-    let created = db(store, move |store| store.instantiate_template(&id)).await?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
+    let created = db(store, move |store| {
+        let created = store.instantiate_template(&id)?;
+        store.assign_workflow_workspace(&created.workflow.workflow.id, &workspace_id)?;
+        Ok(created)
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -96,9 +103,18 @@ async fn import_workflow(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
     Json(request): Json<ImportRequest>,
 ) -> ApiResult<(StatusCode, Json<reddington::model::Revision>)> {
     operator(&access, &identity)?;
-    let revision = db(store, move |store| store.import_workflow(request)).await?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
+    let revision = db(store, move |store| {
+        let revision = store.import_workflow(request)?;
+        if revision.revision == 1 {
+            store.assign_workflow_workspace(&revision.workflow.id, &workspace_id)?;
+        }
+        Ok(revision)
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(revision)))
 }

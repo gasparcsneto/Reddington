@@ -22,7 +22,8 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate }) {
+  const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
   const tabList = document.getElementById('explorer-tabs')
@@ -353,7 +354,7 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
 
   async function refresh() {
     try {
-      state.catalog = await request('/api/navigator', undefined, 'GET')
+      state.catalog = await request(scopedNavigator(), undefined, 'GET')
       try {
         state.catalog.templates = await request('/api/workflow-templates', undefined, 'GET')
       } catch {

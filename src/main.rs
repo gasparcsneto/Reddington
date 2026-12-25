@@ -20,6 +20,7 @@ mod profile_routines_supervisor;
 mod session_api;
 mod skill_registry_api;
 mod skills_api;
+mod studio_live_api;
 mod supervision_cadence;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
@@ -179,8 +180,12 @@ async fn health() -> Json<serde_json::Value> {
 
 async fn list_workflows(
     State(store): State<Store>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Vec<model::WorkflowSummary>>> {
-    Ok(Json(db(store, |s| s.workflows()).await?))
+    let workspace_id = studio_live_api::query_workspace(query.as_deref())?;
+    Ok(Json(
+        db(store, move |s| s.workflows_in_workspace(&workspace_id)).await?,
+    ))
 }
 
 async fn publish(
@@ -188,19 +193,34 @@ async fn publish(
     Extension(supervisor): Extension<mcp_workflow::Config>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<identity::Access>,
+    RawQuery(query): RawQuery,
     Json(doc): Json<Publication>,
 ) -> ApiResult<(StatusCode, Json<model::Revision>)> {
+    let workspace_id = studio_live_api::query_workspace(query.as_deref())?;
     let revision = if doc.workflow.schema_version == 2 {
         mcp_workflow::authorized(
             store,
             supervisor,
             identity,
             access,
-            move |s, authority, _| s.publish_mcp(doc, authority.fixture),
+            move |s, authority, _| {
+                let revision = s.publish_mcp(doc, authority.fixture)?;
+                if revision.revision == 1 {
+                    s.assign_workflow_workspace(&revision.workflow.id, &workspace_id)?;
+                }
+                Ok(revision)
+            },
         )
         .await?
     } else {
-        db(store, move |s| s.publish(doc)).await?
+        db(store, move |s| {
+            let revision = s.publish(doc)?;
+            if revision.revision == 1 {
+                s.assign_workflow_workspace(&revision.workflow.id, &workspace_id)?;
+            }
+            Ok(revision)
+        })
+        .await?
     };
     Ok((StatusCode::CREATED, Json(revision)))
 }
@@ -304,11 +324,32 @@ async fn get_run(
 
 async fn get_events(
     State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<identity::Access>,
     Path(id): Path<i64>,
     RawQuery(query): RawQuery,
-) -> ApiResult<Json<Vec<model::Event>>> {
-    let after = query_integer(query, "after")?.unwrap_or(0);
-    Ok(Json(db(store, move |s| s.events(id, after, 200)).await?))
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    if studio_live_api::wants_sse(&headers) {
+        return studio_live_api::watch_run_live_events(
+            State(store),
+            Extension(identity),
+            Extension(access),
+            Path(id),
+            RawQuery(query),
+            headers,
+        )
+        .await;
+    }
+    let after = match studio_live_api::query_value(query.as_deref(), "after") {
+        Some(value) => value
+            .parse::<i64>()
+            .ok()
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| Error::Invalid("expected numeric after query parameter".into()))?,
+        None => query_integer(query, "after")?.unwrap_or(0),
+    };
+    Ok(Json(db(store, move |s| s.events(id, after, 200)).await?).into_response())
 }
 
 struct StreamCursor {
@@ -831,6 +872,15 @@ fn app(
             }),
         )
         .route(
+            "/studio-live.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/studio-live.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -870,6 +920,7 @@ fn app(
         .merge(skill_registry_api::routes())
         .merge(mcp_connectors_api::routes())
         .merge(workflow_resilience_api::routes())
+        .merge(studio_live_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))

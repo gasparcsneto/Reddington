@@ -1,7 +1,7 @@
 //! Studio HTTP admission for session checkpoints, teleport, and Side Chat.
 use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db, now_ms};
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -97,11 +97,16 @@ async fn list_checkpoints(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Vec<CheckpointView>>> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     Ok(Json(
-        db(store, |store| {
-            store.list_session_checkpoints(&CheckpointQuery::default())
+        db(store, move |store| {
+            store.list_session_checkpoints(&CheckpointQuery {
+                workspace_id: Some(workspace_id),
+                ..CheckpointQuery::default()
+            })
         })
         .await?,
     ))
@@ -111,11 +116,15 @@ async fn create_checkpoint(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
     Json(draft): Json<CheckpointDraft>,
 ) -> ApiResult<(StatusCode, Json<CheckpointView>)> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     let created = db(store, move |store| {
-        store.create_session_checkpoint(draft, now_ms())
+        let created = store.create_session_checkpoint(draft, now_ms())?;
+        store.assign_checkpoint_workspace(&created.id, &workspace_id)?;
+        store.session_checkpoint(&created.id)
     })
     .await?;
     Ok((StatusCode::CREATED, Json(created)))
@@ -234,11 +243,16 @@ async fn list_threads(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Vec<SideChatThread>>> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     Ok(Json(
-        db(store, |store| {
-            store.list_side_chat_threads(&SideChatQuery::default())
+        db(store, move |store| {
+            store.list_side_chat_threads(&SideChatQuery {
+                workspace_id: Some(workspace_id),
+                ..SideChatQuery::default()
+            })
         })
         .await?,
     ))
@@ -248,11 +262,15 @@ async fn create_thread(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
     Json(draft): Json<SideChatThreadDraft>,
 ) -> ApiResult<(StatusCode, Json<SideChatThread>)> {
     operator(&access, &identity)?;
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
     let created = db(store, move |store| {
-        store.create_side_chat_thread(draft, now_ms())
+        let created = store.create_side_chat_thread(draft, now_ms())?;
+        store.assign_side_chat_workspace(&created.id, &workspace_id)?;
+        store.side_chat_thread(&created.id)
     })
     .await?;
     Ok((StatusCode::CREATED, Json(created)))

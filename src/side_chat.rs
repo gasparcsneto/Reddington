@@ -38,6 +38,8 @@ pub struct SideChatQuery {
     pub session_id: Option<String>,
     #[serde(default)]
     pub query: Option<String>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,11 +163,16 @@ fn isolated_reply(thread: &SideChatThread, prompt: &str) -> String {
 
 impl SqliteStore {
     pub fn list_side_chat_threads(&self, query: &SideChatQuery) -> Result<Vec<SideChatThread>> {
+        let workspace_id =
+            crate::studio_workspaces::resolve_workspace_id(query.workspace_id.as_deref())?;
+        self.require_workspace(&workspace_id)?;
         let mut statement = self.connection.prepare(
             "SELECT id, workflow_id, session_id, title, created_ms, updated_ms
-             FROM side_chat_threads ORDER BY updated_ms DESC, id",
+             FROM side_chat_threads
+             WHERE COALESCE(workspace_id, 'default')=?1
+             ORDER BY updated_ms DESC, id",
         )?;
-        let rows = statement.query_map([], row_thread)?;
+        let rows = statement.query_map([&workspace_id], row_thread)?;
         let needle = query
             .query
             .as_deref()
@@ -226,10 +233,23 @@ impl SqliteStore {
             return Err(Error::Capacity);
         }
         let id = new_id(self, "side")?;
+        let workspace_id = if let Some(workflow_id) = &draft.workflow_id {
+            self.workflow_workspace_id(workflow_id)
+                .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.into())
+        } else {
+            crate::studio_workspaces::DEFAULT_WORKSPACE.into()
+        };
         self.connection.execute(
-            "INSERT INTO side_chat_threads(id,workflow_id,session_id,title,created_ms,updated_ms)
-             VALUES(?1,?2,?3,?4,?5,?5)",
-            params![id, draft.workflow_id, draft.session_id, draft.title, now],
+            "INSERT INTO side_chat_threads(id,workflow_id,session_id,title,created_ms,updated_ms,workspace_id)
+             VALUES(?1,?2,?3,?4,?5,?5,?6)",
+            params![
+                id,
+                draft.workflow_id,
+                draft.session_id,
+                draft.title,
+                now,
+                workspace_id
+            ],
         )?;
         self.side_chat_thread(&id)
     }

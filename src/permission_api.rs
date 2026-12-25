@@ -49,9 +49,16 @@ async fn navigator(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<NavigatorCatalog>> {
     operator(&access, &identity)?;
-    Ok(Json(db(store, |store| store.navigator_catalog()).await?))
+    let workspace_id = crate::studio_live_api::query_workspace(query.as_deref())?;
+    Ok(Json(
+        db(store, move |store| {
+            store.navigator_catalog_in(&workspace_id)
+        })
+        .await?,
+    ))
 }
 
 async fn read_mode(
