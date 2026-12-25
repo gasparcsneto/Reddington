@@ -48,7 +48,7 @@
       <div class="line">
         <h1>Explorer</h1>
       </div>
-      <label for="explorer-search">Search AIs, agents, skills, routines, memory
+      <label for="explorer-search">Search AIs, agents, skills, routines, memory, checkpoints
         <input id="explorer-search" maxlength="80" spellcheck="false" autocomplete="off">
       </label>
       <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Explorer sections"></div>
@@ -104,6 +104,27 @@
             <input id="memory-create-tags" maxlength="128" spellcheck="false" placeholder="notes, studio">
           </label>
           <button type="submit">Save memory</button>
+        </form>
+      </details>
+      <details id="checkpoint-create-panel" class="agent-create-panel" hidden>
+        <summary>Create checkpoint</summary>
+        <form id="checkpoint-create" class="agent-create">
+          <label for="checkpoint-create-label">Label
+            <input id="checkpoint-create-label" maxlength="120" required>
+          </label>
+          <label for="checkpoint-create-provider">Provider
+            <select id="checkpoint-create-provider"></select>
+          </label>
+          <label for="checkpoint-create-agent">Agent
+            <select id="checkpoint-create-agent"></select>
+          </label>
+          <button type="submit">Save checkpoint</button>
+        </form>
+        <form id="checkpoint-import" class="agent-create">
+          <label for="checkpoint-import-json">Import Teleport JSON
+            <textarea id="checkpoint-import-json" rows="4" maxlength="65536" spellcheck="false"></textarea>
+          </label>
+          <button type="submit">Import bundle</button>
         </form>
       </details>
       <details id="agent-create-panel" class="agent-create-panel" hidden>
@@ -182,6 +203,7 @@
           <button id="add-agent-node" type="button" data-kind="agent">＋ Agent</button>
           <button id="add-trigger-node" type="button" data-kind="trigger">＋ Trigger</button>
           <button id="add-memory-node" type="button" data-kind="memory">＋ Memory</button>
+          <button id="add-checkpoint-node" type="button" data-kind="checkpoint">＋ Checkpoint</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -200,8 +222,32 @@
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
         <div class="output-header">
           <h2>Chat / command</h2>
-          <button id="preview-plan" type="button">Preview plan</button>
+          <div class="chat-actions">
+            <button id="toggle-side-chat" type="button" aria-pressed="false">Side Chat</button>
+            <button id="save-chat-checkpoint" type="button">Save checkpoint</button>
+            <button id="preview-plan" type="button">Preview plan</button>
+          </div>
         </div>
+        <aside id="side-chat-drawer" class="side-chat-drawer" hidden aria-label="Side Chat">
+          <div class="output-header">
+            <h3>Side Chat</h3>
+            <button id="side-chat-new" type="button">New thread</button>
+          </div>
+          <p class="side-chat-note">Exploratory questions stay isolated from the main run.</p>
+          <label for="side-chat-thread">Thread
+            <select id="side-chat-thread"></select>
+          </label>
+          <ol id="side-chat-messages" aria-label="Side chat messages"></ol>
+          <label for="side-chat-prompt">Side question
+            <textarea id="side-chat-prompt" rows="2" maxlength="8192" placeholder="Ask without changing the main workflow."></textarea>
+          </label>
+          <div class="chat-actions">
+            <button id="side-chat-send" class="primary" type="button">Ask</button>
+            <button id="side-chat-promote-memory" type="button">Promote to Memory</button>
+            <button id="side-chat-promote-main" type="button">Send to Main Thread</button>
+          </div>
+          <p id="side-chat-status" role="status"></p>
+        </aside>
         <label for="chat-prompt">Prompt
           <textarea id="chat-prompt" rows="3" maxlength="8192" placeholder="Run the workflow or preview a plan."></textarea>
         </label>
@@ -856,6 +902,37 @@
         </label>
         <label for="trigger-secret">Secret environment variable
           <input id="trigger-secret" maxlength="64" spellcheck="false" placeholder="ROUTINE_WEBHOOK_SECRET" autocomplete="off">
+        </label>
+      </section>
+      <section id="checkpoint-fields" hidden>
+        <label for="checkpoint-label">Checkpoint label
+          <input id="checkpoint-label" maxlength="120">
+        </label>
+        <label for="checkpoint-action">Action
+          <select id="checkpoint-action">
+            <option value="save">Save checkpoint</option>
+            <option value="handoff">Prepare teleport handoff</option>
+          </select>
+        </label>
+        <label for="checkpoint-provider">Target provider
+          <select id="checkpoint-provider"></select>
+        </label>
+        <label for="checkpoint-agent">Target agent
+          <select id="checkpoint-agent"></select>
+        </label>
+        <label for="checkpoint-class">Target classification
+          <select id="checkpoint-class">
+            <option value="">Keep current</option>
+            <option value="standard">Standard</option>
+            <option value="abliterated">Abliterated</option>
+          </select>
+        </label>
+        <label for="checkpoint-locality">Target locality
+          <select id="checkpoint-locality">
+            <option value="">Keep current</option>
+            <option value="local">Local</option>
+            <option value="cloud">Cloud</option>
+          </select>
         </label>
       </section>
       <section id="memory-node-fields" hidden>

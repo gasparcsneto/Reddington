@@ -8,6 +8,8 @@ import { visualExplorer } from './visual-explorer.js'
 import { studioViews } from './studio-views.js'
 import { agentProfiles } from './agent-profiles.js'
 import { workspaceStudio } from './workspace.js'
+import { checkpointStudio } from './checkpoints.js'
+import { sideChatStudio } from './side-chat.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -19,11 +21,46 @@ const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision:
 const providers = modelProviders(request)
 const agents = agentProfiles(request)
 const workspace = workspaceStudio(request)
+const checkpoints = checkpointStudio(request)
+const sideChat = sideChatStudio(request)
 const views = studioViews()
 const explorer = visualExplorer({
   request,
   onAdd: (entry) => addExplorerNode(entry),
   onOpenWorkflow: (id) => openWorkflow(id),
+  onCreateCheckpoint: async (draft) => {
+    await checkpoints.create({
+      ...draft,
+      workflow_id: state.doc?.id,
+      permission_mode: byId('permission-mode').value,
+      chat_summary: byId('chat-prompt').value.trim() || undefined,
+    })
+    await explorer.refresh()
+  },
+  onTeleportCheckpoint: async (checkpoint) => {
+    const providersList = providers.providers().filter(item => item.enabled)
+    const target = providersList.find(item => item.id !== checkpoint.provider_id) ?? providersList[0]
+    if (!target) throw new Error('Register another provider before teleporting.')
+    const result = await checkpoints.teleport(checkpoint.id, {
+      provider_id: target.id,
+      classification: target.classification,
+      locality: target.locality,
+      label: `${checkpoint.label} → ${target.classification}/${target.locality}`,
+    })
+    message(`Teleported ${checkpoint.label} to ${result.checkpoint.provider_id}.`)
+    await explorer.refresh()
+  },
+  onExportCheckpoint: async (checkpoint) => {
+    const bundle = await checkpoints.exportBundle(checkpoint.id)
+    const encoded = JSON.stringify(bundle, null, 2)
+    byId('checkpoint-import-json').value = encoded
+    try { await navigator.clipboard.writeText(encoded) } catch { /* clipboard may be unavailable */ }
+    message(`Exported teleport bundle for ${checkpoint.label}.`)
+  },
+  onImportCheckpoint: async (bundle) => {
+    await checkpoints.importBundle(bundle)
+    await explorer.refresh()
+  },
   onCreateAgent: async (draft) => {
     await agents.create(draft)
     fillAgentSelects()
@@ -313,7 +350,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -380,6 +417,20 @@ function draw() {
       const binding = node.memory ?? {}
       memoryBadge.textContent = `${binding.operation ?? 'read'} · ${binding.namespace ?? 'studio'}${binding.key ? `/${binding.key}` : ''}`
       badges.append(memoryBadge)
+    }
+    if (node.kind === 'checkpoint') {
+      const binding = node.checkpoint ?? {}
+      const checkpointBadge = document.createElement('span')
+      checkpointBadge.className = 'node-badge'
+      checkpointBadge.textContent = binding.label ?? 'checkpoint'
+      badges.append(checkpointBadge)
+      const target = binding.target_provider_id || binding.target_agent_id || binding.target_classification || binding.target_locality
+      if (target) {
+        const targetBadge = document.createElement('span')
+        targetBadge.className = 'node-badge'
+        targetBadge.textContent = [binding.target_provider_id, binding.target_agent_id, binding.target_classification, binding.target_locality].filter(Boolean).join(' · ')
+        badges.append(targetBadge)
+      }
     }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
@@ -477,6 +528,7 @@ function renderInspector() {
   byId('agent-fields').hidden = selected?.kind !== 'agent'
   byId('trigger-fields').hidden = selected?.kind !== 'trigger'
   byId('memory-node-fields').hidden = selected?.kind !== 'memory'
+  byId('checkpoint-fields').hidden = selected?.kind !== 'checkpoint'
   byId('routine-inspector').hidden = !(selected?.kind === 'trigger' || selected?.kind === 'memory')
   if (selected?.kind === 'agent') {
     fillAgentSelects()
@@ -502,6 +554,16 @@ function renderInspector() {
     byId('trigger-method').value = binding.method ?? 'POST'
     byId('trigger-secret').value = binding.secret_env ?? ''
     fillRoutineSelect()
+  }
+  if (selected?.kind === 'checkpoint') {
+    fillCheckpointSelects()
+    const binding = selected.checkpoint ?? {}
+    byId('checkpoint-label').value = binding.label ?? ''
+    byId('checkpoint-action').value = binding.action ?? 'save'
+    byId('checkpoint-provider').value = binding.target_provider_id ?? ''
+    byId('checkpoint-agent').value = binding.target_agent_id ?? ''
+    byId('checkpoint-class').value = binding.target_classification ?? ''
+    byId('checkpoint-locality').value = binding.target_locality ?? ''
   }
   if (selected?.kind === 'memory') {
     const binding = selected.memory ?? {}
@@ -539,6 +601,7 @@ function renderInspector() {
   byId('add-agent-node').hidden = state.doc.schema_version === 2
   byId('add-trigger-node').hidden = state.doc.schema_version === 2
   byId('add-memory-node').hidden = state.doc.schema_version === 2
+  byId('add-checkpoint-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -795,6 +858,7 @@ function storeInspector() {
   storeAgent()
   storeTrigger()
   storeMemory()
+  storeCheckpoint()
   storeNodePermission()
 }
 
@@ -942,6 +1006,30 @@ function storeMemory() {
   markDirty()
 }
 
+function fillCheckpointSelects() {
+  const providerOptions = providers.providers().map(provider => [provider.id, `${provider.name} · ${provider.classification} · ${provider.locality}`])
+  const agentOptions = agents.profiles().map(profile => [profile.id, `${profile.name} · ${profile.harness.replaceAll('_', ' ')}`])
+  fillSelect('checkpoint-provider', providerOptions, 'Keep current')
+  fillSelect('checkpoint-agent', agentOptions, 'Keep current')
+}
+
+function storeCheckpoint() {
+  const node = selectedNode()
+  if (node?.kind !== 'checkpoint') return
+  const label = byId('checkpoint-label').value.trim()
+  if (!label) throw new Error('Enter a checkpoint label.')
+  const checkpoint = {
+    label,
+    action: byId('checkpoint-action').value || 'save',
+  }
+  if (byId('checkpoint-provider').value) checkpoint.target_provider_id = byId('checkpoint-provider').value
+  if (byId('checkpoint-agent').value) checkpoint.target_agent_id = byId('checkpoint-agent').value
+  if (byId('checkpoint-class').value) checkpoint.target_classification = byId('checkpoint-class').value
+  if (byId('checkpoint-locality').value) checkpoint.target_locality = byId('checkpoint-locality').value
+  node.checkpoint = checkpoint
+  markDirty()
+}
+
 function addTriggerNode(binding) {
   if (!state.doc || state.doc.schema_version === 2) return
   storeInspector()
@@ -1008,6 +1096,34 @@ async function renderWorkspacePanels() {
     empty.textContent = 'No workspace memory yet.'
     memoryList.append(empty)
   }
+}
+
+function renderSideChat() {
+  const select = byId('side-chat-thread')
+  const list = byId('side-chat-messages')
+  if (!select || !list) return
+  const current = sideChat.thread()?.id ?? ''
+  select.replaceChildren()
+  if (!sideChat.threads().length) select.add(new Option('No side threads', ''))
+  for (const thread of sideChat.threads()) select.add(new Option(thread.title, thread.id))
+  if ([...select.options].some(option => option.value === current)) select.value = current
+  list.replaceChildren()
+  for (const message of sideChat.messages()) {
+    const item = document.createElement('li')
+    item.textContent = `${message.role}: ${message.content}`
+    list.append(item)
+  }
+  if (!list.children.length) {
+    const empty = document.createElement('li')
+    empty.textContent = 'No side chat messages yet.'
+    list.append(empty)
+  }
+}
+
+async function refreshSideChat() {
+  await sideChat.refresh(state.doc?.id)
+  if (!sideChat.thread() && sideChat.threads()[0]) await sideChat.openThread(sideChat.threads()[0].id)
+  renderSideChat()
 }
 
 async function waitForRun(id) {
@@ -1137,6 +1253,9 @@ async function save() {
   }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'memory')) {
     if (!node.memory?.operation || !node.memory?.namespace) throw new Error(`Configure memory for ${node.id}.`)
+  }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'checkpoint')) {
+    if (!node.checkpoint?.label) throw new Error(`Configure the checkpoint for ${node.id}.`)
   }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'agent')) {
     if (!node.agent?.profile_id && !node.agent?.provider_id && !node.agent?.harness) {
@@ -1725,6 +1844,15 @@ function addNode(config) {
   if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
   if (config.kind === 'llm' && state.doc.schema_version < 7) state.doc.schema_version = 7
   if (config.kind === 'agent' && state.doc.schema_version < 8) state.doc.schema_version = 8
+  if (config.kind === 'checkpoint' && state.doc.schema_version < 10) {
+    state.doc.schema_version = 10
+    if (previousVersion < 5) {
+      state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: edge.to_port ?? 'main' }))
+    }
+    if (previousVersion < 3) {
+      state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: edge.from_port ?? 'main' }))
+    }
+  }
   if ((config.kind === 'trigger' || config.kind === 'memory') && state.doc.schema_version < 9) {
     state.doc.schema_version = 9
     if (previousVersion < 5) {
@@ -1792,6 +1920,16 @@ function addExplorerNode(entry, position) {
     })
   } else if (entry.tab === 'routines') {
     addTriggerNode(entry.routine?.trigger ?? { trigger_type: 'manual' })
+  } else if (entry.tab === 'checkpoints') {
+    addNode({
+      kind: 'checkpoint',
+      checkpoint: {
+        label: entry.checkpoint?.label ?? 'Saved checkpoint',
+        action: 'save',
+        ...(entry.checkpoint?.provider_id ? { target_provider_id: entry.checkpoint.provider_id } : {}),
+        ...(entry.checkpoint?.agent_profile_id ? { target_agent_id: entry.checkpoint.agent_profile_id } : {}),
+      },
+    })
   } else if (entry.tab === 'memory') {
     addNode({
       kind: 'memory',
@@ -1872,6 +2010,14 @@ byId('add-agent-node').onclick = action(() => {
   byId('agent-node-prompt').focus()
 })
 byId('add-trigger-node').onclick = action(() => addTriggerNode({ trigger_type: 'manual' }))
+byId('add-checkpoint-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'checkpoint',
+    checkpoint: { label: 'mid-session', action: 'save' },
+  })
+  byId('checkpoint-label').focus()
+})
 byId('add-memory-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   addNode({
@@ -2018,6 +2164,69 @@ byId('routine-plan').onclick = action(async () => {
   const id = byId('routine-inspector-id').value
   if (!id) throw new Error('Select a routine to plan.')
   await inspectRoutineResult(await workspace.planRoutine(id))
+})
+byId('toggle-side-chat').onclick = action(async () => {
+  const drawer = byId('side-chat-drawer')
+  const open = drawer.hidden
+  drawer.hidden = !open
+  byId('toggle-side-chat').setAttribute('aria-pressed', String(open))
+  if (open) {
+    if (views.mode() === 'canvas') views.apply('split')
+    await refreshSideChat()
+  }
+})
+byId('side-chat-new').onclick = action(async () => {
+  await sideChat.create({
+    title: `Side chat ${sideChat.threads().length + 1}`,
+    workflow_id: state.doc?.id,
+    session_id: 'studio',
+  })
+  renderSideChat()
+  byId('side-chat-status').textContent = 'Opened an isolated side thread.'
+})
+byId('side-chat-thread').onchange = action(async ({ target }) => {
+  if (!target.value) return
+  await sideChat.openThread(target.value)
+  renderSideChat()
+})
+byId('side-chat-send').onclick = action(async () => {
+  const content = byId('side-chat-prompt').value.trim()
+  if (!content) throw new Error('Enter a side chat question.')
+  if (!sideChat.thread()) {
+    await sideChat.create({
+      title: 'Side chat 1',
+      workflow_id: state.doc?.id,
+      session_id: 'studio',
+    })
+  }
+  await sideChat.send(content)
+  byId('side-chat-prompt').value = ''
+  renderSideChat()
+  byId('side-chat-status').textContent = 'Side chat stayed isolated from the main run.'
+})
+byId('side-chat-promote-memory').onclick = action(async () => {
+  const promoted = await sideChat.promote('memory', { namespace: 'studio', key: `side-${Date.now()}` })
+  await renderWorkspacePanels()
+  await explorer.refresh()
+  byId('side-chat-status').textContent = `Promoted to memory ${promoted.memory_id}.`
+})
+byId('side-chat-promote-main').onclick = action(async () => {
+  const promoted = await sideChat.promote('main')
+  const current = byId('chat-prompt').value.trim()
+  byId('chat-prompt').value = current ? `${current}\n${promoted.content}` : promoted.content
+  byId('side-chat-status').textContent = 'Copied the side note into the main thread prompt.'
+})
+byId('save-chat-checkpoint').onclick = action(async () => {
+  const created = await checkpoints.fromChat({
+    label: `Chat ${state.doc?.name ?? 'session'}`,
+    workflow_id: state.doc?.id,
+    session_id: 'studio',
+    prompt: byId('chat-prompt').value.trim() || undefined,
+    chat_summary: byId('chat-prompt').value.trim() || 'Studio chat session',
+    permission_mode: byId('permission-mode').value,
+  })
+  await explorer.refresh()
+  message(`Saved checkpoint ${created.label}.`)
 })
 byId('chat-run').onclick = action(async () => {
   const prompt = byId('chat-prompt').value.trim()
@@ -3553,6 +3762,8 @@ async function startWorkspace() {
     fillAgentSelects()
     await explorer.refresh()
     await workspace.refresh()
+    await checkpoints.refresh()
+    await refreshSideChat()
     await renderWorkspacePanels()
     const saved = await listWorkflows()
     const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)

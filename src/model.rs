@@ -93,6 +93,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<crate::workflow_nodes::MemoryBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<crate::session_checkpoints::CheckpointBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -110,6 +112,7 @@ pub enum NodeKind {
     Agent,
     Trigger,
     Memory,
+    Checkpoint,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,7 +174,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=9 => self.schema_version,
+            3..=10 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -228,6 +231,11 @@ impl Workflow {
             if node.kind != NodeKind::Memory && node.memory.is_some() {
                 return Err(Error::Invalid(
                     "memory configuration requires a memory node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Checkpoint && node.checkpoint.is_some() {
+                return Err(Error::Invalid(
+                    "checkpoint configuration requires a checkpoint node".into(),
                 ));
             }
             if node
@@ -317,6 +325,14 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Checkpoint, None, None, None, None, None) if expected_version >= 10 => {
+                    node.checkpoint
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("checkpoint nodes require a checkpoint binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -342,20 +358,21 @@ impl Workflow {
             }
             let valid_port = matches!(
                 (expected_version, from.kind, edge.from_port),
-                (3..=9, NodeKind::Condition, Some(Port::True | Port::False))
+                (3..=10, NodeKind::Condition, Some(Port::True | Port::False))
                     | (
-                        3..=9,
+                        3..=10,
                         NodeKind::Manual
                             | NodeKind::Set
                             | NodeKind::Llm
                             | NodeKind::Agent
                             | NodeKind::Trigger
-                            | NodeKind::Memory,
+                            | NodeKind::Memory
+                            | NodeKind::Checkpoint,
                         Some(Port::Main)
                     )
-                    | (4..=9, NodeKind::Wait, Some(Port::Main))
-                    | (5..=9, NodeKind::Join, Some(Port::Main))
-                    | (6..=9, NodeKind::Batch, Some(Port::Main))
+                    | (4..=10, NodeKind::Wait, Some(Port::Main))
+                    | (5..=10, NodeKind::Join, Some(Port::Main))
+                    | (6..=10, NodeKind::Batch, Some(Port::Main))
                     | (1 | 2, _, None)
             );
             if !valid_port {
@@ -364,10 +381,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=9, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=10, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=9, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=10, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -617,6 +634,23 @@ mod tests {
         workflow.validate_manual().unwrap();
         let mut legacy = workflow.clone();
         legacy.schema_version = 8;
+        assert!(legacy.validate_manual().is_err());
+    }
+
+    #[test]
+    fn checkpoint_nodes_require_schema_ten() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":10,"id":"pause","name":"Pause",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"save","kind":"checkpoint","checkpoint":{"label":"mid-session"}}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"save","to_port":"main"}]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut legacy = workflow.clone();
+        legacy.schema_version = 9;
         assert!(legacy.validate_manual().is_err());
     }
 

@@ -165,6 +165,8 @@ pub struct NavigatorCatalog {
     pub routines: Vec<crate::workspace_routines::RoutineView>,
     #[serde(default)]
     pub memory: Vec<crate::workspace_memory::MemoryEntry>,
+    #[serde(default)]
+    pub checkpoints: Vec<crate::session_checkpoints::CheckpointView>,
 }
 
 pub fn action_class(kind: NodeKind) -> ActionClass {
@@ -178,7 +180,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Trigger => ActionClass::Safe,
         NodeKind::Llm | NodeKind::Agent => ActionClass::External,
         NodeKind::McpPure => ActionClass::Mutating,
-        NodeKind::Memory => ActionClass::Mutating,
+        NodeKind::Memory | NodeKind::Checkpoint => ActionClass::Mutating,
     }
 }
 
@@ -393,6 +395,7 @@ fn planned_output(node: &Node, mut input: Payload) -> Result<Payload> {
             input.insert("memory_key".into(), json!(key));
         }
     }
+    input = crate::session_checkpoints::preview_checkpoint(node, input)?;
     let encoded = serde_json::to_string(&input).unwrap_or_default();
     if contains_secret_material(&encoded) {
         return Err(Error::Invalid(
@@ -716,6 +719,12 @@ impl SqliteStore {
                 limit: Some(50),
                 ..crate::workspace_memory::MemoryQuery::default()
             })?,
+            checkpoints: self.list_session_checkpoints(
+                &crate::session_checkpoints::CheckpointQuery {
+                    limit: Some(50),
+                    ..crate::session_checkpoints::CheckpointQuery::default()
+                },
+            )?,
         })
     }
 
