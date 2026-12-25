@@ -28,6 +28,7 @@
   --node-knowledge: #1d4ed8;
   --node-crew: #0f766e;
   --node-router: #b45309;
+  --node-human-input: #be185d;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100vh; max-width: 100%; overflow-x: hidden; }
@@ -83,6 +84,7 @@ button:hover:enabled { border-color: #ad3523; }
 .explorer-item[data-kind="knowledge"] { border-left: 3px solid var(--node-knowledge); }
 .explorer-item[data-kind="crew"] { border-left: 3px solid var(--node-crew); }
 .explorer-item[data-kind="router"] { border-left: 3px solid var(--node-router); }
+.explorer-item[data-kind="human_input"] { border-left: 3px solid var(--node-human-input); }
 .explorer-item[data-kind="mcp_tool"] { border-left: 3px solid var(--node-mcp); }
 .explorer-badge { display: inline-block; margin: 2px 4px 0 0; padding: 1px 6px; border-radius: 999px; font-size: .68rem; background: #efeae2; color: #3d3a36; }
 .explorer-badge-abliterated, .node-badge-abliterated { background: #f3d7c8; }
@@ -146,6 +148,7 @@ h1 { font-size: 1rem; }
 .node-palette button[data-kind="knowledge"] { border-left: 3px solid var(--node-knowledge); }
 .node-palette button[data-kind="crew"] { border-left: 3px solid var(--node-crew); }
 .node-palette button[data-kind="router"] { border-left: 3px solid var(--node-router); }
+.node-palette button[data-kind="human_input"] { border-left: 3px solid var(--node-human-input); }
 label { display: block; min-width: 0; font-size: .8rem; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px; color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; background: #fffdfa; }
 label > input, label > textarea, label > select { margin-top: 4px; }
@@ -197,6 +200,25 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="knowledge"] { border-left-color: var(--node-knowledge); width: 188px; }
 .graph-node[data-kind="crew"] { border-left-color: var(--node-crew); width: 210px; }
 .graph-node[data-kind="router"] { border-left-color: var(--node-router); width: 220px; }
+.graph-node[data-kind="human_input"] { border-left-color: var(--node-human-input); width: 210px; }
+.graph-node.human-waiting { animation: node-pulse 1.1s ease-in-out infinite; box-shadow: 0 0 0 3px #be185d88, 0 2px 6px #32201518; }
+.human-input-field-card, .human-input-form-card { display: grid; gap: 6px; margin: 8px 0; padding: 10px; border: 1px solid var(--edge); border-left: 4px solid var(--node-human-input); border-radius: 8px; background: #fffdfa; }
+.human-input-forms { display: grid; gap: 8px; margin: 10px 0; }
+.human-input-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.human-input-instructions { white-space: pre-wrap; }
+.preflight-health { border: 1px solid var(--edge); border-radius: 10px; padding: 16px; background: #fffdfa; max-width: min(640px, 92vw); }
+.preflight-health[open] { max-height: min(86vh, 760px); overflow: hidden; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; }
+.preflight-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.preflight-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .75rem; }
+.preflight-badge-pass { background: #dcead8; }
+.preflight-badge-warn { background: #f3e3c0; }
+.preflight-badge-fail { background: #f3d0cb; }
+.preflight-check-list { margin: 0; padding: 0 4px 8px 18px; max-height: none; overflow: auto; min-height: 0; }
+.preflight-check { display: grid; gap: 4px; margin: 0 0 10px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; }
+.preflight-check button { justify-self: start; }
+.preflight-check[data-severity="fail"] { border-color: #b42318; }
+.preflight-check[data-severity="warn"] { border-color: #c4922a; }
+.preflight-remediation { color: var(--muted); font-size: .78rem; }
 .router-chain-card, .router-rule-card, .router-attempt { display: grid; gap: 6px; margin: 8px 0; padding: 8px; border: 1px solid var(--edge); border-left: 4px solid var(--node-router); border-radius: 7px; background: #fffdfa; }
 .router-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .router-attempts { display: grid; gap: 8px; margin: 10px 0; }

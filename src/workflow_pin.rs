@@ -61,8 +61,9 @@ pub fn pinned_payload(node: &Node) -> Result<Payload> {
 
 pub(crate) fn settle_pinned_nodes(tx: &Transaction<'_>, now: i64) -> Result<()> {
     let runs = {
-        let mut statement =
-            tx.prepare("SELECT id FROM runs WHERE state IN ('queued','running') ORDER BY id")?;
+        let mut statement = tx.prepare(
+            "SELECT id FROM runs WHERE state IN ('queued','running','waiting_human') ORDER BY id",
+        )?;
         let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };

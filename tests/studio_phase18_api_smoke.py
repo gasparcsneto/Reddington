@@ -341,7 +341,7 @@ def main():
                 )
                 assert portuguese["source"] == "planner", portuguese
                 graph = portuguese["workflow"]
-                assert graph["schema_version"] == 16, graph
+                assert graph["schema_version"] == 18, graph
                 crew = next(node for node in graph["nodes"] if node["kind"] == "crew")
                 assert crew["crew"]["mode"] == "debate", crew
                 bound = {member["provider_id"] for member in crew["crew"]["members"]}
@@ -360,7 +360,7 @@ def main():
                     },
                 )
                 english_graph = english["workflow"]
-                assert english_graph["schema_version"] == 16, english_graph
+                assert english_graph["schema_version"] == 18, english_graph
                 assert any(node["kind"] == "crew" for node in english_graph["nodes"]), english_graph
                 assert_secret_hygiene(english)
 

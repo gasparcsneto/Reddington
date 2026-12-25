@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::published_apps::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_human_input::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -290,6 +290,10 @@ impl SqliteStore {
             crate::published_apps::migrate(&tx)?;
         }
         crate::published_apps::migrate(&tx)?;
+        if version < crate::workflow_human_input::SCHEMA_VERSION {
+            crate::workflow_human_input::migrate(&tx)?;
+        }
+        crate::workflow_human_input::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -371,6 +375,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_compare(&publication.workflow)?;
         self.validate_workflow_crew(&publication.workflow)?;
         self.validate_workflow_router(&publication.workflow)?;
+        self.validate_workflow_human_input(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -432,10 +437,11 @@ pub(crate) fn terminal_failure(
     )?;
     tx.execute(
         "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping')",
+         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','waiting_human')",
         [run],
     )?;
     workflow_wait::cancel_pending(tx, run)?;
+    crate::workflow_human_input::cancel_pending(tx, run)?;
     tx.execute(
         "UPDATE runs SET state='dead_letter',finished_ms=?2 WHERE id=?1",
         params![run, now],
@@ -505,7 +511,7 @@ fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
 
 pub(crate) fn open_run_count(tx: &Connection) -> Result<u32> {
     Ok(tx.query_row(
-        "SELECT COUNT(*) FROM runs WHERE state IN ('queued','running')",
+        "SELECT COUNT(*) FROM runs WHERE state IN ('queued','running','waiting_human')",
         [],
         |row| row.get(0),
     )?)
@@ -640,7 +646,7 @@ impl SqliteStore {
 
     fn replay_run(&mut self, id: i64, now: i64, fixture: Option<&str>) -> Result<Admission> {
         let (workflow_id, revision, state, _, _, input, _) = run_row(&self.connection, id)?;
-        if matches!(state.as_str(), "queued" | "running") {
+        if crate::workflow_human_input::run_is_open(&state) {
             return Err(Error::Conflict(
                 "finish or cancel the source run before replay".into(),
             ));
@@ -661,7 +667,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=17, _) => Ok(()),
+        (1 | 3..=18, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -683,7 +689,7 @@ impl ExecutionQueue for SqliteStore {
             tx.commit()?;
             return self.run(id);
         }
-        if !matches!(state.as_str(), "queued" | "running") {
+        if !crate::workflow_human_input::run_is_open(&state) {
             return Err(Error::Conflict(
                 "run has already reached a terminal state".into(),
             ));
@@ -694,10 +700,11 @@ impl ExecutionQueue for SqliteStore {
         )?;
         tx.execute(
             "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-             WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping')",
+             WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','waiting_human')",
             [id],
         )?;
         workflow_wait::cancel_pending(&tx, id)?;
+        crate::workflow_human_input::cancel_pending(&tx, id)?;
         event(&tx, id, None, "run.cancelled", now)?;
         tx.commit()?;
         self.run(id)
@@ -705,7 +712,7 @@ impl ExecutionQueue for SqliteStore {
 
     fn stats(&self) -> Result<EngineStats> {
         Ok(self.connection.query_row(
-            "SELECT count(*) FILTER (WHERE state='queued'),count(*) FILTER (WHERE state='running'),
+            "SELECT count(*) FILTER (WHERE state='queued'),count(*) FILTER (WHERE state IN ('running','waiting_human')),
                     count(*) FILTER (WHERE state='succeeded'),count(*) FILTER (WHERE state='dead_letter'),
                     count(*) FILTER (WHERE state='cancelled') FROM runs",
             [],
@@ -838,7 +845,7 @@ impl ExecutionQueue for SqliteStore {
             .query_row(
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
              FROM steps AS step JOIN runs AS run ON run.id=step.run_id
-             WHERE step.state='ready' AND step.ready_ms<=?1 AND run.state IN ('queued','running')
+             WHERE step.state='ready' AND step.ready_ms<=?1 AND run.state IN ('queued','running','waiting_human')
              AND NOT EXISTS(SELECT 1 FROM workflow_mcp_steps AS gate
                             WHERE gate.run_id=step.run_id AND gate.node_id=step.node_id)
              ORDER BY step.ready_ms,step.run_id,step.node_id LIMIT 1",
@@ -992,6 +999,7 @@ impl ExecutionQueue for SqliteStore {
         valid_lease(&tx, claim, now)?;
         if !workflow_batch::advance_if_batch(&tx, claim, now)?
             && !workflow_wait::arm_if_wait(&tx, claim, now)?
+            && !crate::workflow_human_input::arm_if_human_input(&tx, claim, now)?
         {
             finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
         }
