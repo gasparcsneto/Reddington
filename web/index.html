@@ -2416,8 +2416,17 @@
           <select id="mcp-tool-connector"></select>
         </label>
         <label for="mcp-tool-name">Tool name
-          <input id="mcp-tool-name" maxlength="64" spellcheck="false">
+          <input id="mcp-tool-name" maxlength="64" spellcheck="false" list="mcp-tool-options" placeholder="empty lists the server tools">
         </label>
+        <datalist id="mcp-tool-options"></datalist>
+        <button id="mcp-tool-discover" type="button">Discover tools</button>
+        <label for="mcp-tool-arguments">Arguments (JSON, supports {{input.field}})
+          <textarea id="mcp-tool-arguments" rows="4" spellcheck="false" placeholder='{"query": "{{input.topic}}"}'></textarea>
+        </label>
+        <label for="mcp-tool-timeout">Timeout (ms)
+          <input id="mcp-tool-timeout" type="number" min="100" max="120000" step="100" placeholder="15000">
+        </label>
+        <label><input id="mcp-tool-fail" type="checkbox"> Fail the step when the tool reports an error</label>
       </section>
       <section id="checkpoint-fields" hidden>
         <label for="checkpoint-label">Checkpoint label

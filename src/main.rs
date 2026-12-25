@@ -2262,10 +2262,8 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         }
                         Ok(_) => s.fail(&claim, Failure::InvalidOutput, now_ms()),
                         Err(failure) => {
-                            eprintln!(
-                                "mcp_tool step {} failed: {} ({})",
-                                claim.node.id, failure.message, failure.kind
-                            );
+                            // Peer-provided text stays out of the log; only the class is recorded.
+                            eprintln!("mcp_tool step {} failed: {}", claim.node.id, failure.kind);
                             s.fail(&claim, failure.failure(), now_ms())
                         }
                     })
