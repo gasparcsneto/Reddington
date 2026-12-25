@@ -52,6 +52,7 @@ impl SqliteStore {
         check_loop_nodes(&request.graph, &mut checks);
         check_guardrail_nodes(&request.graph, &mut checks);
         check_media_nodes(&request.graph, &mut checks);
+        check_notify_nodes(&request.graph, &mut checks);
         check_output_schemas(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
@@ -273,6 +274,17 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                         Some(node.id.clone()),
                         format!("Media node {} has no media binding.", node.id),
                         "Choose a workspace file, extraction mode, and max_chars in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::Notify => {
+                let empty = node.notify.is_none();
+                if empty {
+                    checks.push(fail(
+                        "empty_notify_binding",
+                        Some(node.id.clone()),
+                        format!("Notify node {} has no notify binding.", node.id),
+                        "Choose a channel, title, message, and dry-run setting in the inspector.",
                     ));
                 }
             }
@@ -685,6 +697,56 @@ fn check_guardrail_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                     "Fix or remove the invalid blocked_patterns / required_patterns regex.",
                 ));
             }
+        }
+    }
+}
+
+fn check_notify_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::Notify {
+            continue;
+        }
+        let Some(binding) = node.notify.as_ref() else {
+            continue;
+        };
+        match binding.validate() {
+            Ok(()) => checks.push(pass(
+                "notify_ok",
+                Some(node.id.clone()),
+                format!("Notify node {} passed channel validation.", node.id),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "invalid_notify",
+                Some(node.id.clone()),
+                format!("Notify node {} is invalid: {error}", node.id),
+                "Fix channel, title, message, env var names, and chat_id in the inspector.",
+            )),
+        }
+        if binding.channel.external()
+            && !binding.dry_run
+            && !crate::workflow_notify::notify_env_ready(binding)
+        {
+            let env_name = if binding.channel == crate::workflow_notify::NotifyChannel::Telegram {
+                binding.bot_token_env.as_deref().unwrap_or("bot_token_env")
+            } else {
+                binding
+                    .webhook_url_env
+                    .as_deref()
+                    .unwrap_or("webhook_url_env")
+            };
+            checks.push(check(
+                "warn",
+                "notify_env_missing",
+                Some(node.id.clone()),
+                format!(
+                    "Notify node {} is live on {} without {} set in the environment.",
+                    node.id,
+                    binding.channel.as_str(),
+                    env_name
+                ),
+                "Set the named environment variable, or keep dry_run enabled until the destination is configured.",
+            ));
         }
     }
 }

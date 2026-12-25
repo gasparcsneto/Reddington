@@ -71,6 +71,7 @@ struct Intents {
     loop_items: bool,
     guardrail: bool,
     media: bool,
+    notify: bool,
     memory: bool,
     checkpoint: bool,
     webhook_trigger: bool,
@@ -139,7 +140,7 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
     format!(
         "You generate Reddington schema-18, schema-19, or schema-20 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, or 22 when a media node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, memory, checkpoint, set.\n
+         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, 22 when a media node is present, or 23 when a notify node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, notify, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -309,7 +310,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.code
             && !intents.loop_items
             && !intents.guardrail
-            && !intents.media)
+            && !intents.media
+            && !intents.notify)
     {
         chain.push(json!({
             "id": "shape",
@@ -365,6 +367,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
     }
     if intents.checkpoint && !intents.switch && !intents.condition {
         chain.push(checkpoint_node());
+    }
+    if intents.notify {
+        chain.push(notify_node());
     }
 
     for node in chain {
@@ -888,6 +893,20 @@ fn detect_intents(prompt: &str) -> Intents {
                 "foreach",
             ],
         ),
+        notify: contains_any(
+            &text,
+            &[
+                "slack",
+                "discord",
+                "telegram",
+                "notificar",
+                "aviso",
+                "alerta",
+                "notify",
+                "notification",
+                "alert",
+            ],
+        ),
         media: contains_any(
             &text,
             &[
@@ -1269,6 +1288,7 @@ fn node_label(node: &crate::model::Node) -> String {
         crate::model::NodeKind::Loop => "For-each loop".into(),
         crate::model::NodeKind::Guardrail => "Policy and PII guardrail".into(),
         crate::model::NodeKind::Media => "Media / file extractor".into(),
+        crate::model::NodeKind::Notify => "Notify / alert".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1282,6 +1302,12 @@ fn node_label(node: &crate::model::Node) -> String {
 
 fn generated_schema(workflow: &Workflow) -> u32 {
     if workflow
+        .nodes
+        .iter()
+        .any(|node| node.kind == crate::model::NodeKind::Notify || node.notify.is_some())
+    {
+        23
+    } else if workflow
         .nodes
         .iter()
         .any(|node| node.kind == crate::model::NodeKind::Media || node.media.is_some())
@@ -1310,6 +1336,20 @@ fn generated_schema(workflow: &Workflow) -> u32 {
     } else {
         18
     }
+}
+
+fn notify_node() -> Value {
+    json!({
+        "id": "alert",
+        "kind": "notify",
+        "notify": {
+            "channel": "in_app",
+            "title": "Workflow alert",
+            "message": "{{input.prompt}}",
+            "severity": "info",
+            "dry_run": true
+        }
+    })
 }
 
 fn media_node() -> Value {

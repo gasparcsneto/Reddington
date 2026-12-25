@@ -33,6 +33,7 @@
   --node-loop: #4338ca;
   --node-guardrail: #0e7490;
   --node-media: #0369a1;
+  --node-notify: #c2410c;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100vh; max-width: 100%; overflow-x: hidden; }
@@ -93,6 +94,7 @@ button:hover:enabled { border-color: #ad3523; }
 .explorer-item[data-kind="loop"] { border-left: 3px solid var(--node-loop); }
 .explorer-item[data-kind="guardrail"] { border-left: 3px solid var(--node-guardrail); }
 .explorer-item[data-kind="media"] { border-left: 3px solid var(--node-media); }
+.explorer-item[data-kind="notify"] { border-left: 3px solid var(--node-notify); }
 .explorer-item[data-kind="mcp_tool"] { border-left: 3px solid var(--node-mcp); }
 .explorer-badge { display: inline-block; margin: 2px 4px 0 0; padding: 1px 6px; border-radius: 999px; font-size: .68rem; background: #efeae2; color: #3d3a36; }
 .explorer-badge-abliterated, .node-badge-abliterated { background: #f3d7c8; }
@@ -161,6 +163,7 @@ h1 { font-size: 1rem; }
 .node-palette button[data-kind="loop"] { border-left: 3px solid var(--node-loop); }
 .node-palette button[data-kind="guardrail"] { border-left: 3px solid var(--node-guardrail); }
 .node-palette button[data-kind="media"] { border-left: 3px solid var(--node-media); }
+.node-palette button[data-kind="notify"] { border-left: 3px solid var(--node-notify); }
 label { display: block; min-width: 0; font-size: .8rem; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px; color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; background: #fffdfa; }
 label > input, label > textarea, label > select { margin-top: 4px; }
@@ -218,6 +221,28 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="loop"] { border-left-color: var(--node-loop); width: 220px; }
 .graph-node[data-kind="guardrail"] { border-left-color: var(--node-guardrail); width: 220px; }
 .graph-node[data-kind="media"] { border-left-color: var(--node-media); width: 220px; }
+.graph-node[data-kind="notify"] { border-left-color: var(--node-notify); width: 220px; }
+.graph-node.diff-changed { box-shadow: 0 0 0 3px #c2410c66, 0 4px 12px #32201530; }
+.notify-preview-card { margin-top: 8px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: #fff7ed; }
+.notify-preview-card[data-severity="success"] { background: #ecfdf3; }
+.notify-preview-card[data-severity="warning"] { background: #fffbeb; }
+.notify-preview-card[data-severity="error"] { background: #fef2f2; }
+.notifications-feed-list, .run-diff-nodes { display: grid; gap: 8px; }
+.notification-card, .run-diff-node { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfa; }
+.notification-card[data-unread="true"] { border-color: #c2410c; }
+.notification-card[data-severity="error"] { border-left: 4px solid #dc2626; }
+.notification-card[data-severity="warning"] { border-left: 4px solid #d97706; }
+.notification-card[data-severity="success"] { border-left: 4px solid #16a34a; }
+.notification-card[data-severity="info"] { border-left: 4px solid #2563eb; }
+.notification-meta { color: var(--muted); font-size: .75rem; }
+.run-diff-modal { position: fixed; z-index: 30; inset: 8vh 26vw 8vh 3vw; overflow: auto; padding: 16px; background: #fbf9f5; border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 16px 40px #32201533; }
+.run-diff-modal[hidden] { display: none !important; }
+.run-diff-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.run-diff-columns pre, .run-diff-snippet, .notification-card pre { max-height: 180px; overflow: auto; white-space: pre-wrap; }
+.diff-badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: .68rem; background: #efeae2; }
+.diff-changed, .diff-only_a, .diff-only_b { background: #ffedd5; color: #9a3412; }
+.diff-unchanged { background: #dcfce7; color: #166534; }
+.history-run-card { display: grid; gap: 4px; }
 .files-dropzone { border: 1px dashed var(--edge); border-radius: 8px; padding: 12px; margin: 8px 0; background: #fffdfa; font-size: .8rem; color: var(--muted); }
 .files-dropzone[data-drop="true"] { border-color: var(--accent); background: #f8ebe7; }
 .files-toolbar, .file-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }

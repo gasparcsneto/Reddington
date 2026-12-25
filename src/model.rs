@@ -125,6 +125,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<crate::workflow_media::MediaBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<crate::workflow_notify::NotifyBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repair_on_invalid: bool,
@@ -169,6 +171,7 @@ pub enum NodeKind {
     Loop,
     Guardrail,
     Media,
+    Notify,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,7 +233,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=22 => self.schema_version,
+            3..=23 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -362,6 +365,11 @@ impl Workflow {
             if node.kind != NodeKind::Media && node.media.is_some() {
                 return Err(Error::Invalid(
                     "media configuration requires a media node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Notify && node.notify.is_some() {
+                return Err(Error::Invalid(
+                    "notify configuration requires a notify node".into(),
                 ));
             }
             if node
@@ -566,6 +574,14 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Notify, None, None, None, None, None) if expected_version >= 23 => {
+                    node.notify
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("notify nodes require a notify binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -591,9 +607,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=22, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=23, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=22,
+                    3..=23,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -613,13 +629,14 @@ impl Workflow {
                     | NodeKind::Code
                     | NodeKind::Loop
                     | NodeKind::Guardrail
-                    | NodeKind::Media,
+                    | NodeKind::Media
+                    | NodeKind::Notify,
                     Some(Port::Main),
                 ) => true,
-                (4..=22, NodeKind::Wait, Some(Port::Main))
-                | (5..=22, NodeKind::Join, Some(Port::Main))
-                | (6..=22, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=22, NodeKind::Switch, Some(port)) => {
+                (4..=23, NodeKind::Wait, Some(Port::Main))
+                | (5..=23, NodeKind::Join, Some(Port::Main))
+                | (6..=23, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=23, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -627,7 +644,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=22, _, Some(port))
+                (12..=23, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -641,10 +658,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=22, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=23, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=22, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=23, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),

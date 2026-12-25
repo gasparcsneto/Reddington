@@ -50,6 +50,10 @@
       <button id="generate-open" type="button">Generate Workflow</button>
       <button id="preflight-open" type="button">Preflight</button>
       <button id="triggers-history-open" type="button">Triggers</button>
+      <button id="notifications-open" type="button" aria-haspopup="dialog" aria-controls="notifications-drawer">
+        Notifications
+        <span id="notifications-badge" class="approvals-badge" hidden>0</span>
+      </button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -275,7 +279,31 @@
       <button type="button" data-history-filter="schedule" aria-pressed="false">Schedule</button>
       <button type="button" data-history-filter="api" aria-pressed="false">API</button>
     </div>
+    <div class="chat-actions">
+      <button id="compare-runs" type="button" disabled>Compare Runs</button>
+    </div>
     <div id="triggers-history-list" class="triggers-history-list" aria-label="Recent workflow runs"></div>
+  </aside>
+  <aside id="notifications-drawer" class="triggers-drawer" hidden aria-label="Notifications feed">
+    <div class="output-header">
+      <h2 id="notifications-title">Notifications Feed</h2>
+      <div class="chat-actions">
+        <button id="notifications-refresh" type="button">Refresh</button>
+        <button id="notifications-read-all" type="button">Mark Read</button>
+        <button id="notifications-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>In-app alerts and outbound Slack, Discord, Telegram, and webhook deliveries. Secrets stay in environment variables.</p>
+    <div id="notifications-feed-list" class="notifications-feed-list" aria-label="Recent notifications"></div>
+  </aside>
+  <aside id="run-diff-modal" class="run-diff-modal" hidden aria-labelledby="run-diff-title">
+    <h2 id="run-diff-title">Visual Run Diff</h2>
+    <div id="run-diff-summary" class="run-diff-summary" aria-live="polite"></div>
+    <div id="run-diff-nodes" class="run-diff-nodes" aria-label="Per-node run comparison"></div>
+    <div class="chat-actions">
+      <button id="run-diff-highlight" type="button">Highlight changed nodes</button>
+      <button id="run-diff-close" type="button">Close</button>
+    </div>
   </aside>
   <aside id="version-history" class="history-drawer" hidden aria-label="Workflow version history">
     <div class="output-header">
@@ -717,6 +745,7 @@
           <button id="add-loop-node" type="button" data-kind="loop">＋ Loop</button>
           <button id="add-guardrail-node" type="button" data-kind="guardrail">＋ Guardrail</button>
           <button id="add-media-node" type="button" data-kind="media">＋ Media / File</button>
+          <button id="add-notify-node" type="button" data-kind="notify">＋ Notify / Alert</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -1687,6 +1716,58 @@
         <button id="media-test-extract" type="button">Test Extract</button>
         <img id="media-test-thumb" class="files-thumb" alt="Media preview" hidden>
         <pre id="media-test-result" class="code-test-result" aria-label="Media extraction preview">Test Extract to preview text, parsed rows, or an image thumbnail.</pre>
+      </section>
+      <section id="notify-fields" hidden>
+        <label for="notify-channel">Channel
+          <select id="notify-channel">
+            <option value="in_app">In-App</option>
+            <option value="slack">Slack</option>
+            <option value="discord">Discord</option>
+            <option value="telegram">Telegram</option>
+            <option value="webhook">Webhook</option>
+          </select>
+        </label>
+        <label for="notify-severity">Severity
+          <select id="notify-severity">
+            <option value="info">info</option>
+            <option value="success">success</option>
+            <option value="warning">warning</option>
+            <option value="error">error</option>
+          </select>
+        </label>
+        <label for="notify-title">Title
+          <input id="notify-title" maxlength="160" spellcheck="false" placeholder="Workflow alert">
+        </label>
+        <label for="notify-message">Message
+          <textarea id="notify-message" rows="4" maxlength="4096" spellcheck="false" placeholder="{{input.prompt}}"></textarea>
+        </label>
+        <div id="notify-webhook-fields" hidden>
+          <label for="notify-webhook-env">Webhook URL env var
+            <input id="notify-webhook-env" maxlength="64" spellcheck="false" placeholder="SLACK_WEBHOOK_URL">
+          </label>
+        </div>
+        <div id="notify-telegram-fields" hidden>
+          <label for="notify-bot-token-env">Bot token env var
+            <input id="notify-bot-token-env" maxlength="64" spellcheck="false" placeholder="TELEGRAM_BOT_TOKEN">
+          </label>
+          <label for="notify-chat-id">Chat ID
+            <input id="notify-chat-id" maxlength="64" spellcheck="false" placeholder="123456789">
+          </label>
+        </div>
+        <label class="checkbox-row" for="notify-dry-run">
+          <input id="notify-dry-run" type="checkbox" checked>
+          Dry Run (preview external payloads without dispatching)
+        </label>
+        <label for="notify-sample-input">Sample input JSON
+          <textarea id="notify-sample-input" rows="4" spellcheck="false">{
+  "prompt": "triage this inbound event",
+  "reply": "Inbound alert triaged. Escalate if the request looks abusive.",
+  "text": "Contact ana.silva@example.com about invoice 104."
+}</textarea>
+        </label>
+        <button id="notify-test-payload" type="button">Test / Preview Payload</button>
+        <article id="notify-preview-card" class="notify-preview-card" hidden></article>
+        <pre id="notify-test-result" class="code-test-result" aria-label="Notify payload preview">Test / Preview Payload to inspect the formatted channel card and JSON.</pre>
       </section>
       <section id="code-fields" hidden>
         <label for="code-timeout">Timeout (ms)

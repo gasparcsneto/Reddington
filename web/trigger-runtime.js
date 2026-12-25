@@ -43,6 +43,7 @@ export function triggerRuntime({
   openReplay,
   openWorkflow,
   draw,
+  onCompareToggle,
 }) {
   const state = { triggers: [], history: [], filter: 'all', selected: null }
 
@@ -204,6 +205,13 @@ export function triggerRuntime({
         const row = document.createElement('article')
         row.className = 'history-run-card'
         row.dataset.runId = String(item.run_id)
+        const pick = document.createElement('label')
+        pick.className = 'checkbox-row'
+        const checkbox = document.createElement('input')
+        checkbox.type = 'checkbox'
+        checkbox.dataset.compareRun = String(item.run_id)
+        checkbox.addEventListener('change', () => onCompareToggle?.(item.run_id, checkbox.checked))
+        pick.append(checkbox, document.createTextNode(' Compare'))
         const title = document.createElement('strong')
         title.textContent = `#${item.run_id} · ${item.workflow_name}`
         const meta = document.createElement('span')
@@ -219,7 +227,7 @@ export function triggerRuntime({
           if (openWorkflow) await openWorkflow(item.workflow_id)
           if (openReplay) await openReplay(item.run_id)
         })
-        row.append(title, meta, cost, replay)
+        row.append(pick, title, meta, cost, replay)
         historyList.append(row)
       }
     }

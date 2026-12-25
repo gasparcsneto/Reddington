@@ -21,6 +21,7 @@ mod profile_routines_api;
 mod profile_routines_supervisor;
 mod prompt_library_api;
 mod published_apps_api;
+mod run_compare_api;
 mod run_timeline_api;
 mod session_api;
 mod skill_registry_api;
@@ -36,6 +37,7 @@ mod workflow_generate_api;
 mod workflow_guardrail_api;
 mod workflow_human_input_api;
 mod workflow_media_api;
+mod workflow_notify_api;
 mod workflow_preflight_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
@@ -1117,6 +1119,33 @@ fn app(
             }),
         )
         .route(
+            "/notify-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/notify-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/notifications-feed.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/notifications-feed.js"),
+                )
+            }),
+        )
+        .route(
+            "/run-diff.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/run-diff.js"),
+                )
+            }),
+        )
+        .route(
             "/workspace-files.js",
             get(|| async {
                 (
@@ -1210,6 +1239,8 @@ fn app(
         .merge(workflow_code_api::routes())
         .merge(workflow_guardrail_api::routes())
         .merge(workflow_media_api::routes())
+        .merge(workflow_notify_api::routes())
+        .merge(run_compare_api::routes())
         .merge(workspace_files_api::routes())
         .merge(workflow_preflight_api::routes())
         .merge(run_timeline_api::routes())
@@ -1583,6 +1614,103 @@ async fn work(store: Store, id: String) {
                 if finished.is_err() {
                     eprintln!("worker could not settle a media step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Notify => {
+                if reddington::workflow_pin::is_pinned(&claim.node) {
+                    let finished = db(store.clone(), move |s| {
+                        s.execute_notify_claim(&claim, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a pinned notify step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    continue;
+                }
+                let prepared = {
+                    let claim_for_prepare = claim.clone();
+                    db(store.clone(), move |s| {
+                        s.prepare_notify_claim_result(&claim_for_prepare)
+                    })
+                    .await
+                };
+                match prepared {
+                    Ok(Ok(prepared)) if !prepared.live => {
+                        let finished = db(store.clone(), move |s| {
+                            s.execute_notify_claim(&claim, now_ms())
+                        })
+                        .await;
+                        if finished.is_err() {
+                            eprintln!("worker could not settle a notify step");
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    }
+                    Ok(Ok(prepared)) => {
+                        let dispatched =
+                            reddington::workflow_notify::dispatch_live(&prepared).await;
+                        let finished = db(store.clone(), move |s| {
+                            let view = s.run(claim.run_id)?;
+                            let workspace_id = s
+                                .workflow_workspace_id(&view.workflow_id)
+                                .unwrap_or_else(|_| {
+                                    reddington::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
+                                });
+                            match dispatched {
+                                Ok(code) if (200..300).contains(&code) => {
+                                    let output = s.settle_notify(
+                                        &workspace_id,
+                                        claim.run_id,
+                                        &claim.node.id,
+                                        &prepared,
+                                        Some(code),
+                                        None,
+                                        &claim.input,
+                                    )?;
+                                    s.finish(&claim, &output, now_ms())
+                                }
+                                Ok(code) => s.fail_notify_claim(
+                                    &claim,
+                                    Some(&prepared),
+                                    format!("notify HTTP dispatch returned status {code}"),
+                                    now_ms(),
+                                ),
+                                Err(error) => {
+                                    s.fail_notify_claim(&claim, Some(&prepared), error, now_ms())
+                                }
+                            }
+                        })
+                        .await;
+                        if finished.is_err() {
+                            eprintln!("worker could not settle a live notify step");
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    }
+                    Ok(Err(message)) => {
+                        let finished = db(store.clone(), move |s| {
+                            s.fail_notify_claim(&claim, None, message, now_ms())
+                        })
+                        .await;
+                        if finished.is_err() {
+                            eprintln!("worker could not fail a notify step");
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    }
+                    Err(_) => {
+                        let finished = db(store.clone(), move |s| {
+                            s.fail_notify_claim(
+                                &claim,
+                                None,
+                                "notify node could not be prepared".into(),
+                                now_ms(),
+                            )
+                        })
+                        .await;
+                        if finished.is_err() {
+                            eprintln!("worker could not fail a notify step");
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    }
                 }
             }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Loop => {
