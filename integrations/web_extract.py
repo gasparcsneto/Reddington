@@ -94,13 +94,42 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch_html(url, timeout_s):
+def credential_headers(spec):
+    headers = {}
+    if not spec:
+        return headers
+    if not isinstance(spec, dict):
+        raise ValueError("invalid credential profile")
+    kind = str(spec.get("kind") or "")
+    header_name = str(spec.get("header_name") or "Authorization")
+    prefix = str(spec.get("prefix") or "")
+    env_name = spec.get("env_var_name")
+    secondary = spec.get("secondary_env_var_name")
+    if not isinstance(env_name, str) or env_name not in os.environ or not os.environ[env_name]:
+        raise ValueError("referenced credential environment variable is not configured")
+    if kind == "basic_auth":
+        if not isinstance(secondary, str) or secondary not in os.environ or not os.environ[secondary]:
+            raise ValueError("referenced credential environment variable is not configured")
+        import base64
+        token = base64.b64encode(
+            f"{os.environ[env_name]}:{os.environ[secondary]}".encode("utf-8")
+        ).decode("ascii")
+        headers[header_name] = f"{prefix}{token}" if prefix else f"Basic {token}"
+        return headers
+    headers[header_name] = f"{prefix}{os.environ[env_name]}"
+    return headers
+
+
+def fetch_html(url, timeout_s, extra_headers=None):
     current = enforce_url(url)
     opener = urllib.request.build_opener(_NoRedirect)
     for _ in range(4):
+        headers = {"User-Agent": "ReddingtonWebExtract/0.1", "Accept": "text/html,application/xhtml+xml"}
+        if extra_headers:
+            headers.update(extra_headers)
         request = urllib.request.Request(
             current,
-            headers={"User-Agent": "ReddingtonWebExtract/0.1", "Accept": "text/html,application/xhtml+xml"},
+            headers=headers,
             method="GET",
         )
         try:
@@ -434,11 +463,12 @@ def main():
     url = str(request.get("url") or "").strip()
     started = time.time()
     try:
+        extra_headers = credential_headers(request.get("credential_auth"))
         if isinstance(html_input, str) and html_input.strip():
             html = html_input
             final_url = url or "inline:html"
         elif url:
-            html, final_url = fetch_html(url, timeout_s)
+            html, final_url = fetch_html(url, timeout_s, extra_headers)
         else:
             return fail("web_extract requires url or html_input")
         extracted = extract(html, final_url if final_url.startswith("http") else url, selector, max_chars, mode)

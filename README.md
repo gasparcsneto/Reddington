@@ -90,6 +90,8 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 | `GET /api/system/health` | Read-only readiness: schema 26, node kinds, templates, providers, DB counts, runtime. Env **names** and `configured` only. |
 | `POST /api/expressions/preview` | Render `{{ ... }}` templates against upstream pins, run outputs, variables, and trigger/input |
 | `GET /api/dlq` | List dead-letter runs for inspect, replay, or dismiss |
+| `GET /api/chat/sessions` | Persistent Cloudroom chat threads, forks, and node traces |
+| `GET /api/credentials` | Env-only credential profiles with live `env_present` flags |
 | `POST /api/system/self-check` | In-process DB read/write, starter-template validation, node registry check |
 | `POST /api/run/{slug}` | Run a published workflow |
 | `POST /v1/chat/completions` | OpenAI-compatible published chat |
@@ -103,9 +105,9 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 
 Full Studio usage is in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
 
-## Phase 1–31 Studio consolidation
+## Phase 1–32 Studio consolidation
 
-Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows.
+Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows. Phase 32 adds persistent multi-thread Cloudroom chat with canvas node-trace links and env-only credential profiles.
 
 ## License
 

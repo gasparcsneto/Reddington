@@ -46,6 +46,7 @@ export function webExtractStudio({ request, scoped, message }) {
     byId('web-extract-timeout').value = binding.timeout_s ?? 12
     byId('web-extract-auto-ingest').checked = Boolean(binding.auto_ingest_knowledge)
     byId('web-extract-collection').value = binding.knowledge_collection ?? 'web-research'
+    if (byId('web-extract-credential-profile')) byId('web-extract-credential-profile').value = binding.credential_profile_id ?? ''
     syncHtmlFields()
   }
 
@@ -62,6 +63,7 @@ export function webExtractStudio({ request, scoped, message }) {
       timeout_s: Number(byId('web-extract-timeout')?.value ?? 12),
       auto_ingest_knowledge: Boolean(byId('web-extract-auto-ingest')?.checked),
       knowledge_collection: byId('web-extract-collection')?.value.trim() || 'web-research',
+      credential_profile_id: byId('web-extract-credential-profile')?.value.trim() || undefined,
     }
   }
 

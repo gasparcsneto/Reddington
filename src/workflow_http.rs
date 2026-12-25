@@ -82,6 +82,8 @@ pub struct HttpBinding {
     pub body_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_env_var: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_profile_id: Option<String>,
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
     #[serde(default)]
@@ -95,6 +97,7 @@ pub struct PreparedHttp {
     pub headers: BTreeMap<String, String>,
     pub body: Option<String>,
     pub auth_env_var: Option<String>,
+    pub credential_auth: Option<crate::credential_profiles::CredentialAuthSpec>,
     pub timeout_ms: u64,
     pub allow_private_hosts: bool,
 }
@@ -151,6 +154,9 @@ impl HttpBinding {
                 ));
             }
         }
+        crate::credential_profiles::validate_optional_profile_id(
+            self.credential_profile_id.as_deref(),
+        )?;
         Ok(())
     }
 }
@@ -322,6 +328,7 @@ pub fn resolve_request(
         headers,
         body,
         auth_env_var: binding.auth_env_var.clone(),
+        credential_auth: None,
         timeout_ms: binding.timeout_ms,
         allow_private_hosts: binding.allow_private_hosts,
     })
@@ -402,6 +409,7 @@ pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpRespon
         "headers": prepared.headers,
         "body": prepared.body,
         "auth_env_var": prepared.auth_env_var,
+        "credential_auth": prepared.credential_auth,
         "timeout_ms": prepared.timeout_ms,
         "allow_private_hosts": prepared.allow_private_hosts,
     });
@@ -420,6 +428,16 @@ pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpRespon
         && let Some(value) = std::env::var_os(name)
     {
         command.env(name, value);
+    }
+    if let Some(auth) = &prepared.credential_auth {
+        if let Some(value) = std::env::var_os(&auth.env_var_name) {
+            command.env(&auth.env_var_name, value);
+        }
+        if let Some(name) = &auth.secondary_env_var_name
+            && let Some(value) = std::env::var_os(name)
+        {
+            command.env(name, value);
+        }
     }
     let mut child = command.spawn().map_err(|_| Failure::Transient)?;
     let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
@@ -501,7 +519,12 @@ impl SqliteStore {
             .ok_or_else(|| Error::Invalid("HTTP nodes require an HTTP binding".into()))?;
         let vars = self.vars_for_workflow(workflow_id)?;
         let scoped = self.scoped_input_for_workflow(workflow_id, input);
-        resolve_request(binding, &vars, &scoped)
+        let mut prepared = resolve_request(binding, &vars, &scoped)?;
+        if let Some(profile_id) = binding.credential_profile_id.as_deref() {
+            prepared.credential_auth =
+                Some(self.credential_auth_for_workflow(workflow_id, profile_id)?);
+        }
+        Ok(prepared)
     }
 }
 

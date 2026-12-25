@@ -148,6 +148,8 @@ pub struct NotifyBinding {
     pub chat_id: Option<String>,
     #[serde(default = "default_dry_run")]
     pub dry_run: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_profile_id: Option<String>,
 }
 
 impl Default for NotifyBinding {
@@ -161,6 +163,7 @@ impl Default for NotifyBinding {
             bot_token_env: None,
             chat_id: None,
             dry_run: true,
+            credential_profile_id: None,
         }
     }
 }
@@ -189,6 +192,9 @@ impl NotifyBinding {
         {
             return Err(Error::Invalid("invalid telegram chat_id".into()));
         }
+        crate::credential_profiles::validate_optional_profile_id(
+            self.credential_profile_id.as_deref(),
+        )?;
         Ok(())
     }
 
@@ -247,6 +253,7 @@ impl NotifyTestRequest {
             bot_token_env: self.bot_token_env.clone(),
             chat_id: self.chat_id.clone(),
             dry_run: self.dry_run,
+            credential_profile_id: None,
         }
     }
 }
@@ -302,6 +309,7 @@ pub struct PreparedNotify {
     pub payload: Value,
     pub live: bool,
     url: Option<String>,
+    pub credential_auth: Option<crate::credential_profiles::CredentialAuthSpec>,
 }
 
 struct NotificationDraft<'a> {
@@ -437,6 +445,7 @@ pub fn prepare_notify(
         payload,
         live,
         url,
+        credential_auth: None,
     })
 }
 
@@ -500,6 +509,7 @@ pub async fn dispatch_live(prepared: &PreparedNotify) -> std::result::Result<u16
         headers: BTreeMap::from([("Content-Type".into(), "application/json".into())]),
         body: Some(body),
         auth_env_var: None,
+        credential_auth: prepared.credential_auth.clone(),
         timeout_ms: NOTIFY_TIMEOUT_MS,
         allow_private_hosts: true,
     };
@@ -800,7 +810,12 @@ impl SqliteStore {
             binding.dry_run = true;
         }
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
-        prepare_notify(&binding, &vars, &scoped)
+        let mut prepared = prepare_notify(&binding, &vars, &scoped)?;
+        if let Some(profile_id) = binding.credential_profile_id.as_deref() {
+            prepared.credential_auth =
+                Some(self.credential_auth_for_workflow(&view.workflow_id, profile_id)?);
+        }
+        Ok(prepared)
     }
 
     pub fn prepare_notify_test(

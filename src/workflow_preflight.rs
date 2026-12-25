@@ -47,6 +47,7 @@ impl SqliteStore {
         check_bindings(&request.graph, &mut checks);
         check_providers(self, &request.graph, &mut checks)?;
         check_http_env(&request.graph, &mut checks);
+        check_credential_profiles(self, &workspace_id, &request.graph, &mut checks)?;
         check_variables(self, &workspace_id, &request.graph, &mut checks)?;
         check_code_scripts(&request.graph, &mut checks);
         check_loop_nodes(&request.graph, &mut checks);
@@ -416,6 +417,83 @@ fn check_http_env(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
             ));
         }
     }
+}
+
+fn node_credential_profile_id(node: &Node) -> Option<&str> {
+    node.http
+        .as_ref()
+        .and_then(|binding| binding.credential_profile_id.as_deref())
+        .or_else(|| {
+            node.web_extract
+                .as_ref()
+                .and_then(|binding| binding.credential_profile_id.as_deref())
+        })
+        .or_else(|| {
+            node.notify
+                .as_ref()
+                .and_then(|binding| binding.credential_profile_id.as_deref())
+        })
+}
+
+fn check_credential_profiles(
+    store: &SqliteStore,
+    workspace_id: &str,
+    graph: &Workflow,
+    checks: &mut Vec<PreflightCheck>,
+) -> Result<()> {
+    for node in &graph.nodes {
+        let Some(profile_id) = node_credential_profile_id(node) else {
+            continue;
+        };
+        match store.credential_profile(profile_id) {
+            Ok(profile) => {
+                if profile.workspace_id != workspace_id {
+                    checks.push(fail(
+                        "credential_profile_workspace",
+                        Some(node.id.clone()),
+                        format!(
+                            "Node {} references credential profile {} from another workspace.",
+                            node.id, profile_id
+                        ),
+                        "Pick a credential profile from this workspace.",
+                    ));
+                    continue;
+                }
+                if profile.env_present && profile.secondary_env_present {
+                    checks.push(pass(
+                        "credential_profile_ready",
+                        Some(node.id.clone()),
+                        format!(
+                            "Node {} credential profile {} environment is Set.",
+                            node.id, profile.name
+                        ),
+                        "No action needed.",
+                    ));
+                } else {
+                    checks.push(check(
+                        "warn",
+                        "credential_profile_env_missing",
+                        Some(node.id.clone()),
+                        format!(
+                            "Node {} credential profile {} is missing a referenced environment variable.",
+                            node.id, profile.name
+                        ),
+                        "Set the named environment variable. Preflight reports presence only.",
+                    ));
+                }
+            }
+            Err(_) => checks.push(fail(
+                "credential_profile_missing",
+                Some(node.id.clone()),
+                format!(
+                    "Node {} references unknown credential profile {}.",
+                    node.id, profile_id
+                ),
+                "Create the credential profile or clear credential_profile_id.",
+            )),
+        }
+    }
+    Ok(())
 }
 
 fn check_variables(

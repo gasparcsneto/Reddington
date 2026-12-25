@@ -202,7 +202,7 @@ def main():
             health = call(base, "/api/system/health")
             assert health["status"] == "ok", health
             assert health["schema_version"] == 26, health
-            assert health["studio_phase"] == 31, health
+            assert health["studio_phase"] == 32, health
             assert health["node_kinds"] == NODE_KINDS, health
             assert health["node_kind_count"] == 28, health
             templates = call(base, "/api/workflow-templates")

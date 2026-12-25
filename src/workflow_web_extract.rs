@@ -91,6 +91,8 @@ pub struct WebExtractBinding {
     pub auto_ingest_knowledge: bool,
     #[serde(default = "default_collection")]
     pub knowledge_collection: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_profile_id: Option<String>,
 }
 
 impl Default for WebExtractBinding {
@@ -104,6 +106,7 @@ impl Default for WebExtractBinding {
             timeout_s: DEFAULT_TIMEOUT_S,
             auto_ingest_knowledge: false,
             knowledge_collection: default_collection(),
+            credential_profile_id: None,
         }
     }
 }
@@ -144,6 +147,9 @@ impl WebExtractBinding {
                     .into(),
             ));
         }
+        crate::credential_profiles::validate_optional_profile_id(
+            self.credential_profile_id.as_deref(),
+        )?;
         Ok(())
     }
 
@@ -200,6 +206,7 @@ impl WebExtractTestRequest {
             timeout_s: self.timeout_s,
             auto_ingest_knowledge: self.auto_ingest_knowledge,
             knowledge_collection: self.knowledge_collection.clone(),
+            credential_profile_id: None,
         }
     }
 }
@@ -214,6 +221,7 @@ pub struct PreparedExtract {
     pub timeout_s: u32,
     pub auto_ingest_knowledge: bool,
     pub knowledge_collection: String,
+    pub credential_auth: Option<crate::credential_profiles::CredentialAuthSpec>,
 }
 
 pub fn resolve_binding(
@@ -257,6 +265,7 @@ pub fn resolve_binding(
         timeout_s: binding.timeout_s.min(MAX_TIMEOUT_S),
         auto_ingest_knowledge: binding.auto_ingest_knowledge,
         knowledge_collection: binding.knowledge_collection.clone(),
+        credential_auth: None,
     })
 }
 
@@ -296,6 +305,7 @@ pub async fn dispatch(prepared: &PreparedExtract) -> std::result::Result<Value, 
         "selector": prepared.selector,
         "max_chars": prepared.max_chars,
         "timeout_s": prepared.timeout_s,
+        "credential_auth": prepared.credential_auth,
     });
     let encoded = serde_json::to_vec(&payload).map_err(|_| Failure::InvalidOutput)?;
     let mut command = Command::new("/usr/bin/python3");
@@ -310,6 +320,16 @@ pub async fn dispatch(prepared: &PreparedExtract) -> std::result::Result<Value, 
         .kill_on_drop(true);
     if allow_local_web_extract() {
         command.env("REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT", "1");
+    }
+    if let Some(auth) = &prepared.credential_auth {
+        if let Some(value) = std::env::var_os(&auth.env_var_name) {
+            command.env(&auth.env_var_name, value);
+        }
+        if let Some(name) = &auth.secondary_env_var_name
+            && let Some(value) = std::env::var_os(name)
+        {
+            command.env(name, value);
+        }
     }
     let mut child = command.spawn().map_err(|_| Failure::Transient)?;
     let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
@@ -509,7 +529,12 @@ impl SqliteStore {
             .ok_or_else(|| Error::Invalid("web_extract nodes require a binding".into()))?;
         let vars = self.vars_for_workflow(workflow_id)?;
         let scoped = self.scoped_input_for_workflow(workflow_id, input);
-        resolve_binding(binding, &vars, &scoped)
+        let mut prepared = resolve_binding(binding, &vars, &scoped)?;
+        if let Some(profile_id) = binding.credential_profile_id.as_deref() {
+            prepared.credential_auth =
+                Some(self.credential_auth_for_workflow(workflow_id, profile_id)?);
+        }
+        Ok(prepared)
     }
 
     pub fn settle_web_extract_claim(
