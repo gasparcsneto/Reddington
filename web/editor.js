@@ -17,6 +17,7 @@ import { workflowTemplates } from './workflow-templates.js'
 import { studioLive } from './studio-live.js'
 import { modelCompare } from './model-compare.js'
 import { canvasErgonomics } from './canvas-ergonomics.js'
+import { commandPalette, NODE_KINDS } from './command-palette.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -2203,6 +2204,161 @@ ergonomics = canvasErgonomics({
   point,
 })
 ergonomics.bind()
+
+const NODE_BUTTONS = {
+  trigger: 'add-trigger-node',
+  memory: 'add-memory-node',
+  llm: 'add-llm-node',
+  agent: 'add-agent-node',
+  compare: 'add-compare-node',
+  switch: 'add-switch-node',
+  subworkflow: 'add-subworkflow-node',
+  checkpoint: 'add-checkpoint-node',
+  set: 'add-node',
+  condition: 'add-condition',
+  wait: 'add-wait-node',
+  join: 'add-join-node',
+  batch: 'add-batch-node',
+  mcp_pure: 'add-mcp-node',
+}
+
+function insertStudioNode(kind) {
+  const button = byId(NODE_BUTTONS[kind])
+  if (button && !button.hidden) {
+    button.click()
+    return
+  }
+  if (kind === 'mcp_pure') {
+    addNode({ kind: 'mcp_pure' })
+    return
+  }
+  throw new Error(`Cannot add a ${kind} node on this workflow.`)
+}
+
+async function openSideChat() {
+  const drawer = byId('side-chat-drawer')
+  if (drawer?.hidden) byId('toggle-side-chat')?.click()
+  else {
+    if (views.mode() === 'canvas') views.apply('split')
+    await refreshSideChat()
+  }
+}
+
+async function collectPaletteItems() {
+  await explorer.refresh()
+  await live.refreshWorkspaces()
+  const catalog = explorer.catalog() ?? {}
+  const items = [
+    { group: 'Actions', title: 'Run Live', hint: 'Save and execute the current workflow', keywords: ['run', 'execute'], run: () => executeWorkflow() },
+    { group: 'Actions', title: 'Run Plan Preview', hint: 'Dry-run plan with zero side effects', keywords: ['plan', 'preview'], run: () => previewPlan() },
+    { group: 'Actions', title: 'Auto-Layout', hint: 'Place nodes left to right', keywords: ['layout'], run: () => ergonomics.autoLayout() },
+    { group: 'Actions', title: 'Fit to View', hint: 'Frame the graph on the canvas', keywords: ['fit', 'zoom'], run: () => { byId('fit-view')?.click() } },
+    { group: 'Actions', title: 'Undo', hint: 'Ctrl+Z', keywords: ['undo'], run: () => ergonomics.undo() },
+    { group: 'Actions', title: 'Redo', hint: 'Ctrl+Shift+Z', keywords: ['redo'], run: () => ergonomics.redo() },
+    { group: 'Actions', title: 'Switch View: Canvas', hint: 'N8N-style graph', keywords: ['canvas', 'view'], run: () => views.apply('canvas') },
+    { group: 'Actions', title: 'Switch View: Split', hint: 'Canvas plus Chat / command panel', keywords: ['split', 'view'], run: () => views.apply('split') },
+    { group: 'Actions', title: 'Switch View: Chat', hint: 'Cloudroom-style prompt and Side Chat', keywords: ['chat', 'view'], run: () => views.apply('chat') },
+    { group: 'Actions', title: 'Open Approvals Inbox', hint: 'Review awaiting_approval gates', keywords: ['approvals', 'inbox'], run: () => live.openInbox() },
+    { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
+    { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
+    { group: 'Actions', title: 'Import Workflow JSON', hint: 'Import the bundle in the JSON field', keywords: ['import'], run: () => byId('import-workflow')?.click() },
+  ]
+  for (const node of NODE_KINDS) {
+    items.push({
+      group: 'Add Nodes',
+      title: `Add ${node.title}`,
+      hint: node.hint,
+      kind: node.kind,
+      keywords: [node.kind, 'node', 'insert'],
+      run: () => insertStudioNode(node.kind),
+    })
+  }
+  for (const provider of catalog.providers ?? []) {
+    items.push({
+      group: 'Providers',
+      title: provider.name ?? provider.id,
+      hint: `${provider.id} · ${provider.kind ?? 'provider'}`,
+      keywords: [provider.id, provider.classification, provider.locality, provider.kind],
+      badges: [
+        { text: provider.classification ?? 'standard', kind: provider.classification ?? 'standard' },
+        { text: provider.locality ?? 'local', kind: provider.locality ?? 'local' },
+      ],
+      run: () => explorer.focusItem('providers', provider.id),
+    })
+  }
+  for (const agent of catalog.agents ?? []) {
+    items.push({
+      group: 'Agents',
+      title: agent.name ?? agent.id,
+      hint: `${agent.id} · ${agent.kind ?? 'agent'}`,
+      keywords: [agent.id, agent.kind],
+      run: () => explorer.focusItem('agents', agent.id),
+    })
+  }
+  for (const skill of catalog.studio_skills ?? []) {
+    items.push({
+      group: 'Skills',
+      title: skill.name ?? skill.id,
+      hint: skill.description || skill.id,
+      keywords: [skill.id, ...(skill.tags ?? [])],
+      run: () => explorer.focusItem('skills', skill.id),
+    })
+  }
+  for (const connector of catalog.mcp_connectors ?? []) {
+    items.push({
+      group: 'MCP Connectors',
+      title: connector.name ?? connector.id,
+      hint: `${connector.id} · ${connector.transport}`,
+      keywords: [connector.id, connector.transport, ...(connector.tags ?? [])],
+      run: () => explorer.focusItem('tools', connector.id),
+    })
+  }
+  for (const routine of catalog.routines ?? []) {
+    items.push({
+      group: 'Routines',
+      title: routine.name ?? routine.id,
+      hint: `${routine.workflow_id} · ${routine.trigger?.trigger_type ?? 'manual'}`,
+      keywords: [routine.id, routine.workflow_id],
+      run: () => explorer.focusItem('routines', routine.id),
+    })
+  }
+  for (const checkpoint of catalog.checkpoints ?? []) {
+    items.push({
+      group: 'Checkpoints',
+      title: checkpoint.label ?? checkpoint.id,
+      hint: `${checkpoint.provider_id ?? 'unbound'} · ${checkpoint.classification ?? 'standard'}`,
+      keywords: [checkpoint.id, checkpoint.provider_id, checkpoint.classification, checkpoint.locality],
+      badges: [
+        { text: checkpoint.classification ?? 'standard', kind: checkpoint.classification ?? 'standard' },
+        { text: checkpoint.locality ?? 'local', kind: checkpoint.locality ?? 'local' },
+      ],
+      run: () => explorer.focusItem('checkpoints', checkpoint.id),
+    })
+  }
+  for (const template of catalog.templates ?? []) {
+    items.push({
+      group: 'Templates',
+      title: template.name ?? template.id,
+      hint: template.summary ?? template.id,
+      keywords: [template.id, 'template'],
+      run: async () => {
+        await explorer.focusItem('templates', template.id)
+      },
+    })
+  }
+  for (const workspaceView of live.workspaces()) {
+    items.push({
+      group: 'Workspaces',
+      title: workspaceView.name ?? workspaceView.id,
+      hint: `Switch to ${workspaceView.id}`,
+      keywords: [workspaceView.id, 'workspace'],
+      run: () => live.switchWorkspace(workspaceView.id),
+    })
+  }
+  return items
+}
+
+commandPalette({ collectItems: collectPaletteItems })
 
 byId('previous').onchange = action(({ target }) => {
   const node = selectedNode()

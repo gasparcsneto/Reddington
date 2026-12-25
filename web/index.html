@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reddington</title>
+  <link rel="icon" href="/brand.png">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/editor.js"></script>
 </head>
@@ -34,6 +35,10 @@
         <button type="button" data-studio-view="chat" aria-pressed="false">Chat</button>
       </div>
       <button id="toggle-explorer" type="button" aria-pressed="true">Explorer</button>
+      <button id="command-palette-trigger" type="button" aria-haspopup="dialog" aria-controls="command-palette" aria-expanded="false" title="Command palette (Ctrl+K)">
+        Search
+        <kbd>Ctrl K</kbd>
+      </button>
       <button id="save" type="button">Save revision</button>
       <button id="export-workflow" type="button">Export JSON</button>
       <button id="import-workflow" type="button">Import JSON</button>
@@ -43,6 +48,14 @@
     </div>
     <button id="sign-out" type="button" hidden>Sign out</button>
   </header>
+  <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-title">
+    <h2 id="command-palette-title">Studio command palette</h2>
+    <label class="command-palette-search" for="command-palette-query">Search actions, nodes, providers, agents, skills, MCP, routines, checkpoints, templates, and workspaces
+      <input id="command-palette-query" maxlength="80" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="command-palette-results" aria-expanded="true">
+    </label>
+    <div id="command-palette-results" class="command-palette-results" role="listbox" aria-label="Command palette results"></div>
+    <p class="command-palette-help">Arrow keys to move · Enter to run · Esc to close</p>
+  </dialog>
   <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
     <form id="workspace-form" method="dialog">
       <h2 id="workspace-dialog-title">Create workspace</h2>

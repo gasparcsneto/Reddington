@@ -218,6 +218,19 @@ impl SqliteStore {
             .ok_or(Error::NotFound)
     }
 
+    fn side_chat_workspace_id(&self, id: &str) -> Result<String> {
+        let workspace_id = self
+            .connection
+            .query_row(
+                "SELECT workspace_id FROM side_chat_threads WHERE id=?1",
+                [id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        crate::studio_workspaces::resolve_workspace_id(workspace_id.as_deref())
+    }
+
     pub fn create_side_chat_thread(
         &mut self,
         draft: SideChatThreadDraft,
@@ -362,7 +375,8 @@ impl SqliteStore {
             PromoteTarget::Memory => {
                 let namespace = request.namespace.unwrap_or_else(|| "sidechat".into());
                 let key = request.key.unwrap_or_else(|| thread.id.replace('-', "_"));
-                let entry = self.upsert_workspace_memory(
+                let workspace_id = self.side_chat_workspace_id(thread_id)?;
+                let entry = self.upsert_workspace_memory_in(
                     MemoryDraft {
                         namespace,
                         key,
@@ -370,6 +384,7 @@ impl SqliteStore {
                         tags: vec!["sidechat".into(), "promoted".into()],
                         scope: "workspace".into(),
                     },
+                    &workspace_id,
                     now,
                 )?;
                 Ok(SideChatPromotion {

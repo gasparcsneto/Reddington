@@ -574,9 +574,28 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
   root.hidden = false
   render()
 
+  async function focusItem(tab, id) {
+    const workspace = document.getElementById('workspace')
+    if (workspace?.dataset.explorer === 'closed') {
+      document.getElementById('toggle-explorer')?.click()
+    }
+    if (tabs.some(item => item.id === tab)) state.tab = tab
+    if (search) search.value = ''
+    await refresh()
+    render()
+    for (const item of list.querySelectorAll('.explorer-item')) item.classList.remove('is-focused')
+    if (!id) return
+    const match = [...list.querySelectorAll('.explorer-item')].find(item => item.dataset.tab === tab && item.dataset.id === String(id))
+    if (!match) return
+    match.classList.add('is-focused')
+    match.scrollIntoView({ block: 'nearest' })
+    match.focus()
+  }
+
   return {
     refresh,
     catalog: () => state.catalog,
+    focusItem,
     parseDrop(event) {
       const raw = event.dataTransfer?.getData('application/x-reddington-explorer')
       if (!raw) return null

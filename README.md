@@ -18,6 +18,25 @@ Reddington combines the visual workflow model of **n8n** with the agent capabili
 
 ---
 
+## Consolidated Visual Studio (N8N Graph + Cloudroom Chat)
+
+The Studio on `consolidate/v0.1-editor` is one workspace with two equally complete surfaces:
+
+- **N8N-style canvas** — every capability is a visual node you can add, wire, inspect, auto-layout, and run
+- **Cloudroom-style Chat / Split** — the same workflows, plans, comparisons, Side Chat, and approvals from a prompt panel
+
+`Cmd/Ctrl+K` opens the unified command palette for actions, node insert, and jumping to providers, agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces.
+
+### Quickstart
+
+```sh
+cargo run --locked
+```
+
+Open **http://127.0.0.1:3217**. Full Studio usage, schema 1–13 nodes, permission modes, teleport, and the compare arena are in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
+
+---
+
 ## Current consolidation status
 
 This branch (`consolidate/v0.1-editor`) is the **recommended entry point** as of December 2026.
