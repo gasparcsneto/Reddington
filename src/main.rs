@@ -1,5 +1,6 @@
 mod agent_profiles_api;
 mod agent_runtime;
+mod channel_gateways_api;
 mod credential_profiles_api;
 mod delegation_api;
 mod eval_suites_api;
@@ -1437,7 +1438,8 @@ fn app(
         .merge(workflow_webhook_http::delivery_routes(webhooks))
         .merge(workspace_api::webhook_routes())
         .merge(published_apps_api::public_routes())
-        .merge(studio_triggers_api::public_routes());
+        .merge(studio_triggers_api::public_routes())
+        .merge(channel_gateways_api::public_routes());
     let protected = Router::new()
         .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
@@ -1490,6 +1492,7 @@ fn app(
         .merge(token_streams::routes())
         .merge(agent_runtime::routes())
         .merge(integrations_hub_api::routes())
+        .merge(channel_gateways_api::routes())
         .merge(credential_profiles_api::routes())
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())
@@ -3208,6 +3211,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schedule_worker =
         workflow_scheduling.then(|| tokio::spawn(workflow_schedule_supervisor::run(store.clone())));
     let workspace_routine_worker = tokio::spawn(workspace_supervisor::run(store.clone()));
+    let channel_worker = tokio::spawn(channel_gateways_api::supervise(store.clone()));
     let trigger_scheduler = studio_triggers_api::scheduler_enabled()
         .then(|| tokio::spawn(studio_triggers_api::run_scheduler(store.clone())));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
@@ -3257,6 +3261,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     workspace_routine_worker.abort();
     let _ = workspace_routine_worker.await;
+    channel_worker.abort();
     if let Some(schedule_worker) = schedule_worker {
         schedule_worker.abort();
         let _ = schedule_worker.await;

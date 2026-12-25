@@ -302,7 +302,7 @@ def main():
                 assert needle not in encoded, encoded
 
             version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]
-            assert version == 55, version
+            assert version == 56, version
             tables = {
                 row[0]
                 for row in sqlite3.connect(db).execute(
