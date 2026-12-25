@@ -30,6 +30,7 @@ mod skills_api;
 mod studio_analytics_api;
 mod studio_budget_api;
 mod studio_live_api;
+mod studio_system_api;
 mod studio_triggers_api;
 mod supervision_cadence;
 mod workflow_cache_api;
@@ -128,6 +129,23 @@ impl IntoResponse for ApiError {
         };
         (status, Json(json!({"error":code,"message":message}))).into_response()
     }
+}
+
+fn container_bind_allowed() -> bool {
+    matches!(
+        std::env::var("REDDINGTON_CONTAINER").as_deref(),
+        Ok("1") | Ok("true") | Ok("yes")
+    )
+}
+
+fn database_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("REDDINGTON_DB") {
+        return PathBuf::from(path);
+    }
+    if let Some(dir) = std::env::var_os("REDDINGTON_DATA_DIR") {
+        return PathBuf::from(dir).join("workflows.sqlite");
+    }
+    PathBuf::from(".reddington/workflows.sqlite")
 }
 
 fn now_ms() -> i64 {
@@ -1259,6 +1277,24 @@ fn app(
             }),
         )
         .route(
+            "/node-palette.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/node-palette.js"),
+                )
+            }),
+        )
+        .route(
+            "/system-health.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/system-health.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1325,6 +1361,7 @@ fn app(
         .merge(run_profile_api::routes())
         .merge(workspace_files_api::routes())
         .merge(workflow_preflight_api::routes())
+        .merge(studio_system_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
         .merge(workspace_bundle_api::routes())
@@ -2748,9 +2785,7 @@ async fn collect_memory(store: Store, period: Duration) {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    let path = PathBuf::from(
-        std::env::var_os("REDDINGTON_DB").unwrap_or_else(|| ".reddington/workflows.sqlite".into()),
-    );
+    let path = database_path();
     let worker_only = match arguments.as_slice() {
         [] => false,
         [command] if command == "worker" => true,
@@ -2782,7 +2817,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let address: SocketAddr = std::env::var("REDDINGTON_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:3217".into())
         .parse()?;
-    if !address.ip().is_loopback() {
+    if !address.ip().is_loopback() && !container_bind_allowed() {
         return Err("the local editor requires a loopback address".into());
     }
     if let Some(parent) = path

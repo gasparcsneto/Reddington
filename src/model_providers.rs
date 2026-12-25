@@ -308,6 +308,7 @@ pub fn validate_base_url(url: &str, locality: Locality, kind: ProviderKind) -> R
         && url.starts_with("http://")
         && !loopback_host(hostname)
         && hostname != "host.docker.internal"
+        && hostname != "ollama"
     {
         return Err(Error::Invalid(
             "local HTTP model endpoints must use a loopback host".into(),

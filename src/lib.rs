@@ -36,6 +36,7 @@ pub mod skills;
 pub mod sqlite;
 pub mod studio_analytics;
 pub mod studio_budget;
+pub mod studio_system;
 pub mod studio_triggers;
 pub mod studio_workspaces;
 pub mod worker;

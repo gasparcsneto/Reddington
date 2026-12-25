@@ -1,0 +1,398 @@
+//! Read-only Studio system health, readiness, and in-process self-check.
+use crate::model::{Error, Result};
+use crate::model_providers::{Classification, Locality, contains_secret_material};
+use crate::sqlite::SqliteStore;
+use crate::workflow_resilience;
+use rusqlite::OptionalExtension;
+use serde::Serialize;
+use serde_json::Value;
+use std::path::Path;
+use std::time::Instant;
+
+pub const STUDIO_PHASE: u32 = 30;
+pub const WORKFLOW_SCHEMA: u32 = 26;
+
+pub const STUDIO_NODE_KINDS: &[&str] = &[
+    "agent",
+    "batch",
+    "cache",
+    "checkpoint",
+    "code",
+    "compare",
+    "condition",
+    "crew",
+    "data_table",
+    "guardrail",
+    "http",
+    "human_input",
+    "join",
+    "knowledge",
+    "llm",
+    "loop",
+    "mcp_pure",
+    "media",
+    "memory",
+    "notify",
+    "router",
+    "set",
+    "subworkflow",
+    "switch",
+    "transform",
+    "trigger",
+    "wait",
+    "web_extract",
+];
+
+const TRACKED_ENV: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "OLLAMA_API_KEY",
+    "OLLAMA_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "REDDINGTON_ADDR",
+    "REDDINGTON_DATA_DIR",
+    "REDDINGTON_DB",
+    "REDDINGTON_LLAMA_PORT",
+    "XAI_API_KEY",
+];
+
+#[derive(Clone, Debug, Serialize)]
+pub struct NodeKindCatalog {
+    pub kinds: Vec<String>,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProviderCounts {
+    pub total: i64,
+    pub standard: i64,
+    pub abliterated: i64,
+    pub local: i64,
+    pub cloud: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DatabaseHealth {
+    pub ok: bool,
+    pub size_bytes: u64,
+    pub tables_count: i64,
+    pub workspaces_count: i64,
+    pub workflows_count: i64,
+    pub runs_count: i64,
+    pub triggers_count: i64,
+    pub files_count: i64,
+    pub cache_entries_count: i64,
+    pub data_tables_count: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RuntimeHealth {
+    pub python_version: String,
+    pub rust_binary_present: bool,
+    pub scheduler_active: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct EnvStatus {
+    pub name: String,
+    pub configured: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SystemHealth {
+    pub status: String,
+    pub schema_version: u32,
+    pub studio_phase: u32,
+    pub node_kinds: Vec<String>,
+    pub node_kind_count: usize,
+    pub templates_count: usize,
+    pub providers: ProviderCounts,
+    pub database: DatabaseHealth,
+    pub runtime: RuntimeHealth,
+    pub env: Vec<EnvStatus>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SelfCheckItem {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SelfCheckReport {
+    pub ok: bool,
+    pub checks: Vec<SelfCheckItem>,
+}
+
+pub fn node_kinds() -> Vec<String> {
+    STUDIO_NODE_KINDS
+        .iter()
+        .map(|kind| (*kind).to_owned())
+        .collect()
+}
+
+pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealth> {
+    let database = database_health(store)?;
+    let providers = provider_counts(store)?;
+    let runtime = RuntimeHealth {
+        python_version: python_version(),
+        rust_binary_present: rust_binary_present(),
+        scheduler_active,
+    };
+    let templates_count = workflow_resilience::templates().len();
+    let kinds = node_kinds();
+    let degraded = !database.ok
+        || runtime.python_version == "unavailable"
+        || !runtime.rust_binary_present
+        || kinds.len() != STUDIO_NODE_KINDS.len()
+        || templates_count == 0;
+    let report = SystemHealth {
+        status: if degraded { "degraded" } else { "ok" }.into(),
+        schema_version: WORKFLOW_SCHEMA,
+        studio_phase: STUDIO_PHASE,
+        node_kind_count: kinds.len(),
+        node_kinds: kinds,
+        templates_count,
+        providers,
+        database,
+        runtime,
+        env: env_status(),
+    };
+    reject_leaked_secrets(&report)?;
+    Ok(report)
+}
+
+pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {
+    let database_read_check = timed("database_read", || database_read(store));
+    let database_write_check = timed("database_write", || database_write(store));
+    let templates_check = timed("starter_templates", validate_templates);
+    let registry_check = timed("node_registry", validate_node_registry);
+    let checks = vec![
+        database_read_check,
+        database_write_check,
+        templates_check,
+        registry_check,
+    ];
+    let ok = checks.iter().all(|check| check.ok);
+    let report = SelfCheckReport { ok, checks };
+    reject_leaked_secrets(&report)?;
+    Ok(report)
+}
+
+fn timed(name: &str, check: impl FnOnce() -> Result<String>) -> SelfCheckItem {
+    let started = Instant::now();
+    let (ok, detail) = match check() {
+        Ok(detail) => (true, detail),
+        Err(error) => (false, error.to_string()),
+    };
+    SelfCheckItem {
+        name: name.into(),
+        ok,
+        detail,
+        duration_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+fn database_read(store: &SqliteStore) -> Result<String> {
+    let count: i64 = store
+        .connection
+        .query_row("SELECT COUNT(*) FROM workflows", [], |row| row.get(0))?;
+    Ok(format!("read {count} workflows"))
+}
+
+fn database_write(store: &mut SqliteStore) -> Result<String> {
+    store.connection.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS reddington_self_check (note TEXT NOT NULL);
+         DELETE FROM reddington_self_check;
+         INSERT INTO reddington_self_check(note) VALUES ('ok');",
+    )?;
+    let note: String = store.connection.query_row(
+        "SELECT note FROM reddington_self_check LIMIT 1",
+        [],
+        |row| row.get(0),
+    )?;
+    store
+        .connection
+        .execute_batch("DROP TABLE IF EXISTS reddington_self_check;")?;
+    if note != "ok" {
+        return Err(Error::Storage("self-check write round-trip failed".into()));
+    }
+    Ok("sqlite write round-trip succeeded".into())
+}
+
+fn validate_templates() -> Result<String> {
+    let templates = workflow_resilience::templates();
+    if templates.is_empty() {
+        return Err(Error::Invalid("no starter templates registered".into()));
+    }
+    for template in &templates {
+        if template.schema_version > WORKFLOW_SCHEMA
+            || template.workflow.schema_version > WORKFLOW_SCHEMA
+        {
+            return Err(Error::Invalid(format!(
+                "template {} exceeds schema {WORKFLOW_SCHEMA}",
+                template.id
+            )));
+        }
+        template.workflow.validate_manual()?;
+        for supporting in &template.supporting {
+            supporting.validate_manual()?;
+        }
+    }
+    Ok(format!(
+        "validated {} starter templates against schema {WORKFLOW_SCHEMA}",
+        templates.len()
+    ))
+}
+
+fn validate_node_registry() -> Result<String> {
+    let kinds = node_kinds();
+    if kinds.len() != 28 {
+        return Err(Error::Invalid(format!(
+            "expected 28 studio node kinds, found {}",
+            kinds.len()
+        )));
+    }
+    let mut sorted = kinds.clone();
+    sorted.sort();
+    if sorted != kinds {
+        return Err(Error::Invalid("node kinds must be sorted".into()));
+    }
+    Ok(format!("{} studio node kinds registered", kinds.len()))
+}
+
+fn database_health(store: &SqliteStore) -> Result<DatabaseHealth> {
+    let ping: i64 = store
+        .connection
+        .query_row("SELECT 1", [], |row| row.get(0))
+        .unwrap_or(0);
+    Ok(DatabaseHealth {
+        ok: ping == 1,
+        size_bytes: database_size(store),
+        tables_count: count(
+            store,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+        )?,
+        workspaces_count: count(store, "SELECT COUNT(*) FROM studio_workspaces")?,
+        workflows_count: count(store, "SELECT COUNT(*) FROM workflows")?,
+        runs_count: count(store, "SELECT COUNT(*) FROM runs")?,
+        triggers_count: count(store, "SELECT COUNT(*) FROM trigger_registrations")?,
+        files_count: count(store, "SELECT COUNT(*) FROM workspace_files")?,
+        cache_entries_count: count(store, "SELECT COUNT(*) FROM workspace_cache")?,
+        data_tables_count: count(store, "SELECT COUNT(*) FROM workspace_tables")?,
+    })
+}
+
+fn provider_counts(store: &SqliteStore) -> Result<ProviderCounts> {
+    let providers = store.list_model_providers()?;
+    Ok(ProviderCounts {
+        total: providers.len() as i64,
+        standard: providers
+            .iter()
+            .filter(|item| item.classification == Classification::Standard)
+            .count() as i64,
+        abliterated: providers
+            .iter()
+            .filter(|item| item.classification == Classification::Abliterated)
+            .count() as i64,
+        local: providers
+            .iter()
+            .filter(|item| item.locality == Locality::Local)
+            .count() as i64,
+        cloud: providers
+            .iter()
+            .filter(|item| item.locality == Locality::Cloud)
+            .count() as i64,
+    })
+}
+
+fn count(store: &SqliteStore, sql: &str) -> Result<i64> {
+    Ok(store
+        .connection
+        .query_row(sql, [], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0))
+}
+
+fn database_size(store: &SqliteStore) -> u64 {
+    store
+        .connection
+        .path()
+        .map(Path::new)
+        .and_then(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len())
+        .unwrap_or(0)
+}
+
+fn python_version() -> String {
+    for binary in ["/usr/bin/python3", "python3"] {
+        if let Ok(output) = std::process::Command::new(binary).arg("--version").output()
+            && output.status.success()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let err = String::from_utf8_lossy(&output.stderr);
+            let version = if text.trim().is_empty() {
+                err.trim()
+            } else {
+                text.trim()
+            };
+            if !version.is_empty() {
+                return version.to_owned();
+            }
+        }
+    }
+    "unavailable".into()
+}
+
+fn rust_binary_present() -> bool {
+    std::env::current_exe()
+        .ok()
+        .is_some_and(|path| path.is_file())
+}
+
+fn env_status() -> Vec<EnvStatus> {
+    TRACKED_ENV
+        .iter()
+        .map(|name| EnvStatus {
+            name: (*name).into(),
+            configured: std::env::var_os(name).is_some_and(|value| !value.is_empty()),
+        })
+        .collect()
+}
+
+fn reject_leaked_secrets(value: &impl Serialize) -> Result<()> {
+    let encoded = serde_json::to_value(value).map_err(|error| Error::Storage(error.to_string()))?;
+    if leaks_secret(&encoded) {
+        return Err(Error::Storage(
+            "system health payload contained secret material".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn leaks_secret(value: &Value) -> bool {
+    match value {
+        Value::String(text) => contains_secret_material(text),
+        Value::Array(items) => items.iter().any(leaks_secret),
+        Value::Object(map) => map.values().any(leaks_secret),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_lists_twenty_eight_sorted_kinds() {
+        let kinds = node_kinds();
+        assert_eq!(kinds.len(), 28);
+        let mut sorted = kinds.clone();
+        sorted.sort();
+        assert_eq!(kinds, sorted);
+        assert!(kinds.contains(&"data_table".into()));
+        assert!(kinds.contains(&"web_extract".into()));
+    }
+}

@@ -54,6 +54,8 @@ import { runProfiler } from './run-profiler.js'
 import { dataTableStudio } from './data-table-studio.js'
 import { tablesManager } from './tables-manager.js'
 import { canvasGroups } from './canvas-groups.js'
+import { nodePalette } from './node-palette.js'
+import { systemHealth } from './system-health.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -103,6 +105,7 @@ let webExtractNode
 let dataTableNode
 let tablesStore
 let canvasGroupFrames
+let studioHealth
 let edgeInsertUi
 let profiler
 let files
@@ -382,6 +385,8 @@ generator = workflowGenerate({
   providers,
   applyWorkflow: (workflow) => applyGeneratedWorkflow(workflow),
 })
+nodePalette()
+studioHealth = systemHealth({ request, message })
 preflight = preflightHealth({
   request,
   scoped,
@@ -3177,6 +3182,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
     { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18 through schema-21 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Run Workflow Preflight Check', hint: 'Validate providers, env vars, variables, and topology', keywords: ['preflight', 'health', 'validate'], run: () => preflight.open() },
+    { group: 'Actions', title: 'Open System Health Dashboard', hint: 'Inspect runtime, SQLite, providers, and run a Studio self-check', keywords: ['health', 'status', 'self-check', 'readiness', 'system'], run: () => studioHealth.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Triggers & Run History', hint: 'Inspect live webhooks, schedules, and replay past runs', keywords: ['triggers', 'webhook', 'schedule', 'history', 'replay'], run: () => triggerNode.open() },
     { group: 'Actions', title: 'Open Notifications Feed', hint: 'Inspect in-app and outbound notify deliveries', keywords: ['notifications', 'notify', 'alert', 'slack', 'feed'], run: () => notifications.open() },

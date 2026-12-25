@@ -13,6 +13,9 @@
     <img src="/brand.png" width="118" height="39" alt="Reddington">
     <div class="toolbar" id="workflow-actions">
       <span id="revision-label">Draft</span>
+      <button id="system-health-open" class="system-health-pill" type="button" aria-haspopup="dialog" aria-controls="system-health-dialog" title="Open System Health Dashboard">
+        <span class="system-health-dot">●</span> Healthy • 28 Nodes
+      </button>
       <label class="toolbar-field" for="workspace-switcher">Workspace
         <select id="workspace-switcher" aria-label="Workspace switcher"></select>
       </label>
@@ -170,6 +173,21 @@
       </div>
       <p id="generate-status" role="status"></p>
     </form>
+  </dialog>
+  <dialog id="system-health-dialog" class="system-health-dialog" aria-labelledby="system-health-title">
+    <h2 id="system-health-title">System Health &amp; Readiness</h2>
+    <p>Live runtime, SQLite, provider, and node-registry stats. Secret values are never returned — only environment variable names and whether they are configured.</p>
+    <div id="system-health-summary" class="system-health-summary" aria-label="System health stats"></div>
+    <h3>Environment names</h3>
+    <ul id="system-health-env" class="system-health-env" aria-label="Tracked environment variable names"></ul>
+    <h3>Self-check</h3>
+    <ol id="system-health-checks" class="system-health-checks" aria-label="Self-check results"></ol>
+    <div class="chat-actions">
+      <button id="system-health-refresh" type="button">Refresh</button>
+      <button id="system-health-self-check" class="primary" type="button">Run Self-Check</button>
+      <button id="system-health-close" type="button">Close</button>
+    </div>
+    <p id="system-health-status" role="status"></p>
   </dialog>
   <dialog id="preflight-health" class="preflight-health" aria-labelledby="preflight-health-title">
     <h2 id="preflight-health-title">Preflight Health Check</h2>
@@ -752,34 +770,49 @@
           <input id="workflow-name" maxlength="120">
         </label>
         <div class="node-palette" role="group" aria-label="Add a node">
-          <button id="add-node" type="button" data-kind="set">＋ Set node</button>
-          <button id="add-condition" type="button" data-kind="condition">＋ Condition</button>
-          <button id="add-wait-node" type="button" data-kind="wait">＋ Timed wait</button>
-          <button id="add-join-node" type="button" data-kind="join">＋ Join branches</button>
-          <button id="add-batch-node" type="button" data-kind="batch">＋ Batch items</button>
-          <button id="add-llm-node" type="button" data-kind="llm">＋ LLM model</button>
-          <button id="add-agent-node" type="button" data-kind="agent">＋ Agent</button>
-          <button id="add-trigger-node" type="button" data-kind="trigger">＋ Trigger</button>
-          <button id="add-memory-node" type="button" data-kind="memory">＋ Memory</button>
-          <button id="add-checkpoint-node" type="button" data-kind="checkpoint">＋ Checkpoint</button>
-          <button id="add-switch-node" type="button" data-kind="switch">＋ Switch</button>
-          <button id="add-subworkflow-node" type="button" data-kind="subworkflow">＋ Subworkflow</button>
-          <button id="add-compare-node" type="button" data-kind="compare">＋ Compare / Arena</button>
-          <button id="add-http-node" type="button" data-kind="http">＋ HTTP request</button>
-          <button id="add-transform-node" type="button" data-kind="transform">＋ Transform</button>
-          <button id="add-knowledge-node" type="button" data-kind="knowledge">＋ Knowledge</button>
-          <button id="add-crew-node" type="button" data-kind="crew">＋ Crew</button>
-          <button id="add-router-node" type="button" data-kind="router">＋ Router</button>
-          <button id="add-human-input-node" type="button" data-kind="human_input">＋ Human input</button>
-          <button id="add-code-node" type="button" data-kind="code">＋ Code</button>
-          <button id="add-loop-node" type="button" data-kind="loop">＋ Loop</button>
-          <button id="add-guardrail-node" type="button" data-kind="guardrail">＋ Guardrail</button>
-          <button id="add-media-node" type="button" data-kind="media">＋ Media / File</button>
-          <button id="add-notify-node" type="button" data-kind="notify">＋ Notify / Alert</button>
-          <button id="add-cache-node" type="button" data-kind="cache">＋ Cache / TTL</button>
-          <button id="add-web-extract-node" type="button" data-kind="web_extract">＋ Web Extract</button>
-          <button id="add-data-table-node" type="button" data-kind="data_table">＋ Data Table</button>
-          <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
+          <div class="node-palette-toolbar">
+            <label class="node-palette-search" for="node-palette-search">Search Nodes
+              <input id="node-palette-search" type="search" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Search nodes  /">
+            </label>
+            <div class="node-palette-categories" role="group" aria-label="Node categories">
+              <button type="button" data-palette-category="all" aria-pressed="true">All</button>
+              <button type="button" data-palette-category="io" aria-pressed="false">Triggers &amp; I/O</button>
+              <button type="button" data-palette-category="ai" aria-pressed="false">AI &amp; Agents</button>
+              <button type="button" data-palette-category="data" aria-pressed="false">Data &amp; Memory</button>
+              <button type="button" data-palette-category="flow" aria-pressed="false">Flow &amp; Control</button>
+              <button type="button" data-palette-category="safety" aria-pressed="false">Safety &amp; Ops</button>
+            </div>
+          </div>
+          <div class="node-palette-nodes">
+          <button id="add-node" type="button" data-kind="set" data-category="data" title="Write JSON fields onto the payload. Output: updated object.">＋ Set node<span class="node-palette-hint">Write JSON fields · payload</span></button>
+          <button id="add-condition" type="button" data-kind="condition" data-category="flow" title="Branch true or false from a JSON path. Outputs: true / false ports.">＋ Condition<span class="node-palette-hint">Branch true / false</span></button>
+          <button id="add-wait-node" type="button" data-kind="wait" data-category="flow" title="Pause for a duration, then continue. Output: same payload.">＋ Timed wait<span class="node-palette-hint">Pause, then continue</span></button>
+          <button id="add-join-node" type="button" data-kind="join" data-category="flow" title="Fan-in named inputs into one object. Output: joined fields.">＋ Join branches<span class="node-palette-hint">Fan-in named inputs</span></button>
+          <button id="add-batch-node" type="button" data-kind="batch" data-category="flow" title="Chunk an array field into batches. Output: batch slices.">＋ Batch items<span class="node-palette-hint">Chunk an array field</span></button>
+          <button id="add-llm-node" type="button" data-kind="llm" data-category="ai" title="Call a registered provider. Output: reply and model metadata.">＋ LLM model<span class="node-palette-hint">Call a registered provider · reply</span></button>
+          <button id="add-agent-node" type="button" data-kind="agent" data-category="ai" title="Delegate to an agent profile. Output: reply and tool traces.">＋ Agent<span class="node-palette-hint">Delegate to an agent profile</span></button>
+          <button id="add-trigger-node" type="button" data-kind="trigger" data-category="io" title="Start from manual, schedule, or webhook. Output: trigger context.">＋ Trigger<span class="node-palette-hint">Manual, schedule, or webhook start</span></button>
+          <button id="add-memory-node" type="button" data-kind="memory" data-category="data" title="Read, write, or search workspace notes. Output: note or matches.">＋ Memory<span class="node-palette-hint">Read, write, or search notes</span></button>
+          <button id="add-checkpoint-node" type="button" data-kind="checkpoint" data-category="safety" title="Save or restore a session snapshot. Output: checkpoint id.">＋ Checkpoint<span class="node-palette-hint">Save or restore a snapshot</span></button>
+          <button id="add-switch-node" type="button" data-kind="switch" data-category="flow" title="Route by named branches. Output: chosen branch payload.">＋ Switch<span class="node-palette-hint">Route by named branches</span></button>
+          <button id="add-subworkflow-node" type="button" data-kind="subworkflow" data-category="flow" title="Invoke another saved workflow. Output: child run result.">＋ Subworkflow<span class="node-palette-hint">Invoke another saved workflow</span></button>
+          <button id="add-compare-node" type="button" data-kind="compare" data-category="ai" title="Fan a prompt across candidates. Output: arena cards and winner.">＋ Compare / Arena<span class="node-palette-hint">Fan a prompt across candidates</span></button>
+          <button id="add-http-node" type="button" data-kind="http" data-category="io" title="Call an HTTP endpoint with env-only auth. Output: status and body.">＋ HTTP request<span class="node-palette-hint">HTTP call with env-only auth</span></button>
+          <button id="add-transform-node" type="button" data-kind="transform" data-category="data" title="Pick, rename, template, filter, or merge JSON. Output: transformed object.">＋ Transform<span class="node-palette-hint">Pick, rename, filter, or merge JSON</span></button>
+          <button id="add-knowledge-node" type="button" data-kind="knowledge" data-category="data" title="Search or ingest workspace documents. Output: hits or doc id.">＋ Knowledge<span class="node-palette-hint">Search or ingest documents</span></button>
+          <button id="add-crew-node" type="button" data-kind="crew" data-category="ai" title="Orchestrate a sequential, parallel, or debate team. Output: crew replies.">＋ Crew<span class="node-palette-hint">Sequential, parallel, or debate team</span></button>
+          <button id="add-router-node" type="button" data-kind="router" data-category="ai" title="Route across standard, abliterated, local, and cloud models. Output: reply.">＋ Router<span class="node-palette-hint">Route standard / abliterated / local / cloud</span></button>
+          <button id="add-human-input-node" type="button" data-kind="human_input" data-category="safety" title="Pause for a form and approval gate. Output: submitted fields.">＋ Human input<span class="node-palette-hint">Pause for a form and approval</span></button>
+          <button id="add-code-node" type="button" data-kind="code" data-category="data" title="Run a sandboxed Python snippet. Output: result and stdout.">＋ Code<span class="node-palette-hint">Sandboxed Python · result</span></button>
+          <button id="add-loop-node" type="button" data-kind="loop" data-category="flow" title="For-each / map over items. Output: collected results.">＋ Loop<span class="node-palette-hint">For-each / map over items</span></button>
+          <button id="add-guardrail-node" type="button" data-kind="guardrail" data-category="safety" title="Policy and PII filter. Output: redacted text or flags.">＋ Guardrail<span class="node-palette-hint">Policy and PII filter</span></button>
+          <button id="add-media-node" type="button" data-kind="media" data-category="io" title="Extract documents, tables, and vision payloads. Output: text and records.">＋ Media / File<span class="node-palette-hint">Documents, tables, and vision</span></button>
+          <button id="add-notify-node" type="button" data-kind="notify" data-category="io" title="Deliver in-app, Slack, Discord, Telegram, or webhook alerts. Output: delivery receipt.">＋ Notify / Alert<span class="node-palette-hint">In-app or outbound alerts</span></button>
+          <button id="add-cache-node" type="button" data-kind="cache" data-category="data" title="Get, set, or invalidate a workspace SQLite TTL cache. Output: hit, miss, or stored value.">＋ Cache / TTL<span class="node-palette-hint">Get, set, or invalidate TTL cache</span></button>
+          <button id="add-web-extract-node" type="button" data-kind="web_extract" data-category="io" title="Read a URL or inline HTML into markdown, text, links, or metadata.">＋ Web Extract<span class="node-palette-hint">URL or HTML · markdown, links, metadata</span></button>
+          <button id="add-data-table-node" type="button" data-kind="data_table" data-category="data" title="Insert, upsert, query, count, or delete workspace table rows. Output: rows and count.">＋ Data Table<span class="node-palette-hint">Insert, upsert, query, count, delete</span></button>
+          <button id="add-mcp-node" type="button" data-kind="mcp_pure" data-category="io" hidden title="Pure MCP fixture preview. Output: catalog preview.">＋ MCP preview<span class="node-palette-hint">Pure MCP fixture preview</span></button>
+          </div>
         </div>
       </header>
       <div class="canvas-viewport" tabindex="0" aria-label="Graph canvas">
