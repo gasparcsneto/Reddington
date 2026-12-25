@@ -4,6 +4,8 @@ import { profileRoutines } from './profile-routines.js'
 import { workflowSchedules } from './workflow-schedules.js'
 import { workflowWebhooks } from './workflow-webhooks.js'
 import { modelProviders } from './model-providers.js'
+import { visualExplorer } from './visual-explorer.js'
+import { studioViews } from './studio-views.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -13,6 +15,12 @@ const state = { doc: null, revision: null, selected: null, dirty: false, run: nu
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const providers = modelProviders(request)
+const views = studioViews()
+const explorer = visualExplorer({
+  request,
+  onAdd: (entry) => addExplorerNode(entry),
+  onOpenWorkflow: (id) => openWorkflow(id),
+})
 let inference
 let effect
 let effectRequest
@@ -283,6 +291,41 @@ function draw() {
     const kind = document.createElement('span')
     kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model' }[node.kind]
     element.append(name, kind)
+    const badges = document.createElement('span')
+    badges.className = 'node-badges'
+    const mode = node.permission_mode || state.doc.permission_mode || 'auto'
+    const modeBadge = document.createElement('span')
+    modeBadge.className = 'node-badge'
+    modeBadge.textContent = mode.replaceAll('_', ' ')
+    badges.append(modeBadge)
+    if (node.model?.provider_id) {
+      const provider = providers.providers().find(item => item.id === node.model.provider_id)
+      const providerBadge = document.createElement('span')
+      providerBadge.className = 'node-badge'
+      providerBadge.textContent = provider?.name ?? node.model.provider_id
+      badges.append(providerBadge)
+      if (provider) {
+        for (const value of [provider.classification, provider.locality]) {
+          const tag = document.createElement('span')
+          tag.className = `node-badge node-badge-${value}`
+          tag.textContent = value
+          badges.append(tag)
+        }
+      }
+    }
+    if (node.agent_id) {
+      const agentBadge = document.createElement('span')
+      agentBadge.className = 'node-badge'
+      agentBadge.textContent = node.agent_id
+      badges.append(agentBadge)
+    }
+    if (node.model?.skill_id) {
+      const skillBadge = document.createElement('span')
+      skillBadge.className = 'node-badge'
+      skillBadge.textContent = node.model.skill_id
+      badges.append(skillBadge)
+    }
+    element.append(badges)
     const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
       const role = port === 'input' ? 'input' : 'output'
@@ -366,6 +409,8 @@ function renderInspector() {
   byId('batch-fields').hidden = selected?.kind !== 'batch'
   byId('batch-path').value = selected?.item_path ? JSON.stringify(selected.item_path) : ''
   byId('batch-size').value = selected?.batch_size ?? ''
+  byId('node-permission-control').hidden = !selected
+  byId('node-permission-mode').value = selected?.permission_mode ?? ''
   byId('llm-fields').hidden = selected?.kind !== 'llm'
   if (selected?.kind === 'llm') {
     const binding = selected.model ?? {}
@@ -515,6 +560,8 @@ function useDocument(doc, revision) {
   state.selected = doc.nodes[0]?.id ?? null
   state.dirty = false
   byId('workflow-name').value = doc.name
+  byId('permission-mode').value = doc.permission_mode ?? 'auto'
+  syncRunLabel()
   showRevision()
   draw()
   byId('runs').replaceChildren()
@@ -524,6 +571,7 @@ function newDocument() {
   const suffix = Date.now().toString(36)
   useDocument({
     schema_version: 1, id: `workflow-${suffix}`, name: 'New workflow',
+    permission_mode: 'auto',
     nodes: [
       { id: 'trigger', kind: 'manual', position: { x: 60, y: 105 } },
       { id: 'result', kind: 'set', fields: { status: 'ready' }, position: { x: 284, y: 105 } },
@@ -636,6 +684,24 @@ function storeInspector() {
   storeJoinNames()
   storeBatch()
   storeLlm()
+  storeNodePermission()
+}
+
+function storeNodePermission() {
+  const node = selectedNode()
+  if (!node) return
+  const value = byId('node-permission-mode').value
+  if (!value) {
+    if (node.permission_mode) {
+      delete node.permission_mode
+      markDirty()
+    }
+    return
+  }
+  if (node.permission_mode !== value) {
+    node.permission_mode = value
+    markDirty()
+  }
 }
 
 function storeLlm() {
@@ -737,12 +803,14 @@ async function save() {
     }
   }
   state.doc.name = byId('workflow-name').value.trim()
+  state.doc.permission_mode = byId('permission-mode').value
   if (!state.dirty && state.revision) return
   const saved = await request('/api/workflows', { workflow: state.doc, expected_revision: state.revision })
   state.revision = saved.revision
   state.dirty = false
   showRevision()
   await listWorkflows()
+  await explorer.refresh()
   message(`Saved revision ${state.revision}.`)
 }
 
@@ -880,6 +948,7 @@ async function watch(id) {
   const run = await readWorkflowApi(`/api/runs/${id}`)
   if (state.run !== id) return
   drawRun(run)
+  await refreshPermissionApprovals(id)
   if (terminal.has(run.state)) {
     const events = await request(`/api/runs/${id}/events`)
     if (state.run === id) events.forEach(appendEvent)
@@ -1320,6 +1389,70 @@ function addNode(config) {
   markDirty()
   draw()
 }
+function addExplorerNode(entry, position) {
+  if (!state.doc || state.doc.schema_version === 2) return
+  if (entry.tab === 'providers') {
+    const provider = entry.provider
+    if (provider.kind === 'acp') {
+      addNode({
+        kind: 'llm',
+        agent_id: provider.id,
+        model: {
+          provider_id: providers.providers().find(item => item.enabled && item.kind !== 'acp')?.id ?? 'llama-local',
+          prompt: `Ask ${provider.name} using the workflow input.`,
+          output_field: 'reply',
+        },
+      })
+    } else {
+      addNode({
+        kind: 'llm',
+        model: {
+          provider_id: provider.id,
+          prompt: 'Respond using the workflow input.',
+          output_field: 'reply',
+        },
+      })
+    }
+  } else if (entry.tab === 'agents') {
+    addNode({
+      kind: 'llm',
+      agent_id: entry.id,
+      model: {
+        provider_id: providers.providers().find(item => item.enabled && item.kind !== 'acp')?.id ?? 'llama-local',
+        prompt: `Delegate to ${entry.title} using the workflow input.`,
+        output_field: 'reply',
+      },
+    })
+  } else if (entry.tab === 'skills') {
+    addNode({
+      kind: 'llm',
+      model: {
+        provider_id: providers.providers().find(item => item.enabled && item.kind !== 'acp')?.id ?? 'llama-local',
+        skill_id: entry.id,
+        prompt: 'Apply the bound skill to the workflow input.',
+        output_field: 'reply',
+      },
+    })
+  }
+  if (position && state.selected) {
+    const node = selectedNode()
+    node.position = position
+    draw()
+  }
+}
+viewport.addEventListener('dragover', event => {
+  if ([...event.dataTransfer.types].includes('application/x-reddington-explorer')) {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+})
+viewport.addEventListener('drop', action(event => {
+  const entry = explorer.parseDrop(event)
+  if (!entry) return
+  event.preventDefault()
+  const point = clientToCanvas(event.clientX, event.clientY)
+  addExplorerNode(entry, { x: Math.round(point.x), y: Math.round(point.y) })
+}))
 byId('add-node').onclick = action(() => addNode({ kind: 'set', fields: {} }))
 byId('add-condition').onclick = action(() => {
   if (!exactNumbers) throw new Error('Use the workflow API for conditions in browsers without exact JSON number support.')
@@ -1388,18 +1521,91 @@ byId('remove-node').onclick = action(() => {
   draw()
 })
 byId('save').onclick = action(save)
+function syncRunLabel() {
+  const plan = (byId('permission-mode').value || 'auto') === 'plan'
+  byId('run').textContent = plan ? 'Preview plan' : 'Run workflow'
+}
+byId('permission-mode').onchange = action(() => {
+  if (!state.doc) return
+  state.doc.permission_mode = byId('permission-mode').value
+  markDirty()
+  syncRunLabel()
+  draw()
+})
+byId('node-permission-mode').onchange = action(() => {
+  storeNodePermission()
+  draw()
+})
+byId('toggle-explorer').onclick = () => {
+  const closed = byId('workspace').dataset.explorer === 'closed'
+  byId('workspace').dataset.explorer = closed ? 'open' : 'closed'
+  byId('toggle-explorer').setAttribute('aria-pressed', String(closed))
+}
+async function previewPlan() {
+  if (state.dirty || !state.revision) await save()
+  const plan = await request(`/api/workflows/${state.doc.id}/plan`, { revision: state.revision })
+  byId('plan-preview').textContent = JSON.stringify(plan, null, 2)
+  if (views.mode() === 'canvas') views.apply('split')
+  message(`Plan preview for revision ${plan.revision}.`)
+  return plan
+}
+async function refreshPermissionApprovals(runId) {
+  const panel = byId('permission-approvals')
+  const list = byId('permission-approval-list')
+  if (!runId) {
+    panel.hidden = true
+    list.replaceChildren()
+    return
+  }
+  const gates = await request(`/api/runs/${runId}/permission-gates`, undefined, 'GET')
+  const pending = gates.filter(gate => gate.state === 'awaiting_approval')
+  list.replaceChildren()
+  panel.hidden = pending.length === 0
+  for (const gate of pending) {
+    const item = document.createElement('li')
+    item.textContent = `${gate.node_id} · ${gate.mode} · ${gate.action_class} `
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = 'Approve'
+    button.onclick = action(async () => {
+      await request(`/api/runs/${runId}/steps/${gate.node_id}/permission-approval`, {})
+      await watch(runId)
+    })
+    item.append(button)
+    list.append(item)
+  }
+}
+async function executeWorkflow() {
+  const input = object(byId('input').value, 'Run input', workflowJson)
+  await save()
+  if ((state.doc.permission_mode ?? 'auto') === 'plan') {
+    await previewPlan()
+    return
+  }
+  const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input })
+  if (views.mode() === 'canvas') views.apply('split')
+  await watch(queued.run_id)
+  await refreshPermissionApprovals(queued.run_id)
+  message(`Run #${queued.run_id} submitted.`)
+}
 byId('run').onclick = action(async () => {
   const button = byId('run')
   button.disabled = true
   try {
-    const input = object(byId('input').value, 'Run input', workflowJson)
-    await save()
-    const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input })
-    await watch(queued.run_id)
-    message(`Run #${queued.run_id} submitted.`)
+    await executeWorkflow()
   } finally {
     button.disabled = false
   }
+})
+byId('preview-plan').onclick = action(previewPlan)
+byId('chat-run').onclick = action(async () => {
+  const prompt = byId('chat-prompt').value.trim()
+  if (prompt) {
+    const input = object(byId('input').value, 'Run input', workflowJson)
+    input.prompt = prompt
+    byId('input').value = JSON.stringify(input, null, 2)
+  }
+  await executeWorkflow()
 })
 
 function scope(id, optional = false) {
@@ -2897,6 +3103,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     await providers.attach()
+    await explorer.refresh()
     const saved = await listWorkflows()
     const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)

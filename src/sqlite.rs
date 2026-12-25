@@ -8,6 +8,7 @@ use crate::model::{
     StepView, WorkflowSummary, valid_id, validate_payload,
 };
 use crate::model_providers;
+use crate::permission;
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
@@ -18,7 +19,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = model_providers::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = permission::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -244,6 +245,9 @@ impl SqliteStore {
         }
         if version < model_providers::SCHEMA_VERSION {
             tx.execute_batch(model_providers::SCHEMA)?;
+        }
+        if version < permission::SCHEMA_VERSION {
+            tx.execute_batch(permission::SCHEMA)?;
         }
         model_providers::seed(&tx)?;
         tx.commit()?;
@@ -488,6 +492,7 @@ pub(crate) fn enqueue_run(
     if replay_of.is_some() {
         event(tx, run_id, None, "run.replayed", now)?;
     }
+    permission::settle_run(tx, run_id, now)?;
     Ok(run_id)
 }
 
@@ -536,6 +541,11 @@ impl SqliteStore {
 
         let selected = revision(&tx, &request.workflow_id, request.revision)?;
         check_admission(&selected, fixture)?;
+        if permission::workflow_blocks_execution(&selected.workflow) {
+            return Err(Error::Invalid(
+                "plan mode does not execute workflows".into(),
+            ));
+        }
         if open_run_count(&tx)? >= MAX_OPEN_RUNS {
             return Err(Error::Capacity);
         }
@@ -742,6 +752,7 @@ impl ExecutionQueue for SqliteStore {
         let tx = self.write()?;
         reclaim(&tx, now)?;
         workflow_wait::resume_due(&tx, now)?;
+        permission::settle_open_runs(&tx, now)?;
         let row = tx
             .query_row(
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
@@ -930,6 +941,7 @@ pub(crate) fn finish_step(
             params![run,node,now],
         )?;
     }
+    permission::settle_run(tx, run, now)?;
     let complete = tx.execute(
         "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
          AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped'))",

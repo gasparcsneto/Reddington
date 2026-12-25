@@ -10,6 +10,7 @@ pub mod memory_sharing;
 pub mod model;
 pub mod model_providers;
 pub mod model_turns;
+pub mod permission;
 pub mod ports;
 pub mod profile_goals;
 pub mod profile_kanban;
