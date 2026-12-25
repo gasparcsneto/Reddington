@@ -7,12 +7,14 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 
 const MAX_REPLY_BYTES: usize = 32 * 1024;
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(40);
+const STREAM_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_STREAM_BYTES: u64 = 1024 * 1024;
 
 pub struct DispatchRequest {
     pub provider: ModelProvider,
@@ -153,7 +155,10 @@ fn helper_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("integrations/openai_chat.py")
 }
 
-pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, Failure> {
+fn helper_command(
+    request: &DispatchRequest,
+    stream: bool,
+) -> std::result::Result<(Command, Vec<u8>), Failure> {
     let url = chat_url(&request.provider).map_err(|_| Failure::InvalidOutput)?;
     let payload = json!({
         "url": url,
@@ -169,7 +174,8 @@ pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, 
             crate::model_providers::Locality::Cloud => "cloud",
         },
         "timeout_ms": 35_000,
-        "images": request.images
+        "images": request.images,
+        "stream": stream
     });
     let encoded = serde_json::to_vec(&payload).map_err(|_| Failure::InvalidOutput)?;
     let mut command = Command::new("/usr/bin/python3");
@@ -190,6 +196,11 @@ pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, 
     if let Ok(port) = std::env::var("REDDINGTON_LLAMA_PORT") {
         command.env("REDDINGTON_LLAMA_PORT", port);
     }
+    Ok((command, encoded))
+}
+
+pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, Failure> {
+    let (mut command, encoded) = helper_command(request, false)?;
     let mut child = command.spawn().map_err(|_| Failure::Transient)?;
     let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
     stdin
@@ -223,6 +234,73 @@ pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, 
         return Err(Failure::InvalidOutput);
     }
     Ok(text.to_owned())
+}
+
+/// How a streamed completion ended. `Cancelled` carries the text received so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StreamEnd {
+    Completed(String),
+    Cancelled(String),
+}
+
+/// Streams a completion token by token. `on_delta` sees every text fragment as
+/// it arrives; when `cancelled` resolves the provider call is killed at once.
+/// Providers that ignore `stream` still work: their reply arrives as one delta.
+pub async fn dispatch_stream(
+    request: &DispatchRequest,
+    mut on_delta: impl FnMut(&str),
+    cancelled: impl Future<Output = ()>,
+) -> std::result::Result<StreamEnd, Failure> {
+    let (mut command, encoded) = helper_command(request, true)?;
+    let mut child = command.spawn().map_err(|_| Failure::Transient)?;
+    let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
+    stdin
+        .write_all(&encoded)
+        .await
+        .map_err(|_| Failure::Transient)?;
+    drop(stdin);
+    let stdout = child.stdout.take().ok_or(Failure::Transient)?;
+    let mut lines = BufReader::new(stdout.take(MAX_STREAM_BYTES)).lines();
+    let mut partial = String::new();
+    let deadline = tokio::time::sleep(STREAM_TIMEOUT);
+    tokio::pin!(cancelled, deadline);
+    loop {
+        let line = tokio::select! {
+            biased;
+            _ = &mut cancelled => {
+                let _ = child.kill().await;
+                return Ok(StreamEnd::Cancelled(partial));
+            }
+            _ = &mut deadline => {
+                let _ = child.kill().await;
+                return Err(Failure::Transient);
+            }
+            line = lines.next_line() => line.map_err(|_| Failure::Transient)?,
+        };
+        let Some(line) = line else {
+            return Err(Failure::Transient);
+        };
+        let body: Value = serde_json::from_str(&line).map_err(|_| Failure::InvalidOutput)?;
+        if let Some(delta) = body.get("delta").and_then(Value::as_str) {
+            if partial.len() + delta.len() > MAX_REPLY_BYTES {
+                let _ = child.kill().await;
+                return Err(Failure::InvalidOutput);
+            }
+            partial.push_str(delta);
+            on_delta(delta);
+            continue;
+        }
+        if body.get("ok") != Some(&Value::Bool(true)) {
+            return Err(Failure::Transient);
+        }
+        let text = body
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|text| text.len() <= MAX_REPLY_BYTES)
+            .ok_or(Failure::InvalidOutput)?;
+        let _ = child.wait().await;
+        return Ok(StreamEnd::Completed(text.to_owned()));
+    }
 }
 
 #[cfg(test)]

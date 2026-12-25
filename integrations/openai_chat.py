@@ -7,6 +7,7 @@ named environment variable and are never written to stdout or stderr.
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -14,6 +15,65 @@ MAX_REQUEST = 262_144
 MAX_RESPONSE = 32_768
 MAX_TEXT = 32_768
 MAX_IMAGES = 4
+MAX_STREAM_BYTES = 1_048_576
+MAX_STREAM_MS = 300_000
+
+
+def emit(value):
+    json.dump(value, sys.stdout)
+    sys.stdout.write("\n")
+    sys.stdout.flush()
+
+
+def stream_completion(http_request, timeout_ms):
+    """Relay OpenAI-compatible SSE deltas as NDJSON lines, then the full text."""
+    deadline = time.monotonic() + MAX_STREAM_MS / 1000
+    parts = []
+    size = 0
+    consumed = 0
+    try:
+        with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
+            if "text/event-stream" not in (response.headers.get("Content-Type") or ""):
+                payload = response.read(MAX_RESPONSE + 1)
+                if len(payload) > MAX_RESPONSE:
+                    return fail("provider response exceeds 32 KiB")
+                try:
+                    text = json.loads(payload.decode("utf-8"))["choices"][0]["message"]["content"]
+                except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError):
+                    return fail("provider response is not a chat completion")
+                if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_TEXT:
+                    return fail("provider text is invalid")
+                if text:
+                    emit({"delta": text})
+                emit({"ok": True, "text": text})
+                return 0
+            for raw in response:
+                consumed += len(raw)
+                if consumed > MAX_STREAM_BYTES or time.monotonic() > deadline:
+                    return fail("provider stream exceeds its bounds")
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    delta = json.loads(data)["choices"][0].get("delta", {}).get("content")
+                except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError):
+                    continue
+                if not isinstance(delta, str) or not delta:
+                    continue
+                size += len(delta.encode("utf-8"))
+                if size > MAX_TEXT:
+                    return fail("provider text is invalid")
+                parts.append(delta)
+                emit({"delta": delta})
+    except urllib.error.HTTPError as error:
+        return fail(f"provider returned HTTP {error.code}")
+    except Exception:
+        return fail("provider request failed")
+    emit({"ok": True, "text": "".join(parts)})
+    return 0
 
 
 def fail(message):
@@ -61,12 +121,21 @@ def main():
                 return fail("vision images must be image data URIs")
             blocks.append({"type": "image_url", "image_url": {"url": item}})
         content = blocks
-    body = json.dumps({
+    stream = request.get("stream", False)
+    if type(stream) is not bool:
+        return fail("stream must be a boolean")
+    completion = {
         "model": model,
         "messages": [{"role": "user", "content": content}],
         "temperature": 0,
-    }).encode("utf-8")
+    }
+    if stream:
+        completion["stream"] = True
+        headers["Accept"] = "text/event-stream, application/json"
+    body = json.dumps(completion).encode("utf-8")
     http_request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    if stream:
+        return stream_completion(http_request, timeout_ms)
     try:
         with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
             payload = response.read(MAX_RESPONSE + 1)

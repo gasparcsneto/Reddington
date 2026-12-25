@@ -41,6 +41,7 @@ mod studio_live_api;
 mod studio_system_api;
 mod studio_triggers_api;
 mod supervision_cadence;
+mod token_streams;
 mod workflow_cache_api;
 mod workflow_code_api;
 mod workflow_compare_api;
@@ -1466,6 +1467,7 @@ fn app(
         .merge(studio_expressions_api::routes())
         .merge(studio_dlq_api::routes())
         .merge(studio_chat_api::routes())
+        .merge(token_streams::routes())
         .merge(credential_profiles_api::routes())
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())
@@ -2339,19 +2341,32 @@ async fn work(store: Store, id: String) {
                     .await
                 };
                 let outcome = match prepared {
-                    Ok(request) => match reddington::workflow_model::dispatch(&request).await {
-                        Ok(text) => {
-                            let repaired =
-                                repair_schema_reply(store.clone(), &claim.node, text).await;
-                            reddington::workflow_model::apply_reply(
-                                &claim.node,
-                                claim.input.clone(),
-                                &repaired,
-                            )
-                            .map_err(|_| Failure::InvalidOutput)
+                    Ok(request) => {
+                        let (run_id, node_id) = (claim.run_id, claim.node.id.clone());
+                        token_streams::begin_run_node(run_id, &node_id);
+                        let streamed = reddington::workflow_model::dispatch_stream(
+                            &request,
+                            |delta| token_streams::publish_run(run_id, &node_id, delta),
+                            token_streams::run_closed(store.clone(), run_id),
+                        )
+                        .await;
+                        token_streams::finish_run_node(run_id, &node_id);
+                        match streamed {
+                            Ok(reddington::workflow_model::StreamEnd::Completed(text)) => {
+                                let repaired =
+                                    repair_schema_reply(store.clone(), &claim.node, text).await;
+                                reddington::workflow_model::apply_reply(
+                                    &claim.node,
+                                    claim.input.clone(),
+                                    &repaired,
+                                )
+                                .map_err(|_| Failure::InvalidOutput)
+                            }
+                            // The run was cancelled or closed; its steps are already settled.
+                            Ok(reddington::workflow_model::StreamEnd::Cancelled(_)) => continue,
+                            Err(failure) => Err(failure),
                         }
-                        Err(failure) => Err(failure),
-                    },
+                    }
                     Err(_) => Err(Failure::InvalidOutput),
                 };
                 let finished = db(store.clone(), move |s| match outcome {

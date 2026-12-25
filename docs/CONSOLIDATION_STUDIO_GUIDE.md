@@ -500,3 +500,18 @@ Exit codes are `0` succeeded, `1` failed / dead-letter / cancelled, `2` timed ou
 ## Phase 35 Clean N8N-style desktop shell
 
 Phase 35 keeps schema-26 and every Phase 1–34 capability. The desktop Studio uses a slim left icon rail, a single-row header, and a spacious dotted canvas. Secondary actions live in the **•••** overflow menu. The permanent node palette is gone: **+** opens the **What happens next?** drawer with category rows and **Search Nodes**. Double-click a node to open the 3-pane editor (**INPUT** | **Parameters** | **OUTPUT**) with live `{{ ... }}` expression preview. **▶ Execute workflow** sits at the bottom-center of the canvas.
+
+## Phase 36 token streaming and cancellation
+
+Phase 36 keeps schema-26 and SQLite `user_version` unchanged and is backend-only; the existing non-streaming endpoints behave as before. `integrations/openai_chat.py` accepts `"stream": true`, requests an OpenAI-compatible SSE completion (Ollama, llama.cpp, and cloud providers, `standard` or `abliterated`) and relays each delta; a provider that answers with plain JSON is delivered as one delta. `workflow_model::dispatch_stream` forwards deltas and kills the provider call as soon as its cancel future resolves. API keys still reach the helper only through the `api_key_env` variable and never appear in events.
+
+All streams are `text/event-stream` responses with JSON `data`:
+
+| Endpoint | Events |
+|---|---|
+| `POST /api/chat/sessions/{id}/messages/stream` | `start` `{stream_id, user}`, `run` `{run_id}` (workflow mode), `token` `{delta, node_id?}`, then `done` `{session, messages, assistant, cancelled}` or `error` `{message}` |
+| `POST /api/arena/run/stream` | `start` `{stream_id, candidates}`, per candidate `candidate_start` `{candidate_index}`, `token` `{candidate_index, delta}`, `candidate_done` `{candidate_index, result}`, then `done` `{run, cancelled}` |
+| `GET /api/runs/{id}/tokens/stream` | `snapshot` `{node_id, text}` for text produced before subscribing, `token` `{node_id, delta}`, `node_done` `{node_id}`, `end` `{run_id, state}` |
+
+`POST /api/streams/{stream_id}/cancel` stops a chat or Arena stream; closing the connection (`AbortController`) does the same. A cancelled chat turn stores the text received so far as the assistant message (`cancelled: true`); a cancelled Arena run is saved with `cancelled` errors for unfinished candidates. `POST /api/runs/{id}/cancel` now also kills the in-flight model call of an `llm` node. Run tokens are relayed in-process, so with `REDDINGTON_WORKER=external` only the final node output arrives. `tests/studio_phase36_api_smoke.py` covers all three surfaces against a streaming mock provider.
+

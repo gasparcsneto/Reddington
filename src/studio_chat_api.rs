@@ -1,11 +1,14 @@
 //! HTTP admission for persistent Cloudroom chat sessions.
 use crate::identity::{self, Access};
+use crate::token_streams::{self, RunToken};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use futures_util::stream::Stream;
 use reddington::model::{Error, StartRun};
 use reddington::model_providers::ProviderKind;
 use reddington::ports::ExecutionQueue;
@@ -13,11 +16,15 @@ use reddington::studio_chat::{
     ChatForkRequest, ChatMessageDraft, ChatMessageInsert, ChatSessionDetail, ChatSessionDraft,
     ChatSessionUpdate, workflow_input_from_message,
 };
-use reddington::workflow_model::{self, DispatchRequest};
+use reddington::studio_chat::{ChatMessage, ChatSession, TraceNode};
+use reddington::workflow_model::{self, DispatchRequest, StreamEnd};
 use serde_json::{Value, json};
+use std::convert::Infallible;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(20);
+const STREAM_RUN_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn routes() -> Router<Store> {
     Router::new()
@@ -37,6 +44,10 @@ pub fn routes() -> Router<Store> {
         .route(
             "/api/chat/sessions/{id}/messages",
             post(post_message).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/api/chat/sessions/{id}/messages/stream",
+            post(post_message_stream).layer(DefaultBodyLimit::max(32 * 1024)),
         )
         .route(
             "/api/chat/sessions/{id}/fork",
@@ -158,14 +169,13 @@ async fn delete_session(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn post_message(
-    State(store): State<Store>,
-    Extension(identity): Extension<identity::Config>,
-    Extension(access): Extension<Access>,
-    Path(id): Path<String>,
-    Json(draft): Json<ChatMessageDraft>,
-) -> ApiResult<Json<Value>> {
-    operator(&access, &identity)?;
+/// Validates a draft, stores the user message and returns the turn context.
+async fn admit_user_message(
+    store: Store,
+    id: &str,
+    draft: ChatMessageDraft,
+) -> ApiResult<(ChatSession, ChatMessage, String, Value)> {
+    let id = id.to_owned();
     let attachments = draft.attachments.clone().unwrap_or_else(|| json!([]));
     let content = draft.content.trim().to_owned();
     if content.is_empty() {
@@ -198,12 +208,24 @@ async fn post_message(
         }
     })
     .await?;
-    db(store.clone(), {
-        let id = id.clone();
+    db(store, {
         let content = content.clone();
         move |store| store.maybe_autotitle_chat_session(&id, &content)
     })
     .await?;
+    Ok((session, user, content, attachments))
+}
+
+async fn post_message(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    Json(draft): Json<ChatMessageDraft>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let (session, user, content, attachments) =
+        admit_user_message(store.clone(), &id, draft).await?;
 
     let (reply, run_id, traces, provider_id, model_id) = if session.mode == "workflow" {
         execute_workflow_turn(store.clone(), &session, &content, &attachments).await?
@@ -297,17 +319,15 @@ async fn execute_workflow_turn(
     }
 }
 
-async fn execute_model_turn(
+type EarlyReply = (String, Option<String>, Option<String>);
+
+/// Resolves the provider and prompt of a direct-model turn, or the canned
+/// reply when the provider cannot serve Cloudroom chat.
+async fn prepare_model_turn(
     store: Store,
-    session: &reddington::studio_chat::ChatSession,
+    session: &ChatSession,
     content: &str,
-) -> ApiResult<(
-    String,
-    Option<i64>,
-    Vec<reddington::studio_chat::TraceNode>,
-    Option<String>,
-    Option<String>,
-)> {
+) -> ApiResult<Result<(DispatchRequest, String, String), EarlyReply>> {
     let provider_id = session
         .provider_id
         .clone()
@@ -323,22 +343,18 @@ async fn execute_model_turn(
     })
     .await?;
     if !provider.enabled {
-        return Ok((
+        return Ok(Err((
             "Model provider is disabled.".into(),
-            None,
-            Vec::new(),
             Some(provider_id),
             session.model_id.clone(),
-        ));
+        )));
     }
     if provider.kind == ProviderKind::Acp {
-        return Ok((
+        return Ok(Err((
             "ACP providers cannot run Cloudroom direct-model chat yet.".into(),
-            None,
-            Vec::new(),
             Some(provider_id),
             session.model_id.clone(),
-        ));
+        )));
     }
     let model_id = session
         .model_id
@@ -354,7 +370,11 @@ async fn execute_model_turn(
     prompt.push_str("user: ");
     prompt.push_str(content);
     if prompt.len() > 8_000 {
-        prompt = prompt[prompt.len() - 8_000..].to_owned();
+        let mut start = prompt.len() - 8_000;
+        while !prompt.is_char_boundary(start) {
+            start += 1;
+        }
+        prompt = prompt[start..].to_owned();
     }
     let request = DispatchRequest {
         provider,
@@ -363,11 +383,246 @@ async fn execute_model_turn(
         skill_markdown: None,
         images: Vec::new(),
     };
+    Ok(Ok((request, provider_id, model_id)))
+}
+
+const NO_COMPLETION: &str = "Direct model provider did not return a completion.";
+
+async fn execute_model_turn(
+    store: Store,
+    session: &ChatSession,
+    content: &str,
+) -> ApiResult<(
+    String,
+    Option<i64>,
+    Vec<TraceNode>,
+    Option<String>,
+    Option<String>,
+)> {
+    let (request, provider_id, model_id) = match prepare_model_turn(store, session, content).await?
+    {
+        Ok(prepared) => prepared,
+        Err((reply, provider_id, model_id)) => {
+            return Ok((reply, None, Vec::new(), provider_id, model_id));
+        }
+    };
     let reply = match workflow_model::dispatch(&request).await {
         Ok(text) => text,
-        Err(_) => "Direct model provider did not return a completion.".into(),
+        Err(_) => NO_COMPLETION.into(),
     };
     Ok((reply, None, Vec::new(), Some(provider_id), Some(model_id)))
+}
+
+struct StreamedTurn {
+    reply: String,
+    run_id: Option<i64>,
+    traces: Vec<TraceNode>,
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    cancelled: bool,
+}
+
+fn forward(sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
+    let _ = sender.try_send(token_streams::event(name, payload));
+}
+
+async fn stream_model_turn(
+    store: Store,
+    session: &ChatSession,
+    content: &str,
+    sender: &mpsc::Sender<SseEvent>,
+    handle: &mut token_streams::StreamHandle,
+) -> ApiResult<StreamedTurn> {
+    let (request, provider_id, model_id) = match prepare_model_turn(store, session, content).await?
+    {
+        Ok(prepared) => prepared,
+        Err((reply, provider_id, model_id)) => {
+            forward(sender, "token", json!({"delta": reply}));
+            return Ok(StreamedTurn {
+                reply,
+                run_id: None,
+                traces: Vec::new(),
+                provider_id,
+                model_id,
+                cancelled: false,
+            });
+        }
+    };
+    let end = workflow_model::dispatch_stream(
+        &request,
+        |delta| forward(sender, "token", json!({"delta": delta})),
+        async {
+            tokio::select! {
+                _ = handle.cancelled() => {}
+                _ = sender.closed() => {}
+            }
+        },
+    )
+    .await;
+    let (reply, cancelled) = match end {
+        Ok(StreamEnd::Completed(text)) => (text, false),
+        Ok(StreamEnd::Cancelled(partial)) => (partial, true),
+        Err(_) => {
+            forward(sender, "token", json!({"delta": NO_COMPLETION}));
+            (NO_COMPLETION.into(), false)
+        }
+    };
+    Ok(StreamedTurn {
+        reply,
+        run_id: None,
+        traces: Vec::new(),
+        provider_id: Some(provider_id),
+        model_id: Some(model_id),
+        cancelled,
+    })
+}
+
+async fn stream_workflow_turn(
+    store: Store,
+    session: &ChatSession,
+    content: &str,
+    attachments: &Value,
+    sender: &mpsc::Sender<SseEvent>,
+    handle: &mut token_streams::StreamHandle,
+) -> ApiResult<StreamedTurn> {
+    let workflow_id = session
+        .workflow_id
+        .clone()
+        .ok_or_else(|| Error::Invalid("workflow mode requires a linked workflow_id".into()))?;
+    let input = workflow_input_from_message(content, attachments);
+    let admission = db(store.clone(), move |store| {
+        store.submit(
+            StartRun {
+                workflow_id,
+                input,
+                idempotency_key: None,
+                revision: None,
+            },
+            now_ms(),
+        )
+    })
+    .await?;
+    let run_id = admission.run_id;
+    forward(sender, "run", json!({"run_id": run_id}));
+    let (_, mut tokens) = token_streams::subscribe_run(run_id);
+    let deadline = Instant::now() + STREAM_RUN_TIMEOUT;
+    let mut cancelled = false;
+    let view = loop {
+        let stop = tokio::select! {
+            _ = handle.cancelled(), if !cancelled => true,
+            _ = sender.closed(), if !cancelled => true,
+            token = tokens.recv() => {
+                if let Ok(RunToken::Delta { node_id, delta }) = token {
+                    forward(sender, "token", json!({"node_id": node_id, "delta": delta}));
+                }
+                continue;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(40)) => false,
+        };
+        if stop || (!cancelled && Instant::now() >= deadline) {
+            cancelled = true;
+            let _ = db(store.clone(), move |store| store.cancel(run_id, now_ms())).await;
+        }
+        let view = db(store.clone(), move |store| store.run(run_id)).await?;
+        if matches!(
+            view.state.as_str(),
+            "succeeded" | "dead_letter" | "cancelled" | "failed"
+        ) {
+            break view;
+        }
+    };
+    drop(tokens);
+    token_streams::release_run(run_id);
+    let reply = db(store.clone(), move |store| {
+        Ok(store.chat_reply_from_run(&view))
+    })
+    .await?;
+    let traces = db(store, move |store| store.chat_trace_from_run(run_id)).await?;
+    Ok(StreamedTurn {
+        reply,
+        run_id: Some(run_id),
+        traces,
+        provider_id: None,
+        model_id: None,
+        cancelled,
+    })
+}
+
+/// Same turn as `post_message`, delivered as server-sent events: `start`
+/// (stream id and stored user message), `run` (workflow mode), `token`
+/// deltas, then `done` or `error`. Cancelling through
+/// `/api/streams/{id}/cancel` or closing the connection stops the provider
+/// call; text received until then is stored as the assistant reply.
+async fn post_message_stream(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    Json(draft): Json<ChatMessageDraft>,
+) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    operator(&access, &identity)?;
+    let (session, user, content, attachments) =
+        admit_user_message(store.clone(), &id, draft).await?;
+    let mut handle = token_streams::register();
+    let (sender, receiver) = mpsc::channel(1024);
+    tokio::spawn(async move {
+        forward(
+            &sender,
+            "start",
+            json!({"stream_id": handle.id, "user": user}),
+        );
+        let turn = if session.mode == "workflow" {
+            stream_workflow_turn(
+                store.clone(),
+                &session,
+                &content,
+                &attachments,
+                &sender,
+                &mut handle,
+            )
+            .await
+        } else {
+            stream_model_turn(store.clone(), &session, &content, &sender, &mut handle).await
+        };
+        let stored = match turn {
+            Ok(turn) => {
+                let cancelled = turn.cancelled;
+                db(store, move |store| {
+                    let assistant = if turn.cancelled && turn.reply.is_empty() {
+                        None
+                    } else {
+                        Some(store.insert_chat_message(
+                            &id,
+                            ChatMessageInsert {
+                                role: "assistant".into(),
+                                content: turn.reply,
+                                provider_id: turn.provider_id,
+                                model_id: turn.model_id,
+                                run_id: turn.run_id,
+                                trace_nodes: turn.traces,
+                                attachments: json!([]),
+                            },
+                        )?)
+                    };
+                    let detail = store.chat_session_detail(&id)?;
+                    Ok(json!({
+                        "session": detail.session,
+                        "messages": detail.messages,
+                        "assistant": assistant,
+                        "cancelled": cancelled,
+                    }))
+                })
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        let last = match stored {
+            Ok(payload) => token_streams::event("done", payload),
+            Err(error) => token_streams::event("error", json!({"message": error.0.to_string()})),
+        };
+        let _ = sender.send(last).await;
+    });
+    Ok(token_streams::sse(receiver))
 }
 
 async fn fork_session(
