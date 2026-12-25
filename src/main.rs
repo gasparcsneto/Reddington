@@ -42,6 +42,7 @@ mod studio_chat_api;
 mod studio_dlq_api;
 mod studio_expressions_api;
 mod studio_live_api;
+mod studio_packages_api;
 mod studio_system_api;
 mod studio_triggers_api;
 mod supervision_cadence;
@@ -1504,6 +1505,7 @@ fn app(
         .merge(integrations_hub_api::routes())
         .merge(channel_gateways_api::routes())
         .merge(access_api::routes())
+        .merge(studio_packages_api::routes())
         .merge(credential_profiles_api::routes())
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())

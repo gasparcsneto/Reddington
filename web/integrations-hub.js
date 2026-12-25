@@ -301,16 +301,94 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       [kind, id, target, agent, token, secret, baseUrl, instance, create, list, log])
   }
 
+  // Packages: export chosen workflows as a .reddington.json file, and import one
+  // with an assistant that maps its providers, credentials and connectors.
+  function packageSection(installed) {
+    const field = (placeholder, value = '') => element('input', { type: 'text', placeholder, value, spellcheck: 'false' })
+    const split = input => input.value.split(',').map(item => item.trim()).filter(Boolean)
+    const id = field('Package id (e.g. lead-kit)')
+    const name = field('Package name')
+    const flows = field('Workflow ids to pack, comma separated')
+    const prompts = field('Prompt ids (optional)')
+    const skills = field('Skill ids (optional)')
+    const tables = field('Table names (optional)')
+    const exportButton = button('Export package', async () => {
+      const made = await request(scoped('/api/packages/export'), {
+        id: id.value.trim(), name: name.value.trim() || id.value.trim(), workflow_ids: split(flows),
+        prompt_ids: split(prompts), skill_ids: split(skills), table_names: split(tables),
+      })
+      const link = element('a', { href: URL.createObjectURL(new Blob([JSON.stringify(made, null, 2)], { type: 'application/json' })), download: `${made.id}.reddington.json` })
+      link.click()
+      URL.revokeObjectURL(link.href)
+      message(`Package ${made.id} exported with ${made.contents.workflows.length} workflows. It holds no secret values.`)
+    })
+    const source = element('textarea', { rows: '4', spellcheck: 'false', placeholder: 'Paste a .reddington.json package, or choose a file' })
+    const file = element('input', { type: 'file', accept: '.json,application/json' })
+    file.onchange = async () => { if (file.files[0]) source.value = await file.files[0].text() }
+    const assistant = element('div', { class: 'hub-assistant' })
+    const maps = { provider_map: {}, credential_map: {}, connector_map: {} }
+    const mapper = (need, group, choices) => {
+      if (need.status === 'available') return row(need.name || need.id, `${need.id} · available here`)
+      const select = element('select', { 'aria-label': `Map ${need.id}` }, [
+        element('option', { value: '', text: need.status === 'missing' ? 'No match here — leave unmapped' : 'Leave unmapped' }),
+        ...choices.map(choice => element('option', { value: choice, text: choice })),
+      ])
+      select.value = need.suggested ?? ''
+      if (select.value) maps[group][need.id] = select.value
+      select.onchange = () => { if (select.value) maps[group][need.id] = select.value; else delete maps[group][need.id] }
+      const detail = [need.model_tier, need.location, need.kind, need.transport].filter(Boolean).join(' · ')
+      return row(`${need.name || need.id} → `, `${need.id}${detail ? ` · ${detail}` : ''} · ${need.status.replace('_', ' ')}`, [select])
+    }
+    const run = dryRun => button(dryRun ? 'Preview import' : 'Import', async () => {
+      const done = await request(scoped('/api/packages/import'), { package: JSON.parse(source.value), ...maps, dry_run: dryRun })
+      const count = group => Object.entries(done[group] ?? {}).map(([kind, total]) => `${total} ${kind.replace('_', ' ')}`).join(', ') || 'nothing'
+      const notes = [...done.blocking, ...done.warnings]
+      message(`${dryRun ? 'Would create' : 'Created'} ${count('created')}; skipped ${count('skipped')}.${notes.length ? ` ${notes.join('; ')}.` : ''}`, notes.length > 0)
+      if (!dryRun) {
+        await refresh()
+        await onOpenWorkflow?.(JSON.parse(source.value).contents.workflows[0]?.id)
+      }
+    })
+    const inspect = button('Inspect package', async () => {
+      for (const group of Object.keys(maps)) maps[group] = {}
+      const report = await request(scoped('/api/packages/inspect'), { package: JSON.parse(source.value) })
+      const needs = report.requirements
+      const list = element('ul', { class: 'hub-list' }, [
+        row(`${report.package.name} v${report.package.version}`, `${report.contents.workflows.length} workflows · ${report.contents.prompt_templates} prompts · ${report.contents.skills} skills · ${report.contents.data_tables} tables · ${report.contents.variables} variables`),
+        ...needs.providers.map(need => mapper(need, 'provider_map', [...new Set([...need.candidates, ...need.all_local])])),
+        ...needs.credentials.map(need => mapper(need, 'credential_map', need.candidates)),
+        ...needs.mcp_connectors.map(need => mapper(need, 'connector_map', need.candidates)),
+        ...needs.env.map(item => row(item.name, item.present ? 'ENV SET' : 'MISSING ENV — set it before running')),
+        ...(report.conflicts.workflows.length ? [row('Already here', `${report.conflicts.workflows.join(', ')} — kept as they are unless you overwrite`)] : []),
+      ])
+      assistant.replaceChildren(list, run(true), run(false))
+    })
+    const list = element('ul', { class: 'hub-list' })
+    for (const item of installed.packages) {
+      list.append(row(`${item.name} v${item.version}`, `${item.id} · installed by ${item.installed_by} · ${item.sha256.slice(0, 12)}…`, [
+        button('Forget', async () => {
+          await request(scoped(`/api/packages/${item.id}`), undefined, 'DELETE')
+          message(`Package ${item.id} forgotten. What it imported was kept.`)
+          await refresh()
+        }),
+      ]))
+    }
+    return section(`Packages (${installed.packages.length} installed)`,
+      'Share workflows with the prompts, skills, table schemas and variables they use. A package lists the providers and credentials it needs by name and never carries secret values.',
+      [id, name, flows, prompts, skills, tables, exportButton, source, file, inspect, assistant, list])
+  }
+
   async function refresh(host = state.host) {
     if (!host) return
     state.host = host
-    const [catalog, packages, templates, connections, plugins, channels] = await Promise.all([
+    const [catalog, packages, templates, connections, plugins, channels, installed] = await Promise.all([
       get('/api/integrations/mcp-catalog'),
       get('/api/integrations/packages'),
       get('/api/integrations/credential-templates'),
       get('/api/integrations/oauth'),
       get('/api/integrations/plugins'),
       get('/api/channels'),
+      get(scoped('/api/packages')),
     ])
     await loadActions()
     host.replaceChildren(element('div', { class: 'integrations-hub' }, [
@@ -320,6 +398,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       credentialSection(templates, connections),
       pluginSection(plugins),
       channelSection(channels),
+      packageSection(installed),
       n8nSection(),
     ]))
   }

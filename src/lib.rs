@@ -50,6 +50,7 @@ pub mod studio_budget;
 pub mod studio_chat;
 pub mod studio_dlq;
 pub mod studio_expressions;
+pub mod studio_packages;
 pub mod studio_system;
 pub mod studio_triggers;
 pub mod studio_workspaces;
