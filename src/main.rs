@@ -1,5 +1,6 @@
 mod agent_profiles_api;
 mod agent_runtime;
+mod channel_gateways_api;
 mod credential_profiles_api;
 mod delegation_api;
 mod eval_suites_api;
@@ -1437,7 +1438,8 @@ fn app(
         .merge(workflow_webhook_http::delivery_routes(webhooks))
         .merge(workspace_api::webhook_routes())
         .merge(published_apps_api::public_routes())
-        .merge(studio_triggers_api::public_routes());
+        .merge(studio_triggers_api::public_routes())
+        .merge(channel_gateways_api::public_routes());
     let protected = Router::new()
         .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
@@ -1490,6 +1492,7 @@ fn app(
         .merge(token_streams::routes())
         .merge(agent_runtime::routes())
         .merge(integrations_hub_api::routes())
+        .merge(channel_gateways_api::routes())
         .merge(credential_profiles_api::routes())
         .merge(studio_arena_api::routes())
         .merge(workflow_tests_api::routes())
@@ -1568,8 +1571,50 @@ fn app(
         .layer(middleware::from_fn(local_guard))
 }
 
-async fn work(store: Store, id: String) {
+/// Keeps a worker's heartbeat fresh while it runs a step. Never returns.
+/// Resolves on Ctrl+C or SIGTERM (what `docker stop` sends), so workers can
+/// sign off and release their leases instead of waiting to be declared dead.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+async fn heartbeat(store: Store, id: String) {
     loop {
+        tokio::time::sleep(Duration::from_millis(
+            reddington::queue_workers::HEARTBEAT_MS as u64,
+        ))
+        .await;
+        let worker = id.clone();
+        let _ = db(store.clone(), move |s| {
+            s.worker_heartbeat(&worker, now_ms())
+        })
+        .await;
+    }
+}
+
+async fn work(store: Store, id: String) {
+    let mut last_beat = 0;
+    loop {
+        // Idle workers report in too, so a silent worker means a dead one.
+        if now_ms() - last_beat >= reddington::queue_workers::HEARTBEAT_MS {
+            last_beat = now_ms();
+            let worker = id.clone();
+            let _ = db(store.clone(), move |s| {
+                s.worker_heartbeat(&worker, now_ms())
+            })
+            .await;
+        }
         let worker = id.clone();
         let claimed = db(store.clone(), move |s| s.claim(&worker, now_ms())).await;
         let run_id = match &claimed {
@@ -1586,7 +1631,9 @@ async fn work(store: Store, id: String) {
             _ = token_streams::run_cancelled(store.clone(), run_id) => {
                 token_streams::abandon_run(run_id);
             }
+            _ = heartbeat(store.clone(), id.clone()) => {}
         }
+        last_beat = now_ms();
     }
 }
 
@@ -3112,9 +3159,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let store = Arc::new(Mutex::new(database));
         println!("Reddington worker {worker_id}");
         tokio::select! {
-            _ = work(store,worker_id) => {}
-            _ = tokio::signal::ctrl_c() => {}
+            _ = work(store.clone(), worker_id.clone()) => {}
+            _ = shutdown_signal() => {}
         }
+        let _ = db(store, move |s| s.worker_stopped(&worker_id, now_ms())).await;
         return Ok(());
     }
     let identity = identity::Identity::load()?;
@@ -3139,11 +3187,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     let delegation_owner = delegation_api::activate(&mut database, delegations.is_some())?;
     let store = Arc::new(Mutex::new(database));
-    let worker = match std::env::var("REDDINGTON_WORKER").as_deref() {
+    let worker_count = reddington::queue_workers::parse_worker_count(
+        std::env::var("REDDINGTON_WORKERS").ok().as_deref(),
+    )?;
+    let worker_ids: Vec<String> = (1..=worker_count)
+        .map(|index| match index {
+            1 => worker_id.clone(),
+            other => format!("{worker_id}-w{other}"),
+        })
+        .collect();
+    let shutdown_store = store.clone();
+    let workers: Vec<_> = match std::env::var("REDDINGTON_WORKER").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("local") => {
-            Some(tokio::spawn(work(store.clone(), worker_id)))
+            reddington::queue_workers::set_configured(worker_count);
+            worker_ids
+                .iter()
+                .map(|id| tokio::spawn(work(store.clone(), id.clone())))
+                .collect()
         }
-        Ok("external") => None,
+        Ok("external") => Vec::new(),
         _ => return Err("REDDINGTON_WORKER must be local or external".into()),
     };
     println!("Reddington http://{}", listener.local_addr()?);
@@ -3173,6 +3235,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schedule_worker =
         workflow_scheduling.then(|| tokio::spawn(workflow_schedule_supervisor::run(store.clone())));
     let workspace_routine_worker = tokio::spawn(workspace_supervisor::run(store.clone()));
+    let channel_worker = tokio::spawn(channel_gateways_api::supervise(store.clone()));
     let trigger_scheduler = studio_triggers_api::scheduler_enabled()
         .then(|| tokio::spawn(studio_triggers_api::run_scheduler(store.clone())));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
@@ -3211,9 +3274,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_state(store)
         .into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    });
+    .with_graceful_shutdown(shutdown_signal());
     let result = server.await;
     collector.abort();
     if let Some(trigger_scheduler) = trigger_scheduler {
@@ -3222,6 +3283,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     workspace_routine_worker.abort();
     let _ = workspace_routine_worker.await;
+    channel_worker.abort();
     if let Some(schedule_worker) = schedule_worker {
         schedule_worker.abort();
         let _ = schedule_worker.await;
@@ -3240,8 +3302,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(dispatcher) = dispatcher {
         dispatcher.abort();
     }
-    if let Some(worker) = worker {
-        worker.abort();
+    if !workers.is_empty() {
+        for worker in &workers {
+            worker.abort();
+        }
+        // Release this process's leases right away instead of after a timeout.
+        let _ = db(shutdown_store, move |s| {
+            for id in &worker_ids {
+                s.worker_stopped(id, now_ms())?;
+            }
+            Ok(())
+        })
+        .await;
     }
     result?;
     Ok(())

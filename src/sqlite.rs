@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::integrations_hub::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::channel_gateways::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -345,6 +345,8 @@ impl SqliteStore {
         crate::workflow_subworkflow::migrate(&tx)?;
         crate::agent_memory::migrate(&tx)?;
         crate::integrations_hub::migrate(&tx)?;
+        crate::queue_workers::migrate(&tx)?;
+        crate::channel_gateways::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -538,14 +540,16 @@ pub(crate) fn terminal_failure(
 fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
     workflow_mcp::sweep(tx, now)?;
     let expired = {
-        let mut statement = tx.prepare(
+        let mut statement = tx.prepare(&format!(
             "SELECT run_id,node_id,attempt FROM steps
-             WHERE state='leased' AND deadline_ms<=?1
+             WHERE state='leased' AND (deadline_ms<=?1 OR {dead})
              AND NOT EXISTS(SELECT 1 FROM workflow_mcp_steps AS gate
                             WHERE gate.run_id=steps.run_id AND gate.node_id=steps.node_id)
              ORDER BY run_id,node_id",
-        )?;
-        let rows = statement.query_map([now], |r| {
+            dead = crate::queue_workers::DEAD_WORKER_LEASE
+        ))?;
+        let dead_before = now.saturating_sub(crate::queue_workers::DEAD_AFTER_MS);
+        let rows = statement.query_map([now, dead_before], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
@@ -564,6 +568,7 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
             continue;
         }
         event(tx, run, Some(&node), "step.lease_expired", now)?;
+        crate::queue_workers::record_recovery(tx)?;
         let (workflow_id, revision_number, _, _, _, _, _) = run_row(tx, run)?;
         let workflow = revision(tx, &workflow_id, Some(revision_number))?.workflow;
         let limit = workflow
@@ -1054,6 +1059,7 @@ impl ExecutionQueue for SqliteStore {
             params![run_id,node_id,now,worker],
         )?;
         crate::workflow_resilience::mark_started(&tx, run_id, &node_id, now)?;
+        crate::queue_workers::record_claim(&tx, worker, now)?;
         tx.commit()?;
         self.refresh_delegation_traces(run_id, now)?;
         Ok(Some(Claim {

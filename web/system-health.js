@@ -47,6 +47,8 @@ export function systemHealth({ request, message }) {
       ['Python', report.runtime?.python_version ?? 'unknown'],
       ['Rust binary', report.runtime?.rust_binary_present ? 'present' : 'missing'],
       ['Scheduler', report.runtime?.scheduler_active ? 'active' : 'off'],
+      ['Queue workers', report.queue ? `${report.queue.workers_alive}/${report.queue.workers_configured} alive · ${report.queue.workers_busy} busy · peak ${report.queue.peak_concurrency} in parallel` : 'unknown'],
+      ['Queue steps', report.queue ? `${report.queue.ready_steps} ready · ${report.queue.leased_steps} running · ${report.queue.sleeping_steps} waiting · ${report.queue.lease_recoveries} recovered leases` : 'unknown'],
     ]
     for (const [label, value] of rows) {
       const item = document.createElement('div')

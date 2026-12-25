@@ -109,6 +109,8 @@ pub struct SystemHealth {
     pub providers: ProviderCounts,
     pub database: DatabaseHealth,
     pub runtime: RuntimeHealth,
+    /// Execution queue and worker concurrency numbers.
+    pub queue: serde_json::Value,
     pub env: Vec<EnvStatus>,
 }
 
@@ -158,6 +160,12 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
         providers,
         database,
         runtime,
+        queue: store.queue_health(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_millis() as i64)
+                .unwrap_or(0),
+        )?,
         env: env_status(),
     };
     reject_leaked_secrets(&report)?;
