@@ -6,6 +6,7 @@ mod mcp_preview;
 mod mcp_workflow;
 mod memory_semantic_api;
 mod memory_sharing_api;
+mod model_providers_api;
 mod profile_goals_api;
 mod profile_inference;
 mod profile_kanban_api;
@@ -31,10 +32,11 @@ use reddington::agent::{
     DeterministicProvider, MemoryNote, MemorySearchPage, MemoryUpdate, ToolDescriptor,
     ToolRegistry, TurnRecord, TurnRequest,
 };
-use reddington::model::{self, Error, Publication, StartRun};
+use reddington::model::{self, Error, NodeKind, Publication, StartRun};
+use reddington::ports::Failure;
 use reddington::ports::{ExecutionEvents, ExecutionQueue, WorkflowStore};
 use reddington::sqlite::SqliteStore;
-use reddington::worker::{PureExecutor, tick};
+use reddington::worker::{PureExecutor, finish_claim};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use std::collections::VecDeque;
@@ -722,6 +724,15 @@ fn app(
             }),
         )
         .route(
+            "/model-providers.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/model-providers.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -751,6 +762,7 @@ fn app(
         .merge(profile_routine_delivery_api::routes())
         .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
+        .merge(model_providers_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -824,13 +836,50 @@ fn app(
 async fn work(store: Store, id: String) {
     loop {
         let worker = id.clone();
-        match db(store.clone(), move |s| {
-            tick(s, &PureExecutor, &worker, now_ms)
-        })
-        .await
-        {
-            Ok(true) => {}
-            Ok(false) => tokio::time::sleep(Duration::from_millis(35)).await,
+        match db(store.clone(), move |s| s.claim(&worker, now_ms())).await {
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Llm => {
+                let prepared = {
+                    let node = claim.node.clone();
+                    let input = claim.input.clone();
+                    db(store.clone(), move |s| {
+                        reddington::workflow_model::prepare(s, &node, &input)
+                    })
+                    .await
+                };
+                let outcome = match prepared {
+                    Ok(request) => match reddington::workflow_model::dispatch(&request).await {
+                        Ok(text) => reddington::workflow_model::apply_reply(
+                            &claim.node,
+                            claim.input.clone(),
+                            &text,
+                        )
+                        .map_err(|_| Failure::InvalidOutput),
+                        Err(failure) => Err(failure),
+                    },
+                    Err(_) => Err(Failure::InvalidOutput),
+                };
+                let finished = db(store.clone(), move |s| match outcome {
+                    Ok(output) => s.finish(&claim, &output, now_ms()),
+                    Err(failure) => s.fail(&claim, failure, now_ms()),
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a model step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) => {
+                if db(store.clone(), move |s| {
+                    finish_claim(s, &PureExecutor, &claim, now_ms)
+                })
+                .await
+                .is_err()
+                {
+                    eprintln!("worker could not advance the queue");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(None) => tokio::time::sleep(Duration::from_millis(35)).await,
             Err(_) => {
                 eprintln!("worker could not advance the queue");
                 tokio::time::sleep(Duration::from_millis(250)).await;

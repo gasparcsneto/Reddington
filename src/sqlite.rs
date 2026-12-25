@@ -7,6 +7,7 @@ use crate::model::{
     MAX_OPEN_RUNS, NodeKind, Payload, Publication, Result, Revision, RunSummary, RunView, StartRun,
     StepView, WorkflowSummary, valid_id, validate_payload,
 };
+use crate::model_providers;
 use crate::ports::{ExecutionEvents, ExecutionQueue, Failure, WorkflowStore};
 use crate::skills::{SkillAccess, SkillSelection};
 use crate::workflow_conditions::{self, Decision, Port};
@@ -17,7 +18,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = workflow_batch::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = model_providers::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -241,6 +242,10 @@ impl SqliteStore {
         if version < workflow_batch::SCHEMA_VERSION {
             tx.execute_batch(workflow_batch::SCHEMA)?;
         }
+        if version < model_providers::SCHEMA_VERSION {
+            tx.execute_batch(model_providers::SCHEMA)?;
+        }
+        model_providers::seed(&tx)?;
         tx.commit()?;
         Ok(Self { connection })
     }
@@ -298,6 +303,7 @@ impl SqliteStore {
 impl WorkflowStore for SqliteStore {
     fn publish(&mut self, publication: Publication) -> Result<Revision> {
         publication.workflow.validate_manual()?;
+        self.validate_workflow_models(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -573,7 +579,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=6, _) => Ok(()),
+        (1 | 3..=7, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -777,7 +783,12 @@ impl ExecutionQueue for SqliteStore {
         } else {
             run_input
         };
-        let deadline_ms = now.saturating_add(LEASE_MS);
+        let lease_ms = if node.kind == NodeKind::Llm {
+            crate::model_providers::MODEL_LEASE_MS
+        } else {
+            LEASE_MS
+        };
+        let deadline_ms = now.saturating_add(lease_ms);
         tx.execute(
             "UPDATE steps SET state='leased',worker=?3,epoch=epoch+1,attempt=attempt+1,deadline_ms=?4
              WHERE run_id=?1 AND node_id=?2",
@@ -809,7 +820,12 @@ impl ExecutionQueue for SqliteStore {
     fn heartbeat(&mut self, claim: &Claim, now: i64) -> Result<i64> {
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
-        let deadline_ms = now.saturating_add(LEASE_MS);
+        let lease_ms = if claim.node.kind == NodeKind::Llm {
+            crate::model_providers::MODEL_LEASE_MS
+        } else {
+            LEASE_MS
+        };
+        let deadline_ms = now.saturating_add(lease_ms);
         tx.execute(
             "UPDATE steps SET deadline_ms=?3 WHERE run_id=?1 AND node_id=?2",
             params![claim.run_id, claim.node.id, deadline_ms],

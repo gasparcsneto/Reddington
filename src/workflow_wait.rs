@@ -28,7 +28,7 @@ pub(crate) fn arm_if_wait(tx: &Transaction<'_>, claim: &Claim, now: i64) -> Resu
         .query_row(
             "SELECT v.document FROM runs r JOIN revisions v
              ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-             WHERE r.id=?1 AND v.ir_version IN (4,5,6)",
+             WHERE r.id=?1 AND v.ir_version IN (4,5,6,7)",
             [claim.run_id],
             |row| row.get(0),
         )
