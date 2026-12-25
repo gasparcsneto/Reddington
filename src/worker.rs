@@ -14,7 +14,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Wait
             | NodeKind::Join
             | NodeKind::Batch
-            | NodeKind::Switch => {}
+            | NodeKind::Switch
+            | NodeKind::HumanInput => {}
             NodeKind::Trigger => {
                 input = crate::workflow_nodes::apply_trigger_payload(node, input, 0)
                     .map_err(|_| Failure::InvalidOutput)?;

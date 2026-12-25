@@ -30,6 +30,8 @@ mod studio_live_api;
 mod supervision_cadence;
 mod workflow_compare_api;
 mod workflow_generate_api;
+mod workflow_human_input_api;
+mod workflow_preflight_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
@@ -415,7 +417,7 @@ async fn watch_events(
             let (run, after) = (c.run, c.after);
             let batch = db(c.store.clone(), move |s| {
                 let state = s.run(run)?.state;
-                let terminal = !matches!(state.as_str(), "queued" | "running");
+                let terminal = !matches!(state.as_str(), "queued" | "running" | "waiting_human");
                 let events = s.events(run, after, 200)?;
                 Ok((terminal, events))
             })
@@ -1055,6 +1057,24 @@ fn app(
             }),
         )
         .route(
+            "/human-input-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/human-input-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/preflight-health.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/preflight-health.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1105,6 +1125,8 @@ fn app(
         .merge(workspace_knowledge_api::routes())
         .merge(published_apps_api::management_routes())
         .merge(workflow_generate_api::routes())
+        .merge(workflow_human_input_api::routes())
+        .merge(workflow_preflight_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
         .merge(workspace_bundle_api::routes())

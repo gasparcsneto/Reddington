@@ -237,7 +237,8 @@ async fn sse_from_cursor(
             let batch = db(c.store.clone(), move |store| {
                 if let Some(run) = run {
                     let state = store.run(run)?.state;
-                    let terminal = !matches!(state.as_str(), "queued" | "running");
+                    let terminal =
+                        !matches!(state.as_str(), "queued" | "running" | "waiting_human");
                     let events = store.live_run_events(run, after, 200)?;
                     Ok((terminal, events))
                 } else {

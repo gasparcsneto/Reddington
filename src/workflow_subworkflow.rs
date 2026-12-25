@@ -234,7 +234,8 @@ fn execute_pure_graph(
                 | NodeKind::Agent
                 | NodeKind::Compare
                 | NodeKind::Crew
-                | NodeKind::Router => {
+                | NodeKind::Router
+                | NodeKind::HumanInput => {
                     if plan {
                         output.insert("planned".into(), Value::Bool(true));
                     } else {

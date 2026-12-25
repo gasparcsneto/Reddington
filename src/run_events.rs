@@ -43,11 +43,12 @@ pub fn live_type(kind: &str) -> &'static str {
         "run.queued" | "run.started" | "run.replayed" => "run_started",
         "step.claimed" | "step.crew_handoff" => "node_started",
         "step.retry_scheduled" => "node_retried",
-        "step.approval_required" => "approval_required",
+        "step.approval_required" | "step.waiting_human" => "approval_required",
         "step.permission_approved"
         | "step.permission_denied"
         | "step.approval_resolved"
-        | "step.mcp_approved" => "approval_resolved",
+        | "step.mcp_approved"
+        | "step.human_responded" => "approval_resolved",
         "step.succeeded" | "step.planned" | "step.continued" | "step.error_routed"
         | "step.skipped" | "step.pinned" => "node_completed",
         "step.dead_letter" => "node_failed",

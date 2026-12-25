@@ -66,6 +66,7 @@ struct Intents {
     compare: bool,
     crew: bool,
     router: bool,
+    human_input: bool,
     memory: bool,
     checkpoint: bool,
 }
@@ -107,7 +108,7 @@ pub fn planner_response(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 17;
+    workflow.schema_version = 18;
     workflow.validate_manual()?;
     Ok(response_from(
         workflow,
@@ -129,9 +130,9 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "You generate Reddington schema-17 N8N-style workflow graphs as JSON only.\n\
+        "You generate Reddington schema-18 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 17. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, memory, checkpoint, set.\n\
+         schema_version must be 18. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -170,7 +171,7 @@ pub fn normalize_provider_graph(
         preserve_current_identity(&mut workflow, current);
     }
     layout_workflow(&mut workflow);
-    workflow.schema_version = 17;
+    workflow.schema_version = 18;
     workflow.validate_manual()?;
     Ok(response_from(
         workflow,
@@ -295,7 +296,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.agent
             && !intents.compare
             && !intents.crew
-            && !intents.router)
+            && !intents.router
+            && !intents.human_input)
     {
         chain.push(json!({
             "id": "shape",
@@ -317,6 +319,12 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
         chain.push(agent_node(providers));
     } else if intents.llm {
         chain.push(llm_node(providers));
+    }
+    if intents.human_input {
+        if !intents.llm && !intents.agent && !intents.compare && !intents.crew && !intents.router {
+            chain.push(llm_node(providers));
+        }
+        chain.push(human_input_node());
     }
     if intents.memory && !intents.switch && !intents.condition {
         chain.push(memory_node());
@@ -425,7 +433,7 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
     }
 
     serde_json::from_value(json!({
-        "schema_version": 17,
+        "schema_version": 18,
         "id": "generated-workflow",
         "name": workflow_name(prompt),
         "permission_mode": "auto",
@@ -572,6 +580,23 @@ fn compare_node(providers: &[ModelProvider]) -> Value {
     })
 }
 
+fn human_input_node() -> Value {
+    json!({
+        "id": "review",
+        "kind": "human_input",
+        "human_input": {
+            "title": "Human review",
+            "instructions": "Review {{input}} before continuing.",
+            "require_decision": true,
+            "on_reject": "cancel",
+            "fields": [
+                {"key": "notes", "label": "Review notes", "field_type": "textarea", "required": true},
+                {"key": "publish", "label": "Publish this draft", "field_type": "boolean", "required": false, "default_value": true}
+            ]
+        }
+    })
+}
+
 fn llm_node(providers: &[ModelProvider]) -> Value {
     let (standard, _) = pick_providers(providers);
     json!({
@@ -693,6 +718,16 @@ fn detect_intents(prompt: &str) -> Intents {
                 "reshape",
                 "normalizar",
             ],
+        ) && !contains_any(
+            &text,
+            &[
+                "revisao humana",
+                "aprovacao humana",
+                "formulario",
+                "human input",
+                "human review",
+                "revisar antes",
+            ],
         ),
         switch: contains_any(&text, &["switch", "branch", "roteamento"])
             || (contains_any(&text, &["rotear", "route"])
@@ -749,6 +784,19 @@ fn detect_intents(prompt: &str) -> Intents {
                 "refusal",
                 "local primeiro",
                 "local first",
+            ],
+        ),
+        human_input: contains_any(
+            &text,
+            &[
+                "revisao humana",
+                "aprovacao humana",
+                "formulario",
+                "human input",
+                "human review",
+                "human-in-the-loop",
+                "revisar antes",
+                "approve before",
             ],
         ),
         memory: contains_any(
@@ -923,7 +971,7 @@ fn patch_graph(current: Option<&Value>, generated: Workflow) -> Result<Workflow>
             });
         }
     }
-    base.schema_version = 17;
+    base.schema_version = 18;
     Ok(base)
 }
 
@@ -1072,6 +1120,7 @@ fn node_label(node: &crate::model::Node) -> String {
             .unwrap_or_else(|| "HTTP request".into()),
         crate::model::NodeKind::Crew => "Multi-agent crew".into(),
         crate::model::NodeKind::Router => "Smart model router".into(),
+        crate::model::NodeKind::HumanInput => "Human input form".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1085,7 +1134,7 @@ fn node_label(node: &crate::model::Node) -> String {
 
 fn planner_summary(prompt: &str) -> String {
     format!(
-        "Offline planner wired a schema-17 graph for: {}",
+        "Offline planner wired a schema-18 graph for: {}",
         truncate(prompt, 140)
     )
 }
@@ -1138,7 +1187,7 @@ mod tests {
             provider("studio-abliterated", Classification::Abliterated, false),
         ];
         let generated = planner_response(&request, &providers).unwrap();
-        assert_eq!(generated.workflow.schema_version, 17);
+        assert_eq!(generated.workflow.schema_version, 18);
         assert_eq!(generated.source, "planner");
         let kinds: Vec<_> = generated
             .workflow

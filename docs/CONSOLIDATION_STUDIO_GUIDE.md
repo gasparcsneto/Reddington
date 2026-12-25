@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–17 landed, including the smart model router and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–18 landed, including human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,13 +30,13 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step.
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–17 node catalog
+## Schema 1–18 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -59,8 +59,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 15 | Knowledge (`search` / `ingest`) |
 | 16 | Crew (`sequential` / `parallel_merge` / `debate`) |
 | 17 | Router (`fallback_chain` / `content_route` / `local_first`) |
+| 18 | Human input (`human_input` form and approval gate) |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18.
 
 ## Provider registry and secret hygiene
 
@@ -222,9 +223,9 @@ Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published*
 
 ## AI workflow generator
 
-`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-17 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
+`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-18 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
 
-When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-17 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
+When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-18 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, human input / revisão humana / aprovação humana / formulário / revisar antes, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
 
 Open **Generate Workflow** in the topbar, Chat / Split **Generate**, `Cmd/Ctrl+K` → **Generate Workflow from Prompt**, or type `/generate <description>` in Chat. The modal shows the node summary and preview badges, then **Apply to Canvas** records Undo/Redo and keeps the auto-layout.
 
@@ -265,3 +266,29 @@ The canvas card shows a strategy badge (`FALLBACK` / `CONTENT ROUTE` / `LOCAL→
 `POST /api/workspaces/{id}/bundle/import` accepts `{ bundle, mode: "skip_existing" | "overwrite", dry_run }` and returns `{ created, skipped, updated, warnings }`. Dry-run validates the bundle and reports counts without writing.
 
 Open **Export Bundle** / **Import Bundle** from the Workspace Switcher topbar, Chat / Split, or `Cmd/Ctrl+K`. Import accepts a file upload or pasted JSON, shows a dry-run preview, and applies the selected mode in one click. Downloads use the `.reddington.json` suffix.
+
+## Human-in-the-loop form and approval gate
+
+A schema-18 `human_input` node pauses a live run until an operator submits a form. Config fields: `title`, `instructions` (`{{input}}`, `{{vars.*}}`, and upstream outputs), `fields` (`key`, `label`, `field_type` `text` / `textarea` / `select` / `boolean`, `required`, `default_value`, `options` for select), `require_decision` (Approve / Reject / Submit), and `on_reject` (`continue` or `cancel`).
+
+Pending work lives in SQLite `human_tasks`. The paused run and step use `waiting_human`.
+
+- `GET /api/human-tasks?workspace_id=...&status=pending`
+- `POST /api/human-tasks/{id}/respond` — `{ decision: "approve" | "reject" | "submit", values, comment }` resumes the run and passes `{ decision, values, comment, responded_at }` downstream, or cancels the run when reject is configured to cancel
+
+`plan` dry-run returns a deterministic form schema preview and does not pause. `pin_enabled` / `pinned_output` skip the pause. Secret material is redacted in task payloads, SSE, and `GET /api/runs/{id}/timeline`.
+
+The canvas card shows field count and a **WAITING** badge while a run is paused. Click the pulsing node, open the Approvals / Inbox drawer, or use Split / Chat to fill the Human Input Form Card. The Templates gallery includes **Human-Reviewed AI Draft & Publish**. `Cmd/Ctrl+K` includes **Insert Human Input Node**. Offline generate synthesizes a `human_input` node when the prompt mentions revisão humana, aprovação humana, formulário, human input, or revisar antes.
+
+## Workflow preflight health checker
+
+`POST /api/workflows/preflight` accepts `{ workspace_id, graph }` and returns `{ ok, summary: { pass, warn, fail }, checks: [{ severity, code, node_id, message, remediation }] }`.
+
+Checks cover:
+
+- referenced `provider_id`s on `llm`, `agent`, `compare`, `crew`, and `router` nodes, plus `api_key_env` presence (`Set` vs `Missing`) without returning secret values
+- HTTP `auth_env_var` presence (`Set` vs `Missing`)
+- every `{{vars.<name>}}` template reference against `workspace_variables`
+- graph topology (cycles, missing edges / orphans, empty crew members, empty router chain, empty `human_input` fields)
+
+Open **Preflight** in the Studio topbar or `Cmd/Ctrl+K` → **Run Workflow Preflight Check**. The Preflight Health Modal shows Pass / Warn / Fail badges and **Jump to Node**, which selects and centers the problematic node on the N8N canvas.

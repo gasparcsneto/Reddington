@@ -33,7 +33,7 @@ CREATE TABLE workflow_batch_slices (
 ALTER TABLE events ADD COLUMN batch_first INTEGER;
 ALTER TABLE events ADD COLUMN batch_next INTEGER;
 CREATE TRIGGER workflow_batches_close AFTER UPDATE OF state ON runs
-WHEN NEW.state IN ('cancelled','dead_letter') AND OLD.state IN ('queued','running')
+WHEN NEW.state IN ('cancelled','dead_letter') AND OLD.state IN ('queued','running','waiting_human')
 BEGIN
     UPDATE workflow_batches SET state=NEW.state WHERE run_id=NEW.id AND state='working';
 END;

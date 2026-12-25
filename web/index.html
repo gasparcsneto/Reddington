@@ -48,6 +48,7 @@
       <button id="knowledge-open" type="button">Knowledge</button>
       <button id="publish-open" type="button">Publish</button>
       <button id="generate-open" type="button">Generate Workflow</button>
+      <button id="preflight-open" type="button">Preflight</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -161,6 +162,17 @@
       </div>
       <p id="generate-status" role="status"></p>
     </form>
+  </dialog>
+  <dialog id="preflight-health" class="preflight-health" aria-labelledby="preflight-health-title">
+    <h2 id="preflight-health-title">Preflight Health Check</h2>
+    <p>Checks providers, env-var presence, <code>{{vars.*}}</code> references, and graph topology. Secret values are never returned.</p>
+    <div id="preflight-summary" class="preflight-summary" aria-label="Preflight summary"></div>
+    <ol id="preflight-check-list" class="preflight-check-list" aria-label="Preflight checks"></ol>
+    <div class="chat-actions">
+      <button id="preflight-rerun" type="button">Run again</button>
+      <button id="preflight-close" type="button">Close</button>
+    </div>
+    <p id="preflight-status" role="status"></p>
   </dialog>
   <dialog id="discover-models" class="discover-models" aria-labelledby="discover-models-title">
     <form id="discover-models-form">
@@ -413,6 +425,8 @@
     </div>
     <p>Human-in-the-loop gates pause a run until you approve and resume, or deny.</p>
     <ol id="approvals-inbox-list" aria-label="Pending and recent approval gates"></ol>
+    <h3>Human Input Forms</h3>
+    <ol id="human-tasks-inbox-list" aria-label="Pending human input forms"></ol>
   </aside>
   <section class="signin" id="signin" hidden aria-labelledby="signin-title">
     <h1 id="signin-title">Sign in to Reddington</h1>
@@ -661,6 +675,7 @@
           <button id="add-knowledge-node" type="button" data-kind="knowledge">＋ Knowledge</button>
           <button id="add-crew-node" type="button" data-kind="crew">＋ Crew</button>
           <button id="add-router-node" type="button" data-kind="router">＋ Router</button>
+          <button id="add-human-input-node" type="button" data-kind="human_input">＋ Human input</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -695,6 +710,7 @@
           <div id="replay-snapshot" class="replay-snapshot" aria-live="polite">Scrub a run to inspect each node.</div>
           <div id="crew-transcript-replay" class="crew-transcript" hidden aria-label="Replay crew handoff transcript"></div>
           <div id="router-attempts-replay" class="router-attempts" hidden aria-label="Replay router attempts"></div>
+          <div id="human-input-form-replay" class="human-input-forms" hidden aria-label="Replay human input"></div>
         </div>
       </div>
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
@@ -746,6 +762,7 @@
         <div id="knowledge-citations-chat" class="knowledge-citations" hidden aria-label="Knowledge retrieval citations"></div>
         <div id="crew-transcript-chat" class="crew-transcript" hidden aria-label="Chat team transcript"></div>
         <div id="router-attempts-chat" class="router-attempts" hidden aria-label="Chat router attempts"></div>
+        <div id="human-input-form-chat" class="human-input-forms" hidden aria-label="Chat human input form"></div>
         <section id="delegation-traces" aria-labelledby="delegation-traces-title">
           <h3 id="delegation-traces-title">Delegation traces</h3>
           <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
@@ -810,6 +827,7 @@
         <pre id="result" aria-label="Run result">Select a run or execute the workflow.</pre>
         <div id="crew-transcript-output" class="crew-transcript" hidden aria-label="Run output team transcript"></div>
         <div id="router-attempts-output" class="router-attempts" hidden aria-label="Run output router attempts"></div>
+        <div id="human-input-form-output" class="human-input-forms" hidden aria-label="Run output human input form"></div>
         <ol id="events" aria-label="Execution events"></ol>
       </div>
       </section>
@@ -1499,6 +1517,27 @@
           <button id="router-add-rule" type="button">Add rule</button>
         </div>
         <div id="router-attempts-inspector" class="router-attempts" hidden aria-label="Inspector router attempts"></div>
+      </section>
+      <section id="human-input-fields" hidden>
+        <label for="human-input-title">Title
+          <input id="human-input-title" maxlength="160" spellcheck="false">
+        </label>
+        <label for="human-input-instructions">Instructions
+          <textarea id="human-input-instructions" rows="3" maxlength="4096" spellcheck="false" placeholder="Review {{input}}"></textarea>
+        </label>
+        <label id="human-input-decision-control" class="checkbox-row" for="human-input-require-decision">
+          <input id="human-input-require-decision" type="checkbox" checked>
+          Require Approve / Reject / Submit
+        </label>
+        <label for="human-input-on-reject">On reject
+          <select id="human-input-on-reject">
+            <option value="continue">Continue downstream</option>
+            <option value="cancel">Cancel the run</option>
+          </select>
+        </label>
+        <div id="human-input-field-list" aria-label="Human input form fields"></div>
+        <button id="human-input-add-field" type="button">Add field</button>
+        <div id="human-input-form-inspector" class="human-input-forms" hidden aria-label="Inspector human input form"></div>
       </section>
       <section id="compare-fields" hidden>
         <label for="compare-prompt-picker">Prompt Picker

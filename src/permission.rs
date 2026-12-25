@@ -201,6 +201,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Compare
         | NodeKind::Crew
         | NodeKind::Router => ActionClass::External,
+        NodeKind::HumanInput => ActionClass::Safe,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -522,6 +523,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_crew::planned_crew_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::Router {
                     crate::workflow_router::planned_router_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::HumanInput {
+                    crate::workflow_human_input::planned_human_input_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };
@@ -559,8 +562,9 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
 
 pub(crate) fn settle_open_runs(tx: &Transaction<'_>, now: i64) -> Result<()> {
     let runs = {
-        let mut statement =
-            tx.prepare("SELECT id FROM runs WHERE state IN ('queued','running') ORDER BY id")?;
+        let mut statement = tx.prepare(
+            "SELECT id FROM runs WHERE state IN ('queued','running','waiting_human') ORDER BY id",
+        )?;
         let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };

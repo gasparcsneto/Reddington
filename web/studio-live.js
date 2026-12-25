@@ -172,7 +172,7 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
       const status = state.live[element.dataset.node]
       if (!status) continue
       if (status === 'running' || status === 'approved') element.classList.add('run-running')
-      if (status === 'awaiting_approval') element.classList.add('run-awaiting')
+      if (status === 'awaiting_approval' || status === 'waiting_human') element.classList.add('run-awaiting')
       if (status === 'ok' || status === 'completed') element.classList.add('run-live-ok')
       if (status === 'retried') element.classList.add('run-live-retried')
       if (status === 'error') element.classList.add('run-live-error')
@@ -183,6 +183,7 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
     if (kind === 'step.claimed') return 'running'
     if (kind === 'step.retry_scheduled') return 'retried'
     if (kind === 'step.approval_required') return 'awaiting_approval'
+    if (kind === 'step.waiting_human') return 'waiting_human'
     if (kind === 'step.permission_approved' || kind === 'step.mcp_approved') return 'approved'
     if (kind === 'step.permission_denied' || kind === 'step.dead_letter') return 'error'
     if (kind === 'step.succeeded' || kind === 'step.planned' || kind === 'step.continued' || kind === 'step.error_routed' || kind === 'step.skipped') return 'ok'

@@ -1,0 +1,510 @@
+//! Workflow preflight health checks for providers, env refs, variables, and topology.
+use crate::model::{Node, NodeKind, Result, Workflow};
+use crate::model_providers::secret_configured;
+use crate::sqlite::SqliteStore;
+use crate::studio_workspaces::resolve_workspace_id;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreflightRequest {
+    pub workspace_id: String,
+    pub graph: Workflow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PreflightSummary {
+    pub pass: usize,
+    pub warn: usize,
+    pub fail: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PreflightCheck {
+    pub severity: String,
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub message: String,
+    pub remediation: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PreflightReport {
+    pub ok: bool,
+    pub summary: PreflightSummary,
+    pub checks: Vec<PreflightCheck>,
+}
+
+impl SqliteStore {
+    pub fn preflight_workflow(&self, request: &PreflightRequest) -> Result<PreflightReport> {
+        let workspace_id = resolve_workspace_id(Some(&request.workspace_id))?;
+        self.require_workspace(&workspace_id)?;
+        let mut checks = Vec::new();
+        check_topology(&request.graph, &mut checks);
+        check_bindings(&request.graph, &mut checks);
+        check_providers(self, &request.graph, &mut checks)?;
+        check_http_env(&request.graph, &mut checks);
+        check_variables(self, &workspace_id, &request.graph, &mut checks)?;
+        if checks.iter().all(|check| check.severity != "fail")
+            && request.graph.validate_manual().is_err()
+        {
+            checks.push(fail(
+                "graph_invalid",
+                None,
+                "Workflow graph failed schema validation.",
+                "Fix node bindings, ports, and schema_version, then run preflight again.",
+            ));
+        }
+        if checks.is_empty() {
+            checks.push(pass(
+                "graph_ok",
+                None,
+                "Workflow graph passed preflight.",
+                "No action needed.",
+            ));
+        }
+        let summary = PreflightSummary {
+            pass: checks
+                .iter()
+                .filter(|check| check.severity == "pass")
+                .count(),
+            warn: checks
+                .iter()
+                .filter(|check| check.severity == "warn")
+                .count(),
+            fail: checks
+                .iter()
+                .filter(|check| check.severity == "fail")
+                .count(),
+        };
+        Ok(PreflightReport {
+            ok: summary.fail == 0,
+            summary,
+            checks,
+        })
+    }
+}
+
+fn check_topology(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    let ids: BTreeSet<_> = graph.nodes.iter().map(|node| node.id.as_str()).collect();
+    if graph.nodes.is_empty() {
+        checks.push(fail(
+            "empty_graph",
+            None,
+            "Workflow has no nodes.",
+            "Add a trigger or manual root and at least one downstream node.",
+        ));
+        return;
+    }
+    let mut incoming: BTreeMap<&str, usize> = ids.iter().map(|id| (*id, 0)).collect();
+    let mut outgoing: BTreeMap<&str, usize> = ids.iter().map(|id| (*id, 0)).collect();
+    for edge in &graph.edges {
+        if !ids.contains(edge.from.as_str()) || !ids.contains(edge.to.as_str()) {
+            checks.push(fail(
+                "missing_edge_endpoint",
+                Some(edge.from.clone()),
+                format!(
+                    "Edge {} → {} references a missing node.",
+                    edge.from, edge.to
+                ),
+                "Reconnect the edge to existing nodes or delete it.",
+            ));
+            continue;
+        }
+        *incoming.entry(edge.to.as_str()).or_default() += 1;
+        *outgoing.entry(edge.from.as_str()).or_default() += 1;
+    }
+    let roots: Vec<_> = graph
+        .nodes
+        .iter()
+        .filter(|node| matches!(node.kind, NodeKind::Manual | NodeKind::Trigger))
+        .collect();
+    if roots.len() != 1 {
+        checks.push(fail(
+            "missing_root",
+            roots.first().map(|node| node.id.clone()),
+            "Workflow needs exactly one manual or trigger root.",
+            "Keep a single start node and connect every other node from it.",
+        ));
+    }
+    if let Some(root) = roots.first() {
+        let reachable = reachable_from(graph, &root.id);
+        for node in &graph.nodes {
+            if node.id != root.id && incoming.get(node.id.as_str()).copied().unwrap_or(0) == 0 {
+                checks.push(fail(
+                    "orphan_node",
+                    Some(node.id.clone()),
+                    format!("Node {} has no incoming edge.", node.id),
+                    "Connect the node from an upstream output or delete it.",
+                ));
+            }
+            if !reachable.contains(&node.id) {
+                checks.push(fail(
+                    "unreachable_node",
+                    Some(node.id.clone()),
+                    format!("Node {} is unreachable from the root.", node.id),
+                    "Connect the node into the main path or delete it.",
+                ));
+            }
+        }
+        if has_cycle(graph) {
+            checks.push(fail(
+                "cycle",
+                Some(root.id.clone()),
+                "Workflow graph contains a cycle.",
+                "Remove the looping edge so execution can finish.",
+            ));
+        } else if reachable.len() == graph.nodes.len()
+            && checks.iter().all(|check| {
+                !matches!(
+                    check.code.as_str(),
+                    "orphan_node" | "unreachable_node" | "missing_edge_endpoint"
+                )
+            })
+        {
+            checks.push(pass(
+                "topology_ok",
+                Some(root.id.clone()),
+                "Graph topology is connected and acyclic.",
+                "No action needed.",
+            ));
+        }
+    }
+}
+
+fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        match node.kind {
+            NodeKind::Crew => {
+                let empty = node
+                    .crew
+                    .as_ref()
+                    .map(|binding| binding.members.is_empty())
+                    .unwrap_or(true);
+                if empty {
+                    checks.push(fail(
+                        "empty_crew_members",
+                        Some(node.id.clone()),
+                        format!("Crew node {} has no members.", node.id),
+                        "Add at least two crew members in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::Router => {
+                let empty = node
+                    .router
+                    .as_ref()
+                    .map(|binding| binding.provider_chain.is_empty())
+                    .unwrap_or(true);
+                if empty {
+                    checks.push(fail(
+                        "empty_router_chain",
+                        Some(node.id.clone()),
+                        format!("Router node {} has an empty provider chain.", node.id),
+                        "Add at least one provider to the router chain.",
+                    ));
+                }
+            }
+            NodeKind::HumanInput => {
+                let empty = node
+                    .human_input
+                    .as_ref()
+                    .map(|binding| binding.fields.is_empty())
+                    .unwrap_or(true);
+                if empty {
+                    checks.push(fail(
+                        "empty_human_input_fields",
+                        Some(node.id.clone()),
+                        format!("Human input node {} has no form fields.", node.id),
+                        "Add at least one form field in the inspector.",
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn check_providers(
+    store: &SqliteStore,
+    graph: &Workflow,
+    checks: &mut Vec<PreflightCheck>,
+) -> Result<()> {
+    let providers = store.list_model_providers()?;
+    let known: BTreeMap<_, _> = providers
+        .iter()
+        .map(|provider| (provider.id.as_str(), provider))
+        .collect();
+    for node in &graph.nodes {
+        for provider_id in referenced_providers(node) {
+            match known.get(provider_id.as_str()) {
+                None => checks.push(fail(
+                    "missing_provider",
+                    Some(node.id.clone()),
+                    format!(
+                        "Node {} references provider {} which is not registered.",
+                        node.id, provider_id
+                    ),
+                    "Register the provider in Model Providers or pick an existing provider_id.",
+                )),
+                Some(provider) => {
+                    checks.push(pass(
+                        "provider_registered",
+                        Some(node.id.clone()),
+                        format!(
+                            "Provider {} is registered for node {}.",
+                            provider.id, node.id
+                        ),
+                        "No action needed.",
+                    ));
+                    if let Some(env_name) = provider.api_key_env.as_deref() {
+                        let present = secret_configured(Some(env_name));
+                        if present {
+                            checks.push(pass(
+                                "provider_env_set",
+                                Some(node.id.clone()),
+                                format!(
+                                    "Provider {} api_key_env {} is Set.",
+                                    provider.id, env_name
+                                ),
+                                "No action needed.",
+                            ));
+                        } else {
+                            checks.push(fail(
+                                "provider_env_missing",
+                                Some(node.id.clone()),
+                                format!(
+                                    "Provider {} api_key_env {} is Missing.",
+                                    provider.id, env_name
+                                ),
+                                "Set the environment variable in the process environment. Preflight never returns secret values.",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_http_env(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        let Some(binding) = node.http.as_ref() else {
+            continue;
+        };
+        let Some(name) = binding.auth_env_var.as_deref() else {
+            continue;
+        };
+        if secret_configured(Some(name)) {
+            checks.push(pass(
+                "http_env_set",
+                Some(node.id.clone()),
+                format!("HTTP node {} auth_env_var {} is Set.", node.id, name),
+                "No action needed.",
+            ));
+        } else {
+            checks.push(fail(
+                "http_env_missing",
+                Some(node.id.clone()),
+                format!("HTTP node {} auth_env_var {} is Missing.", node.id, name),
+                "Set the environment variable. Preflight reports presence only.",
+            ));
+        }
+    }
+}
+
+fn check_variables(
+    store: &SqliteStore,
+    workspace_id: &str,
+    graph: &Workflow,
+    checks: &mut Vec<PreflightCheck>,
+) -> Result<()> {
+    let vars = store.variable_map(workspace_id)?;
+    let mut missing = BTreeSet::new();
+    for node in &graph.nodes {
+        for name in template_vars(node) {
+            if vars.contains_key(&name) {
+                checks.push(pass(
+                    "variable_present",
+                    Some(node.id.clone()),
+                    format!("Variable {{{{vars.{name}}}}} exists for node {}.", node.id),
+                    "No action needed.",
+                ));
+            } else if missing.insert((node.id.clone(), name.clone())) {
+                checks.push(fail(
+                    "missing_variable",
+                    Some(node.id.clone()),
+                    format!(
+                        "Node {} references missing workspace variable {}.",
+                        node.id, name
+                    ),
+                    "Create the variable in Workspace Variables or update the template.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn referenced_providers(node: &Node) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(binding) = &node.model {
+        ids.push(binding.provider_id.clone());
+    }
+    if let Some(binding) = &node.agent
+        && let Some(provider_id) = &binding.provider_id
+    {
+        ids.push(provider_id.clone());
+    }
+    if let Some(binding) = &node.compare {
+        for candidate in &binding.candidates {
+            if let Some(provider_id) = &candidate.provider_id {
+                ids.push(provider_id.clone());
+            }
+        }
+    }
+    if let Some(binding) = &node.crew {
+        for member in &binding.members {
+            ids.push(member.provider_id.clone());
+        }
+    }
+    if let Some(binding) = &node.router {
+        ids.extend(binding.provider_chain.iter().cloned());
+        if let Some(provider_id) = &binding.default_provider_id {
+            ids.push(provider_id.clone());
+        }
+        for rule in &binding.rules {
+            ids.push(rule.provider_id.clone());
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+fn template_vars(node: &Node) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let encoded = serde_json::to_value(node).unwrap_or(Value::Null);
+    collect_vars(&encoded, &mut names);
+    names
+}
+
+fn collect_vars(value: &Value, names: &mut BTreeSet<String>) {
+    match value {
+        Value::String(text) => {
+            let mut rest = text.as_str();
+            while let Some(start) = rest.find("{{") {
+                let after = &rest[start + 2..];
+                if let Some(end) = after.find("}}") {
+                    let raw = after[..end].trim();
+                    if let Some(name) = raw.strip_prefix("vars.")
+                        && !name.is_empty()
+                    {
+                        names.insert(name.to_owned());
+                    }
+                    rest = &after[end + 2..];
+                } else {
+                    break;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_vars(item, names);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values() {
+                collect_vars(item, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn reachable_from(graph: &Workflow, root: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![root.to_owned()];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        for edge in &graph.edges {
+            if edge.from == id {
+                stack.push(edge.to.clone());
+            }
+        }
+    }
+    seen
+}
+
+fn has_cycle(graph: &Workflow) -> bool {
+    let mut incoming: BTreeMap<&str, usize> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), 0))
+        .collect();
+    for edge in &graph.edges {
+        if let Some(count) = incoming.get_mut(edge.to.as_str()) {
+            *count += 1;
+        }
+    }
+    let mut ready: Vec<&str> = incoming
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| *id)
+        .collect();
+    let mut seen = 0;
+    while let Some(id) = ready.pop() {
+        seen += 1;
+        for edge in &graph.edges {
+            if edge.from == id
+                && let Some(count) = incoming.get_mut(edge.to.as_str())
+            {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    ready.push(edge.to.as_str());
+                }
+            }
+        }
+    }
+    seen != graph.nodes.len()
+}
+
+fn pass(
+    code: &str,
+    node_id: Option<String>,
+    message: impl Into<String>,
+    remediation: &str,
+) -> PreflightCheck {
+    check("pass", code, node_id, message, remediation)
+}
+
+fn fail(
+    code: &str,
+    node_id: Option<String>,
+    message: impl Into<String>,
+    remediation: &str,
+) -> PreflightCheck {
+    check("fail", code, node_id, message, remediation)
+}
+
+fn check(
+    severity: &str,
+    code: &str,
+    node_id: Option<String>,
+    message: impl Into<String>,
+    remediation: &str,
+) -> PreflightCheck {
+    PreflightCheck {
+        severity: severity.into(),
+        code: code.into(),
+        node_id,
+        message: message.into(),
+        remediation: remediation.into(),
+    }
+}
