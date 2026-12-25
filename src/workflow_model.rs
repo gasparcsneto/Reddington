@@ -274,6 +274,7 @@ mod tests {
             notify: None,
             cache: None,
             web_extract: None,
+            data_table: None,
             output_schema: None,
             repair_on_invalid: false,
             retry: None,

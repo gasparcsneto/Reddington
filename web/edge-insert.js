@@ -5,6 +5,7 @@ const INSERT_KINDS = [
   { kind: 'agent', title: 'Agent', group: 'Models' },
   { kind: 'cache', title: 'Cache', group: 'Data' },
   { kind: 'web_extract', title: 'Web Extract', group: 'Data' },
+  { kind: 'data_table', title: 'Data Table', group: 'Data' },
   { kind: 'media', title: 'Media', group: 'Data' },
   { kind: 'knowledge', title: 'Knowledge', group: 'Data' },
   { kind: 'code', title: 'Code', group: 'Logic' },

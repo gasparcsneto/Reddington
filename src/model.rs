@@ -61,6 +61,8 @@ pub struct Workflow {
     pub permission_mode: Option<crate::permission::PermissionMode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<crate::workflow_annotations::Annotation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<crate::workflow_groups::CanvasGroup>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,6 +133,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_extract: Option<crate::workflow_web_extract::WebExtractBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_table: Option<crate::workflow_data_table::DataTableBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repair_on_invalid: bool,
@@ -178,6 +182,7 @@ pub enum NodeKind {
     Notify,
     Cache,
     WebExtract,
+    DataTable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,7 +244,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=25 => self.schema_version,
+            3..=26 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -386,6 +391,11 @@ impl Workflow {
             if node.kind != NodeKind::WebExtract && node.web_extract.is_some() {
                 return Err(Error::Invalid(
                     "web_extract configuration requires a web_extract node".into(),
+                ));
+            }
+            if node.kind != NodeKind::DataTable && node.data_table.is_some() {
+                return Err(Error::Invalid(
+                    "data_table configuration requires a data_table node".into(),
                 ));
             }
             if node
@@ -614,6 +624,14 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::DataTable, None, None, None, None, None) if expected_version >= 26 => {
+                    node.data_table
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("data_table nodes require a data_table binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -625,6 +643,7 @@ impl Workflow {
             return Err(Error::Invalid("expected one MCP preview node".into()));
         }
         crate::workflow_annotations::validate_workflow(self)?;
+        crate::workflow_groups::validate_workflow(self)?;
         let root =
             root.ok_or_else(|| Error::Invalid("manual or trigger root is required".into()))?;
         let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -639,9 +658,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=25, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=26, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=25,
+                    3..=26,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -664,13 +683,14 @@ impl Workflow {
                     | NodeKind::Media
                     | NodeKind::Notify
                     | NodeKind::Cache
-                    | NodeKind::WebExtract,
+                    | NodeKind::WebExtract
+                    | NodeKind::DataTable,
                     Some(Port::Main),
                 ) => true,
-                (4..=25, NodeKind::Wait, Some(Port::Main))
-                | (5..=25, NodeKind::Join, Some(Port::Main))
-                | (6..=25, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=25, NodeKind::Switch, Some(port)) => {
+                (4..=26, NodeKind::Wait, Some(Port::Main))
+                | (5..=26, NodeKind::Join, Some(Port::Main))
+                | (6..=26, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=26, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -678,7 +698,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=25, _, Some(port))
+                (12..=26, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -692,10 +712,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=25, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=26, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=25, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=26, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -1266,6 +1286,39 @@ mod tests {
         let mut old_extract = extracted.clone();
         old_extract.schema_version = 24;
         assert!(old_extract.validate_manual().is_err());
+        let tabulated: Workflow = serde_json::from_value(json!({
+            "schema_version":26,"id":"crm","name":"CRM",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"table","kind":"data_table","data_table":{
+                    "table_name":"research_crm",
+                    "operation":"insert",
+                    "record_template":{"title":"{{input.title}}"}
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"table","to_port":"main"}],
+            "groups":[{"id":"group-store","title":"Storage","color":"emerald","x":20,"y":40,"width":420,"height":180}]
+        }))
+        .unwrap();
+        tabulated.validate_manual().unwrap();
+        let mut old_table = tabulated.clone();
+        old_table.schema_version = 25;
+        assert!(old_table.validate_manual().is_err());
+        let mut legacy: Workflow = serde_json::from_value(json!({
+            "schema_version":25,"id":"reader","name":"Reader",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"page","kind":"web_extract","web_extract":{
+                    "html_input":"<html><title>Hi</title><p>Hello</p></html>",
+                    "mode":"markdown"
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"page","to_port":"main"}]
+        }))
+        .unwrap();
+        legacy.validate_manual().unwrap();
+        legacy.groups = tabulated.groups.clone();
+        assert!(legacy.validate_manual().is_err());
         let previous: Workflow = serde_json::from_value(json!({
             "schema_version":18,"id":"review","name":"Review",
             "nodes":[

@@ -14,6 +14,7 @@ const tabs = [
   { id: 'knowledge', label: 'Knowledge' },
   { id: 'files', label: 'Files' },
   { id: 'cache', label: 'Cache' },
+  { id: 'tables', label: 'Tables' },
   { id: 'published', label: 'Published' },
   { id: 'analytics', label: 'Analytics' },
 ]
@@ -30,7 +31,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenPublished, renderPublished, onUsePrompt }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -372,6 +373,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         if (tab.id === 'variables') onOpenVariables?.()
         if (tab.id === 'files') onOpenFiles?.()
         if (tab.id === 'cache') onOpenCache?.()
+        if (tab.id === 'tables') onOpenTables?.()
         render()
       }
       tabList.append(button)
@@ -412,6 +414,10 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     }
     if (state.tab === 'cache') {
       renderCache?.(list)
+      return
+    }
+    if (state.tab === 'tables') {
+      renderTables?.(list)
       return
     }
     if (state.tab === 'published') {

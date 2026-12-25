@@ -330,6 +330,23 @@ fn execute_pure_graph(
                         output.insert("planned".into(), serde_json::Value::Bool(true));
                     }
                 }
+                NodeKind::DataTable => {
+                    if let Some(binding) = &node.data_table {
+                        let workspace_id = store
+                            .workflow_workspace_id(&workflow.id)
+                            .unwrap_or_else(|_| {
+                                crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
+                            });
+                        output = crate::workflow_data_table::apply_data_table(
+                            store,
+                            binding,
+                            &output,
+                            &workspace_id,
+                            Some(&workflow.id),
+                            plan,
+                        )?;
+                    }
+                }
                 NodeKind::Subworkflow => {
                     let nested_binding = node.subworkflow.as_ref().ok_or_else(|| {
                         Error::Invalid("subworkflow nodes require a binding".into())
