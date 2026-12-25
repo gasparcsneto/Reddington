@@ -43,6 +43,7 @@
       <button id="prompt-library-open" type="button">Prompts</button>
       <button id="eval-suites-open" type="button">Evals</button>
       <button id="variables-open" type="button">Variables</button>
+      <button id="knowledge-open" type="button">Knowledge</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -197,6 +198,46 @@
     </form>
     <div id="prompt-test-variables" class="prompt-test-variables" aria-label="Prompt test variables"></div>
     <pre id="prompt-test-output" aria-label="Rendered prompt preview">Rendered prompts appear here.</pre>
+  </aside>
+  <aside id="knowledge-panel" class="knowledge-drawer" hidden aria-label="Workspace knowledge base">
+    <div class="output-header">
+      <h2 id="knowledge-title">Knowledge</h2>
+      <div class="chat-actions">
+        <button id="knowledge-refresh" type="button">Refresh</button>
+        <button id="knowledge-close" type="button">Close</button>
+      </div>
+    </div>
+    <p class="side-chat-note">Local workspace documents, paragraph chunks, and BM25 search. Secrets are redacted on ingest.</p>
+    <form id="knowledge-create">
+      <label for="knowledge-create-title">Title
+        <input id="knowledge-create-title" maxlength="160" required>
+      </label>
+      <label for="knowledge-create-tags">Tags
+        <input id="knowledge-create-tags" maxlength="128" spellcheck="false" placeholder="studio, rag">
+      </label>
+      <label for="knowledge-create-content">Content
+        <textarea id="knowledge-create-content" rows="6" maxlength="48000" required></textarea>
+      </label>
+      <label for="knowledge-create-file">Upload .md / .txt
+        <input id="knowledge-create-file" type="file" accept=".md,.txt,text/markdown,text/plain">
+      </label>
+      <button class="primary" type="submit">Ingest document</button>
+    </form>
+    <form id="knowledge-search">
+      <label for="knowledge-search-query">Live search
+        <input id="knowledge-search-query" maxlength="512" spellcheck="false" placeholder="Search workspace knowledge">
+      </label>
+      <label for="knowledge-search-tag">Tag filter
+        <input id="knowledge-search-tag" maxlength="32" spellcheck="false">
+      </label>
+      <label for="knowledge-search-top-k">Top K
+        <input id="knowledge-search-top-k" type="number" min="1" max="16" value="5">
+      </label>
+      <button type="submit">Search</button>
+    </form>
+    <div id="knowledge-search-results" aria-label="Knowledge search results"></div>
+    <div id="knowledge-list" aria-label="Knowledge documents"></div>
+    <p id="knowledge-status" role="status"></p>
   </aside>
   <aside id="variables-panel" class="variables-drawer" hidden aria-label="Workspace variables">
     <div class="output-header">
@@ -519,6 +560,7 @@
           <button id="add-compare-node" type="button" data-kind="compare">＋ Compare / Arena</button>
           <button id="add-http-node" type="button" data-kind="http">＋ HTTP request</button>
           <button id="add-transform-node" type="button" data-kind="transform">＋ Transform</button>
+          <button id="add-knowledge-node" type="button" data-kind="knowledge">＋ Knowledge</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -549,6 +591,7 @@
             <button id="chat-open-prompts" type="button">Prompts</button>
             <button id="chat-open-evals" type="button">Evals</button>
             <button id="chat-open-variables" type="button">Variables</button>
+            <button id="chat-open-knowledge" type="button">Knowledge</button>
           </div>
         </div>
         <aside id="side-chat-drawer" class="side-chat-drawer" hidden aria-label="Side Chat">
@@ -579,6 +622,7 @@
         </div>
         <pre id="plan-preview" aria-label="Plan preview">Plan previews appear here.</pre>
         <div id="compare-cards-chat" class="compare-cards" hidden aria-label="Side-by-side comparison cards"></div>
+        <div id="knowledge-citations-chat" class="knowledge-citations" hidden aria-label="Knowledge retrieval citations"></div>
         <section id="delegation-traces" aria-labelledby="delegation-traces-title">
           <h3 id="delegation-traces-title">Delegation traces</h3>
           <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
@@ -1254,6 +1298,37 @@
           <input id="transform-output" maxlength="64" spellcheck="false" value="transformed">
         </label>
         <pre id="transform-node-trace" aria-label="Selected transform trace">Select a run to inspect this transform node.</pre>
+      </section>
+      <section id="knowledge-fields" hidden>
+        <label for="knowledge-operation">Operation
+          <select id="knowledge-operation">
+            <option value="search">search</option>
+            <option value="ingest">ingest</option>
+          </select>
+        </label>
+        <div id="knowledge-search-fields">
+          <label for="knowledge-query">Query
+            <input id="knowledge-query" maxlength="512" spellcheck="false" placeholder="{{input.prompt}}">
+          </label>
+          <label for="knowledge-top-k">Top K
+            <input id="knowledge-top-k" type="number" min="1" max="16" value="5">
+          </label>
+          <label for="knowledge-tag">Tag
+            <input id="knowledge-tag" maxlength="32" spellcheck="false">
+          </label>
+        </div>
+        <div id="knowledge-ingest-fields" hidden>
+          <label for="knowledge-ingest-title">Title
+            <input id="knowledge-ingest-title" maxlength="160">
+          </label>
+          <label for="knowledge-content-template">Content template
+            <textarea id="knowledge-content-template" rows="3" maxlength="16384" spellcheck="false" placeholder="{{input.summary}}"></textarea>
+          </label>
+          <label for="knowledge-tags">Tags
+            <input id="knowledge-tags" maxlength="128" spellcheck="false" placeholder="studio, rag">
+          </label>
+        </div>
+        <div id="knowledge-citations-inspector" class="knowledge-citations" hidden aria-label="Retrieved knowledge citations"></div>
       </section>
       <section id="compare-fields" hidden>
         <label for="compare-prompt-picker">Prompt Picker

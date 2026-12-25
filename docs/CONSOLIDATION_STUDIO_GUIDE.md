@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–14 landed. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–15 landed. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,13 +30,13 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–14 node catalog
+## Schema 1–15 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -56,8 +56,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 12 | Per-node `retry` and `on_error` (`fail`, `continue`, `route_error`) |
 | 13 | Compare / Arena |
 | 14 | HTTP request, Transform |
+| 15 | Knowledge (`search` / `ingest`) |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15.
 
 ## Provider registry and secret hygiene
 
@@ -189,3 +190,16 @@ Non-secret values live in `workspace_variables` and interpolate as `{{vars.KEY}}
 - `GET /api/variables/env-status?workspace_id=...` reports `{ name, is_set, used_by }` for provider, MCP, and HTTP env refs. Values are never returned.
 
 Open the Explorer **Variables** tab, the Chat / Split **Variables** button, or `Cmd/Ctrl+K` → **Open Variables**.
+
+## Workspace knowledge base and RAG
+
+Workspace documents live in `knowledge_documents` and `knowledge_chunks`. Ingest redacts secret material, splits content into ~600–800 character paragraph / sliding-window chunks with overlap, and indexes them with SQLite FTS5 BM25 when available, otherwise a deterministic tokenized BM25 fallback.
+
+- `GET /api/knowledge/documents?workspace_id=...`
+- `POST /api/knowledge/documents` — `title`, `content`, optional `tags` and `source_type`
+- `DELETE /api/knowledge/documents/{id}`
+- `POST /api/knowledge/search` — `workspace_id`, `query`, optional `top_k` and `tag`; returns ranked `chunks` with `score`, `document_id`, `document_title`, `snippet`, plus combined `context_text`
+
+Schema-15 `knowledge` nodes support `search` (interpolates `query` with `{{input.*}}` / `{{vars.*}}` and outputs `{ query, count, chunks, context_text }`) and `ingest` (`title`, `content_template`, `tags`). Search is a safe read. Ingest is mutating: `manual` waits for approval, and `plan` returns a preview without writing SQLite. Pinning, retry / `on_error`, and canvas telemetry apply.
+
+Open the Explorer **Knowledge** tab to paste or upload `.md` / `.txt` documents, inspect tag chips and chunk counts, delete documents, and run the live search tester. Split / Chat shows RAG citation cards with document titles and scores. The Templates gallery includes **RAG Q&A: Knowledge → Compare Arena**. `Cmd/Ctrl+K` includes **Open Knowledge Base** and **Insert Knowledge Node**.

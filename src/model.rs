@@ -107,6 +107,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<crate::workflow_transform::TransformBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge: Option<crate::workflow_knowledge::KnowledgeBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<crate::workflow_resilience::RetryPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_error: Option<crate::workflow_resilience::OnError>,
@@ -139,6 +141,7 @@ pub enum NodeKind {
     Compare,
     Http,
     Transform,
+    Knowledge,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +203,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=14 => self.schema_version,
+            3..=15 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -292,6 +295,11 @@ impl Workflow {
             if node.kind != NodeKind::Transform && node.transform.is_some() {
                 return Err(Error::Invalid(
                     "transform configuration requires a transform node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Knowledge && node.knowledge.is_some() {
+                return Err(Error::Invalid(
+                    "knowledge configuration requires a knowledge node".into(),
                 ));
             }
             if node
@@ -437,6 +445,14 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Knowledge, None, None, None, None, None) if expected_version >= 15 => {
+                    node.knowledge
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("knowledge nodes require a knowledge binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -461,9 +477,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=14, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=15, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=14,
+                    3..=15,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -475,13 +491,14 @@ impl Workflow {
                     | NodeKind::McpTool
                     | NodeKind::Compare
                     | NodeKind::Http
-                    | NodeKind::Transform,
+                    | NodeKind::Transform
+                    | NodeKind::Knowledge,
                     Some(Port::Main),
                 ) => true,
-                (4..=14, NodeKind::Wait, Some(Port::Main))
-                | (5..=14, NodeKind::Join, Some(Port::Main))
-                | (6..=14, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=14, NodeKind::Switch, Some(port)) => {
+                (4..=15, NodeKind::Wait, Some(Port::Main))
+                | (5..=15, NodeKind::Join, Some(Port::Main))
+                | (6..=15, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=15, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -489,7 +506,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=14, _, Some(port))
+                (12..=15, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -503,10 +520,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=14, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=15, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=14, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=15, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -823,6 +840,35 @@ mod tests {
         }))
         .unwrap();
         v1.validate_manual().unwrap();
+    }
+
+    #[test]
+    fn knowledge_nodes_require_schema_fifteen() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":15,"id":"recall","name":"Recall",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"lookup","kind":"knowledge","knowledge":{
+                    "operation":"search","query":"{{input.prompt}}","top_k":4
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"lookup","to_port":"main"}]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut legacy = workflow.clone();
+        legacy.schema_version = 14;
+        assert!(legacy.validate_manual().is_err());
+        let previous: Workflow = serde_json::from_value(json!({
+            "schema_version":14,"id":"fetch","name":"Fetch",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"http","kind":"http","http":{"method":"GET","url":"https://example.test/status"}}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"http","to_port":"main"}]
+        }))
+        .unwrap();
+        previous.validate_manual().unwrap();
     }
 
     #[test]

@@ -25,6 +25,7 @@
   --node-compare: #c46b3a;
   --node-http: #0f766e;
   --node-transform: #a21caf;
+  --node-knowledge: #1d4ed8;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100vh; max-width: 100%; overflow-x: hidden; }
@@ -77,6 +78,7 @@ button:hover:enabled { border-color: #ad3523; }
 .explorer-item[data-kind="compare"] { border-left: 3px solid var(--node-compare); }
 .explorer-item[data-kind="http"] { border-left: 3px solid var(--node-http); }
 .explorer-item[data-kind="transform"] { border-left: 3px solid var(--node-transform); }
+.explorer-item[data-kind="knowledge"] { border-left: 3px solid var(--node-knowledge); }
 .explorer-item[data-kind="mcp_tool"] { border-left: 3px solid var(--node-mcp); }
 .explorer-badge { display: inline-block; margin: 2px 4px 0 0; padding: 1px 6px; border-radius: 999px; font-size: .68rem; background: #efeae2; color: #3d3a36; }
 .explorer-badge-abliterated, .node-badge-abliterated { background: #f3d7c8; }
@@ -137,6 +139,7 @@ h1 { font-size: 1rem; }
 .node-palette button[data-kind="compare"] { border-left: 3px solid var(--node-compare); }
 .node-palette button[data-kind="http"] { border-left: 3px solid var(--node-http); }
 .node-palette button[data-kind="transform"] { border-left: 3px solid var(--node-transform); }
+.node-palette button[data-kind="knowledge"] { border-left: 3px solid var(--node-knowledge); }
 label { display: block; min-width: 0; font-size: .8rem; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px; color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; background: #fffdfa; }
 label > input, label > textarea, label > select { margin-top: 4px; }
@@ -184,6 +187,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node[data-kind="compare"] { border-left-color: var(--node-compare); width: 188px; }
 .graph-node[data-kind="http"] { border-left-color: var(--node-http); width: 188px; }
 .graph-node[data-kind="transform"] { border-left-color: var(--node-transform); width: 180px; }
+.graph-node[data-kind="knowledge"] { border-left-color: var(--node-knowledge); width: 188px; }
 .graph-node[data-kind="mcp_tool"] { border-left-color: var(--node-mcp); }
 .graph-node.run-running { box-shadow: 0 0 0 3px #3d6f8a88, 0 2px 6px #32201518; animation: node-pulse 1.1s ease-in-out infinite; }
 .graph-node.run-awaiting { box-shadow: 0 0 0 3px #c4922acc, 0 2px 6px #32201518; }
@@ -351,8 +355,11 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .analytics-bar span { display: block; height: 100%; background: #3d6f8a; }
 .analytics-run { border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; padding: 6px 8px; font-size: .75rem; }
 #analytics-status[data-error="true"], #discover-models-status[data-error="true"] { color: #8a2b1d; }
-.prompt-drawer, .eval-drawer, .variables-drawer { position: fixed; z-index: 22; top: 7.6rem; right: 0; width: min(520px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
-.prompt-drawer[hidden], .eval-drawer[hidden], .variables-drawer[hidden] { display: none !important; }
+.prompt-drawer, .eval-drawer, .variables-drawer, .knowledge-drawer { position: fixed; z-index: 22; top: 7.6rem; right: 0; width: min(520px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
+.prompt-drawer[hidden], .eval-drawer[hidden], .variables-drawer[hidden], .knowledge-drawer[hidden] { display: none !important; }
+.knowledge-citations { display: grid; gap: 8px; margin: 10px 0; }
+.knowledge-citation { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfa; }
+#knowledge-status[data-error="true"] { color: #8a2b1d; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; }
 .checkbox-row input { width: auto; }
 .prompt-library-list, .eval-provider-list { display: grid; gap: 6px; }

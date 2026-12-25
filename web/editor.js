@@ -26,6 +26,7 @@ import { nodePinning } from './node-pinning.js'
 import { promptLibrary } from './prompt-library.js'
 import { evalSuites } from './eval-suites.js'
 import { workspaceVariables } from './workspace-variables.js'
+import { knowledgeBase } from './knowledge-base.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -55,6 +56,7 @@ let pinning
 let prompts
 let evals
 let variables
+let knowledge
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -154,6 +156,8 @@ const explorer = visualExplorer({
   onOpenPrompts: () => prompts?.open(),
   onOpenVariables: () => variables?.open(),
   renderVariables: host => variables?.renderExplorer(host),
+  onOpenKnowledge: () => knowledge?.open(),
+  renderKnowledge: host => knowledge?.renderExplorer(host),
   onOpenEvals: () => evals?.open(),
   onUsePrompt: (template) => {
     prompts?.select(template.id)
@@ -241,6 +245,8 @@ byId('chat-open-prompts')?.addEventListener('click', () => prompts.open())
 byId('chat-open-evals')?.addEventListener('click', () => evals.open())
 variables = workspaceVariables({ request, scoped, message })
 byId('chat-open-variables')?.addEventListener('click', () => variables.open())
+knowledge = knowledgeBase({ request, scoped, message })
+byId('chat-open-knowledge')?.addEventListener('click', () => knowledge.open())
 let inference
 let effect
 let effectRequest
@@ -579,7 +585,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -702,6 +708,15 @@ function draw() {
       transformBadge.className = 'node-badge'
       transformBadge.textContent = node.transform?.operation ?? 'pick'
       badges.append(transformBadge)
+    }
+    if (node.kind === 'knowledge') {
+      const knowledgeBadge = document.createElement('span')
+      knowledgeBadge.className = 'node-badge'
+      const binding = node.knowledge ?? {}
+      knowledgeBadge.textContent = binding.operation === 'ingest'
+        ? `ingest · ${binding.title ?? 'document'}`
+        : `search · top ${binding.top_k ?? 5}`
+      badges.append(knowledgeBadge)
     }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
@@ -827,6 +842,7 @@ function renderInspector() {
   pinning.fillInspector(selected)
   byId('http-fields').hidden = selected?.kind !== 'http'
   byId('transform-fields').hidden = selected?.kind !== 'transform'
+  knowledge?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
   renderHttpTrace(selected)
@@ -935,6 +951,7 @@ function renderInspector() {
   byId('add-compare-node').hidden = state.doc.schema_version === 2
   byId('add-http-node').hidden = state.doc.schema_version === 2
   byId('add-transform-node').hidden = state.doc.schema_version === 2
+  byId('add-knowledge-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1223,6 +1240,7 @@ function storeInspector() {
   storeCompare()
   storeHttp()
   storeTransform()
+  storeKnowledge()
   storeResilience()
   storeNodePermission()
   pinning.storeInspector()
@@ -1294,6 +1312,16 @@ function fillTransformInspector(node) {
   byId('transform-value').value = binding.value === undefined ? '' : JSON.stringify(binding.value)
   byId('transform-defaults').value = binding.defaults ? JSON.stringify(binding.defaults, null, 2) : ''
   byId('transform-output').value = binding.output_field ?? 'transformed'
+}
+
+function storeKnowledge() {
+  const node = selectedNode()
+  if (node?.kind !== 'knowledge') return
+  const next = knowledge.readInspector()
+  if (JSON.stringify(node.knowledge) !== JSON.stringify(next)) ergonomics?.record()
+  node.knowledge = next
+  bumpSchema(15)
+  markDirty()
 }
 
 function storeTransform() {
@@ -1879,6 +1907,11 @@ async function save() {
   for (const node of state.doc.nodes.filter((node) => node.kind === 'transform')) {
     if (!node.transform?.operation) throw new Error(`Choose a transform operation for ${node.id}.`)
   }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'knowledge')) {
+    if (!node.knowledge?.operation) throw new Error(`Choose a knowledge operation for ${node.id}.`)
+    if (node.knowledge.operation === 'search' && !node.knowledge.query) throw new Error(`Enter a knowledge query for ${node.id}.`)
+    if (node.knowledge.operation === 'ingest' && !node.knowledge.title) throw new Error(`Enter a knowledge title for ${node.id}.`)
+  }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'mcp_pure')) {
     const capability = workflowMcp.capability
     const { text, limit } = node.mcp.arguments
@@ -1930,6 +1963,7 @@ function drawRun(run) {
   renderWorkflowMcp()
   resilience.load(run.id, graph).then(() => resilience.renderInspector(state.selected)).catch(() => {})
   compare.renderRun(run).catch(() => {})
+  knowledge?.renderRun(run)
 }
 
 function renderWaits(steps) {
@@ -2477,6 +2511,7 @@ const NODE_BUTTONS = {
   compare: 'add-compare-node',
   http: 'add-http-node',
   transform: 'add-transform-node',
+  knowledge: 'add-knowledge-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2533,6 +2568,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Prompt Library', hint: 'Browse, create, and test reusable prompts', keywords: ['prompt', 'template', 'library'], run: () => { explorer.showTab('prompts'); return prompts.open() } },
     { group: 'Actions', title: 'Open Eval Suites', hint: 'Build and run multi-model evaluation matrices', keywords: ['eval', 'suite', 'matrix', 'score'], run: () => { explorer.showTab('evals'); return evals.open() } },
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
+    { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
+    { group: 'Add Nodes', title: 'Insert Knowledge Node', hint: 'Search or ingest the workspace knowledge base', keywords: ['knowledge', 'rag', 'insert'], run: () => insertStudioNode('knowledge') },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
@@ -2697,6 +2734,7 @@ function addNode(config) {
   if (state.doc.schema_version < 12 && (config.retry || config.on_error)) bumpSchema(12)
   if (config.kind === 'compare' && state.doc.schema_version < 13) bumpSchema(13)
   if ((config.kind === 'http' || config.kind === 'transform') && state.doc.schema_version < 14) bumpSchema(14)
+  if (config.kind === 'knowledge' && state.doc.schema_version < 15) bumpSchema(15)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -2953,6 +2991,21 @@ byId('add-transform-node').onclick = action(() => {
   })
   byId('transform-operation').focus()
 })
+byId('add-knowledge-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'knowledge',
+    knowledge: { operation: 'search', query: '{{input.prompt}}', top_k: 5 },
+  })
+  byId('knowledge-query').focus()
+})
+for (const id of ['knowledge-operation', 'knowledge-query', 'knowledge-top-k', 'knowledge-tag', 'knowledge-ingest-title', 'knowledge-content-template', 'knowledge-tags']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeKnowledge()
+    knowledge?.fillInspector(selectedNode())
+    draw()
+  }))
+}
 byId('compare-add-candidate')?.addEventListener('click', action(() => {
   const node = selectedNode()
   if (node?.kind !== 'compare') return

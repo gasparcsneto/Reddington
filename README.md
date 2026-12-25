@@ -33,7 +33,7 @@ The Studio on `consolidate/v0.1-editor` is one workspace with two equally comple
 cargo run --locked
 ```
 
-Open **http://127.0.0.1:3217**. Full Studio usage, schema 1–14 nodes, permission modes, teleport, and the compare arena are in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
+Open **http://127.0.0.1:3217**. Full Studio usage, schema 1–15 nodes, permission modes, teleport, the compare arena, and the workspace knowledge base are in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
 
 ---
 
