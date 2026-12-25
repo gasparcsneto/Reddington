@@ -1,0 +1,73 @@
+//! HTTP admission for expression preview and upstream field discovery.
+use crate::identity::{self, Access};
+use crate::{ApiResult, Store, db};
+use axum::extract::{Path, RawQuery, State};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use reddington::model::Error;
+use reddington::studio_expressions::{PreviewRequest, PreviewResponse, UpstreamFields};
+
+pub fn routes() -> Router<Store> {
+    Router::new()
+        .route("/api/expressions/preview", post(preview_expression))
+        .route(
+            "/api/workflows/{workflow_id}/nodes/{node_id}/upstream-fields",
+            get(upstream_fields),
+        )
+}
+
+fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
+    if identity.is_some() && !access.authenticated_operator() {
+        return Err(Error::Forbidden);
+    }
+    if !access.operator() {
+        return Err(Error::Forbidden);
+    }
+    let actor = access.actor();
+    if !reddington::model::valid_id(actor) {
+        return Err(Error::Forbidden);
+    }
+    Ok(())
+}
+
+fn query_value(query: Option<&str>, key: &str) -> Option<String> {
+    let query = query?;
+    for pair in query.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        let name = parts.next().unwrap_or("");
+        let value = parts.next().unwrap_or("");
+        if name == key {
+            return Some(value.replace('+', " "));
+        }
+    }
+    None
+}
+
+async fn preview_expression(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Json(request): Json<PreviewRequest>,
+) -> ApiResult<Json<PreviewResponse>> {
+    operator(&access, &identity)?;
+    Ok(Json(
+        db(store, move |store| store.preview_expression(&request)).await?,
+    ))
+}
+
+async fn upstream_fields(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((workflow_id, node_id)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<UpstreamFields>> {
+    operator(&access, &identity)?;
+    let workspace_id = query_value(query.as_deref(), "workspace_id");
+    Ok(Json(
+        db(store, move |store| {
+            store.upstream_fields(&workflow_id, &node_id, workspace_id.as_deref())
+        })
+        .await?,
+    ))
+}

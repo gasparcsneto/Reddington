@@ -80,6 +80,7 @@ function authHeaders() {
   const headers = { 'Content-Type': 'application/json' }
   const token = document.getElementById('runner-token')?.value.trim()
   if (token) headers.Authorization = `Bearer ${token}`
+  headers['X-Reddington-Source'] = 'app'
   return headers
 }
 

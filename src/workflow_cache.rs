@@ -406,6 +406,8 @@ pub fn apply_cache(
     let vars = workflow_id
         .map(|id| store.vars_for_workflow(id).unwrap_or_default())
         .unwrap_or_default();
+    let scoped_owned = workflow_id.map(|id| store.scoped_input_for_workflow(id, input));
+    let scoped = scoped_owned.as_ref().unwrap_or(input);
     if plan {
         let mut extra = Payload::new();
         extra.insert("planned".into(), Value::Bool(true));
@@ -417,10 +419,12 @@ pub fn apply_cache(
     }
     match binding.mode {
         CacheMode::Get | CacheMode::GetOrPass => {
-            store.cache_get(workspace_id, binding, input, &vars)
+            store.cache_get(workspace_id, binding, input, scoped, &vars)
         }
-        CacheMode::Set => store.cache_set(workspace_id, binding, input, &vars),
-        CacheMode::Invalidate => store.cache_invalidate(workspace_id, binding, input, &vars),
+        CacheMode::Set => store.cache_set(workspace_id, binding, input, scoped, &vars),
+        CacheMode::Invalidate => {
+            store.cache_invalidate(workspace_id, binding, input, scoped, &vars)
+        }
     }
 }
 
@@ -512,11 +516,12 @@ impl SqliteStore {
         workspace_id: &str,
         binding: &CacheBinding,
         input: &Payload,
+        scoped: &Payload,
         vars: &BTreeMap<String, String>,
     ) -> Result<Payload> {
         let now = now_ms();
         self.purge_expired_cache(workspace_id, now)?;
-        let cache_key = interpolate_cache(&binding.key_template, vars, input)?;
+        let cache_key = interpolate_cache(&binding.key_template, vars, scoped)?;
         if cache_key.trim().is_empty() {
             return Err(Error::Invalid(
                 "cache key resolved to an empty value".into(),
@@ -561,17 +566,18 @@ impl SqliteStore {
         workspace_id: &str,
         binding: &CacheBinding,
         input: &Payload,
+        scoped: &Payload,
         vars: &BTreeMap<String, String>,
     ) -> Result<Payload> {
         let now = now_ms();
         self.purge_expired_cache(workspace_id, now)?;
-        let cache_key = interpolate_cache(&binding.key_template, vars, input)?;
+        let cache_key = interpolate_cache(&binding.key_template, vars, scoped)?;
         if cache_key.trim().is_empty() {
             return Err(Error::Invalid(
                 "cache key resolved to an empty value".into(),
             ));
         }
-        let rendered = interpolate_cache(&binding.value_template, vars, input)?;
+        let rendered = interpolate_cache(&binding.value_template, vars, scoped)?;
         if contains_secret_material(&rendered) || contains_secret_material(&cache_key) {
             return Err(Error::Invalid(
                 "cache entries cannot include secret material".into(),
@@ -639,6 +645,7 @@ impl SqliteStore {
         workspace_id: &str,
         binding: &CacheBinding,
         input: &Payload,
+        scoped: &Payload,
         vars: &BTreeMap<String, String>,
     ) -> Result<Payload> {
         let now = now_ms();
@@ -650,7 +657,7 @@ impl SqliteStore {
                 params![workspace_id, binding.namespace],
             )?
         } else {
-            let cache_key = interpolate_cache(&binding.key_template, vars, input)?;
+            let cache_key = interpolate_cache(&binding.key_template, vars, scoped)?;
             let hash = key_hash(&cache_key);
             self.connection.execute(
                 "DELETE FROM workspace_cache WHERE workspace_id=?1 AND namespace=?2 AND key_hash=?3",

@@ -194,13 +194,14 @@ async fn invoke_app(
     store: Store,
     app: PublishedApp,
     input: reddington::model::Payload,
+    source: &'static str,
 ) -> Result<(PublishedApp, reddington::model::RunView, i64), Error> {
     let started = now_ms();
     let slug = app.slug.clone();
     let admission = {
         let app = app.clone();
         db(store.clone(), move |store| {
-            store.submit_published_run(&app, input, started)
+            store.submit_published_run_from(&app, input, started, source)
         })
         .await
         .map_err(|error| error.0)?
@@ -236,7 +237,16 @@ async fn run_published(
         Ok(payload) => payload,
         Err(error) => return crate::ApiError::from(error).into_response(),
     };
-    match invoke_app(store, app, payload).await {
+    let source = if headers
+        .get("x-reddington-source")
+        .and_then(|value| value.to_str().ok())
+        == Some("app")
+    {
+        "app"
+    } else {
+        "api"
+    };
+    match invoke_app(store, app, payload, source).await {
         Ok((updated, run, started)) => Json(RunAppResponse {
             ok: run.state == "succeeded",
             slug: updated.slug,
@@ -275,7 +285,7 @@ async fn chat_completions(
         Ok(payload) => payload,
         Err(error) => return crate::ApiError::from(error).into_response(),
     };
-    match invoke_app(store, app, payload).await {
+    match invoke_app(store, app, payload, "api").await {
         Ok((updated, run, started)) => {
             Json(openai_completion(&updated, &run, started)).into_response()
         }

@@ -613,3 +613,19 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .eval-cell-pass { background: #dcead8; color: #215c2e; }
 .eval-cell-fail { background: #f3d0c8; color: #8a2b1d; }
 #prompt-library-status[data-error="true"], #eval-suites-status[data-error="true"] { color: #8a2b1d; }
+.expression-field { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: start; }
+.expression-map-btn { min-width: 34px; height: 28px; padding: 0 6px; font-weight: 700; }
+.expression-picker { position: fixed; right: 24px; top: 88px; z-index: 40; width: min(420px, calc(100vw - 32px)); max-height: min(72vh, 640px); overflow: auto; background: #fffdfa; border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 32px #32201530; padding: 12px; display: grid; gap: 8px; }
+.expression-picker[hidden] { display: none; }
+.expression-picker-groups { display: grid; gap: 8px; max-height: 280px; overflow: auto; }
+.expression-picker-group h3 { margin: 0 0 4px; font-size: .78rem; color: var(--muted); }
+.expression-picker-item { display: grid; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--edge); border-radius: 7px; background: #fff; padding: 6px 8px; }
+.expression-picker-item code { font-size: .78rem; }
+.expression-picker-item span { color: var(--muted); font-size: .72rem; overflow-wrap: anywhere; }
+.expression-picker-preview { border: 1px solid var(--edge); border-radius: 7px; padding: 8px; background: #f7f3ea; white-space: pre-wrap; overflow-wrap: anywhere; }
+.expression-preview-unresolved { color: #9a5b00; font-weight: 650; margin-top: 6px; }
+.dlq-card { display: grid; gap: 6px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfa; padding: 10px; }
+.dlq-meta { color: var(--muted); font-size: .75rem; }
+.dlq-node-badge { display: inline-block; width: fit-content; font-size: .72rem; padding: 1px 7px; border-radius: 999px; background: #f3d0c8; color: #8a2b1d; }
+.dlq-input-editor { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
+.graph-node.dlq-failed { box-shadow: 0 0 0 3px #c2410c80, 0 0 0 7px #c2410c33; border-color: #c2410c; }

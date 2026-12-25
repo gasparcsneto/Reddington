@@ -29,6 +29,8 @@ mod skill_registry_api;
 mod skills_api;
 mod studio_analytics_api;
 mod studio_budget_api;
+mod studio_dlq_api;
+mod studio_expressions_api;
 mod studio_live_api;
 mod studio_system_api;
 mod studio_triggers_api;
@@ -1295,6 +1297,24 @@ fn app(
             }),
         )
         .route(
+            "/expression-picker.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/expression-picker.js"),
+                )
+            }),
+        )
+        .route(
+            "/dlq-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/dlq-studio.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1362,6 +1382,8 @@ fn app(
         .merge(workspace_files_api::routes())
         .merge(workflow_preflight_api::routes())
         .merge(studio_system_api::routes())
+        .merge(studio_expressions_api::routes())
+        .merge(studio_dlq_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
         .merge(workspace_bundle_api::routes())

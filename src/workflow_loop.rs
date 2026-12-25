@@ -301,7 +301,8 @@ impl SqliteStore {
             ));
         }
         let vars = self.vars_for_workflow(&view.workflow_id)?;
-        match apply_loop(&binding, &vars, &claim.input, dry_run) {
+        let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
+        match apply_loop(&binding, &vars, &scoped, dry_run) {
             Ok(output) => {
                 self.record_loop_progress(claim.run_id, &claim.node.id, &output, now)?;
                 self.finish(claim, &output, now)

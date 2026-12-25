@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workspace_tables::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::studio_dlq::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -321,6 +321,10 @@ impl SqliteStore {
             crate::workspace_tables::migrate(&tx)?;
         }
         crate::workspace_tables::migrate(&tx)?;
+        if version < crate::studio_dlq::SCHEMA_VERSION {
+            crate::studio_dlq::migrate(&tx)?;
+        }
+        crate::studio_dlq::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -880,6 +884,9 @@ impl ExecutionQueue for SqliteStore {
         workflow_wait::resume_due(&tx, now)?;
         permission::settle_open_runs(&tx, now)?;
         crate::workflow_pin::settle_pinned_nodes(&tx, now)?;
+        tx.commit()?;
+        let _ = self.capture_open_failures(now);
+        let tx = self.write()?;
         let row = tx
             .query_row(
                 "SELECT step.run_id,step.node_id,step.parent_id,step.epoch,step.attempt
@@ -1088,6 +1095,7 @@ impl ExecutionQueue for SqliteStore {
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, clock())?;
         let _ = self.refresh_routine_history(clock());
+        let _ = self.capture_open_failures(clock());
         Ok(())
     }
 
@@ -1131,6 +1139,7 @@ impl ExecutionQueue for SqliteStore {
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, now)?;
         let _ = self.refresh_routine_history(now);
+        let _ = self.capture_run_failure(claim.run_id, now);
         Ok(())
     }
 }

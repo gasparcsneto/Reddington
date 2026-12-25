@@ -26,6 +26,9 @@
         Approvals
         <span id="approvals-badge" class="approvals-badge" hidden>0</span>
       </button>
+      <label class="toolbar-field" for="error-workflow-id">Error Fallback Workflow
+        <select id="error-workflow-id" aria-label="Error fallback workflow"></select>
+      </label>
       <label class="toolbar-field" for="permission-mode">Permission
         <select id="permission-mode">
           <option value="manual">Manual</option>
@@ -59,6 +62,10 @@
       </button>
       <button id="cache-manager-open" type="button" aria-haspopup="dialog" aria-controls="cache-manager-drawer">Cache</button>
       <button id="tables-manager-open" type="button" aria-haspopup="dialog" aria-controls="tables-manager-drawer">Tables</button>
+      <button id="dlq-open" type="button" aria-haspopup="dialog" aria-controls="dlq-drawer">
+        DLQ
+        <span id="dlq-badge" class="approvals-badge" hidden>0</span>
+      </button>
       <button id="toggle-profiler" type="button" aria-pressed="false">⏱ Profiler</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
@@ -192,6 +199,9 @@
   <dialog id="preflight-health" class="preflight-health" aria-labelledby="preflight-health-title">
     <h2 id="preflight-health-title">Preflight Health Check</h2>
     <p>Checks providers, env-var presence, <code>{{vars.*}}</code> references, and graph topology. Secret values are never returned.</p>
+    <label class="toolbar-field" for="preflight-error-workflow">Error Fallback Workflow
+      <select id="preflight-error-workflow" aria-label="Preflight error fallback workflow"></select>
+    </label>
     <div id="preflight-summary" class="preflight-summary" aria-label="Preflight summary"></div>
     <ol id="preflight-check-list" class="preflight-check-list" aria-label="Preflight checks"></ol>
     <div class="chat-actions">
@@ -334,6 +344,29 @@
     </label>
     <div id="cache-manager-list" class="notifications-feed-list" aria-label="Cached entries"></div>
   </aside>
+  <aside id="dlq-drawer" class="triggers-drawer" hidden aria-label="Dead-letter queue">
+    <div class="output-header">
+      <h2 id="dlq-title">Dead-Letter Queue</h2>
+      <div class="chat-actions">
+        <button id="dlq-refresh" type="button">Refresh</button>
+        <button id="dlq-close" type="button">Close</button>
+      </div>
+    </div>
+    <p>Failed manual, webhook, cron, API, and published-app runs. Inspect the failed node, replay, or dismiss.</p>
+    <p id="dlq-status" role="status"></p>
+    <div id="dlq-list" class="notifications-feed-list" aria-label="Open dead-letter runs"></div>
+  </aside>
+  <div id="expression-picker" class="expression-picker" hidden role="dialog" aria-label="Map Data expression picker">
+    <div class="output-header">
+      <h2>Map Data</h2>
+      <button id="expression-picker-close" type="button">Close</button>
+    </div>
+    <label for="expression-picker-search">Search tokens
+      <input id="expression-picker-search" maxlength="80" spellcheck="false" placeholder="node, vars, input">
+    </label>
+    <div id="expression-picker-groups" class="expression-picker-groups"></div>
+    <div id="expression-picker-preview" class="expression-picker-preview" aria-live="polite">Preview appears here.</div>
+  </div>
   <aside id="tables-manager-drawer" class="triggers-drawer tables-drawer" hidden aria-label="Workspace data tables">
     <div class="output-header">
       <h2 id="tables-manager-title">Workspace Tables</h2>

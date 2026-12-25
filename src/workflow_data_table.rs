@@ -311,6 +311,8 @@ pub fn apply_data_table(
     let vars = workflow_id
         .map(|id| store.vars_for_workflow(id).unwrap_or_default())
         .unwrap_or_default();
+    let scoped_owned = workflow_id.map(|id| store.scoped_input_for_workflow(id, input));
+    let scoped = scoped_owned.as_ref().unwrap_or(input);
     store.require_workspace(workspace_id)?;
     let table = match store.find_workspace_table_by_name(workspace_id, &binding.table_name)? {
         Some(table) => table,
@@ -320,7 +322,7 @@ pub fn apply_data_table(
                 TableOperation::Insert | TableOperation::Upsert
             ) =>
         {
-            let seed = resolve_record(&binding.record_template, &vars, input)?;
+            let seed = resolve_record(&binding.record_template, &vars, scoped)?;
             store.ensure_workspace_table(workspace_id, &binding.table_name, Some(&seed))?
         }
         None => {
@@ -332,7 +334,7 @@ pub fn apply_data_table(
     };
     match binding.operation {
         TableOperation::Insert => {
-            let record = resolve_record(&binding.record_template, &vars, input)?;
+            let record = resolve_record(&binding.record_template, &vars, scoped)?;
             let row_key = binding
                 .key_field
                 .as_deref()
@@ -360,7 +362,7 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Upsert => {
-            let record = resolve_record(&binding.record_template, &vars, input)?;
+            let record = resolve_record(&binding.record_template, &vars, scoped)?;
             let key_field = binding
                 .key_field
                 .as_deref()
@@ -380,7 +382,7 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Query => {
-            let query = resolved_query(binding, &vars, input)?;
+            let query = resolved_query(binding, &vars, scoped)?;
             let (_, rows) = store.list_workspace_table_rows(&table.id, &query)?;
             let payloads: Vec<Value> = rows.iter().map(row_payload).collect();
             let count = payloads.len() as i64;
@@ -397,7 +399,7 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Count => {
-            let query = resolved_query(binding, &vars, input)?;
+            let query = resolved_query(binding, &vars, scoped)?;
             let count = store.count_workspace_table_rows(&table.id, &query)?;
             merge_output(
                 input,
@@ -412,11 +414,11 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Delete => {
-            let mut query = resolved_query(binding, &vars, input)?;
+            let mut query = resolved_query(binding, &vars, scoped)?;
             if query.filter_field.is_none()
                 && let Some(key_field) = binding.key_field.as_deref()
             {
-                let record = resolve_record(&binding.record_template, &vars, input)?;
+                let record = resolve_record(&binding.record_template, &vars, scoped)?;
                 if let Some(value) = record.get(key_field) {
                     query.filter_field = Some(key_field.to_owned());
                     query.filter_value = Some(match value {

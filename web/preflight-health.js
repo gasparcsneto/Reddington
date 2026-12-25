@@ -19,6 +19,12 @@ export function preflightHealth({ request, scoped, getGraph, getWorkspaceId, jum
   async function open() {
     if (!dialog) return
     dialog.showModal()
+    const source = document.getElementById('error-workflow-id')
+    const target = document.getElementById('preflight-error-workflow')
+    if (source && target) {
+      target.replaceChildren(...[...source.options].map(option => option.cloneNode(true)))
+      target.value = source.value
+    }
     await run()
   }
 

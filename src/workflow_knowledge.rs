@@ -244,6 +244,7 @@ impl SqliteStore {
                 Error::Invalid("knowledge nodes require a knowledge binding".into())
             })?;
         let vars = self.vars_for_workflow(&view.workflow_id)?;
+        let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         let workspace_id = self
             .workflow_workspace_id(&view.workflow_id)
             .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
@@ -252,7 +253,7 @@ impl SqliteStore {
                 let query = interpolate_knowledge(
                     binding.query.as_deref().unwrap_or("{{input.query}}"),
                     &vars,
-                    &claim.input,
+                    &scoped,
                 )?;
                 self.search_knowledge(
                     &workspace_id,
@@ -266,14 +267,14 @@ impl SqliteStore {
                 let title = interpolate_knowledge(
                     binding.title.as_deref().unwrap_or("Untitled"),
                     &vars,
-                    &claim.input,
+                    &scoped,
                 )?;
                 let template = binding
                     .content_template
                     .clone()
                     .unwrap_or_else(|| payload_text(&claim.input));
                 let content = if template.contains("{{") {
-                    interpolate_knowledge(&template, &vars, &claim.input)?
+                    interpolate_knowledge(&template, &vars, &scoped)?
                 } else {
                     template
                 };

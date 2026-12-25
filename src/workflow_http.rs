@@ -500,7 +500,8 @@ impl SqliteStore {
             .as_ref()
             .ok_or_else(|| Error::Invalid("HTTP nodes require an HTTP binding".into()))?;
         let vars = self.vars_for_workflow(workflow_id)?;
-        resolve_request(binding, &vars, input)
+        let scoped = self.scoped_input_for_workflow(workflow_id, input);
+        resolve_request(binding, &vars, &scoped)
     }
 }
 

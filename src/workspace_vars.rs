@@ -209,21 +209,7 @@ pub fn interpolate(
         let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
             let raw = after[..end].trim();
-            let replacement = if let Some(key) = raw.strip_prefix("vars.") {
-                vars.get(key).cloned().unwrap_or_default()
-            } else if let Some(path) = raw.strip_prefix("input.") {
-                payload_lookup(input, path)
-                    .map(stringify)
-                    .unwrap_or_default()
-            } else if valid_variable_key(raw) {
-                vars.get(raw)
-                    .cloned()
-                    .or_else(|| input.get(raw).map(stringify))
-                    .unwrap_or_default()
-            } else {
-                format!("{{{{{raw}}}}}")
-            };
-            output.push_str(&replacement);
+            output.push_str(&resolve_token(raw, vars, input));
             rest = &after[end + 2..];
         } else {
             output.push_str(&rest[start..]);
@@ -236,6 +222,104 @@ pub fn interpolate(
         return Err(Error::Invalid("interpolated text exceeds 16 KiB".into()));
     }
     Ok(output)
+}
+
+pub fn resolve_token(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> String {
+    if let Some(key) = raw.strip_prefix("vars.") {
+        return vars.get(key).cloned().unwrap_or_default();
+    }
+    if let Some(path) = raw.strip_prefix("input.") {
+        return payload_lookup(input, path)
+            .map(stringify)
+            .unwrap_or_default();
+    }
+    if let Some(path) = raw.strip_prefix("trigger.") {
+        return payload_lookup(input, &format!("trigger.{path}"))
+            .or_else(|| payload_lookup(input, path))
+            .or_else(|| {
+                path.strip_prefix("body.")
+                    .and_then(|body| payload_lookup(input, body).or_else(|| input.get(body)))
+            })
+            .map(stringify)
+            .unwrap_or_default();
+    }
+    if let Some(path) = raw.strip_prefix("$node.") {
+        return lookup_node_token(input, path)
+            .map(stringify)
+            .unwrap_or_else(|| format!("{{{{{raw}}}}}"));
+    }
+    if valid_variable_key(raw) {
+        return vars
+            .get(raw)
+            .cloned()
+            .or_else(|| input.get(raw).map(stringify))
+            .unwrap_or_default();
+    }
+    if raw.contains('.')
+        && let Some(value) = payload_lookup(input, raw).or_else(|| lookup_node_token(input, raw))
+    {
+        return stringify(value);
+    }
+    format!("{{{{{raw}}}}}")
+}
+
+fn lookup_node_token<'a>(input: &'a Payload, path: &str) -> Option<&'a Value> {
+    if let Some(nodes) = input.get("$node").and_then(Value::as_object)
+        && let Some(value) = lookup_object_path(nodes, path)
+    {
+        return Some(value);
+    }
+    payload_lookup(input, path)
+}
+
+fn lookup_object_path<'a>(map: &'a Map<String, Value>, path: &str) -> Option<&'a Value> {
+    let mut parts = path.split('.');
+    let first = parts.next()?;
+    let mut current = map.get(first)?;
+    for part in parts {
+        current = current.as_object()?.get(part)?;
+    }
+    Some(current)
+}
+
+pub fn token_is_resolved(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> bool {
+    if let Some(key) = raw.strip_prefix("vars.") {
+        return vars.contains_key(key);
+    }
+    if let Some(path) = raw.strip_prefix("input.") {
+        return payload_lookup(input, path).is_some();
+    }
+    if let Some(path) = raw.strip_prefix("trigger.") {
+        return payload_lookup(input, &format!("trigger.{path}"))
+            .or_else(|| payload_lookup(input, path))
+            .is_some();
+    }
+    if let Some(path) = raw.strip_prefix("$node.") {
+        return lookup_node_token(input, path).is_some();
+    }
+    if valid_variable_key(raw) {
+        return vars.contains_key(raw) || input.contains_key(raw);
+    }
+    raw.contains('.')
+        && (payload_lookup(input, raw).is_some() || lookup_node_token(input, raw).is_some())
+}
+
+pub fn collect_tokens(template: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find("}}") {
+            let raw = after[..end].trim();
+            if !raw.is_empty() && !tokens.iter().any(|item| item == raw) {
+                tokens.push(raw.to_owned());
+            }
+            rest = &after[end + 2..];
+        } else {
+            break;
+        }
+    }
+    tokens
 }
 
 pub fn interpolate_value(
@@ -310,7 +394,8 @@ impl SqliteStore {
         input: &Payload,
     ) -> Result<String> {
         let vars = self.vars_for_workflow(workflow_id)?;
-        interpolate(text, &vars, input)
+        let scoped = self.scoped_input_for_workflow(workflow_id, input);
+        interpolate(text, &vars, &scoped)
     }
 
     pub fn create_workspace_variable(
@@ -508,6 +593,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rendered, "https://example.test/users/42?q=hello");
+        let mut scoped = input.clone();
+        scoped.insert("$node".into(), json!({"start":{"prompt":"Hello mapper"}}));
+        scoped.insert("start".into(), json!({"prompt":"Hello mapper"}));
+        let mapped = interpolate(
+            "{{start.prompt}} / {{$node.start.prompt}} / {{trigger.prompt}}",
+            &vars,
+            &scoped,
+        )
+        .unwrap();
+        assert_eq!(mapped, "Hello mapper / Hello mapper / ");
     }
 
     #[test]

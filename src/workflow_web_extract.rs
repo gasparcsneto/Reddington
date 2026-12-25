@@ -508,7 +508,8 @@ impl SqliteStore {
             .as_ref()
             .ok_or_else(|| Error::Invalid("web_extract nodes require a binding".into()))?;
         let vars = self.vars_for_workflow(workflow_id)?;
-        resolve_binding(binding, &vars, input)
+        let scoped = self.scoped_input_for_workflow(workflow_id, input);
+        resolve_binding(binding, &vars, &scoped)
     }
 
     pub fn settle_web_extract_claim(
