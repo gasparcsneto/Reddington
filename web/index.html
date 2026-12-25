@@ -12,6 +12,20 @@
     <img src="/brand.png" width="118" height="39" alt="Reddington">
     <div class="toolbar" id="workflow-actions">
       <span id="revision-label">Draft</span>
+      <label class="toolbar-field" for="permission-mode">Permission
+        <select id="permission-mode">
+          <option value="manual">Manual</option>
+          <option value="auto" selected>Auto</option>
+          <option value="plan">Plan</option>
+          <option value="full_access">Full access</option>
+        </select>
+      </label>
+      <div class="view-toggle" role="group" aria-label="Studio view">
+        <button type="button" data-studio-view="canvas" aria-pressed="true">Canvas</button>
+        <button type="button" data-studio-view="split" aria-pressed="false">Split</button>
+        <button type="button" data-studio-view="chat" aria-pressed="false">Chat</button>
+      </div>
+      <button id="toggle-explorer" type="button" aria-pressed="true">Explorer</button>
       <button id="save" type="button">Save revision</button>
       <button id="run" class="primary" type="button">Run workflow</button>
     </div>
@@ -29,7 +43,18 @@
       <button id="sign-in" type="submit">Sign in</button>
     </form>
   </section>
-  <main class="layout" id="workspace" hidden>
+  <main class="layout" id="workspace" hidden data-view="canvas">
+    <aside class="explorer" id="visual-explorer" aria-label="Visual explorer">
+      <div class="line">
+        <h1>Explorer</h1>
+      </div>
+      <label for="explorer-search">Search AIs, agents, skills
+        <input id="explorer-search" maxlength="80" spellcheck="false" autocomplete="off">
+      </label>
+      <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Explorer sections"></div>
+      <div id="explorer-list" class="explorer-list"></div>
+      <p id="explorer-status" role="status"></p>
+    </aside>
     <aside class="library" aria-label="Workflow library">
       <div class="line">
         <h1>Workflows</h1>
@@ -68,6 +93,22 @@
           <div id="nodes"></div>
         </div>
       </div>
+      <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
+        <div class="output-header">
+          <h2>Chat / command</h2>
+          <button id="preview-plan" type="button">Preview plan</button>
+        </div>
+        <label for="chat-prompt">Prompt
+          <textarea id="chat-prompt" rows="3" maxlength="8192" placeholder="Run the workflow or preview a plan."></textarea>
+        </label>
+        <div class="chat-actions">
+          <button id="chat-run" class="primary" type="button">Send</button>
+        </div>
+        <pre id="plan-preview" aria-label="Plan preview">Plan previews appear here.</pre>
+        <section id="permission-approvals" hidden>
+          <h3>Pending approvals</h3>
+          <ul id="permission-approval-list"></ul>
+        </section>
       <div class="output-header">
         <h2>Run result</h2>
         <div class="run-controls">
@@ -103,6 +144,7 @@
         <pre id="result" aria-label="Run result">Select a run or execute the workflow.</pre>
         <ol id="events" aria-label="Execution events"></ol>
       </div>
+      </section>
       <details id="workflow-schedules" class="workflow-schedules" hidden>
         <summary>Workflow schedules</summary>
         <p id="schedule-status" role="status"></p>
@@ -595,6 +637,15 @@
         <div id="join-inputs"></div>
         <button id="join-add-input" type="button">Add input</button>
       </section>
+      <label id="node-permission-control" for="node-permission-mode">Permission override
+        <select id="node-permission-mode">
+          <option value="">Workflow default</option>
+          <option value="manual">Manual</option>
+          <option value="auto">Auto</option>
+          <option value="plan">Plan</option>
+          <option value="full_access">Full access</option>
+        </select>
+      </label>
       <section id="llm-fields" hidden>
         <label for="llm-provider">Model provider
           <select id="llm-provider"></select>
