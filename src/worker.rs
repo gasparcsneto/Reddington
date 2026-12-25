@@ -26,7 +26,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Memory
             | NodeKind::Checkpoint
             | NodeKind::Subworkflow
-            | NodeKind::McpTool => {
+            | NodeKind::McpTool
+            | NodeKind::Compare => {
                 return Err(Failure::InvalidOutput);
             }
         }

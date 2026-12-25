@@ -376,7 +376,12 @@ fn templates_instantiate_and_export_import_roundtrip_rejects_secrets() {
     let database = Database::new();
     let mut store = database.open();
     let templates = reddington::workflow_resilience::templates();
-    assert_eq!(templates.len(), 3);
+    assert_eq!(templates.len(), 4);
+    assert!(
+        templates
+            .iter()
+            .any(|item| item.id == "model-arena-standard-vs-abliterated")
+    );
     let created = store
         .instantiate_template("hybrid-standard-abliterated-router")
         .unwrap();

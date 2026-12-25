@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 33;
+const CURRENT_SCHEMA_VERSION: i64 = 34;
 
 struct Database(PathBuf);
 
@@ -37,7 +37,8 @@ impl Drop for Database {
 fn remove_resilience_schema(connection: &rusqlite::Connection) {
     connection
         .execute_batch(
-            "DROP TABLE IF EXISTS studio_workspaces; DROP TABLE workflow_node_telemetry;",
+            "DROP TABLE IF EXISTS workflow_compare_picks; DROP TABLE IF EXISTS workflow_compare_results;
+             DROP TABLE IF EXISTS studio_workspaces; DROP TABLE workflow_node_telemetry;",
         )
         .unwrap();
 }
@@ -838,3 +839,6 @@ mod phase7;
 
 #[path = "durable/phase8.rs"]
 mod phase8;
+
+#[path = "durable/phase9.rs"]
+mod phase9;

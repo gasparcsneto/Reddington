@@ -561,7 +561,12 @@ fn rewrite_workflow_id(workflow: &mut Workflow, id: String) {
 }
 
 pub fn templates() -> Vec<WorkflowTemplate> {
-    vec![hybrid_router(), research_routine(), resilient_pipeline()]
+    vec![
+        hybrid_router(),
+        research_routine(),
+        resilient_pipeline(),
+        crate::workflow_compare::arena_template(),
+    ]
 }
 
 pub fn template(id: &str) -> Result<WorkflowTemplate> {

@@ -1,0 +1,107 @@
+# Consolidated Studio Guide
+
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–13 landed. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+
+## Launch locally
+
+```sh
+cargo run --locked
+```
+
+Open **http://127.0.0.1:3217**. The process serves the Studio UI, REST API, and a local worker. SQLite defaults to `.reddington/workflows.sqlite`.
+
+| Variable | Purpose |
+|---|---|
+| `REDDINGTON_ADDR` | Bind address. Loopback only. |
+| `REDDINGTON_DB` | SQLite path |
+| `REDDINGTON_LLAMA_PORT` | Optional local llama.cpp port for `llama-local` |
+
+The development server assumes a single trusted local operator unless identity is configured.
+
+Studio views:
+
+- **Canvas** — N8N-style graph, palette, inspector, minimap
+- **Split** — canvas plus Chat / command panel
+- **Chat** — Cloudroom-style prompt, plan preview, comparison cards, Side Chat
+
+## Schema 1–13 node catalog
+
+Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
+
+| Schema | Nodes |
+|---|---|
+| 1 | Manual trigger, Set fields |
+| 2 | MCP preview (`mcp_pure`) |
+| 3 | Condition (`true` / `false` ports) |
+| 4 | Timed wait |
+| 5 | Join with named inputs |
+| 6 | Batch |
+| 7 | LLM model |
+| 8 | Agent |
+| 9 | Trigger (manual / schedule / webhook), Memory |
+| 10 | Checkpoint |
+| 11 | Switch, Subworkflow, MCP tool |
+| 12 | Per-node `retry` and `on_error` (`fail`, `continue`, `route_error`) |
+| 13 | Compare / Arena |
+
+Schema 1–12 documents remain valid. Compare nodes require schema 13.
+
+## Provider registry and secret hygiene
+
+Register local and cloud providers as `standard` or `abliterated`. Bindings store `provider_id` and optional `model_id`. Secrets are referenced only through `api_key_env` (an environment variable name). Raw keys, `sk-` material, and `Authorization` headers are rejected or redacted in plans, telemetry, comparison summaries, and exports.
+
+Built-in provider: `llama-local` (`standard`, local).
+
+## Permission modes
+
+Workflow and node modes: `manual`, `auto`, `plan`, `full_access`.
+
+- `auto` — mutating steps wait in the Approvals Inbox
+- `manual` — external and mutating steps wait
+- `plan` — dry-run preview; the workflow is not executed. Node-level `plan` still records planned outputs, including resolved compare candidates, model classes, and permission gates, without side effects
+- `full_access` — no approval gates
+
+## Routines, memory, teleport, Side Chat
+
+Profile routines schedule or webhook-trigger workflows. Memory nodes read, write, and search workspace-scoped notes. Checkpoints save a session snapshot; teleport restores a checkpoint onto a provider, agent, or model class. Side Chat stays isolated from the main run and can promote a note to memory or the main thread.
+
+## Skills and MCP
+
+Publish skills, bind them to LLM / agent nodes, and register MCP connectors (`http`, `stdio`, `builtin`). MCP tool nodes honor approval and plan dry-run. Connector secrets use `api_key_env` only.
+
+## Templates, telemetry, export
+
+Templates gallery includes Hybrid Standard + Abliterated Router, Autonomous Research Routine, Resilient Subworkflow Pipeline, and **Model Arena: Standard vs Abliterated**. Run overlay and `/api/runs/{id}/telemetry` report per-node status, latency, retries, provider, and model class. Export / import keeps env references and rejects raw secrets.
+
+## Live events, Approvals Inbox, workspaces
+
+`GET /api/runs/{id}/events` with `Accept: text/event-stream` streams redacted live events. The Approvals Inbox lists pending gates and can Approve & Resume or Deny. Workspaces isolate workflows, memory, routines, checkpoints, and Side Chat; `default` preserves existing resources.
+
+## Model Compare Arena
+
+A schema-13 `compare` node fans the same prompt across two or more registered providers or agent profiles.
+
+Strategies:
+
+- `all` — return every candidate side by side
+- `fastest` — succeed with the lowest-latency successful candidate
+- `first_ok` — succeed with the first successful candidate
+- `manual_pick` — return every candidate and wait for **Pick Winner**
+
+Each run persists candidate provider / agent id, model class, `latency_ms`, status, redacted output summary, and optional winner. Record a pick with:
+
+```http
+POST /api/runs/{id}/comparisons/{node_id}/winner
+{"candidate_id":"abliterated"}
+```
+
+List results with `GET /api/runs/{id}/comparisons`.
+
+Canvas badges show candidate count, `standard` / `abliterated` mix, and strategy. Inspector and Split / Chat render side-by-side comparison cards with latency pills, model-class badges, and **Pick Winner**.
+
+## Canvas ergonomics
+
+- **Auto-Layout** — left-to-right topological placement
+- **Fit to view** / **Reset view** — frame the graph or restore 100% zoom
+- **Minimap** — bottom-right overview; click to pan
+- **Undo / Redo** — toolbar buttons and `Ctrl+Z` / `Ctrl+Shift+Z` for add, delete, move, connect, layout, and inspector edits

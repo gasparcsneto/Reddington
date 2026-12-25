@@ -250,6 +250,7 @@ mod tests {
             switch: None,
             subworkflow: None,
             mcp_tool: None,
+            compare: None,
             retry: None,
             on_error: None,
             position: None,

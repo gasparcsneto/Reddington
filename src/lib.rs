@@ -30,6 +30,7 @@ pub mod sqlite;
 pub mod studio_workspaces;
 pub mod worker;
 mod workflow_batch;
+pub mod workflow_compare;
 pub mod workflow_conditions;
 mod workflow_join;
 pub mod workflow_mcp;
