@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = agent_profiles::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workspace_routines::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -252,6 +252,9 @@ impl SqliteStore {
         }
         if version < agent_profiles::SCHEMA_VERSION {
             tx.execute_batch(agent_profiles::SCHEMA)?;
+        }
+        if version < crate::workspace_routines::SCHEMA_VERSION {
+            tx.execute_batch(crate::workspace_routines::SCHEMA)?;
         }
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
@@ -596,7 +599,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=8, _) => Ok(()),
+        (1 | 3..=9, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -874,6 +877,7 @@ impl ExecutionQueue for SqliteStore {
         }
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, clock())?;
+        let _ = self.refresh_routine_history(clock());
         Ok(())
     }
 
@@ -899,7 +903,27 @@ impl ExecutionQueue for SqliteStore {
         }
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, now)?;
+        let _ = self.refresh_routine_history(now);
         Ok(())
+    }
+}
+
+impl SqliteStore {
+    pub fn execute_memory_claim(&mut self, claim: &Claim, now: i64) -> Result<()> {
+        let binding = claim
+            .node
+            .memory
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("memory nodes require a memory binding".into()))?;
+        let view = ExecutionQueue::run(self, claim.run_id)?;
+        let workflow =
+            WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
+        let dry_run =
+            crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
+        match self.apply_memory_node(binding, claim.input.clone(), now, dry_run) {
+            Ok(output) => self.finish(claim, &output, now),
+            Err(_) => self.fail(claim, Failure::InvalidOutput, now),
+        }
     }
 }
 

@@ -7,6 +7,7 @@ import { modelProviders } from './model-providers.js'
 import { visualExplorer } from './visual-explorer.js'
 import { studioViews } from './studio-views.js'
 import { agentProfiles } from './agent-profiles.js'
+import { workspaceStudio } from './workspace.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -17,6 +18,7 @@ const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revisio
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const providers = modelProviders(request)
 const agents = agentProfiles(request)
+const workspace = workspaceStudio(request)
 const views = studioViews()
 const explorer = visualExplorer({
   request,
@@ -25,6 +27,22 @@ const explorer = visualExplorer({
   onCreateAgent: async (draft) => {
     await agents.create(draft)
     fillAgentSelects()
+  },
+  onCreateRoutine: async (draft) => {
+    await workspace.createRoutine(draft)
+    await renderWorkspacePanels()
+  },
+  onCreateMemory: async (draft) => {
+    await workspace.createMemory(draft)
+    await renderWorkspacePanels()
+  },
+  onRunRoutine: async (id) => {
+    const result = await workspace.runRoutine(id)
+    await inspectRoutineResult(result)
+  },
+  onPlanRoutine: async (id) => {
+    const result = await workspace.planRoutine(id)
+    await inspectRoutineResult(result)
   },
 })
 let inference
@@ -295,7 +313,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -345,6 +363,24 @@ function draw() {
         badges.append(tag)
       }
     }
+    if (node.kind === 'trigger') {
+      const triggerBadge = document.createElement('span')
+      triggerBadge.className = 'node-badge'
+      const binding = node.trigger ?? { trigger_type: 'manual' }
+      triggerBadge.textContent = binding.trigger_type === 'schedule'
+        ? `schedule · ${binding.schedule ?? ''}`
+        : binding.trigger_type === 'webhook'
+          ? `webhook · ${binding.path ?? ''}`
+          : 'manual'
+      badges.append(triggerBadge)
+    }
+    if (node.kind === 'memory') {
+      const memoryBadge = document.createElement('span')
+      memoryBadge.className = 'node-badge'
+      const binding = node.memory ?? {}
+      memoryBadge.textContent = `${binding.operation ?? 'read'} · ${binding.namespace ?? 'studio'}${binding.key ? `/${binding.key}` : ''}`
+      badges.append(memoryBadge)
+    }
     if (node.model?.skill_id) {
       const skillBadge = document.createElement('span')
       skillBadge.className = 'node-badge'
@@ -352,7 +388,7 @@ function draw() {
       badges.append(skillBadge)
     }
     element.append(badges)
-    const ports = { manual: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
+    const ports = { manual: ['output'], trigger: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }
     for (const port of ports[node.kind] ?? ['input', 'output']) {
       const role = port === 'input' ? 'input' : 'output'
       const name = port === 'input' || port === 'output' ? 'main' : port
@@ -415,7 +451,7 @@ function availableSources(selected) {
 
 function renderInspector() {
   const selected = selectedNode()
-  const editable = Boolean(selected && selected.kind !== 'manual')
+  const editable = Boolean(selected && selected.kind !== 'manual' && selected.kind !== 'trigger')
   const mcp = selected?.mcp
   const condition = selected?.predicate
   const isSet = selected?.kind === 'set'
@@ -439,6 +475,9 @@ function renderInspector() {
   byId('node-permission-mode').value = selected?.permission_mode ?? ''
   byId('llm-fields').hidden = selected?.kind !== 'llm'
   byId('agent-fields').hidden = selected?.kind !== 'agent'
+  byId('trigger-fields').hidden = selected?.kind !== 'trigger'
+  byId('memory-node-fields').hidden = selected?.kind !== 'memory'
+  byId('routine-inspector').hidden = !(selected?.kind === 'trigger' || selected?.kind === 'memory')
   if (selected?.kind === 'agent') {
     fillAgentSelects()
     const binding = selected.agent ?? {}
@@ -454,6 +493,26 @@ function renderInspector() {
     byId('agent-node-depth').value = binding.max_depth ?? ''
     byId('agent-node-output').value = binding.output_field ?? 'reply'
     renderAgentTrace(selected.id, state.traces)
+  }
+  if (selected?.kind === 'trigger') {
+    const binding = selected.trigger ?? { trigger_type: 'manual' }
+    byId('trigger-type').value = binding.trigger_type ?? 'manual'
+    byId('trigger-schedule').value = binding.schedule ?? ''
+    byId('trigger-path').value = binding.path ?? ''
+    byId('trigger-method').value = binding.method ?? 'POST'
+    byId('trigger-secret').value = binding.secret_env ?? ''
+    fillRoutineSelect()
+  }
+  if (selected?.kind === 'memory') {
+    const binding = selected.memory ?? {}
+    byId('memory-node-operation').value = binding.operation ?? 'read'
+    byId('memory-node-namespace').value = binding.namespace ?? 'studio'
+    byId('memory-node-key').value = binding.key ?? ''
+    byId('memory-node-value').value = binding.value !== undefined ? JSON.stringify(binding.value) : ''
+    byId('memory-node-query').value = binding.query ?? ''
+    byId('memory-node-scope').value = binding.scope ?? 'workspace'
+    byId('memory-node-tags').value = (binding.tags ?? []).join(', ')
+    fillRoutineSelect()
   }
   if (selected?.kind === 'llm') {
     const binding = selected.model ?? {}
@@ -478,6 +537,8 @@ function renderInspector() {
   byId('add-batch-node').hidden = state.doc.schema_version === 2
   byId('add-llm-node').hidden = state.doc.schema_version === 2
   byId('add-agent-node').hidden = state.doc.schema_version === 2
+  byId('add-trigger-node').hidden = state.doc.schema_version === 2
+  byId('add-memory-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -732,6 +793,8 @@ function storeInspector() {
   storeBatch()
   storeLlm()
   storeAgent()
+  storeTrigger()
+  storeMemory()
   storeNodePermission()
 }
 
@@ -828,6 +891,147 @@ function storeAgent() {
   markDirty()
 }
 
+function storeTrigger() {
+  const node = selectedNode()
+  if (node?.kind !== 'trigger') return
+  const triggerType = byId('trigger-type').value
+  const trigger = { trigger_type: triggerType }
+  if (triggerType === 'schedule') {
+    const schedule = byId('trigger-schedule').value.trim()
+    if (!schedule) throw new Error('Enter a schedule such as @every 15m.')
+    trigger.schedule = schedule
+  }
+  if (triggerType === 'webhook') {
+    const path = byId('trigger-path').value.trim()
+    if (!path) throw new Error('Enter a webhook path.')
+    trigger.path = path
+    trigger.method = byId('trigger-method').value
+    const secret = byId('trigger-secret').value.trim()
+    if (secret) trigger.secret_env = secret
+  }
+  node.trigger = trigger
+  markDirty()
+}
+
+function storeMemory() {
+  const node = selectedNode()
+  if (node?.kind !== 'memory') return
+  const operation = byId('memory-node-operation').value
+  const memory = {
+    operation,
+    namespace: byId('memory-node-namespace').value.trim() || 'studio',
+    scope: byId('memory-node-scope').value.trim() || 'workspace',
+  }
+  const key = byId('memory-node-key').value.trim()
+  if (key) memory.key = key
+  const tags = byId('memory-node-tags').value.split(',').map(item => item.trim()).filter(Boolean)
+  if (tags.length) memory.tags = tags
+  if (operation === 'write') {
+    const raw = byId('memory-node-value').value.trim()
+    if (!raw) throw new Error('Enter a memory value.')
+    try { memory.value = JSON.parse(raw) } catch { memory.value = raw }
+  }
+  if (operation === 'search') {
+    const query = byId('memory-node-query').value.trim()
+    if (query) memory.query = query
+  }
+  if ((operation === 'read' || operation === 'write' || operation === 'delete') && !memory.key) {
+    throw new Error('Enter a memory key.')
+  }
+  node.memory = memory
+  markDirty()
+}
+
+function addTriggerNode(binding) {
+  if (!state.doc || state.doc.schema_version === 2) return
+  storeInspector()
+  const root = state.doc.nodes.find(node => node.kind === 'manual' || node.kind === 'trigger')
+  if (state.doc.schema_version < 9) {
+    state.doc.schema_version = 9
+    state.doc.edges = state.doc.edges.map(edge => ({
+      ...edge,
+      from_port: edge.from_port ?? 'main',
+      to_port: edge.to_port ?? 'main',
+    }))
+  }
+  if (root) {
+    root.kind = 'trigger'
+    root.trigger = binding
+    delete root.fields
+    state.selected = root.id
+    markDirty()
+    draw()
+    return
+  }
+  addNode({ kind: 'trigger', trigger: binding })
+}
+
+function fillRoutineSelect() {
+  const select = byId('routine-inspector-id')
+  if (!select) return
+  const current = select.value
+  select.replaceChildren()
+  select.add(new Option('Select a routine', ''))
+  for (const routine of workspace.routines()) {
+    select.add(new Option(`${routine.name} · ${routine.id}`, routine.id))
+  }
+  if ([...select.options].some(option => option.value === current)) select.value = current
+}
+
+async function renderWorkspacePanels() {
+  const historyList = byId('routine-history-list')
+  const memoryList = byId('memory-activity-list')
+  if (!historyList || !memoryList) return
+  await workspace.refresh()
+  historyList.replaceChildren()
+  memoryList.replaceChildren()
+  for (const routine of workspace.routines()) {
+    const runs = await workspace.history(routine.id)
+    for (const run of runs.slice(0, 4)) {
+      const item = document.createElement('li')
+      item.textContent = `${routine.name} · ${run.trigger_source} · ${run.status}${run.duration_ms != null ? ` · ${run.duration_ms}ms` : ''}${run.summary ? ` · ${run.summary}` : ''}`
+      historyList.append(item)
+    }
+  }
+  if (!historyList.children.length) {
+    const empty = document.createElement('li')
+    empty.textContent = 'No routine runs yet.'
+    historyList.append(empty)
+  }
+  for (const entry of workspace.memory()) {
+    const item = document.createElement('li')
+    item.textContent = `${entry.namespace}/${entry.key} · ${typeof entry.value === 'string' ? entry.value : JSON.stringify(entry.value)}`
+    memoryList.append(item)
+  }
+  if (!memoryList.children.length) {
+    const empty = document.createElement('li')
+    empty.textContent = 'No workspace memory yet.'
+    memoryList.append(empty)
+  }
+}
+
+async function waitForRun(id) {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const run = await readWorkflowApi(`/api/runs/${id}`)
+    if (terminal.has(run.state) || run.state === 'failed') return run
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  return readWorkflowApi(`/api/runs/${id}`)
+}
+
+async function inspectRoutineResult(result) {
+  if (result.plan) byId('plan-preview').textContent = JSON.stringify(result.plan, null, 2)
+  if (result.run_id) {
+    await watch(result.run_id)
+    await waitForRun(result.run_id)
+  }
+  await renderWorkspacePanels()
+  await explorer.refresh()
+  if (views.mode() === 'canvas') views.apply('split')
+  const history = byId('routine-inspector-history')
+  if (history) history.textContent = JSON.stringify(result.history, null, 2)
+}
+
 async function renderDelegationTraces(runId) {
   const list = byId('delegation-trace-list')
   if (!list) return
@@ -916,7 +1120,7 @@ async function save() {
   storeInspector()
   if (state.doc.schema_version >= 5) {
     for (const node of state.doc.nodes) {
-      if (node.kind === 'manual') continue
+      if (node.kind === 'manual' || node.kind === 'trigger') continue
       for (const port of node.inputs ?? ['main']) {
         if (!state.doc.edges.some(edge => edge.to === node.id && edge.to_port === port)) {
           throw new Error(`Connect ${node.id} · ${port} to a source output.`)
@@ -927,6 +1131,12 @@ async function save() {
   for (const node of state.doc.nodes.filter((node) => node.kind === 'llm')) {
     if (!node.model?.provider_id) throw new Error(`Select a model provider for ${node.id}.`)
     if (!node.model.prompt && !node.model.prompt_path) throw new Error(`Enter a prompt for ${node.id}.`)
+  }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'trigger')) {
+    if (!node.trigger?.trigger_type) throw new Error(`Configure the trigger for ${node.id}.`)
+  }
+  for (const node of state.doc.nodes.filter((node) => node.kind === 'memory')) {
+    if (!node.memory?.operation || !node.memory?.namespace) throw new Error(`Configure memory for ${node.id}.`)
   }
   for (const node of state.doc.nodes.filter((node) => node.kind === 'agent')) {
     if (!node.agent?.profile_id && !node.agent?.provider_id && !node.agent?.harness) {
@@ -1043,6 +1253,7 @@ async function updateRunEvent(id, source, event) {
   if (terminal.has(event.kind.slice(4)) && terminal.has(current.state)) {
     stopStream()
     await refreshHistory()
+    await renderWorkspacePanels()
   }
 }
 
@@ -1492,7 +1703,7 @@ applyView()
 
 byId('previous').onchange = action(({ target }) => {
   const node = selectedNode()
-  if (!node || node.kind === 'manual' || !target.value || !Array.from(target.options).some(({ value }) => value === target.value)) {
+  if (!node || node.kind === 'manual' || node.kind === 'trigger' || !target.value || !Array.from(target.options).some(({ value }) => value === target.value)) {
     throw new Error('Select an available JSON output.')
   }
   storeInspector()
@@ -1513,7 +1724,16 @@ function addNode(config) {
   if (config.kind === 'join' && previousVersion < 5) state.doc.schema_version = 5
   if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
   if (config.kind === 'llm' && state.doc.schema_version < 7) state.doc.schema_version = 7
-  if (config.kind === 'agent') state.doc.schema_version = 8
+  if (config.kind === 'agent' && state.doc.schema_version < 8) state.doc.schema_version = 8
+  if ((config.kind === 'trigger' || config.kind === 'memory') && state.doc.schema_version < 9) {
+    state.doc.schema_version = 9
+    if (previousVersion < 5) {
+      state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: edge.to_port ?? 'main' }))
+    }
+    if (previousVersion < 3) {
+      state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: edge.from_port ?? 'main' }))
+    }
+  }
   if (config.kind === 'condition' && previousVersion === 1) state.doc.schema_version = 3
   if (previousVersion === 1 && state.doc.schema_version >= 3) {
     state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: 'main' }))
@@ -1568,6 +1788,18 @@ function addExplorerNode(entry, position) {
         ...(profile ? { profile_id: profile.id } : { harness, provider_id: 'llama-local' }),
         prompt: `Delegate to ${entry.title} using the workflow input.`,
         output_field: 'reply',
+      },
+    })
+  } else if (entry.tab === 'routines') {
+    addTriggerNode(entry.routine?.trigger ?? { trigger_type: 'manual' })
+  } else if (entry.tab === 'memory') {
+    addNode({
+      kind: 'memory',
+      memory: {
+        operation: 'read',
+        namespace: entry.memory?.namespace ?? 'studio',
+        key: entry.memory?.key ?? 'note',
+        scope: entry.memory?.scope ?? 'workspace',
       },
     })
   } else if (entry.tab === 'skills') {
@@ -1639,6 +1871,15 @@ byId('add-agent-node').onclick = action(() => {
   })
   byId('agent-node-prompt').focus()
 })
+byId('add-trigger-node').onclick = action(() => addTriggerNode({ trigger_type: 'manual' }))
+byId('add-memory-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'memory',
+    memory: { operation: 'write', namespace: 'studio', key: 'note', value: 'ready', scope: 'workspace' },
+  })
+  byId('memory-node-key').focus()
+})
 byId('add-llm-node').onclick = action(() => {
   if (state.doc.schema_version === 2) return
   const provider = providers.providers().find(item => item.enabled && item.kind !== 'acp')
@@ -1669,7 +1910,7 @@ byId('add-mcp-node').onclick = action(() => {
 })
 byId('remove-node').onclick = action(() => {
   const node = selectedNode()
-  if (!node || node.kind === 'manual') return
+  if (!node || node.kind === 'manual' || node.kind === 'trigger') return
   const incoming = state.doc.edges.find((edge) => edge.to === node.id)
   state.doc.nodes = state.doc.nodes.filter((item) => item.id !== node.id)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 1
@@ -1677,7 +1918,7 @@ byId('remove-node').onclick = action(() => {
   state.doc.edges = incoming && node.kind !== 'join'
     ? edges.map(edge => edge.from === node.id ? edgeFrom(incoming.from, edge.to, incoming.from_port, edge.to_port) : edge)
     : edges.filter(edge => edge.from !== node.id)
-  state.selected = incoming?.from ?? state.doc.nodes.find(node => node.kind === 'manual').id
+  state.selected = incoming?.from ?? state.doc.nodes.find(node => node.kind === 'manual' || node.kind === 'trigger').id
   markDirty()
   draw()
 })
@@ -1755,6 +1996,7 @@ async function executeWorkflow() {
   await watch(queued.run_id)
   await refreshPermissionApprovals(queued.run_id)
   await renderDelegationTraces(queued.run_id)
+  await renderWorkspacePanels()
   message(`Run #${queued.run_id} submitted.`)
 }
 byId('run').onclick = action(async () => {
@@ -1767,6 +2009,16 @@ byId('run').onclick = action(async () => {
   }
 })
 byId('preview-plan').onclick = action(previewPlan)
+byId('routine-run').onclick = action(async () => {
+  const id = byId('routine-inspector-id').value
+  if (!id) throw new Error('Select a routine to run.')
+  await inspectRoutineResult(await workspace.runRoutine(id))
+})
+byId('routine-plan').onclick = action(async () => {
+  const id = byId('routine-inspector-id').value
+  if (!id) throw new Error('Select a routine to plan.')
+  await inspectRoutineResult(await workspace.planRoutine(id))
+})
 byId('chat-run').onclick = action(async () => {
   const prompt = byId('chat-prompt').value.trim()
   if (prompt === '/agents') {
@@ -1777,6 +2029,21 @@ byId('chat-run').onclick = action(async () => {
   }
   if (prompt === '/plan') {
     await previewPlan()
+    return
+  }
+  if (prompt === '/routines' || prompt === '/memory') {
+    await renderWorkspacePanels()
+    if (views.mode() === 'canvas') views.apply('split')
+    return
+  }
+  if (prompt.startsWith('/run-routine ')) {
+    const result = await workspace.runRoutine(prompt.slice('/run-routine '.length).trim())
+    await inspectRoutineResult(result)
+    return
+  }
+  if (prompt.startsWith('/plan-routine ')) {
+    const result = await workspace.planRoutine(prompt.slice('/plan-routine '.length).trim())
+    await inspectRoutineResult(result)
     return
   }
   if (prompt) {
@@ -3285,6 +3552,8 @@ async function startWorkspace() {
     await agents.refresh()
     fillAgentSelects()
     await explorer.refresh()
+    await workspace.refresh()
+    await renderWorkspacePanels()
     const saved = await listWorkflows()
     const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)

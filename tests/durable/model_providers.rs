@@ -251,7 +251,7 @@ fn migrates_schema_25_by_adding_the_provider_registry() {
     let previous = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
     previous
         .execute_batch(
-            "DROP TABLE agent_delegation_traces; DROP TABLE agent_profile_events; DROP TABLE agent_profiles; DROP TABLE workflow_permission_gates; DROP TABLE model_provider_events; DROP TABLE model_providers; PRAGMA user_version=25;",
+            "DROP TABLE workspace_routine_runs; DROP TABLE workspace_routines; DROP TABLE workspace_memory; DROP TABLE agent_delegation_traces; DROP TABLE agent_profile_events; DROP TABLE agent_profiles; DROP TABLE workflow_permission_gates; DROP TABLE model_provider_events; DROP TABLE model_providers; PRAGMA user_version=25;",
         )
         .unwrap();
     drop(previous);
