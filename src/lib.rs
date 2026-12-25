@@ -20,6 +20,7 @@ pub mod model_discovery;
 pub mod model_providers;
 pub mod model_turns;
 pub mod oauth_connections;
+pub mod queue_workers;
 pub mod permission;
 pub mod ports;
 pub mod profile_goals;
