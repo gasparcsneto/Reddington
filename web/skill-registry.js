@@ -30,7 +30,19 @@ export function skillRegistry(request) {
     await refresh()
   }
 
+  async function versions(id) {
+    return (await request(`/api/studio-skills/${id}/versions`, undefined, 'GET')).versions
+  }
+
+  async function rollback(id, version) {
+    const restored = await request(`/api/studio-skills/${id}/rollback`, { version })
+    await refresh()
+    return restored
+  }
+
   return {
+    versions,
+    rollback,
     refresh,
     create,
     update,

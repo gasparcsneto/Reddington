@@ -2317,6 +2317,13 @@
         <label for="agent-node-depth">Max delegation depth
           <input id="agent-node-depth" type="number" min="1" max="8" step="1">
         </label>
+        <label for="agent-node-tools">Agent tools (comma separated; empty uses the profile's tools)
+          <input id="agent-node-tools" maxlength="512" spellcheck="false" placeholder="fs_read, fs_write, web_fetch, memory_write">
+        </label>
+        <small id="agent-node-tools-hint" class="field-hint"></small>
+        <label for="agent-node-tool-turns">Max tool calls per step
+          <input id="agent-node-tool-turns" type="number" min="1" max="16" step="1" placeholder="6">
+        </label>
         <label for="agent-node-output">Output field
           <input id="agent-node-output" maxlength="64" spellcheck="false" value="reply">
         </label>

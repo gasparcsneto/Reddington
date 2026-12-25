@@ -207,6 +207,30 @@ const explorer = visualExplorer({
     await skills.setEnabled(skill.id, !skill.enabled)
     await explorer.refresh()
   },
+  onSkillVersions: async (skill, host) => {
+    // Version history written by operators and by agents (skill_create / skill_update).
+    host.querySelector('.skill-versions')?.remove()
+    const list = document.createElement('ul')
+    list.className = 'skill-versions'
+    for (const version of await skills.versions(skill.id)) {
+      const item = document.createElement('li')
+      const label = document.createElement('span')
+      label.textContent = `v${version.version} · ${version.author}${version.note ? ` · ${version.note}` : ''}`
+      const restore = document.createElement('button')
+      restore.type = 'button'
+      restore.textContent = 'Restore'
+      restore.onclick = async event => {
+        event.stopPropagation()
+        await skills.rollback(skill.id, version.version)
+        await explorer.refresh()
+        message(`Skill ${skill.id} restored to v${version.version}.`)
+      }
+      item.append(label, restore)
+      list.append(item)
+    }
+    if (!list.children.length) list.textContent = 'No versions recorded yet.'
+    host.append(list)
+  },
   onSaveConnector: async (draft) => {
     await connectors.create(draft)
     await explorer.refresh()
@@ -1357,6 +1381,9 @@ function renderInspector() {
     byId('agent-node-instructions').value = binding.system_instructions ?? ''
     byId('agent-node-prompt').value = binding.prompt ?? ''
     byId('agent-node-depth').value = binding.max_depth ?? ''
+    byId('agent-node-tools').value = (binding.allowed_tools ?? []).join(', ')
+    byId('agent-node-tool-turns').value = binding.max_tool_iterations ?? ''
+    loadAgentToolCatalog()
     byId('agent-node-output').value = binding.output_field ?? 'reply'
     renderAgentTrace(selected.id, state.traces)
   }
@@ -2181,6 +2208,9 @@ function storeAgent() {
   const output = byId('agent-node-output').value.trim() || 'reply'
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(output)) throw new Error('Use an output field with 1–64 letters, digits, hyphens or underscores.')
   const depth = byId('agent-node-depth').value.trim()
+  const agentTools = byId('agent-node-tools').value.split(',').map(item => item.trim()).filter(Boolean)
+  if (agentTools.some(id => !/^[A-Za-z0-9_-]{1,64}$/.test(id))) throw new Error('Use tool IDs such as fs_read, web_fetch or memory_write.')
+  const toolTurns = byId('agent-node-tool-turns').value.trim()
   const prompt = byId('agent-node-prompt').value.trim()
   const instructions = byId('agent-node-instructions').value.trim()
   node.agent_id = profile || undefined
@@ -2195,6 +2225,8 @@ function storeAgent() {
     ...(instructions ? { system_instructions: instructions } : {}),
     ...(prompt ? { prompt } : {}),
     ...(depth ? { max_depth: Number(depth) } : {}),
+    ...(agentTools.length ? { allowed_tools: agentTools } : {}),
+    ...(toolTurns ? { max_tool_iterations: Number(toolTurns) } : {}),
     output_field: output,
   }
   if (!node.agent.profile_id && !node.agent.provider_id && !node.agent.harness) {
@@ -2328,6 +2360,20 @@ function storeMcpTool() {
     ...(byId('mcp-tool-fail').checked ? { fail_on_error: true } : {}),
   }
   markDirty()
+}
+
+let agentToolCatalog = null
+async function loadAgentToolCatalog() {
+  try {
+    agentToolCatalog ??= await request('/api/agent-tools', undefined, 'GET')
+  } catch { return }
+  const hint = byId('agent-node-tools-hint')
+  const names = agentToolCatalog.tools.map(tool => tool.id).join(', ')
+  const gates = [
+    agentToolCatalog.workspace_configured ? null : 'file tools need REDDINGTON_AGENT_WORKSPACE',
+    agentToolCatalog.shell_enabled ? null : 'shell_run needs REDDINGTON_AGENT_SHELL=1',
+  ].filter(Boolean)
+  hint.textContent = `Available: ${names}.${gates.length ? ` Off on this server: ${gates.join('; ')}.` : ''}`
 }
 
 async function discoverMcpTools() {
