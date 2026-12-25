@@ -153,6 +153,7 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
 
 pub fn dispatch_request(provider: &ModelProvider, prompt: &str) -> DispatchRequest {
     DispatchRequest {
+        system_prompt: None,
         provider: provider.clone(),
         model_id: provider.model_id.clone(),
         prompt: prompt.to_owned(),

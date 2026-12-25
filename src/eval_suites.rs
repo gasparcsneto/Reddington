@@ -472,6 +472,7 @@ pub fn summarize_run(suite: &EvalSuite, results: &[EvalCaseResult]) -> EvalRunSu
 
 pub fn dispatch_request(target: &PreparedEvalTarget, prompt: &str) -> DispatchRequest {
     DispatchRequest {
+        system_prompt: None,
         provider: target.provider.clone(),
         model_id: target.request_model_id.clone(),
         prompt: prompt.to_owned(),

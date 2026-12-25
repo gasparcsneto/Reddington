@@ -14,6 +14,34 @@ const MAX_CONTENT: usize = 16_384;
 const MAX_LIST: usize = 200;
 const MAX_QUERY: usize = 80;
 const UNTITLED: &str = "Untitled thread";
+const MAX_SYSTEM_PROMPT: usize = 4_000;
+pub(crate) const SCHEMA_VERSION: i64 = 52;
+const _: () = assert!(SCHEMA_VERSION > crate::studio_audit::SCHEMA_VERSION);
+
+/// Adds the persisted persona column to chat sessions (idempotent).
+pub(crate) fn migrate_persona(tx: &Transaction<'_>) -> Result<()> {
+    let present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_sessions') WHERE name='system_prompt')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        tx.execute_batch("ALTER TABLE chat_sessions ADD COLUMN system_prompt TEXT;")?;
+    }
+    tx.execute_batch("PRAGMA user_version=52;")?;
+    Ok(())
+}
+
+/// Trims a persona; `None` clears it. Rejects oversized text and secrets.
+fn clean_system_prompt(value: Option<&str>) -> Result<Option<String>> {
+    let Some(text) = value.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if !valid_text(text, MAX_SYSTEM_PROMPT, true) || contains_secret_material(text) {
+        return Err(Error::Invalid("invalid chat system_prompt".into()));
+    }
+    Ok(Some(text.to_owned()))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChatSession {
@@ -27,6 +55,8 @@ pub struct ChatSession {
     pub provider_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
     pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
@@ -85,6 +115,8 @@ pub struct ChatSessionDraft {
     #[serde(default)]
     pub model_id: Option<String>,
     #[serde(default)]
+    pub system_prompt: Option<String>,
+    #[serde(default)]
     pub pinned: Option<bool>,
 }
 
@@ -101,6 +133,8 @@ pub struct ChatSessionUpdate {
     pub provider_id: Option<String>,
     #[serde(default)]
     pub model_id: Option<String>,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
     #[serde(default)]
     pub pinned: Option<bool>,
 }
@@ -175,6 +209,7 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<ChatSession> {
         forked_from_message_id: row.get(9)?,
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
+        system_prompt: row.get(12)?,
     })
 }
 
@@ -197,7 +232,7 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
 
 const SESSION_SELECT: &str =
     "SELECT id, workspace_id, title, mode, workflow_id, provider_id, model_id,
-        pinned, parent_session_id, forked_from_message_id, created_at, updated_at
+        pinned, parent_session_id, forked_from_message_id, created_at, updated_at, system_prompt
  FROM chat_sessions";
 
 const MESSAGE_SELECT: &str = "SELECT id, session_id, role, content, provider_id, model_id, run_id,
@@ -294,14 +329,15 @@ impl SqliteStore {
         if let Some(provider_id) = draft.provider_id.as_deref() {
             self.model_provider(provider_id)?;
         }
+        let system_prompt = clean_system_prompt(draft.system_prompt.as_deref())?;
         let now = now_ms();
         let tx = self.write()?;
         let id = new_id(&tx, "chat")?;
         tx.execute(
             "INSERT INTO chat_sessions(
                 id, workspace_id, title, mode, workflow_id, provider_id, model_id, pinned,
-                parent_session_id, forked_from_message_id, created_at, updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,NULL,?9,?9)",
+                parent_session_id, forked_from_message_id, created_at, updated_at, system_prompt
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,NULL,?9,?9,?10)",
             params![
                 id,
                 workspace_id,
@@ -311,7 +347,8 @@ impl SqliteStore {
                 draft.provider_id,
                 draft.model_id,
                 i64::from(draft.pinned.unwrap_or(false)),
-                now
+                now,
+                system_prompt
             ],
         )?;
         tx.commit()?;
@@ -367,11 +404,15 @@ impl SqliteStore {
             }
             None => current.model_id.clone(),
         };
+        let system_prompt = match update.system_prompt.as_deref() {
+            Some(value) => clean_system_prompt(Some(value))?,
+            None => current.system_prompt.clone(),
+        };
         let pinned = update.pinned.unwrap_or(current.pinned);
         let now = now_ms().max(current.updated_at);
         self.connection.execute(
             "UPDATE chat_sessions SET title=?2, mode=?3, workflow_id=?4, provider_id=?5,
-                    model_id=?6, pinned=?7, updated_at=?8 WHERE id=?1",
+                    model_id=?6, pinned=?7, updated_at=?8, system_prompt=?9 WHERE id=?1",
             params![
                 id,
                 title,
@@ -380,7 +421,8 @@ impl SqliteStore {
                 provider_id,
                 model_id,
                 i64::from(pinned),
-                now
+                now,
+                system_prompt
             ],
         )?;
         self.chat_session(id)
@@ -509,8 +551,8 @@ impl SqliteStore {
         tx.execute(
             "INSERT INTO chat_sessions(
                 id, workspace_id, title, mode, workflow_id, provider_id, model_id, pinned,
-                parent_session_id, forked_from_message_id, created_at, updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10,?10)",
+                parent_session_id, forked_from_message_id, created_at, updated_at, system_prompt
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10,?10,?11)",
             params![
                 id,
                 source.workspace_id,
@@ -521,7 +563,8 @@ impl SqliteStore {
                 source.model_id,
                 source.id,
                 from_message_id,
-                now
+                now,
+                source.system_prompt
             ],
         )?;
         for message in messages.into_iter().take(end + 1) {

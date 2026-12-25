@@ -1434,6 +1434,7 @@ pub fn dispatch_request(
         dispatch.provider.clone()
     };
     crate::workflow_model::DispatchRequest {
+        system_prompt: None,
         model_id: provider.model_id.clone(),
         provider,
         prompt: dispatch.prompt.clone(),

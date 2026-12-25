@@ -16,13 +16,14 @@ export function modelArena({
   message,
   getSelectedNode,
   applyCandidate,
+  streams,
 }) {
   const panel = document.getElementById('model-arena')
   const status = document.getElementById('model-arena-status')
   const candidateHost = document.getElementById('arena-candidate-list')
   const cards = document.getElementById('arena-result-cards')
   const history = document.getElementById('arena-history-list')
-  const state = { run: null, history: [] }
+  const state = { run: null, history: [], streaming: null }
 
   function setStatus(text, error = false) {
     if (!status) return
@@ -100,7 +101,9 @@ export function modelArena({
       meta.className = 'arena-card-meta'
       meta.textContent = `${result.latency_ms} ms · ${result.tokens_in} in / ${result.tokens_out} out · ${money(result.cost_usd)}`
       const output = document.createElement('pre')
-      output.textContent = result.status === 'ok' ? (result.output || '—') : (result.error || 'provider request failed')
+      output.textContent = result.status === 'ok' ? (result.output || '—')
+        : result.status === 'streaming' || result.status === 'pending' ? result.output
+        : (result.error || 'provider request failed')
       const actions = document.createElement('div')
       actions.className = 'chat-actions'
       const vote = document.createElement('button')
@@ -164,15 +167,83 @@ export function modelArena({
       throw new Error('Pick 2 to 4 providers for the Arena.')
     }
     setStatus('Running Arena comparison…')
-    const run = await request(scoped('/api/arena/run'), {
-      prompt,
-      system_prompt: systemPrompt || undefined,
-      candidates,
-    })
+    const payload = { prompt, system_prompt: systemPrompt || undefined, candidates }
+    if (!streams) {
+      const run = await request(scoped('/api/arena/run'), payload)
+      return finishRun(run, false)
+    }
+    const turn = streams.session()
+    state.streaming = turn
+    syncRunButton()
+    let draft = null
+    let finished = null
+    let failure = null
+    const livePre = index => cards?.children[index]?.querySelector('pre')
+    try {
+      await streams.events(scoped('/api/arena/run/stream'), {
+        payload,
+        signal: turn.signal,
+        onEvent(name, data) {
+          if (name === 'start') {
+            turn.started(data.stream_id)
+            draft = {
+              candidates: data.candidates,
+              winner_index: null,
+              results: data.candidates.map((candidate, index) => ({
+                candidate_index: index, provider_id: candidate.provider_id, model_id: candidate.model_id,
+                output: '', status: 'pending', latency_ms: 0, tokens_in: 0, tokens_out: 0, cost_usd: 0,
+              })),
+            }
+            renderCards(draft)
+          }
+          if (!draft) return
+          if (name === 'candidate_start') {
+            draft.results[data.candidate_index].status = 'streaming'
+            if (cards?.children[data.candidate_index]) cards.children[data.candidate_index].dataset.status = 'streaming'
+          }
+          if (name === 'token') {
+            draft.results[data.candidate_index].output += data.delta
+            const pre = livePre(data.candidate_index)
+            if (pre) {
+              pre.textContent = draft.results[data.candidate_index].output
+              pre.scrollTop = pre.scrollHeight
+            }
+          }
+          if (name === 'candidate_done') {
+            draft.results[data.candidate_index] = data.result
+            renderCards(draft)
+          }
+          if (name === 'done') finished = data
+          if (name === 'error') failure = new Error(data.message)
+        },
+      })
+    } catch (error) {
+      if (!turn.stopped) failure = error
+    } finally {
+      state.streaming = null
+      syncRunButton()
+    }
+    if (failure) throw failure
+    if (!finished) {
+      await refreshHistory()
+      setStatus('Arena run stopped.')
+      return null
+    }
+    return finishRun(finished.run, finished.cancelled)
+  }
+
+  function syncRunButton() {
+    const button = document.getElementById('arena-run')
+    if (!button) return
+    button.textContent = state.streaming ? 'Stop' : 'Run Arena'
+    button.dataset.streaming = String(Boolean(state.streaming))
+  }
+
+  async function finishRun(run, cancelled) {
     state.run = run
     renderCards(run)
     await refreshHistory()
-    setStatus(`Arena compared ${run.results.length} models.`)
+    setStatus(cancelled ? 'Arena run stopped.' : `Arena compared ${run.results.length} models.`)
     return run
   }
 
@@ -225,7 +296,13 @@ export function modelArena({
 
   document.getElementById('model-arena-open')?.addEventListener('click', () => open().catch(error => setStatus(error.message, true)))
   document.getElementById('model-arena-close')?.addEventListener('click', close)
-  document.getElementById('arena-run')?.addEventListener('click', () => runArena().catch(error => setStatus(error.message, true)))
+  document.getElementById('arena-run')?.addEventListener('click', () => {
+    if (state.streaming) {
+      state.streaming.stop()
+      return
+    }
+    runArena().catch(error => setStatus(error.message, true))
+  })
   document.getElementById('arena-refresh')?.addEventListener('click', () => refreshHistory().catch(error => setStatus(error.message, true)))
 
   return { open, close, refresh: refreshHistory, renderCandidates }
