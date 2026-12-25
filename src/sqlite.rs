@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::skill_registry::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_resilience::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -262,6 +262,9 @@ impl SqliteStore {
         if version < crate::skill_registry::SCHEMA_VERSION {
             tx.execute_batch(crate::skill_registry::SCHEMA)?;
         }
+        if version < crate::workflow_resilience::SCHEMA_VERSION {
+            tx.execute_batch(crate::workflow_resilience::SCHEMA)?;
+        }
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -393,7 +396,8 @@ pub(crate) fn terminal_failure(
         params![run, now],
     )?;
     event(tx, run, Some(node), "step.dead_letter", now)?;
-    event(tx, run, None, "run.dead_letter", now)
+    event(tx, run, None, "run.dead_letter", now)?;
+    crate::workflow_resilience::refresh_run_telemetry(tx, run, now)
 }
 
 fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
@@ -425,8 +429,15 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
             continue;
         }
         event(tx, run, Some(&node), "step.lease_expired", now)?;
-        if attempt >= MAX_ATTEMPTS {
+        let (workflow_id, revision_number, _, _, _, _, _) = run_row(tx, run)?;
+        let workflow = revision(tx, &workflow_id, Some(revision_number))?.workflow;
+        let limit = workflow
+            .node(&node)
+            .map(crate::workflow_resilience::max_attempts)
+            .unwrap_or(MAX_ATTEMPTS);
+        if attempt >= limit {
             terminal_failure(tx, run, &node, "lease_attempt_limit", now)?;
+            crate::workflow_resilience::refresh_run_telemetry(tx, run, now)?;
         }
     }
     Ok(())
@@ -605,7 +616,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=11, _) => Ok(()),
+        (1 | 3..=12, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -840,6 +851,7 @@ impl ExecutionQueue for SqliteStore {
             "INSERT INTO events(run_id,node_id,kind,time_ms,worker) VALUES(?1,?2,'step.claimed',?3,?4)",
             params![run_id,node_id,now,worker],
         )?;
+        crate::workflow_resilience::mark_started(&tx, run_id, &node_id, now)?;
         tx.commit()?;
         self.refresh_delegation_traces(run_id, now)?;
         Ok(Some(Claim {
@@ -898,8 +910,11 @@ impl ExecutionQueue for SqliteStore {
     fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
-        if cause.retryable() && claim.attempt < MAX_ATTEMPTS {
-            let ready = now.saturating_add(100 * 2_i64.pow(claim.attempt - 1));
+        if crate::workflow_resilience::should_retry(&claim.node, cause.retryable(), claim.attempt) {
+            let ready = now.saturating_add(crate::workflow_resilience::retry_backoff_ms(
+                &claim.node,
+                claim.attempt,
+            ));
             tx.execute(
                 "UPDATE steps SET state='ready',ready_ms=?3,failure=?4,worker=NULL,deadline_ms=NULL
                  WHERE run_id=?1 AND node_id=?2",
@@ -912,8 +927,22 @@ impl ExecutionQueue for SqliteStore {
                 "step.retry_scheduled",
                 now,
             )?;
+            crate::workflow_resilience::refresh_run_telemetry(&tx, claim.run_id, now)?;
         } else {
-            terminal_failure(&tx, claim.run_id, &claim.node.id, cause.code(), now)?;
+            let (workflow_id, revision_number, _, _, _, _, _) = run_row(&tx, claim.run_id)?;
+            let workflow = revision(&tx, &workflow_id, Some(revision_number))?.workflow;
+            if !crate::workflow_resilience::settle_node_failure(
+                &tx,
+                &workflow,
+                claim.run_id,
+                &claim.node,
+                &claim.input,
+                cause.code(),
+                now,
+            )? {
+                terminal_failure(&tx, claim.run_id, &claim.node.id, cause.code(), now)?;
+            }
+            crate::workflow_resilience::refresh_run_telemetry(&tx, claim.run_id, now)?;
         }
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, now)?;
@@ -1037,7 +1066,7 @@ pub(crate) fn finish_step(
         if let Some(choice) = &decision {
             choice.record_selection(tx, run, node, now)?;
         }
-        let selected = decision
+        let mut selected = decision
             .as_ref()
             .map(|choice| choice.port.clone())
             .or_else(|| {
@@ -1045,6 +1074,24 @@ pub(crate) fn finish_step(
                     .as_ref()
                     .and_then(|choice| Port::parse(&choice.branch).ok())
             });
+        if selected.is_none() {
+            let (workflow_id, revision_number): (String, i64) = tx.query_row(
+                "SELECT workflow_id, revision FROM runs WHERE id=?1",
+                [run],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let workflow = revision(tx, &workflow_id, Some(revision_number))?.workflow;
+            if workflow.edges.iter().any(|edge| {
+                edge.from == node
+                    && edge.from_port.as_ref().map(|port| port.as_str()) == Some("error")
+            }) {
+                selected = Some(Port::Main);
+                tx.execute(
+                    "UPDATE steps SET chosen_branch='main' WHERE run_id=?1 AND node_id=?2",
+                    params![run, node],
+                )?;
+            }
+        }
         if let Some(choice) = switch {
             choice.record_selection(tx, run, node, now)?;
         }
@@ -1061,6 +1108,7 @@ pub(crate) fn finish_step(
         )?;
     }
     permission::settle_run(tx, run, now)?;
+    crate::workflow_resilience::refresh_run_telemetry(tx, run, now)?;
     let complete = tx.execute(
         "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
          AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped'))",

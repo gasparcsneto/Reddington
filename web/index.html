@@ -27,6 +27,10 @@
       </div>
       <button id="toggle-explorer" type="button" aria-pressed="true">Explorer</button>
       <button id="save" type="button">Save revision</button>
+      <button id="export-workflow" type="button">Export JSON</button>
+      <button id="import-workflow" type="button">Import JSON</button>
+      <button id="toggle-run-overlay" type="button" aria-pressed="true">Run overlay</button>
+      <button id="clear-run-overlay" type="button">Clear overlay</button>
       <button id="run" class="primary" type="button">Run workflow</button>
     </div>
     <button id="sign-out" type="button" hidden>Sign out</button>
@@ -322,6 +326,10 @@
         <section id="delegation-traces" aria-labelledby="delegation-traces-title">
           <h3 id="delegation-traces-title">Delegation traces</h3>
           <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
+        </section>
+        <section id="run-telemetry-panel" aria-labelledby="run-telemetry-title">
+          <h3 id="run-telemetry-title">Node run telemetry</h3>
+          <ol id="run-telemetry-list" aria-label="Per-node run telemetry"></ol>
         </section>
         <section id="switch-traces" aria-labelledby="switch-traces-title">
           <h3 id="switch-traces-title">Switch decisions</h3>
@@ -871,6 +879,22 @@
         <div id="join-inputs"></div>
         <button id="join-add-input" type="button">Add input</button>
       </section>
+      <section id="resilience-fields">
+        <label for="node-max-retries">Max retries
+          <input id="node-max-retries" type="number" min="0" max="3" step="1" inputmode="numeric">
+        </label>
+        <label for="node-backoff-ms">Retry backoff (ms)
+          <input id="node-backoff-ms" type="number" min="0" max="250" step="1" inputmode="numeric">
+        </label>
+        <label for="node-on-error">On error
+          <select id="node-on-error">
+            <option value="fail">Fail run</option>
+            <option value="continue">Continue</option>
+            <option value="route_error">Route error branch</option>
+          </select>
+        </label>
+        <pre id="node-telemetry" aria-label="Selected node telemetry">Run or plan a workflow to inspect node telemetry.</pre>
+      </section>
       <label id="node-permission-control" for="node-permission-mode">Permission override
         <select id="node-permission-mode">
           <option value="">Workflow default</option>
@@ -1093,6 +1117,9 @@
       </div>
       <button id="remove-node" type="button">Remove selected node</button>
       <section class="initial-input">
+        <label for="workflow-import-json">Workflow JSON bundle
+          <textarea id="workflow-import-json" rows="4" spellcheck="false" placeholder="Paste an exported workflow bundle to import."></textarea>
+        </label>
         <h2>Run input</h2>
         <label for="input">JSON object
           <textarea id="input" rows="6" spellcheck="false">{

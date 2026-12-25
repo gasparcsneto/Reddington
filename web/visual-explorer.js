@@ -7,6 +7,7 @@ const tabs = [
   { id: 'routines', label: 'Routines' },
   { id: 'memory', label: 'Memory' },
   { id: 'checkpoints', label: 'Checkpoints' },
+  { id: 'templates', label: 'Templates' },
 ]
 
 function badge(text, kind) {
@@ -21,7 +22,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector }) {
+export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSaveConnector, onCheckConnector, onUseTemplate }) {
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
   const tabList = document.getElementById('explorer-tabs')
@@ -40,7 +41,7 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
   const skillForm = document.getElementById('skill-create')
   const mcpPanel = document.getElementById('mcp-create-panel')
   const mcpForm = document.getElementById('mcp-create')
-  const state = { catalog: { providers: [], agents: [], skills: [], studio_skills: [], mcp_connectors: [], workflows: [], routines: [], memory: [], checkpoints: [] }, tab: 'providers', editingSkill: null }
+  const state = { catalog: { providers: [], agents: [], skills: [], studio_skills: [], mcp_connectors: [], workflows: [], routines: [], memory: [], checkpoints: [], templates: [] }, tab: 'providers', editingSkill: null }
 
   function setStatus(text, error = false) {
     status.textContent = text
@@ -48,8 +49,9 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
   }
 
   function itemButton(entry) {
-    const button = document.createElement('button')
-    button.type = 'button'
+    const button = document.createElement('div')
+    button.setAttribute('role', 'button')
+    button.tabIndex = 0
     button.className = 'explorer-item'
     button.draggable = entry.tab !== 'workflows'
     button.dataset.kind = entry.kind
@@ -114,6 +116,19 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
       actions.append(teleport, exportButton)
       button.append(actions)
     }
+    if (entry.tab === 'templates') {
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const use = document.createElement('button')
+      use.type = 'button'
+      use.textContent = 'Use Template'
+      use.onclick = event => {
+        event.stopPropagation()
+        onUseTemplate?.(entry.template)
+      }
+      actions.append(use)
+      button.append(actions)
+    }
     if (entry.tab === 'routines') {
       const actions = document.createElement('span')
       actions.className = 'explorer-actions'
@@ -134,9 +149,16 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
       actions.append(run, plan)
       button.append(actions)
     }
-    button.onclick = () => {
+    const activate = () => {
       if (entry.tab === 'workflows') onOpenWorkflow(entry.id)
-      else onAdd(entry)
+      else if (entry.tab !== 'templates') onAdd(entry)
+    }
+    button.onclick = activate
+    button.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        activate()
+      }
     }
     button.addEventListener('dragstart', event => {
       if (entry.tab === 'workflows') {
@@ -258,6 +280,19 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
           checkpoint,
         }))
     }
+    if (state.tab === 'templates') {
+      return (state.catalog.templates ?? [])
+        .filter(template => matches(query, [template.id, template.name, template.summary]))
+        .map(template => ({
+          tab: 'templates',
+          id: template.id,
+          kind: 'trigger',
+          title: template.name,
+          meta: template.summary,
+          badges: [{ text: `schema ${template.schema_version}`, kind: 'workflow' }],
+          template,
+        }))
+    }
     if (state.tab === 'memory') {
       return (state.catalog.memory ?? [])
         .filter(entry => matches(query, [entry.id, entry.namespace, entry.key, entry.scope, ...(entry.tags ?? [])]))
@@ -319,6 +354,11 @@ export function visualExplorer({ request, onAdd, onOpenWorkflow, onCreateAgent, 
   async function refresh() {
     try {
       state.catalog = await request('/api/navigator', undefined, 'GET')
+      try {
+        state.catalog.templates = await request('/api/workflow-templates', undefined, 'GET')
+      } catch {
+        state.catalog.templates = []
+      }
       fillCheckpointSelects()
       const routines = state.catalog.routines?.length ?? 0
       const memory = state.catalog.memory?.length ?? 0

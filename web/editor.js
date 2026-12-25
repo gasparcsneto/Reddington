@@ -12,6 +12,8 @@ import { checkpointStudio } from './checkpoints.js'
 import { sideChatStudio } from './side-chat.js'
 import { skillRegistry } from './skill-registry.js'
 import { mcpConnectors } from './mcp-connectors.js'
+import { workflowResilience } from './workflow-resilience.js'
+import { workflowTemplates } from './workflow-templates.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -27,7 +29,12 @@ const checkpoints = checkpointStudio(request)
 const sideChat = sideChatStudio(request)
 const skills = skillRegistry(request)
 const connectors = mcpConnectors(request)
+const resilience = workflowResilience({ request })
+const templates = workflowTemplates({ request })
 const views = studioViews()
+document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
+  requestAnimationFrame(() => fitGraph())
+})
 const explorer = visualExplorer({
   request,
   onAdd: (entry) => addExplorerNode(entry),
@@ -106,6 +113,13 @@ const explorer = visualExplorer({
   onPlanRoutine: async (id) => {
     const result = await workspace.planRoutine(id)
     await inspectRoutineResult(result)
+  },
+  onUseTemplate: async (template) => {
+    const created = await templates.instantiate(template.id)
+    useDocument(created.workflow.workflow, created.workflow.revision)
+    await listWorkflows()
+    await explorer.refresh()
+    message(`Loaded template ${template.name}.`)
   },
 })
 let inference
@@ -217,6 +231,18 @@ function point(node) {
   return node.position ?? { x: 50, y: 80 }
 }
 
+function bumpSchema(version) {
+  if (!state.doc || state.doc.schema_version >= version) return
+  const previousVersion = state.doc.schema_version
+  state.doc.schema_version = version
+  if (previousVersion < 5) {
+    state.doc.edges = state.doc.edges.map(edge => ({ ...edge, to_port: edge.to_port ?? 'main' }))
+  }
+  if (previousVersion < 3) {
+    state.doc.edges = state.doc.edges.map(edge => ({ ...edge, from_port: edge.from_port ?? 'main' }))
+  }
+}
+
 function markDirty() {
   state.dirty = true
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision} · edited` : 'Draft'
@@ -269,6 +295,33 @@ function resetView() {
   view.scale = 1
   view.x = 0
   view.y = 0
+  applyView()
+}
+
+function fitGraph() {
+  if (!state.doc?.nodes?.length || !viewport) return
+  const rect = viewport.getBoundingClientRect()
+  if (rect.width < 40 || rect.height < 40) return
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const node of state.doc.nodes) {
+    const pos = point(node)
+    minX = Math.min(minX, pos.x)
+    minY = Math.min(minY, pos.y)
+    maxX = Math.max(maxX, pos.x + 190)
+    maxY = Math.max(maxY, pos.y + 130)
+  }
+  const pad = 28
+  const scale = clamp(
+    Math.min((rect.width - pad * 2) / Math.max(1, maxX - minX), (rect.height - pad * 2) / Math.max(1, maxY - minY), 1),
+    minScale,
+    maxScale,
+  )
+  view.scale = scale
+  view.x = pad - minX * scale
+  view.y = pad - minY * scale
   applyView()
 }
 
@@ -491,6 +544,7 @@ function draw() {
       ? ['input', ...((node.switch?.rules ?? []).map(rule => rule.branch)), node.switch?.default_branch ?? 'default']
       : null
     const ports = switchPorts ?? { manual: ['output'], trigger: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }[node.kind] ?? ['input', 'output']
+    if (node.on_error === 'route_error' && !ports.includes('error')) ports.push('error')
     for (const port of ports) {
       const role = port === 'input' ? 'input' : 'output'
       const name = port === 'input' || port === 'output' ? 'main' : port
@@ -539,6 +593,7 @@ function draw() {
   }
   drawWires()
   renderInspector()
+  resilience.paint()
 }
 
 function selectedNode() {
@@ -592,6 +647,11 @@ function renderInspector() {
   byId('subworkflow-fields').hidden = selected?.kind !== 'subworkflow'
   byId('mcp-tool-fields').hidden = selected?.kind !== 'mcp_tool'
   byId('routine-inspector').hidden = !(selected?.kind === 'trigger' || selected?.kind === 'memory')
+  byId('resilience-fields').hidden = !selected || selected.kind === 'manual' || selected.kind === 'trigger'
+  byId('node-max-retries').value = selected?.retry?.max_retries ?? ''
+  byId('node-backoff-ms').value = selected?.retry?.backoff_ms ?? ''
+  byId('node-on-error').value = selected?.on_error ?? 'fail'
+  resilience.renderInspector(selected?.id)
   if (selected?.kind === 'agent') {
     fillAgentSelects()
     const binding = selected.agent ?? {}
@@ -819,10 +879,17 @@ function resetRun() {
   state.traces = []
   const traces = byId('delegation-trace-list')
   if (traces) traces.replaceChildren()
+  const switchList = byId('switch-trace-list')
+  if (switchList) switchList.replaceChildren()
+  const subList = byId('subworkflow-trace-list')
+  if (subList) subList.replaceChildren()
+  const planPreview = byId('plan-preview')
+  if (planPreview) planPreview.textContent = 'Plan previews appear here.'
 }
 
 function useDocument(doc, revision) {
   resetRun()
+  resilience.clear(graph)
   state.doc = doc
   state.revision = revision
   state.selected = doc.nodes[0]?.id ?? null
@@ -833,6 +900,7 @@ function useDocument(doc, revision) {
   showRevision()
   draw()
   byId('runs').replaceChildren()
+  if (views.mode() === 'split') requestAnimationFrame(() => fitGraph())
 }
 
 function newDocument() {
@@ -959,7 +1027,39 @@ function storeInspector() {
   storeSwitch()
   storeSubworkflow()
   storeMcpTool()
+  storeResilience()
   storeNodePermission()
+}
+
+function storeResilience() {
+  const node = selectedNode()
+  if (!node || node.kind === 'manual' || node.kind === 'trigger') return
+  const retries = byId('node-max-retries').value
+  const backoff = byId('node-backoff-ms').value
+  const onError = byId('node-on-error').value
+  if (retries === '' && backoff === '') {
+    if (node.retry) {
+      delete node.retry
+      markDirty()
+    }
+  } else {
+    const maxRetries = Number(retries || 0)
+    const backoffMs = Number(backoff || 0)
+    if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 3) throw new Error('Max retries must be an integer from 0 to 3.')
+    if (!Number.isInteger(backoffMs) || backoffMs < 0 || backoffMs > 250) throw new Error('Retry backoff must be an integer from 0 to 250 ms.')
+    node.retry = { max_retries: maxRetries, backoff_ms: backoffMs }
+    markDirty()
+  }
+  if (!onError || onError === 'fail') {
+    if (node.on_error) {
+      delete node.on_error
+      markDirty()
+    }
+  } else if (node.on_error !== onError) {
+    node.on_error = onError
+    markDirty()
+  }
+  if (node.retry || node.on_error) bumpSchema(12)
 }
 
 function storeNodePermission() {
@@ -1498,6 +1598,7 @@ function drawRun(run) {
   renderBatches(run.steps)
   workflowMcp.run = run
   renderWorkflowMcp()
+  resilience.load(run.id, graph).then(() => resilience.renderInspector(state.selected)).catch(() => {})
 }
 
 function renderWaits(steps) {
@@ -2035,7 +2136,9 @@ byId('source-port').onchange = action(({ target }) => {
   const sourceNode = state.doc.nodes.find(node => node.id === incoming.from)
   const allowed = sourceNode?.kind === 'switch'
     ? [...(sourceNode.switch?.rules ?? []).map(rule => rule.branch), sourceNode.switch?.default_branch ?? 'default']
-    : ['true', 'false']
+    : sourceNode?.on_error === 'route_error'
+      ? ['main', 'error']
+      : ['true', 'false']
   if (!allowed.includes(incoming.from_port) || !allowed.includes(target.value)) return
   incoming.from_port = target.value
   drawWires()
@@ -2049,6 +2152,7 @@ function addNode(config) {
   if (config.kind === 'batch' && previousVersion < 6) state.doc.schema_version = 6
   if (config.kind === 'llm' && state.doc.schema_version < 7) state.doc.schema_version = 7
   if (config.kind === 'agent' && state.doc.schema_version < 8) state.doc.schema_version = 8
+  if (state.doc.schema_version < 12 && (config.retry || config.on_error)) bumpSchema(12)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
     if (previousVersion < 5) {
@@ -2326,6 +2430,33 @@ byId('remove-node').onclick = action(() => {
   draw()
 })
 byId('save').onclick = action(save)
+byId('toggle-run-overlay').onclick = () => {
+  const visible = resilience.toggle(graph)
+  byId('toggle-run-overlay').setAttribute('aria-pressed', String(visible))
+}
+byId('clear-run-overlay').onclick = () => resilience.clear(graph)
+byId('export-workflow').onclick = action(async () => {
+  await save()
+  const bundle = await templates.exportWorkflow(state.doc.id, state.revision)
+  const encoded = JSON.stringify(bundle, null, 2)
+  byId('workflow-import-json').value = encoded
+  try { await navigator.clipboard.writeText(encoded) } catch { /* clipboard may be unavailable */ }
+  message(`Exported workflow ${state.doc.id}.`)
+})
+byId('import-workflow').onclick = action(async () => {
+  const bundle = object(byId('workflow-import-json').value, 'Workflow JSON bundle', workflowJson)
+  const imported = await templates.importWorkflow(bundle)
+  useDocument(imported.workflow, imported.revision)
+  await listWorkflows()
+  await explorer.refresh()
+  message(`Imported workflow ${imported.workflow.id}.`)
+})
+for (const id of ['node-max-retries', 'node-backoff-ms', 'node-on-error']) {
+  byId(id).onchange = action(() => {
+    storeResilience()
+    draw()
+  })
+}
 function syncRunLabel() {
   const plan = (byId('permission-mode').value || 'auto') === 'plan'
   byId('run').textContent = plan ? 'Preview plan' : 'Run workflow'
@@ -2350,6 +2481,8 @@ async function previewPlan() {
   if (state.dirty || !state.revision) await save()
   const plan = await request(`/api/workflows/${state.doc.id}/plan`, { revision: state.revision })
   byId('plan-preview').textContent = JSON.stringify(plan, null, 2)
+  resilience.showPlan(plan, graph)
+  resilience.renderInspector(state.selected)
   const list = byId('delegation-trace-list')
   list.replaceChildren()
   for (const node of plan.nodes.filter(item => item.kind === 'agent')) {
