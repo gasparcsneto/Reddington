@@ -445,6 +445,31 @@ fn check_credential_profiles(
         let Some(profile_id) = node_credential_profile_id(node) else {
             continue;
         };
+        if let Some(oauth) = store.find_oauth_connection(profile_id)? {
+            let status = crate::oauth_connections::status(&oauth);
+            let usable = status["authorized"] == serde_json::json!(true)
+                || status["renewable"] == serde_json::json!(true);
+            if status["client_id_present"] == serde_json::json!(true) && usable {
+                checks.push(pass(
+                    "oauth_connection_ready",
+                    Some(node.id.clone()),
+                    format!(
+                        "Node {} OAuth2 connection {} can obtain a token.",
+                        node.id, oauth.name
+                    ),
+                    "No action needed.",
+                ));
+            } else {
+                checks.push(check(
+                    "warn",
+                    "oauth_connection_not_authorized",
+                    Some(node.id.clone()),
+                    format!("Node {} OAuth2 connection {} holds no token yet.", node.id, oauth.name),
+                    "Set its client environment variables and authorize it in Explorer > Integrations.",
+                ));
+            }
+            continue;
+        }
         match store.credential_profile(profile_id) {
             Ok(profile) => {
                 if profile.workspace_id != workspace_id {

@@ -79,6 +79,7 @@ jobs:
           node --input-type=module --check < web/workflow-tests.js
           node --input-type=module --check < web/agent-trace.js
           node --input-type=module --check < web/audit-feed.js
+          node --input-type=module --check < web/integrations-hub.js
           node --input-type=module --check < web/n8n-shell.js
           node --input-type=module --check < web/token-stream.js
       - name: Format Rust
@@ -148,5 +149,6 @@ jobs:
           python3 tests/studio_phase36_streaming_cancel_smoke.py
           python3 tests/studio_phase37_subworkflow_mcp_smoke.py
           python3 tests/studio_phase38_hermes_agent_smoke.py
+          python3 tests/studio_phase39_integrations_hub_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py

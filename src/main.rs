@@ -1399,6 +1399,15 @@ fn app(
             }),
         )
         .route(
+            "/integrations-hub.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/integrations-hub.js"),
+                )
+            }),
+        )
+        .route(
             "/n8n-shell.js",
             get(|| async {
                 (
