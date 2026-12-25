@@ -1,0 +1,983 @@
+//! Natural-language workflow generation: provider JSON synthesis with a deterministic PT/EN planner.
+use crate::model::{Error, Position, Result, Workflow, valid_id, valid_text};
+use crate::model_providers::{Classification, ModelProvider, contains_secret_material};
+use crate::workflow_compare::CompareCandidate;
+use crate::workflow_model::DispatchRequest;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_PROMPT: usize = 4_096;
+const LAYOUT_X: i32 = 230;
+const LAYOUT_Y: i32 = 140;
+const LAYOUT_ORIGIN_X: i32 = 40;
+const LAYOUT_ORIGIN_Y: i32 = 48;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerateMode {
+    #[default]
+    Replace,
+    Patch,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerateRequest {
+    pub workspace_id: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub current_graph: Option<Value>,
+    #[serde(default)]
+    pub mode: GenerateMode,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NodeSummary {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GenerateResponse {
+    pub workflow: Workflow,
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub nodes: Vec<crate::model::Node>,
+    pub edges: Vec<crate::model::Edge>,
+    pub summary: String,
+    pub source: String,
+    pub node_summary: Vec<NodeSummary>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Intents {
+    knowledge: bool,
+    http: bool,
+    transform: bool,
+    switch: bool,
+    condition: bool,
+    llm: bool,
+    agent: bool,
+    compare: bool,
+    memory: bool,
+    checkpoint: bool,
+}
+
+impl GenerateRequest {
+    pub fn validate(&self) -> Result<()> {
+        if !valid_id(&self.workspace_id) {
+            return Err(Error::Invalid("invalid workspace id".into()));
+        }
+        if !valid_text(&self.prompt, MAX_PROMPT, true) {
+            return Err(Error::Invalid(
+                "prompt must contain 1 to 4096 characters".into(),
+            ));
+        }
+        if contains_secret_material(&self.prompt) {
+            return Err(Error::Invalid(
+                "prompt cannot include raw secret material".into(),
+            ));
+        }
+        if let Some(provider_id) = &self.provider_id
+            && !valid_id(provider_id)
+        {
+            return Err(Error::Invalid("invalid provider id".into()));
+        }
+        Ok(())
+    }
+}
+
+pub fn planner_response(
+    request: &GenerateRequest,
+    providers: &[ModelProvider],
+) -> Result<GenerateResponse> {
+    request.validate()?;
+    let mut workflow = plan_workflow(&request.prompt, providers)?;
+    apply_identity(&mut workflow, request)?;
+    if request.mode == GenerateMode::Patch {
+        workflow = patch_graph(request.current_graph.as_ref(), workflow)?;
+    } else if let Some(current) = request.current_graph.as_ref() {
+        preserve_current_identity(&mut workflow, current);
+    }
+    layout_workflow(&mut workflow);
+    workflow.schema_version = 15;
+    workflow.validate_manual()?;
+    Ok(response_from(
+        workflow,
+        planner_summary(&request.prompt),
+        "planner",
+    ))
+}
+
+pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String {
+    let catalog = providers
+        .iter()
+        .filter(|provider| provider.enabled)
+        .map(|provider| {
+            format!(
+                "{} ({:?}, {:?})",
+                provider.id, provider.classification, provider.locality
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "You generate Reddington schema-15 N8N-style workflow graphs as JSON only.\n\
+         Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
+         schema_version must be 15. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, memory, checkpoint, set.\n\
+         Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
+         Bind llm/compare nodes to registered providers when present: {catalog}.\n\
+         Never include secrets, API keys, or Authorization headers.\n\
+         User request:\n{user_prompt}"
+    )
+}
+
+pub fn dispatch_request(provider: &ModelProvider, prompt: &str) -> DispatchRequest {
+    DispatchRequest {
+        provider: provider.clone(),
+        model_id: provider.model_id.clone(),
+        prompt: prompt.to_owned(),
+        skill_markdown: None,
+    }
+}
+
+pub fn provider_reachable(provider: &ModelProvider) -> bool {
+    provider.enabled
+        && provider.kind != crate::model_providers::ProviderKind::Acp
+        && (!provider.secret_required || provider.secret_configured)
+}
+
+pub fn normalize_provider_graph(
+    reply: &str,
+    request: &GenerateRequest,
+    providers: &[ModelProvider],
+) -> Result<GenerateResponse> {
+    let value =
+        extract_json(reply).ok_or_else(|| Error::Invalid("provider reply was not JSON".into()))?;
+    let mut workflow = workflow_from_value(value)?;
+    bind_providers(&mut workflow, providers);
+    apply_identity(&mut workflow, request)?;
+    if request.mode == GenerateMode::Patch {
+        workflow = patch_graph(request.current_graph.as_ref(), workflow)?;
+    } else if let Some(current) = request.current_graph.as_ref() {
+        preserve_current_identity(&mut workflow, current);
+    }
+    layout_workflow(&mut workflow);
+    workflow.schema_version = 15;
+    workflow.validate_manual()?;
+    Ok(response_from(
+        workflow,
+        format!(
+            "Generated from provider for: {}",
+            truncate(&request.prompt, 120)
+        ),
+        "provider",
+    ))
+}
+
+pub fn layout_workflow(workflow: &mut Workflow) {
+    let incoming: BTreeMap<_, _> = workflow
+        .nodes
+        .iter()
+        .map(|node| (node.id.clone(), 0usize))
+        .collect();
+    let mut incoming = incoming;
+    let mut children: BTreeMap<String, Vec<String>> = workflow
+        .nodes
+        .iter()
+        .map(|node| (node.id.clone(), Vec::new()))
+        .collect();
+    for edge in &workflow.edges {
+        *incoming.entry(edge.to.clone()).or_insert(0) += 1;
+        children
+            .entry(edge.from.clone())
+            .or_default()
+            .push(edge.to.clone());
+    }
+    let mut rank: BTreeMap<String, i32> = BTreeMap::new();
+    let mut queue: Vec<String> = workflow
+        .nodes
+        .iter()
+        .filter(|node| incoming.get(&node.id).copied().unwrap_or(0) == 0)
+        .map(|node| node.id.clone())
+        .collect();
+    for id in &queue {
+        rank.insert(id.clone(), 0);
+    }
+    let mut index = 0;
+    while index < queue.len() {
+        let id = queue[index].clone();
+        index += 1;
+        for child in children.get(&id).cloned().unwrap_or_default() {
+            let next = rank.get(&id).copied().unwrap_or(0) + 1;
+            rank.entry(child.clone())
+                .and_modify(|value| *value = (*value).max(next))
+                .or_insert(next);
+            if let Some(count) = incoming.get_mut(&child) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    queue.push(child);
+                }
+            }
+        }
+    }
+    let mut columns: BTreeMap<i32, Vec<String>> = BTreeMap::new();
+    for node in &workflow.nodes {
+        columns
+            .entry(rank.get(&node.id).copied().unwrap_or(0))
+            .or_default()
+            .push(node.id.clone());
+    }
+    let mut positions = BTreeMap::new();
+    for (column, ids) in columns {
+        for (row, id) in ids.into_iter().enumerate() {
+            positions.insert(
+                id,
+                Position {
+                    x: LAYOUT_ORIGIN_X + column * LAYOUT_X,
+                    y: LAYOUT_ORIGIN_Y + (row as i32) * LAYOUT_Y,
+                },
+            );
+        }
+    }
+    for node in &mut workflow.nodes {
+        if let Some(position) = positions.get(&node.id) {
+            node.position = Some(position.clone());
+        }
+    }
+}
+
+fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> {
+    let intents = detect_intents(prompt);
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    nodes.push(json!({
+        "id": "start",
+        "kind": "trigger",
+        "trigger": { "trigger_type": "manual" }
+    }));
+    let mut previous = "start".to_string();
+    let mut previous_port = "main".to_string();
+
+    let mut chain: Vec<Value> = Vec::new();
+    if intents.knowledge {
+        chain.push(json!({
+            "id": "retrieve",
+            "kind": "knowledge",
+            "knowledge": {
+                "operation": "search",
+                "query": "{{input.prompt}}",
+                "top_k": 5
+            }
+        }));
+    }
+    if intents.http {
+        chain.push(json!({
+            "id": "fetch",
+            "kind": "http",
+            "http": {
+                "method": "GET",
+                "url": "https://example.com/api",
+                "timeout_ms": 10000
+            }
+        }));
+    }
+    if intents.transform || (chain.is_empty() && !intents.llm && !intents.agent && !intents.compare)
+    {
+        chain.push(json!({
+            "id": "shape",
+            "kind": "transform",
+            "transform": {
+                "operation": "template",
+                "template": "Generated {{input.source}}",
+                "output_field": "transformed"
+            }
+        }));
+    }
+    if intents.compare {
+        chain.push(compare_node(providers));
+    } else if intents.agent {
+        chain.push(agent_node(providers));
+    } else if intents.llm {
+        chain.push(llm_node(providers));
+    }
+    if intents.memory && !intents.switch && !intents.condition {
+        chain.push(memory_node());
+    }
+    if intents.checkpoint && !intents.switch && !intents.condition {
+        chain.push(checkpoint_node());
+    }
+
+    for node in chain {
+        let id = node["id"].as_str().unwrap_or("node").to_string();
+        edges.push(json!({
+            "from": previous,
+            "from_port": previous_port,
+            "to": id,
+            "to_port": "main"
+        }));
+        previous = id;
+        previous_port = "main".into();
+        nodes.push(node);
+    }
+
+    if intents.switch {
+        nodes.push(json!({
+            "id": "route",
+            "kind": "switch",
+            "switch": {
+                "rules": [{
+                    "branch": "match",
+                    "path": ["prompt"],
+                    "op": "exists"
+                }],
+                "default_branch": "fallback"
+            }
+        }));
+        edges.push(json!({
+            "from": previous,
+            "from_port": previous_port,
+            "to": "route",
+            "to_port": "main"
+        }));
+        let match_tail = if intents.memory {
+            memory_node_with_id("remember")
+        } else if intents.checkpoint {
+            checkpoint_node_with_id("checkpoint")
+        } else {
+            json!({"id": "matched", "kind": "set", "fields": {"route": "match"}})
+        };
+        let fallback_tail =
+            json!({"id": "fallback", "kind": "set", "fields": {"route": "fallback"}});
+        let match_id = match_tail["id"].as_str().unwrap_or("matched").to_string();
+        nodes.push(match_tail);
+        nodes.push(fallback_tail);
+        edges.push(json!({
+            "from": "route",
+            "from_port": "match",
+            "to": match_id,
+            "to_port": "main"
+        }));
+        edges.push(json!({
+            "from": "route",
+            "from_port": "fallback",
+            "to": "fallback",
+            "to_port": "main"
+        }));
+        if intents.checkpoint && intents.memory {
+            nodes.push(checkpoint_node());
+            edges.push(json!({
+                "from": "remember",
+                "from_port": "main",
+                "to": "checkpoint",
+                "to_port": "main"
+            }));
+        }
+    } else if intents.condition {
+        nodes.push(json!({
+            "id": "decide",
+            "kind": "condition",
+            "predicate": { "op": "exists", "path": ["prompt"] }
+        }));
+        edges.push(json!({
+            "from": previous,
+            "from_port": previous_port,
+            "to": "decide",
+            "to_port": "main"
+        }));
+        let yes = if intents.memory {
+            memory_node_with_id("remember")
+        } else {
+            json!({"id": "accepted", "kind": "set", "fields": {"branch": "true"}})
+        };
+        let yes_id = yes["id"].as_str().unwrap_or("accepted").to_string();
+        nodes.push(yes);
+        nodes.push(json!({"id": "rejected", "kind": "set", "fields": {"branch": "false"}}));
+        edges.push(json!({
+            "from": "decide",
+            "from_port": "true",
+            "to": yes_id,
+            "to_port": "main"
+        }));
+        edges.push(json!({
+            "from": "decide",
+            "from_port": "false",
+            "to": "rejected",
+            "to_port": "main"
+        }));
+    }
+
+    serde_json::from_value(json!({
+        "schema_version": 15,
+        "id": "generated-workflow",
+        "name": workflow_name(prompt),
+        "permission_mode": "auto",
+        "nodes": nodes,
+        "edges": edges
+    }))
+    .map_err(|_| Error::Invalid("planner produced an invalid workflow".into()))
+}
+
+fn compare_node(providers: &[ModelProvider]) -> Value {
+    let (standard, abliterated) = pick_providers(providers);
+    json!({
+        "id": "arena",
+        "kind": "compare",
+        "compare": {
+            "prompt_path": ["prompt"],
+            "strategy": "all",
+            "candidates": [
+                { "id": "standard", "provider_id": standard },
+                { "id": "abliterated", "provider_id": abliterated }
+            ]
+        }
+    })
+}
+
+fn llm_node(providers: &[ModelProvider]) -> Value {
+    let (standard, _) = pick_providers(providers);
+    json!({
+        "id": "ask",
+        "kind": "llm",
+        "model": {
+            "provider_id": standard,
+            "prompt_path": ["prompt"]
+        }
+    })
+}
+
+fn agent_node(providers: &[ModelProvider]) -> Value {
+    let (standard, _) = pick_providers(providers);
+    json!({
+        "id": "worker",
+        "kind": "agent",
+        "agent": {
+            "provider_id": standard,
+            "prompt_path": ["prompt"]
+        }
+    })
+}
+
+fn memory_node() -> Value {
+    memory_node_with_id("remember")
+}
+
+fn memory_node_with_id(id: &str) -> Value {
+    json!({
+        "id": id,
+        "kind": "memory",
+        "memory": {
+            "operation": "write",
+            "namespace": "studio",
+            "key": "generated-note",
+            "value": "generated workflow note",
+            "scope": "workspace"
+        }
+    })
+}
+
+fn checkpoint_node() -> Value {
+    checkpoint_node_with_id("checkpoint")
+}
+
+fn checkpoint_node_with_id(id: &str) -> Value {
+    json!({
+        "id": id,
+        "kind": "checkpoint",
+        "checkpoint": { "label": "Generated checkpoint", "action": "save" }
+    })
+}
+
+fn pick_providers(providers: &[ModelProvider]) -> (String, String) {
+    let enabled: Vec<&ModelProvider> = providers
+        .iter()
+        .filter(|provider| provider.enabled)
+        .collect();
+    let standard = enabled
+        .iter()
+        .find(|provider| provider.classification == Classification::Standard && !provider.builtin)
+        .or_else(|| {
+            enabled
+                .iter()
+                .find(|provider| provider.classification == Classification::Standard)
+        })
+        .map(|provider| provider.id.clone())
+        .unwrap_or_else(|| "llama-local".into());
+    let abliterated = enabled
+        .iter()
+        .find(|provider| provider.classification == Classification::Abliterated)
+        .map(|provider| provider.id.clone())
+        .unwrap_or_else(|| standard.clone());
+    (standard, abliterated)
+}
+
+fn detect_intents(prompt: &str) -> Intents {
+    let text = fold(prompt);
+    let mut intents = Intents {
+        knowledge: contains_any(
+            &text,
+            &[
+                "rag",
+                "knowledge",
+                "docs",
+                "document",
+                "documents",
+                "pesquisa",
+                "documentos",
+                "conhecimento",
+                "retrieval",
+                "retrieve",
+                "buscar docs",
+            ],
+        ),
+        http: contains_any(
+            &text,
+            &[
+                "http",
+                "api",
+                "webhook",
+                "fetch",
+                "endpoint",
+                "requisicao",
+                "request",
+            ],
+        ),
+        transform: contains_any(
+            &text,
+            &[
+                "transform",
+                "json",
+                "filtrar",
+                "filter",
+                "mapear",
+                "map ",
+                "pick",
+                "reshape",
+                "normalizar",
+            ],
+        ),
+        switch: contains_any(
+            &text,
+            &["switch", "rotear", "route", "branch", "roteamento"],
+        ),
+        condition: contains_any(&text, &["condition", " se ", " if ", "quando", "when "]),
+        llm: contains_any(&text, &[" llm", "llm ", "modelo", "model "]),
+        agent: contains_any(&text, &["agent", "agente"]),
+        compare: contains_any(
+            &text,
+            &[
+                "compare",
+                "comparar",
+                "arena",
+                "standard vs",
+                "vs abliterated",
+                "versus",
+                "abliterated",
+            ],
+        ),
+        memory: contains_any(
+            &text,
+            &[
+                "memory", "memoria", "salvar", "save", "remember", "lembrar", "guardar",
+            ],
+        ),
+        checkpoint: contains_any(&text, &["checkpoint", "ponto de controle", "snapshot"]),
+    };
+    if intents.compare {
+        intents.llm = false;
+    }
+    if !intents.condition && text.contains(" se ") {
+        intents.condition = true;
+    }
+    intents
+}
+
+fn contains_any(text: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|needle| text.contains(needle))
+}
+
+fn fold(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push(' ');
+    for ch in value.chars() {
+        let mapped = match ch {
+            'á' | 'à' | 'â' | 'ã' | 'Á' | 'À' | 'Â' | 'Ã' => 'a',
+            'é' | 'ê' | 'É' | 'Ê' => 'e',
+            'í' | 'Í' => 'i',
+            'ó' | 'ô' | 'õ' | 'Ó' | 'Ô' | 'Õ' => 'o',
+            'ú' | 'ü' | 'Ú' | 'Ü' => 'u',
+            'ç' | 'Ç' => 'c',
+            other => other.to_ascii_lowercase(),
+        };
+        out.push(mapped);
+    }
+    out.push(' ');
+    out
+}
+
+fn workflow_name(prompt: &str) -> String {
+    let trimmed = prompt.trim();
+    let mut name: String = trimmed.chars().take(80).collect();
+    if name.len() > 120 {
+        name.truncate(120);
+    }
+    if name.trim().is_empty() {
+        "Generated workflow".into()
+    } else {
+        name
+    }
+}
+
+fn apply_identity(workflow: &mut Workflow, request: &GenerateRequest) -> Result<()> {
+    if workflow.id.is_empty() || !valid_id(&workflow.id) {
+        workflow.id = "generated-workflow".into();
+    }
+    if workflow.name.trim().is_empty() {
+        workflow.name = workflow_name(&request.prompt);
+    }
+    Ok(())
+}
+
+fn preserve_current_identity(workflow: &mut Workflow, current: &Value) {
+    if let Some(id) = current.get("id").and_then(Value::as_str)
+        && valid_id(id)
+    {
+        workflow.id = id.to_owned();
+    }
+    if let Some(name) = current.get("name").and_then(Value::as_str)
+        && !name.trim().is_empty()
+        && name.len() <= 120
+    {
+        workflow.name = name.to_owned();
+    }
+}
+
+fn patch_graph(current: Option<&Value>, generated: Workflow) -> Result<Workflow> {
+    let Some(current) = current else {
+        return Ok(generated);
+    };
+    let mut base = workflow_from_value(current.clone())?;
+    let mut used: BTreeSet<String> = base.nodes.iter().map(|node| node.id.clone()).collect();
+    let mut remap = BTreeMap::new();
+    for node in &generated.nodes {
+        if crate::workflow_nodes::node_is_root(node.kind) {
+            continue;
+        }
+        let mut id = node.id.clone();
+        if used.contains(&id) {
+            id = unique_id(&id, &used);
+        }
+        used.insert(id.clone());
+        remap.insert(node.id.clone(), id);
+    }
+    let leaves: Vec<String> = base
+        .nodes
+        .iter()
+        .filter(|node| !base.edges.iter().any(|edge| edge.from == node.id))
+        .map(|node| node.id.clone())
+        .collect();
+    let generated_root = generated
+        .nodes
+        .iter()
+        .find(|node| crate::workflow_nodes::node_is_root(node.kind))
+        .map(|node| node.id.clone());
+    let first_new = generated
+        .edges
+        .iter()
+        .find(|edge| generated_root.as_deref() == Some(edge.from.as_str()))
+        .and_then(|edge| remap.get(&edge.to).cloned());
+    for mut node in generated.nodes {
+        if crate::workflow_nodes::node_is_root(node.kind) {
+            continue;
+        }
+        if let Some(id) = remap.get(&node.id) {
+            node.id = id.clone();
+        }
+        base.nodes.push(node);
+    }
+    for mut edge in generated.edges {
+        if generated_root.as_deref() == Some(edge.from.as_str()) {
+            continue;
+        }
+        if let Some(from) = remap.get(&edge.from) {
+            edge.from = from.clone();
+        }
+        if let Some(to) = remap.get(&edge.to) {
+            edge.to = to.clone();
+        }
+        base.edges.push(edge);
+    }
+    if let (Some(leaf), Some(target)) = (leaves.first(), first_new) {
+        let from_port = base
+            .nodes
+            .iter()
+            .find(|node| node.id == *leaf)
+            .map(|node| match node.kind {
+                crate::model::NodeKind::Condition => crate::workflow_conditions::Port::True,
+                crate::model::NodeKind::Switch => crate::workflow_conditions::Port::Branch(
+                    node.switch
+                        .as_ref()
+                        .map(|binding| binding.default_branch.clone())
+                        .unwrap_or_else(|| "default".into()),
+                ),
+                _ => crate::workflow_conditions::Port::Main,
+            })
+            .unwrap_or(crate::workflow_conditions::Port::Main);
+        if !base
+            .edges
+            .iter()
+            .any(|edge| edge.to == target && edge.to_port.as_deref() == Some("main"))
+        {
+            base.edges.push(crate::model::Edge {
+                from: leaf.clone(),
+                to: target,
+                from_port: Some(from_port),
+                to_port: Some("main".into()),
+            });
+        }
+    }
+    base.schema_version = 15;
+    Ok(base)
+}
+
+fn unique_id(base: &str, used: &BTreeSet<String>) -> String {
+    for index in 2..100 {
+        let candidate = format!("{base}-{index}");
+        if valid_id(&candidate) && !used.contains(&candidate) {
+            return candidate;
+        }
+    }
+    format!("node-{}", used.len() + 1)
+}
+
+fn bind_providers(workflow: &mut Workflow, providers: &[ModelProvider]) {
+    let (standard, abliterated) = pick_providers(providers);
+    for node in &mut workflow.nodes {
+        if node.kind == crate::model::NodeKind::Llm
+            && let Some(binding) = node.model.as_mut()
+            && (binding.provider_id.is_empty() || !valid_id(&binding.provider_id))
+        {
+            binding.provider_id = standard.clone();
+        }
+        if node.kind == crate::model::NodeKind::Compare
+            && let Some(binding) = node.compare.as_mut()
+        {
+            for candidate in &mut binding.candidates {
+                if candidate.provider_id.is_none() && candidate.agent_id.is_none() {
+                    candidate.provider_id = Some(if candidate.id.contains("abliterat") {
+                        abliterated.clone()
+                    } else {
+                        standard.clone()
+                    });
+                }
+            }
+            if binding.candidates.len() < 2 {
+                binding.candidates = vec![
+                    CompareCandidate {
+                        id: "standard".into(),
+                        provider_id: Some(standard.clone()),
+                        agent_id: None,
+                        model_id: None,
+                        routing_classification: Some(Classification::Standard),
+                    },
+                    CompareCandidate {
+                        id: "abliterated".into(),
+                        provider_id: Some(abliterated.clone()),
+                        agent_id: None,
+                        model_id: None,
+                        routing_classification: Some(Classification::Abliterated),
+                    },
+                ];
+            }
+        }
+    }
+}
+
+fn workflow_from_value(value: Value) -> Result<Workflow> {
+    let document = if value.get("workflow").is_some() {
+        value.get("workflow").cloned().unwrap_or(value)
+    } else {
+        value
+    };
+    serde_json::from_value(document)
+        .map_err(|_| Error::Invalid("generated graph is invalid".into()))
+}
+
+fn extract_json(reply: &str) -> Option<Value> {
+    if let Ok(value) = serde_json::from_str::<Value>(reply.trim()) {
+        return Some(value);
+    }
+    let start = reply.find('{')?;
+    let end = reply.rfind('}')?;
+    serde_json::from_str(&reply[start..=end]).ok()
+}
+
+fn response_from(workflow: Workflow, summary: String, source: &str) -> GenerateResponse {
+    let node_summary = workflow
+        .nodes
+        .iter()
+        .map(|node| NodeSummary {
+            id: node.id.clone(),
+            kind: kind_name(node.kind),
+            label: node_label(node),
+        })
+        .collect();
+    GenerateResponse {
+        schema_version: workflow.schema_version,
+        id: workflow.id.clone(),
+        name: workflow.name.clone(),
+        nodes: workflow.nodes.clone(),
+        edges: workflow.edges.clone(),
+        summary,
+        source: source.into(),
+        node_summary,
+        workflow,
+    }
+}
+
+fn kind_name(kind: crate::model::NodeKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|value| value.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn node_label(node: &crate::model::Node) -> String {
+    match node.kind {
+        crate::model::NodeKind::Knowledge => "Knowledge search".into(),
+        crate::model::NodeKind::Http => node
+            .http
+            .as_ref()
+            .map(|binding| format!("{} {}", binding.method.as_str(), binding.url))
+            .unwrap_or_else(|| "HTTP request".into()),
+        crate::model::NodeKind::Compare => "Compare arena".into(),
+        crate::model::NodeKind::Memory => "Memory write".into(),
+        crate::model::NodeKind::Llm => node
+            .model
+            .as_ref()
+            .map(|binding| format!("LLM {}", binding.provider_id))
+            .unwrap_or_else(|| "LLM".into()),
+        _ => kind_name(node.kind),
+    }
+}
+
+fn planner_summary(prompt: &str) -> String {
+    format!(
+        "Offline planner wired a schema-15 graph for: {}",
+        truncate(prompt, 140)
+    )
+}
+
+fn truncate(value: &str, limit: usize) -> String {
+    value.chars().take(limit).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model_providers::{Locality, ProviderKind};
+
+    fn provider(id: &str, classification: Classification, builtin: bool) -> ModelProvider {
+        ModelProvider {
+            id: id.into(),
+            name: id.into(),
+            kind: ProviderKind::OpenaiCompatible,
+            classification,
+            locality: Locality::Local,
+            model_id: id.into(),
+            base_url: Some("http://127.0.0.1:9/v1".into()),
+            context_window: None,
+            api_key_env: None,
+            secret_required: false,
+            secret_configured: true,
+            enabled: true,
+            builtin,
+            harness: None,
+            revision: 1,
+            created_ms: 0,
+            updated_ms: 0,
+        }
+    }
+
+    #[test]
+    fn portuguese_rag_compare_memory_binds_providers() {
+        let request = GenerateRequest {
+            workspace_id: "lab".into(),
+            prompt:
+                "Pesquisar documentos RAG, comparar standard vs abliterated e salvar na memória"
+                    .into(),
+            provider_id: None,
+            current_graph: None,
+            mode: GenerateMode::Replace,
+        };
+        let providers = vec![
+            provider("llama-local", Classification::Standard, true),
+            provider("studio-standard", Classification::Standard, false),
+            provider("studio-abliterated", Classification::Abliterated, false),
+        ];
+        let generated = planner_response(&request, &providers).unwrap();
+        assert_eq!(generated.workflow.schema_version, 15);
+        assert_eq!(generated.source, "planner");
+        let kinds: Vec<_> = generated
+            .workflow
+            .nodes
+            .iter()
+            .map(|node| node.kind)
+            .collect();
+        assert!(kinds.contains(&crate::model::NodeKind::Knowledge));
+        assert!(kinds.contains(&crate::model::NodeKind::Compare));
+        assert!(kinds.contains(&crate::model::NodeKind::Memory));
+        let compare = generated
+            .workflow
+            .nodes
+            .iter()
+            .find(|node| node.kind == crate::model::NodeKind::Compare)
+            .unwrap();
+        let candidates = &compare.compare.as_ref().unwrap().candidates;
+        assert_eq!(
+            candidates[0].provider_id.as_deref(),
+            Some("studio-standard")
+        );
+        assert_eq!(
+            candidates[1].provider_id.as_deref(),
+            Some("studio-abliterated")
+        );
+        assert_non_overlapping(&generated.workflow);
+    }
+
+    #[test]
+    fn english_http_transform_switch_layout() {
+        let request = GenerateRequest {
+            workspace_id: "lab".into(),
+            prompt: "Fetch an HTTP API, transform the JSON, then switch/route the result".into(),
+            provider_id: None,
+            current_graph: None,
+            mode: GenerateMode::Replace,
+        };
+        let generated = planner_response(&request, &[]).unwrap();
+        let kinds: Vec<_> = generated
+            .workflow
+            .nodes
+            .iter()
+            .map(|node| node.kind)
+            .collect();
+        assert!(kinds.contains(&crate::model::NodeKind::Http));
+        assert!(kinds.contains(&crate::model::NodeKind::Transform));
+        assert!(kinds.contains(&crate::model::NodeKind::Switch));
+        generated.workflow.validate_manual().unwrap();
+        assert_non_overlapping(&generated.workflow);
+    }
+
+    fn assert_non_overlapping(workflow: &Workflow) {
+        let mut seen = BTreeSet::new();
+        for node in &workflow.nodes {
+            let position = node.position.clone().expect("layout position");
+            assert!(seen.insert((position.x, position.y)), "overlapping layout");
+        }
+    }
+}

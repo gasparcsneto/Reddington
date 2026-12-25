@@ -45,6 +45,7 @@
       <button id="variables-open" type="button">Variables</button>
       <button id="knowledge-open" type="button">Knowledge</button>
       <button id="publish-open" type="button">Publish</button>
+      <button id="generate-open" type="button">Generate Workflow</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
       </label>
@@ -108,6 +109,32 @@
         </div>
         <pre id="publish-curl-chat"></pre>
       </div>
+    </form>
+  </dialog>
+  <dialog id="generate-workflow" class="generate-workflow" aria-labelledby="generate-workflow-title">
+    <form id="generate-workflow-form">
+      <h2 id="generate-workflow-title">Generate Workflow</h2>
+      <p>Describe the graph in English or Portuguese. Studio synthesizes a schema-15 N8N workflow with auto-layout. Secrets stay out of the prompt.</p>
+      <label for="generate-prompt">Prompt
+        <textarea id="generate-prompt" rows="4" maxlength="4096" required placeholder="RAG + compare standard vs abliterated + memory"></textarea>
+      </label>
+      <label for="generate-provider">Provider
+        <select id="generate-provider"></select>
+      </label>
+      <label for="generate-mode">Mode
+        <select id="generate-mode">
+          <option value="replace">Replace canvas</option>
+          <option value="patch">Patch current graph</option>
+        </select>
+      </label>
+      <p id="generate-summary">Generate a graph to preview nodes.</p>
+      <div id="generate-preview-badges" class="generate-preview-badges" aria-label="Generated node preview"></div>
+      <div class="chat-actions">
+        <button class="primary" type="submit">Generate</button>
+        <button id="generate-apply" type="button" disabled>Apply to Canvas</button>
+        <button id="generate-close" type="button">Close</button>
+      </div>
+      <p id="generate-status" role="status"></p>
     </form>
   </dialog>
   <dialog id="discover-models" class="discover-models" aria-labelledby="discover-models-title">
@@ -626,6 +653,20 @@
           <div id="nodes"></div>
         </div>
         <canvas id="canvas-minimap" class="canvas-minimap" width="180" height="120" aria-label="Canvas minimap"></canvas>
+        <div id="replay-bar" class="replay-bar" hidden>
+          <div class="replay-controls">
+            <button id="replay-prev" type="button">◀ Prev</button>
+            <button id="replay-play" type="button">▶ Play</button>
+            <button id="replay-next" type="button">Next ▶</button>
+            <label class="replay-slider-label" for="replay-slider">
+              <span id="replay-step-label">Step 0 / 0</span>
+              <input id="replay-slider" type="range" min="0" max="0" value="0">
+            </label>
+            <button id="replay-pin" type="button">Pin Step Output</button>
+            <button id="replay-close" type="button">Close Replay</button>
+          </div>
+          <div id="replay-snapshot" class="replay-snapshot" aria-live="polite">Scrub a run to inspect each node.</div>
+        </div>
       </div>
       <section id="studio-chat" class="studio-chat" aria-label="Chat and command panel">
         <div class="output-header">
@@ -639,6 +680,8 @@
             <button id="chat-open-variables" type="button">Variables</button>
             <button id="chat-open-knowledge" type="button">Knowledge</button>
             <button id="chat-open-publish" type="button">Publish</button>
+            <button id="chat-open-generate" type="button">Generate</button>
+            <button id="chat-open-replay" type="button">Replay</button>
           </div>
         </div>
         <aside id="side-chat-drawer" class="side-chat-drawer" hidden aria-label="Side Chat">
@@ -704,6 +747,7 @@
           <span id="run-state" class="status-pill">Ready</span>
           <button id="cancel-run" type="button" hidden>Cancel run</button>
           <button id="replay-run" type="button" hidden>Replay pinned revision</button>
+          <button id="open-visual-replay" type="button">Visual Replay</button>
         </div>
       </div>
       <section id="run-waits" aria-labelledby="run-waits-title" role="status" hidden>

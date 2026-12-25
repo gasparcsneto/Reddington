@@ -28,6 +28,8 @@ import { evalSuites } from './eval-suites.js'
 import { workspaceVariables } from './workspace-variables.js'
 import { knowledgeBase } from './knowledge-base.js'
 import { publishedApps } from './published-apps.js'
+import { workflowGenerate } from './workflow-generate.js'
+import { runReplay } from './run-replay.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -59,6 +61,8 @@ let evals
 let variables
 let knowledge
 let published
+let generator
+let replay
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -189,6 +193,7 @@ analytics = studioAnalytics({
     explorer.showTab('workflows')
     await openWorkflow(run.workflow_id)
     await watch(run.run_id)
+    await replay.open(run.run_id)
   },
 })
 byId('analytics-open')?.addEventListener('click', () => {
@@ -260,6 +265,33 @@ published = publishedApps({
     if (state.dirty || !state.revision) await save()
   },
 })
+generator = workflowGenerate({
+  request,
+  scoped,
+  message,
+  getWorkflow: () => state.doc,
+  getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
+  providers,
+  applyWorkflow: (workflow) => applyGeneratedWorkflow(workflow),
+})
+replay = runReplay({
+  request,
+  getDoc: () => state.doc,
+  getRun: () => state.runView,
+  selectNode: (id) => {
+    const node = state.doc?.nodes.find(item => item.id === id)
+    if (node) select(node)
+  },
+  pinOutput: (nodeId, output) => pinReplayOutput(nodeId, output),
+  draw,
+  message,
+  onOpen: () => {
+    views.apply('canvas')
+    requestAnimationFrame(() => fitGraph())
+  },
+})
+byId('chat-open-replay')?.addEventListener('click', () => replay.open())
+byId('open-visual-replay')?.addEventListener('click', () => replay.open())
 let inference
 let effect
 let effectRequest
@@ -587,6 +619,7 @@ function select(node) {
 }
 
 function draw() {
+  if (!state.doc) return
   graph.replaceChildren()
   for (const node of state.doc.nodes) {
     const element = document.createElement('button')
@@ -799,6 +832,7 @@ function draw() {
   drawWires()
   renderInspector()
   resilience.paint()
+  replay?.paint()
 }
 
 function selectedNode() {
@@ -1108,10 +1142,43 @@ function resetRun() {
   if (planPreview) planPreview.textContent = 'Plan previews appear here.'
 }
 
+function applyGeneratedWorkflow(workflow) {
+  if (!workflow?.nodes?.length) throw new Error('Generated workflow is empty.')
+  ergonomics?.record()
+  const next = {
+    ...workflow,
+    id: state.doc?.id ?? workflow.id,
+    schema_version: 15,
+    permission_mode: workflow.permission_mode ?? state.doc?.permission_mode ?? 'auto',
+  }
+  state.doc = next
+  state.selected = next.nodes[0]?.id ?? null
+  byId('workflow-name').value = next.name
+  byId('permission-mode').value = next.permission_mode ?? 'auto'
+  markDirty()
+  draw()
+  ergonomics?.renderMinimap()
+  fitGraph()
+}
+
+function pinReplayOutput(nodeId, output) {
+  const node = state.doc?.nodes.find(item => item.id === nodeId)
+  if (!node) throw new Error('Replay step node is not on the canvas.')
+  ergonomics?.record()
+  node.pinned_output = output
+  node.pin_enabled = true
+  state.selected = node.id
+  markDirty()
+  pinning?.fillInspector?.(node)
+  draw()
+  message(`Pinned replay output for ${node.id}.`)
+}
+
 function useDocument(doc, revision) {
   resetRun()
-  resilience.clear(graph)
   state.doc = doc
+  replay?.close()
+  resilience.clear(graph)
   state.revision = revision
   state.selected = doc.nodes[0]?.id ?? null
   state.dirty = false
@@ -1179,7 +1246,14 @@ async function refreshHistory() {
     button.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
     button.setAttribute('aria-current', String(state.run === run.id))
     button.onclick = action(() => watch(run.id))
-    container.append(button)
+    const replayButton = document.createElement('button')
+    replayButton.type = 'button'
+    replayButton.textContent = 'Replay'
+    replayButton.onclick = action(async () => {
+      await watch(run.id)
+      await replay.open(run.id)
+    })
+    container.append(button, replayButton)
   }
 }
 
@@ -2583,6 +2657,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
+    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-15 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
+    { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
     { group: 'Add Nodes', title: 'Insert Knowledge Node', hint: 'Search or ingest the workspace knowledge base', keywords: ['knowledge', 'rag', 'insert'], run: () => insertStudioNode('knowledge') },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
@@ -3305,6 +3381,16 @@ byId('chat-run').onclick = action(async () => {
   }
   if (prompt === '/plan') {
     await previewPlan()
+    return
+  }
+  if (prompt === '/generate' || prompt.startsWith('/generate ')) {
+    const description = prompt.slice('/generate'.length).trim()
+    if (views.mode() === 'canvas') views.apply('split')
+    await generator.open(description || undefined)
+    return
+  }
+  if (prompt === '/replay') {
+    await replay.open()
     return
   }
   if (prompt === '/routines' || prompt === '/memory') {
