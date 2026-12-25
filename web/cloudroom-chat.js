@@ -1,12 +1,13 @@
 const byId = (id) => document.getElementById(id)
 
-export function cloudroomChat({ request, scoped, message, getWorkflowId, getProviders, onTraceNode, onOpenWorkflow }) {
+export function cloudroomChat({ request, scoped, message, getWorkflowId, getProviders, onTraceNode, onOpenWorkflow, streams }) {
   const state = {
     sessions: [],
     activeId: null,
     detail: null,
     query: '',
     collapsed: false,
+    streaming: null,
   }
 
   function sessions() {
@@ -92,12 +93,74 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     await refresh()
   }
 
+  function syncSendButton() {
+    const button = byId('cloudroom-send')
+    if (!button) return
+    button.textContent = state.streaming ? 'Stop' : 'Send Thread'
+    button.dataset.streaming = String(Boolean(state.streaming))
+  }
+
+  function appendLive(role, content) {
+    const host = byId('cloudroom-messages')
+    if (!host) return null
+    host.querySelector('.explorer-empty')?.remove()
+    const article = document.createElement('article')
+    article.className = `cloudroom-message cloudroom-message-${role}`
+    const heading = document.createElement('strong')
+    heading.textContent = role
+    const body = document.createElement('p')
+    body.textContent = content
+    article.append(heading, body)
+    host.append(article)
+    host.scrollTop = host.scrollHeight
+    return body
+  }
+
   async function send(content, attachments = []) {
     const text = String(content ?? '').trim()
     if (!text) throw new Error('Enter a chat message.')
     await ensureSession()
-    const result = await request(`/api/chat/sessions/${state.activeId}/messages`, { content: text, attachments })
-    await refresh()
+    const path = `/api/chat/sessions/${state.activeId}/messages`
+    if (!streams) {
+      const result = await request(path, { content: text, attachments })
+      await refresh()
+      return result
+    }
+    const turn = streams.session()
+    state.streaming = turn
+    syncSendButton()
+    let live = null
+    let result = null
+    let failure = null
+    try {
+      await streams.events(`${path}/stream`, {
+        payload: { content: text, attachments },
+        signal: turn.signal,
+        onEvent(name, data) {
+          if (name === 'start') {
+            turn.started(data.stream_id)
+            appendLive('user', data.user.content)
+            live = appendLive('assistant', '')
+            live?.parentElement.setAttribute('data-streaming', 'true')
+          }
+          if (name === 'token' && live) {
+            live.textContent += data.delta
+            const host = byId('cloudroom-messages')
+            if (host) host.scrollTop = host.scrollHeight
+          }
+          if (name === 'done') result = data
+          if (name === 'error') failure = new Error(data.message)
+        },
+      })
+    } catch (error) {
+      if (!turn.stopped) failure = error
+    } finally {
+      state.streaming = null
+      syncSendButton()
+      await refresh()
+    }
+    if (failure) throw failure
+    if (result?.cancelled) message('Chat reply stopped.')
     return result
   }
 
@@ -321,10 +384,14 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       }).catch(error => message(error.message, true))
     })
     byId('cloudroom-send')?.addEventListener('click', async () => {
+      if (state.streaming) {
+        state.streaming.stop()
+        return
+      }
       try {
         const prompt = byId('cloudroom-prompt')?.value ?? ''
+        if (prompt.trim() && byId('cloudroom-prompt')) byId('cloudroom-prompt').value = ''
         await send(prompt)
-        if (byId('cloudroom-prompt')) byId('cloudroom-prompt').value = ''
       } catch (error) {
         message(error.message, true)
       }

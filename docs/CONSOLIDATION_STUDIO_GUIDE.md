@@ -503,7 +503,7 @@ Phase 35 keeps schema-26 and every Phase 1–34 capability. The desktop Studio u
 
 ## Phase 36 token streaming and cancellation
 
-Phase 36 keeps schema-26 and SQLite `user_version` unchanged and is backend-only; the existing non-streaming endpoints behave as before. `integrations/openai_chat.py` accepts `"stream": true`, requests an OpenAI-compatible SSE completion (Ollama, llama.cpp, and cloud providers, `standard` or `abliterated`) and relays each delta; a provider that answers with plain JSON is delivered as one delta. `workflow_model::dispatch_stream` forwards deltas and kills the provider call as soon as its cancel future resolves. API keys still reach the helper only through the `api_key_env` variable and never appear in events.
+Phase 36 keeps schema-26 and SQLite `user_version` unchanged; the existing non-streaming endpoints behave as before. `integrations/openai_chat.py` accepts `"stream": true`, requests an OpenAI-compatible SSE completion (Ollama, llama.cpp, and cloud providers, `standard` or `abliterated`) and relays each delta; a provider that answers with plain JSON is delivered as one delta. `workflow_model::dispatch_stream` forwards deltas and kills the provider call as soon as its cancel future resolves. API keys still reach the helper only through the `api_key_env` variable and never appear in events.
 
 All streams are `text/event-stream` responses with JSON `data`:
 
@@ -514,4 +514,6 @@ All streams are `text/event-stream` responses with JSON `data`:
 | `GET /api/runs/{id}/tokens/stream` | `snapshot` `{node_id, text}` for text produced before subscribing, `token` `{node_id, delta}`, `node_done` `{node_id}`, `end` `{run_id, state}` |
 
 `POST /api/streams/{stream_id}/cancel` stops a chat or Arena stream; closing the connection (`AbortController`) does the same. A cancelled chat turn stores the text received so far as the assistant message (`cancelled: true`); a cancelled Arena run is saved with `cancelled` errors for unfinished candidates. `POST /api/runs/{id}/cancel` now also kills the in-flight model call of an `llm` node. Run tokens are relayed in-process, so with `REDDINGTON_WORKER=external` only the final node output arrives. `tests/studio_phase36_api_smoke.py` covers all three surfaces against a streaming mock provider.
+
+In the Studio, `web/token-stream.js` consumes these endpoints without adding header controls: Cloudroom chat renders the reply as it arrives and **Send Thread** becomes **Stop** while streaming; Arena cards fill in per candidate and **Run Arena** becomes **Stop**; a running `llm` node shows a small live token preview inside its canvas node, and the existing **Cancel run** button stops the model call.
 

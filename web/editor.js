@@ -61,6 +61,7 @@ import { dlqStudio } from './dlq-studio.js'
 import { cloudroomChat } from './cloudroom-chat.js'
 import { credentialProfiles } from './credential-profiles.js'
 import { modelArena } from './model-arena.js'
+import { tokenStreams } from './token-stream.js'
 import { workflowTests } from './workflow-tests.js'
 import { agentTrace } from './agent-trace.js'
 import { auditFeed } from './audit-feed.js'
@@ -131,6 +132,7 @@ let dlq
 let credentials
 let cloudroom
 let arena
+let tokenPreview
 let workflowTestLab
 let workflowCatalog = []
 let failedNodeHalo = null
@@ -451,7 +453,10 @@ dlq = dlqStudio({
 })
 dlq.refresh().catch(() => {})
 credentials = credentialProfiles({ request, scoped, message })
+const streams = tokenStreams({ apiFetch, request })
+tokenPreview = streams
 arena = modelArena({
+  streams,
   request,
   scoped,
   providers,
@@ -471,6 +476,7 @@ workflowTestLab = workflowTests({
   openReplay: (id) => replay.open(id),
 })
 cloudroom = cloudroomChat({
+  streams,
   request,
   scoped,
   message,
@@ -1568,6 +1574,7 @@ function stopStream() {
   state.stream?.close()
   state.stream = null
   live?.stopLive()
+  tokenPreview?.stopRun()
 }
 
 function resetRun() {
@@ -2822,6 +2829,7 @@ async function watch(id) {
   }
   const source = { close: () => live.stopLive() }
   state.stream = source
+  tokenPreview?.watchRun(id)
   live.watchRun(id, event => updateRunEvent(id, source, event)).catch((error) => {
     if (state.stream === source) {
       stopStream()

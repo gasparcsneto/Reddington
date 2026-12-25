@@ -33,6 +33,17 @@ class PhaseThirtySixContractTests(unittest.TestCase):
                 self.assertNotIn("headers", line)
                 self.assertNotIn("environ", line)
 
+    def test_studio_renders_streams_without_new_header_controls(self):
+        client = (ROOT / "web" / "token-stream.js").read_text()
+        self.assertIn("/tokens/stream", client)
+        self.assertIn("/api/streams/", client)
+        self.assertIn("/token-stream.js", (ROOT / "src" / "main.rs").read_text())
+        self.assertIn("token-stream.js", (ROOT / "web" / "editor.js").read_text())
+        self.assertIn("/stream", (ROOT / "web" / "cloudroom-chat.js").read_text())
+        self.assertIn("/api/arena/run/stream", (ROOT / "web" / "model-arena.js").read_text())
+        html = (ROOT / "web" / "index.html").read_text()
+        self.assertNotIn("token-stream", html)
+
     def test_docs_and_ci_cover_phase_36(self):
         guide = (ROOT / "docs" / "CONSOLIDATION_STUDIO_GUIDE.md").read_text()
         self.assertIn("Phase 36", guide)
@@ -40,6 +51,7 @@ class PhaseThirtySixContractTests(unittest.TestCase):
         self.assertIn("schema-26", guide.lower())
         workflow = (ROOT / ".github" / "workflows" / "phase-0.yml").read_text()
         self.assertIn("tests/studio_phase36_api_smoke.py", workflow)
+        self.assertIn("web/token-stream.js", workflow)
 
 
 if __name__ == "__main__":

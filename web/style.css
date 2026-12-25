@@ -692,3 +692,9 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .audit-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .audit-row { display: grid; gap: 2px; border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fff; }
 .audit-summary { color: var(--muted); font-size: .78rem; }
+
+/* Phase 36 live token streaming */
+.node-live-tokens { display: block; margin-top: 4px; padding: 3px 6px; max-width: 220px; border-radius: 6px; background: #f3efe6; color: #4a4338; font: 11px/1.35 ui-monospace, monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cloudroom-message[data-streaming="true"] p::after { content: "▍"; margin-left: 1px; opacity: .6; }
+.arena-result-card[data-status="streaming"] { border-color: #b5651d; }
+#cloudroom-send[data-streaming="true"], #arena-run[data-streaming="true"] { background: #8a2b1d; border-color: #8a2b1d; color: #fff; }

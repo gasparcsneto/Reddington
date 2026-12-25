@@ -1334,6 +1334,15 @@ fn app(
             }),
         )
         .route(
+            "/token-stream.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/token-stream.js"),
+                )
+            }),
+        )
+        .route(
             "/cloudroom-chat.js",
             get(|| async {
                 (
