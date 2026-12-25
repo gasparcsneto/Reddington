@@ -80,6 +80,16 @@ export function modelProviders(request) {
       }
       if ([...inspector.options].some(option => option.value === current)) inspector.value = current
     }
+    const modelList = document.getElementById('registered-model-ids')
+    if (modelList) {
+      modelList.replaceChildren()
+      for (const provider of state.providers.filter(item => item.enabled && item.kind !== 'acp')) {
+        const option = document.createElement('option')
+        option.value = provider.model_id
+        option.label = label(provider)
+        modelList.append(option)
+      }
+    }
   }
 
   async function refresh() {

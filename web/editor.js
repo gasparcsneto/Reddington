@@ -18,6 +18,9 @@ import { studioLive } from './studio-live.js'
 import { modelCompare } from './model-compare.js'
 import { canvasErgonomics } from './canvas-ergonomics.js'
 import { commandPalette, NODE_KINDS } from './command-palette.js'
+import { modelDiscovery } from './model-discovery.js'
+import { studioAnalytics } from './studio-analytics.js'
+import { modelPicker } from './model-picker.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -39,6 +42,9 @@ const resilience = workflowResilience({ request })
 const templates = workflowTemplates({ request, scoped })
 const views = studioViews()
 const compare = modelCompare({ request, providers, agents })
+const picker = modelPicker(providers)
+let discovery
+let analytics
 let ergonomics
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -130,6 +136,30 @@ const explorer = visualExplorer({
     await explorer.refresh()
     message(`Loaded template ${template.name}.`)
   },
+  onOpenAnalytics: () => analytics?.open(),
+})
+discovery = modelDiscovery({
+  request,
+  scoped,
+  onImported: async () => {
+    await providers.attach()
+    picker.refresh()
+    fillAgentSelects()
+    await explorer.refresh()
+  },
+})
+analytics = studioAnalytics({
+  request,
+  scoped,
+  onInspectRun: async (run) => {
+    explorer.showTab('workflows')
+    await openWorkflow(run.workflow_id)
+    await watch(run.run_id)
+  },
+})
+byId('analytics-open')?.addEventListener('click', () => {
+  explorer.showTab('analytics')
+  analytics.open()
 })
 let inference
 let effect
@@ -767,7 +797,9 @@ function renderInspector() {
   }
   if (selected?.kind === 'llm') {
     const binding = selected.model ?? {}
+    picker.refresh()
     byId('llm-provider').value = binding.provider_id ?? ''
+    picker.renderBadges(byId('llm-provider'))
     byId('llm-model').value = binding.model_id ?? ''
     byId('llm-skill').value = binding.skill_id ?? ''
     byId('llm-prompt').value = binding.prompt ?? ''
@@ -1183,6 +1215,7 @@ function fillAgentSelects() {
   fillSelect('agent-node-profile', profiles, 'Inline agent')
   fillSelect('agent-node-provider', providerOptions, 'Profile default')
   fillSelect('agent-node-fallback', providerOptions, 'None')
+  picker.refresh()
   fillSelect('agent-create-provider', providerOptions, 'Auto route')
   fillSelect('agent-create-fallback', providerOptions, 'None')
 }
@@ -2259,6 +2292,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Switch View: Split', hint: 'Canvas plus Chat / command panel', keywords: ['split', 'view'], run: () => views.apply('split') },
     { group: 'Actions', title: 'Switch View: Chat', hint: 'Cloudroom-style prompt and Side Chat', keywords: ['chat', 'view'], run: () => views.apply('chat') },
     { group: 'Actions', title: 'Open Approvals Inbox', hint: 'Review awaiting_approval gates', keywords: ['approvals', 'inbox'], run: () => live.openInbox() },
+    { group: 'Actions', title: 'Discover Models', hint: 'Probe local or remote model endpoints', keywords: ['discover', 'ollama', 'models'], run: () => discovery.open() },
+    { group: 'Actions', title: 'Open Analytics Dashboard', hint: 'Workspace KPIs, provider usage, and recent runs', keywords: ['analytics', 'telemetry', 'usage'], run: () => { explorer.showTab('analytics'); return analytics.open() } },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
     { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
     { group: 'Actions', title: 'Import Workflow JSON', hint: 'Import the bundle in the JSON field', keywords: ['import'], run: () => byId('import-workflow')?.click() },
@@ -4438,6 +4473,7 @@ async function startWorkspace() {
       workflowMcp.capability = await request('/api/mcp/workflow')
     }
     await providers.attach()
+    picker.refresh()
     await agents.refresh()
     await skills.refresh()
     await connectors.refresh()

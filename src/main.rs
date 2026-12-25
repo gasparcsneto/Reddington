@@ -8,6 +8,7 @@ mod mcp_preview;
 mod mcp_workflow;
 mod memory_semantic_api;
 mod memory_sharing_api;
+mod model_discovery_api;
 mod model_providers_api;
 mod permission_api;
 mod profile_goals_api;
@@ -20,6 +21,7 @@ mod profile_routines_supervisor;
 mod session_api;
 mod skill_registry_api;
 mod skills_api;
+mod studio_analytics_api;
 mod studio_live_api;
 mod supervision_cadence;
 mod workflow_compare_api;
@@ -909,6 +911,33 @@ fn app(
             }),
         )
         .route(
+            "/model-discovery.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/model-discovery.js"),
+                )
+            }),
+        )
+        .route(
+            "/studio-analytics.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/studio-analytics.js"),
+                )
+            }),
+        )
+        .route(
+            "/model-picker.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/model-picker.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -941,6 +970,8 @@ fn app(
         .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
         .merge(model_providers_api::routes())
+        .merge(model_discovery_api::routes())
+        .merge(studio_analytics_api::routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
         .merge(workspace_api::routes())

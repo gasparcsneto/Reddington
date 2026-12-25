@@ -73,10 +73,38 @@ export function modelCompare({ request, providers, agents }) {
         <button type="button" data-remove="${index}">Remove candidate</button>
       `
       const providerSelect = row.querySelector('[data-field="provider_id"]')
+      providerSelect.id = `compare-provider-${index}`
       providerSelect.add(new Option('None', ''))
       for (const provider of providers.providers().filter(item => item.kind !== 'acp')) {
-        providerSelect.add(new Option(`${provider.name} · ${provider.classification}`, provider.id))
+        providerSelect.add(new Option(`${provider.name} · ${provider.model_id} · ${provider.classification} · ${provider.locality}`, provider.id))
       }
+      const badges = document.createElement('div')
+      badges.className = 'model-picker-badges'
+      badges.dataset.pickerFor = providerSelect.id
+      const selected = providers.providers().find(item => item.id === (candidate.provider_id ?? ''))
+      if (selected) {
+        for (const [text, kind] of [[selected.classification, selected.classification], [selected.locality, selected.locality]]) {
+          const span = document.createElement('span')
+          span.className = `explorer-badge explorer-badge-${kind}`
+          span.textContent = text
+          badges.append(span)
+        }
+      } else {
+        badges.hidden = true
+      }
+      providerSelect.addEventListener('change', () => {
+        badges.replaceChildren()
+        const provider = providers.providers().find(item => item.id === providerSelect.value)
+        badges.hidden = !provider
+        if (!provider) return
+        for (const [text, kind] of [[provider.classification, provider.classification], [provider.locality, provider.locality]]) {
+          const span = document.createElement('span')
+          span.className = `explorer-badge explorer-badge-${kind}`
+          span.textContent = text
+          badges.append(span)
+        }
+      })
+      row.append(badges)
       const agentSelect = row.querySelector('[data-field="agent_id"]')
       agentSelect.add(new Option('None', ''))
       for (const profile of agents.profiles()) {

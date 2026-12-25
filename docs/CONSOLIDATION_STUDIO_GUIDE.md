@@ -30,7 +30,7 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Export / Import Workflow JSON
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Export / Import Workflow JSON
 - **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, MCP connectors, routines, checkpoints, templates, and workspaces
 
@@ -63,6 +63,22 @@ Schema 1–12 documents remain valid. Compare nodes require schema 13.
 Register local and cloud providers as `standard` or `abliterated`. Bindings store `provider_id` and optional `model_id`. Secrets are referenced only through `api_key_env` (an environment variable name). Raw keys, `sk-` material, and `Authorization` headers are rejected or redacted in plans, telemetry, comparison summaries, and exports.
 
 Built-in provider: `llama-local` (`standard`, local).
+
+## Model auto-discovery
+
+`POST /api/providers/discover` probes a user-supplied base URL, or common local defaults when `scan_local` is true: Ollama `127.0.0.1:11434`, llama.cpp `127.0.0.1:8080`, LM Studio `127.0.0.1:1234`, and vLLM `127.0.0.1:8000`. The probe uses tight timeouts and accepts `api_key_env` only.
+
+Supported listings: OpenAI-compatible `GET /v1/models`, Ollama `GET /api/tags`, and llama.cpp `GET /props` plus `/v1/models`. Each model returns an inferred runtime (`ollama`, `llama.cpp`, `openai_compat`), locality (`local` / `cloud`), and a heuristic safety tag (`abliterated` when the model ID contains `abliterated`, `uncensored`, `heretic`, `dolphin`, or `lorablated`; otherwise `standard`). Tags stay editable before import.
+
+`POST /api/providers/discover/import` registers selected models into the Provider Registry and skips entries that already share the same base URL and model ID.
+
+The Visual Explorer **AIs** tab and `Cmd/Ctrl+K` open **Discover Models**. LLM, agent, and compare inspectors list live registered providers with `standard` / `abliterated` and `local` / `cloud` badges.
+
+## Analytics dashboard
+
+`GET /api/analytics/summary?workspace_id=...` aggregates persisted run history, node telemetry, approval counts, and Arena winner statistics for the active workspace: totals, success rate, average and p95 duration, per-provider / per-model usage, per-node-kind breakdowns, and the last 20 runs.
+
+Open the Explorer **Analytics** tab or the command palette action **Open Analytics Dashboard**. Recent runs jump back to the N8N canvas for inspection.
 
 ## Permission modes
 
