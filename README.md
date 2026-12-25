@@ -105,9 +105,9 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 
 Full Studio usage is in [`docs/CONSOLIDATION_STUDIO_GUIDE.md`](docs/CONSOLIDATION_STUDIO_GUIDE.md).
 
-## Phase 1–32 Studio consolidation
+## Phase 1–33 Studio consolidation
 
-Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows. Phase 32 adds persistent multi-thread Cloudroom chat with canvas node-trace links and env-only credential profiles.
+Phases 1–29 landed schema-26 workflows, 28 Studio node kinds, Chat/Split, published apps, generator, replay, preflight, budgets, live triggers, run diffs, profiler, edge insert, and canvas groups. Phase 30 adds the searchable categorized palette, System Health dashboard, and the Docker/Ollama kit without bumping the workflow schema. Phase 31 adds the `{x}` expression picker, live data mapper preview, dead-letter queue recovery, and error fallback workflows. Phase 32 adds persistent multi-thread Cloudroom chat with canvas node-trace links and env-only credential profiles. Phase 33 adds the visual multi-model Arena with 1-click Apply to Canvas Node, plus workflow test cases and a regression runner.
 
 ## License
 

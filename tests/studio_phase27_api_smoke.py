@@ -370,7 +370,7 @@ def main():
             assert leftover["total_entries"] == 0, leftover
 
         version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]
-        assert version == 48, version
+        assert version == 49, version
         tables = {
             row[0]
             for row in sqlite3.connect(db).execute(
