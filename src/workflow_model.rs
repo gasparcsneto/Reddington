@@ -259,6 +259,7 @@ mod tests {
             human_input: None,
             code: None,
             loop_node: None,
+            guardrail: None,
             output_schema: None,
             repair_on_invalid: false,
             retry: None,
@@ -295,6 +296,8 @@ mod tests {
             revision: 1,
             created_ms: 1,
             updated_ms: 1,
+            input_cost_per_1m: 0.0,
+            output_cost_per_1m: 0.0,
         };
         assert_eq!(
             chat_url(&provider).unwrap(),

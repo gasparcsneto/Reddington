@@ -204,6 +204,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         NodeKind::HumanInput => ActionClass::Safe,
         NodeKind::Code => ActionClass::Safe,
         NodeKind::Loop => ActionClass::Safe,
+        NodeKind::Guardrail => ActionClass::Safe,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -540,6 +541,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_code::planned_code_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::Loop {
                     crate::workflow_loop::planned_loop_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::Guardrail {
+                    crate::workflow_guardrail::planned_guardrail_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };

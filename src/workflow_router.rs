@@ -329,7 +329,8 @@ fn chain_ids(binding: &RouterBinding) -> Vec<String> {
 fn load_provider_tx(tx: &Transaction<'_>, id: &str) -> Result<ModelProvider> {
     tx.query_row(
         "SELECT id,name,kind,classification,locality,model_id,base_url,context_window,api_key_env,
-                enabled,builtin,harness,revision,created_ms,updated_ms
+                enabled,builtin,harness,revision,created_ms,updated_ms,
+                COALESCE(input_cost_per_1m, 0), COALESCE(output_cost_per_1m, 0)
          FROM model_providers WHERE id=?1",
         [id],
         |row| {
@@ -370,6 +371,8 @@ fn load_provider_tx(tx: &Transaction<'_>, id: &str) -> Result<ModelProvider> {
                 revision: row.get(12)?,
                 created_ms: row.get(13)?,
                 updated_ms: row.get(14)?,
+                input_cost_per_1m: row.get::<_, f64>(15).unwrap_or(0.0),
+                output_cost_per_1m: row.get::<_, f64>(16).unwrap_or(0.0),
             })
         },
     )

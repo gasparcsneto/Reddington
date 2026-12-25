@@ -364,6 +364,8 @@ impl SqliteStore {
                                 api_key_env: draft.api_key_env,
                                 enabled: draft.enabled,
                                 harness: draft.harness,
+                                input_cost_per_1m: draft.input_cost_per_1m,
+                                output_cost_per_1m: draft.output_cost_per_1m,
                             },
                             actor,
                             now,

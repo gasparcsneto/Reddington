@@ -38,6 +38,7 @@ import { preflightHealth } from './preflight-health.js'
 import { codeStudio } from './code-studio.js'
 import { canvasAnnotations } from './canvas-annotations.js'
 import { loopStudio } from './loop-studio.js'
+import { guardrailStudio } from './guardrail-studio.js'
 import { outputSchemaStudio } from './output-schema.js'
 
 const byId = (id) => document.getElementById(id)
@@ -77,6 +78,7 @@ let router
 let humanInput
 let codeNode
 let loopNode
+let guardrailNode
 let outputSchema
 let annotations
 let preflight
@@ -291,6 +293,7 @@ humanInput = humanInputStudio({
 })
 codeNode = codeStudio({ request, scoped, message })
 loopNode = loopStudio({ providers, picker })
+guardrailNode = guardrailStudio({ request, scoped, message })
 outputSchema = outputSchemaStudio()
 published = publishedApps({
   request,
@@ -872,6 +875,14 @@ function draw() {
         badges.append(badge)
       }
     }
+    if (node.kind === 'guardrail') {
+      for (const text of guardrailNode?.badges(node) ?? []) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     const schemaBadge = outputSchema?.badge(state.runView?.steps?.find(step => step.node_id === node.id)?.output)
     if (schemaBadge) {
       const badge = document.createElement('span')
@@ -1014,6 +1025,7 @@ function renderInspector() {
   humanInput?.fillInspector(selected)
   codeNode?.fillInspector(selected)
   loopNode?.fillInspector(selected)
+  guardrailNode?.fillInspector(selected)
   outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
@@ -1129,6 +1141,7 @@ function renderInspector() {
   byId('add-human-input-node').hidden = state.doc.schema_version === 2
   byId('add-code-node').hidden = state.doc.schema_version === 2
   byId('add-loop-node').hidden = state.doc.schema_version === 2
+  byId('add-guardrail-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1463,6 +1476,7 @@ function storeInspector() {
   storeHumanInput()
   storeCode()
   storeLoop()
+  storeGuardrail()
   storeOutputSchema()
   storeResilience()
   storeNodePermission()
@@ -1594,6 +1608,16 @@ function storeLoop() {
   if (JSON.stringify(node.loop) !== JSON.stringify(next)) ergonomics?.record()
   node.loop = next
   bumpSchema(20)
+  markDirty()
+}
+
+function storeGuardrail() {
+  const node = selectedNode()
+  if (node?.kind !== 'guardrail') return
+  const next = guardrailNode.readInspector()
+  if (JSON.stringify(node.guardrail) !== JSON.stringify(next)) ergonomics?.record()
+  node.guardrail = next
+  bumpSchema(21)
   markDirty()
 }
 
@@ -2832,6 +2856,7 @@ const NODE_BUTTONS = {
   human_input: 'add-human-input-node',
   code: 'add-code-node',
   loop: 'add-loop-node',
+  guardrail: 'add-guardrail-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2890,7 +2915,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
-    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18, schema-19, or schema-20 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
+    { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18 through schema-21 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Run Workflow Preflight Check', hint: 'Validate providers, env vars, variables, and topology', keywords: ['preflight', 'health', 'validate'], run: () => preflight.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
@@ -2900,6 +2925,7 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Human Input Node', hint: 'Pause for a human form and approval gate', keywords: ['human', 'input', 'form', 'approval', 'insert'], run: () => insertStudioNode('human_input') },
     { group: 'Add Nodes', title: 'Insert Code Node', hint: 'Run a sandboxed Python snippet', keywords: ['code', 'python', 'script', 'insert'], run: () => insertStudioNode('code') },
     { group: 'Add Nodes', title: 'Insert Loop Node', hint: 'For-each / map over items', keywords: ['loop', 'foreach', 'batch', 'items', 'insert'], run: () => insertStudioNode('loop') },
+    { group: 'Add Nodes', title: 'Insert Guardrail Node', hint: 'Policy and PII filter for redact, flag, or block', keywords: ['guardrail', 'pii', 'policy', 'redact', 'insert'], run: () => insertStudioNode('guardrail') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
@@ -3073,6 +3099,7 @@ function addNode(config) {
   if (config.kind === 'human_input' && state.doc.schema_version < 18) bumpSchema(18)
   if (config.kind === 'code' && state.doc.schema_version < 19) bumpSchema(19)
   if (config.kind === 'loop' && state.doc.schema_version < 20) bumpSchema(20)
+  if (config.kind === 'guardrail' && state.doc.schema_version < 21) bumpSchema(21)
   if ((config.output_schema || config.repair_on_invalid) && state.doc.schema_version < 20) bumpSchema(20)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
@@ -3378,6 +3405,14 @@ byId('add-loop-node').onclick = action(() => {
   })
   byId('loop-items-path').focus()
 })
+byId('add-guardrail-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'guardrail',
+    guardrail: guardrailNode.defaultBinding(),
+  })
+  byId('guardrail-action').focus()
+})
 byId('add-sticky-note')?.addEventListener('click', action(() => {
   annotations.addNote()
 }))
@@ -3386,6 +3421,14 @@ for (const id of ['code-timeout', 'code-script']) {
   byId(id)?.addEventListener('change', action(() => {
     storeCode()
     codeNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+byId('guardrail-test-policy')?.addEventListener('click', action(() => guardrailNode.testPolicy()))
+for (const id of ['guardrail-redact-pii', 'guardrail-blocked', 'guardrail-required', 'guardrail-max-length', 'guardrail-action']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeGuardrail()
+    guardrailNode?.fillInspector(selectedNode())
     draw()
   }))
 }

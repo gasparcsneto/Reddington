@@ -344,7 +344,16 @@ pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) ->
         let decoded = output
             .as_deref()
             .and_then(|value| decode::<Payload>(value).ok());
-        let (provider_id, model_class) = node_provider(node);
+        let (mut provider_id, model_class) = node_provider(node);
+        if provider_id.is_none() {
+            provider_id = decoded.as_ref().and_then(|payload| {
+                payload
+                    .get("model_provider")
+                    .or_else(|| payload.get("routed_to"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            });
+        }
         let planned = status == "planned";
         tx.execute(
             "INSERT INTO workflow_node_telemetry(
@@ -377,7 +386,25 @@ pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) ->
                 now
             ],
         )?;
+        let prompt_hint = node
+            .model
+            .as_ref()
+            .and_then(|binding| binding.prompt.as_deref())
+            .or_else(|| {
+                node.agent
+                    .as_ref()
+                    .and_then(|binding| binding.prompt.as_deref())
+            });
+        crate::studio_budget::account_step(
+            tx,
+            run,
+            &node_id,
+            provider_id.as_deref(),
+            output.as_deref(),
+            prompt_hint,
+        )?;
     }
+    crate::studio_budget::account_run(tx, run)?;
     Ok(())
 }
 
@@ -587,6 +614,7 @@ pub fn templates() -> Vec<WorkflowTemplate> {
         crate::workflow_human_input::human_reviewed_draft_template(),
         crate::workflow_code::data_pipeline_template(),
         crate::workflow_loop::classifier_template(),
+        crate::workflow_guardrail::pii_safe_template(),
     ]
 }
 

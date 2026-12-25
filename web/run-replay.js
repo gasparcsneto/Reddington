@@ -82,9 +82,15 @@ export function runReplay({
         title.textContent = `${step.node_id} · ${step.node_kind} · ${step.status}`
         const meta = document.createElement('span')
         meta.textContent = `${step.duration_ms} ms · retries ${step.retries}${step.pinned ? ' · PIN' : ''}`
+        const cost = document.createElement('span')
+        cost.className = 'cost-pill'
+        const promptTokens = step.prompt_tokens ?? 0
+        const completionTokens = step.completion_tokens ?? 0
+        const usd = Number(step.estimated_cost_usd ?? 0)
+        cost.textContent = `${promptTokens}/${completionTokens} tok · $${usd.toFixed(4)}`
+        snapshot.append(title, meta, cost)
         const io = document.createElement('pre')
         io.textContent = `in ${preview(step.input_preview)} · out ${preview(step.output_preview)}${step.error ? ` · ${step.error}` : ''}`
-        snapshot.append(title, meta)
         const schema = step.schema_valid ?? step.output_preview?.schema_valid
         const schemaPanel = document.getElementById('output-schema-replay')
         if (schema === true || schema === false) {

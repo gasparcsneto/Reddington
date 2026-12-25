@@ -50,6 +50,7 @@ impl SqliteStore {
         check_variables(self, &workspace_id, &request.graph, &mut checks)?;
         check_code_scripts(&request.graph, &mut checks);
         check_loop_nodes(&request.graph, &mut checks);
+        check_guardrail_nodes(&request.graph, &mut checks);
         check_output_schemas(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
@@ -249,6 +250,17 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                         Some(node.id.clone()),
                         format!("Loop node {} has no loop binding.", node.id),
                         "Configure items_path, action_kind, and max_iterations in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::Guardrail => {
+                let empty = node.guardrail.is_none();
+                if empty {
+                    checks.push(fail(
+                        "empty_guardrail_binding",
+                        Some(node.id.clone()),
+                        format!("Guardrail node {} has no guardrail binding.", node.id),
+                        "Configure PII redaction, blocked patterns, and an action in the inspector.",
                     ));
                 }
             }
@@ -575,6 +587,66 @@ fn check_loop_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                     format!("Loop node {} code action failed AST validation: {error}", node.id),
                     "Remove blocked imports, dunder attributes, and dangerous calls such as open, eval, or exec.",
                 )),
+            }
+        }
+    }
+}
+
+fn check_guardrail_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::Guardrail {
+            continue;
+        }
+        let Some(binding) = node.guardrail.as_ref() else {
+            continue;
+        };
+        match binding.validate() {
+            Ok(()) => checks.push(pass(
+                "guardrail_ok",
+                Some(node.id.clone()),
+                format!("Guardrail node {} passed policy validation.", node.id),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "invalid_guardrail",
+                Some(node.id.clone()),
+                format!("Guardrail node {} is invalid: {error}", node.id),
+                "Fix blocked_patterns, required_patterns, max_length, and action in the inspector.",
+            )),
+        }
+        for pattern in binding
+            .blocked_patterns
+            .iter()
+            .chain(binding.required_patterns.iter())
+        {
+            if pattern.chars().any(|ch| {
+                matches!(
+                    ch,
+                    '.' | '*'
+                        | '+'
+                        | '?'
+                        | '^'
+                        | '$'
+                        | '['
+                        | ']'
+                        | '('
+                        | ')'
+                        | '|'
+                        | '{'
+                        | '}'
+                        | '\\'
+                )
+            }) && crate::workflow_guardrail::compile_regex(pattern).is_err()
+            {
+                checks.push(fail(
+                    "invalid_guardrail_regex",
+                    Some(node.id.clone()),
+                    format!(
+                        "Guardrail node {} has an invalid regex pattern: {pattern}",
+                        node.id
+                    ),
+                    "Fix or remove the invalid blocked_patterns / required_patterns regex.",
+                ));
             }
         }
     }

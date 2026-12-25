@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–20 landed, including visual for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–21 landed, including visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -31,12 +31,12 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
 - **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `loop`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step. **Insert Loop Node** adds a schema-20 for-each / map-over-items step.
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `loop`, `guardrail`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step. **Insert Loop Node** adds a schema-20 for-each / map-over-items step. **Insert Guardrail Node** adds a schema-21 policy and PII filter.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–20 node catalog
+## Schema 1–21 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -62,12 +62,13 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 18 | Human input (`human_input` form and approval gate) |
 | 19 | Sandboxed Python `code` node and canvas sticky-note `annotations` |
 | 20 | For-each `loop` node and structured JSON `output_schema` on `llm` / `agent` / `router` |
+| 21 | Policy and PII `guardrail` node |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19. Schema 1–19 documents remain valid. Loop nodes and `output_schema` require schema 20.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19. Schema 1–19 documents remain valid. Loop nodes and `output_schema` require schema 20. Schema 1–20 documents remain valid. Guardrail nodes require schema 21.
 
 ## Provider registry and secret hygiene
 
-Register local and cloud providers as `standard` or `abliterated`. Bindings store `provider_id` and optional `model_id`. Secrets are referenced only through `api_key_env` (an environment variable name). Raw keys, `sk-` material, and `Authorization` headers are rejected or redacted in plans, telemetry, comparison summaries, and exports.
+Register local and cloud providers as `standard` or `abliterated`. Bindings store `provider_id` and optional `model_id`. Optional `input_cost_per_1m` and `output_cost_per_1m` USD rates default to `0.0`, so local Ollama / llama.cpp runs show `$0.00`. Secrets are referenced only through `api_key_env` (an environment variable name). Raw keys, `sk-` material, and `Authorization` headers are rejected or redacted in plans, telemetry, comparison summaries, and exports.
 
 Built-in provider: `llama-local` (`standard`, local).
 
@@ -86,6 +87,8 @@ The Visual Explorer **AIs** tab and `Cmd/Ctrl+K` open **Discover Models**. LLM, 
 `GET /api/analytics/summary?workspace_id=...` aggregates persisted run history, node telemetry, approval counts, and Arena winner statistics for the active workspace: totals, success rate, average and p95 duration, per-provider / per-model usage, per-node-kind breakdowns, and the last 20 runs.
 
 Open the Explorer **Analytics** tab or the command palette action **Open Analytics Dashboard**. Recent runs jump back to the N8N canvas for inspection.
+
+The same drawer includes **Costs & Budget**. `GET /api/analytics/costs?workspace_id=...` returns total tokens, USD spend, local `$0` run count, breakdowns by provider, model class (`standard` / `abliterated`), and locality (`local` / `cloud`), plus budget status `ok` / `warn` / `exceeded`. `GET` / `PUT /api/workspaces/{id}/budget` stores `monthly_limit_usd` and `warn_at_pct`. The Analytics drawer shows a progress bar, Local vs Cloud breakdown, and an inline budget editor.
 
 ## Permission modes
 
@@ -225,15 +228,15 @@ Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published*
 
 ## AI workflow generator
 
-`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-18 graph, schema 19 when a `code` node is synthesized, or schema 20 when a `loop` node is synthesized, with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
+`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-18 graph, schema 19 when a `code` node is synthesized, schema 20 when a `loop` node is synthesized, or schema 21 when a `guardrail` node is synthesized, with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
 
-When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-18 / schema-19 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, human input / revisão humana / aprovação humana / formulário / revisar antes, code / código / script / python / calcular / parser, loop / para cada item / iterar / processar lista / lote / batch, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
+When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-18 / schema-19 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, router / fallback / recusa / local primeiro, human input / revisão humana / aprovação humana / formulário / revisar antes, code / código / script / python / calcular / parser, loop / para cada item / iterar / processar lista / lote / batch, guardrail / pii / mascarar / filtrar / política / privacidade, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
 
 Open **Generate Workflow** in the topbar, Chat / Split **Generate**, `Cmd/Ctrl+K` → **Generate Workflow from Prompt**, or type `/generate <description>` in Chat. The modal shows the node summary and preview badges, then **Apply to Canvas** records Undo/Redo and keeps the auto-layout.
 
 ## Visual execution replay
 
-`GET /api/runs/{id}/timeline` returns chronological steps: `step_index`, `node_id`, `node_kind`, `status`, `duration_ms`, `pinned`, `retries`, `input_preview`, `output_preview`, `error`, `started_at`, and `completed_at`. Crew steps also include the structured `transcript`, `crew_mode`, and `final_output`. Secret material is redacted in previews.
+`GET /api/runs/{id}/timeline` returns chronological steps: `step_index`, `node_id`, `node_kind`, `status`, `duration_ms`, `pinned`, `retries`, `input_preview`, `output_preview`, `error`, `started_at`, `completed_at`, `prompt_tokens`, `completion_tokens`, and `estimated_cost_usd`. Crew steps also include the structured `transcript`, `crew_mode`, and `final_output`. Secret material is redacted in previews.
 
 Open the bottom **Replay Scrubber** from Run History, Analytics recent runs, Split / Chat **Replay**, or `Cmd/Ctrl+K` → **Replay Last Run**. Use **Prev**, **Play / Pause**, **Next**, and the step slider. The canvas highlights the active node and dims completed versus upcoming nodes. **Pin Step Output** writes that historical payload onto the node for downstream testing.
 
@@ -335,4 +338,20 @@ The canvas card shows `FOR-EACH · SEQ · MAX 25` chips. The Inspector edits ite
 
 The shared validator extracts JSON from raw or markdown-fenced output, checks required keys and types, and attaches `{ schema_valid, parsed_json, validation_errors }` to the step output. When `repair_on_invalid` is true, a live provider call retries once with a targeted JSON-repair prompt. `POST /api/workflows/preflight` flags malformed schemas before execution.
 
-The Inspector shows a **Structured JSON Output Schema** editor and repair toggle. Run Output and the Replay Scrubber show `JSON ✓` / `JSON ✗` badges.
+The Inspector shows a **Structured JSON Output Schema** editor and repair toggle. Run Output and the Replay Scrubber show `JSON ✓` / `JSON ✗` badges. Replay step cards also show a token/cost pill.
+
+## Visual guardrail policy and PII filter
+
+A schema-21 `guardrail` node lets the operator own input and output policy even when a workflow later calls `abliterated` local or cloud models. Config fields: `redact_pii` (emails, phone numbers, CPF/SSN-like IDs, credit-card-like numbers, and API key/token patterns), `blocked_patterns`, `required_patterns`, optional `max_length`, and `action` (`redact`, `flag`, or `block`).
+
+- `redact` sanitizes matches (`[REDACTED_EMAIL]`, `[REDACTED_ID]`, `[REDACTED_CARD]`, `[REDACTED_SECRET]`, `[REDACTED_PHONE]`) and continues
+- `flag` passes the original payload through with `flagged: true` and `violations: [...]` for downstream `switch` / `router` / `human_input`
+- `block` fails the step and honors `retry` / `on_error`
+
+`POST /api/nodes/guardrail/test` dry-runs the current Inspector policy against sample text. Plan mode, pinning, SSE, `GET /api/runs/{id}/timeline`, and `POST /api/workflows/preflight` apply. Preflight fails invalid regexes in `blocked_patterns` or `required_patterns`.
+
+The canvas card shows `GUARDRAIL · REDACT · PII` chips. The Inspector edits the PII toggle, pattern lists, action, and **Test Policy** live preview. The Templates gallery includes **PII-Safe Abliterated Pipeline**. `Cmd/Ctrl+K` includes **Insert Guardrail Node**. Offline generate synthesizes a `guardrail` node when the prompt mentions guardrail, pii, mascarar, filtrar, política, or privacidade.
+
+## Live cost and token budget tracker
+
+Each finished step records estimated `prompt_tokens`, `completion_tokens`, and `estimated_cost_usd` in SQLite. Local providers stay at `$0.00`. Cloud cost uses the provider's per-1M token rates. Workspace budgets warn or exceed from the Analytics **Costs & Budget** editor without exposing secret values.

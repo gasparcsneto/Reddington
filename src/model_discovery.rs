@@ -727,6 +727,8 @@ pub fn import_drafts(
             },
             enabled: true,
             harness: None,
+            input_cost_per_1m: 0.0,
+            output_cost_per_1m: 0.0,
         };
         draft.validate()?;
         drafts.push(draft);
