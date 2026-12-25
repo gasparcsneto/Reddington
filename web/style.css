@@ -440,6 +440,18 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #version-history-status[data-error="true"], #pin-status[data-error="true"] { color: #8a2b1d; }
 #pin-fields { display: grid; gap: 6px; margin: 8px 0; }
 .graph-node .node-badge-pin { background: #f4d48a; color: #5a3b00; font-weight: 700; }
+.triggers-drawer { position: fixed; z-index: 21; top: 7.6rem; right: 0; width: min(460px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
+.triggers-drawer[hidden] { display: none !important; }
+.triggers-panel-list, .triggers-history-list { display: grid; gap: 8px; }
+.trigger-card, .history-run-card { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: #fffdfa; }
+.trigger-card span, .history-run-card span { font-size: .72rem; color: var(--muted); }
+.trigger-card code { font-size: .72rem; overflow-wrap: anywhere; }
+.history-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.status-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #efeae2; font-size: .72rem; }
+.status-pill[data-state="active"], .status-succeeded { background: #dcead8; color: #215c2e; }
+.status-pill[data-state="paused"], .status-failed { background: #f3d0c8; color: #8a2b1d; }
+.trigger-live-row { display: flex; align-items: center; gap: 8px; margin: 0; }
+#trigger-runtime-fields input, #trigger-runtime-fields textarea, #trigger-runtime-fields pre { width: 100%; overflow-wrap: anywhere; }
 .analytics-drawer { position: fixed; z-index: 20; top: 7.6rem; right: 0; width: min(420px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
 .analytics-drawer[hidden] { display: none !important; }
 .analytics-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

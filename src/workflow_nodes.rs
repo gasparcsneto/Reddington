@@ -286,10 +286,25 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
     if let Some(rest) = expression.strip_prefix("@every ") {
         return Ok(ScheduleSpec::IntervalMs(parse_interval(rest)?));
     }
+    if let Some(rest) = expression.strip_prefix("interval:") {
+        let seconds: i64 = rest
+            .trim()
+            .parse()
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| Error::Invalid("interval:N requires a positive second count".into()))?;
+        let millis = seconds.saturating_mul(1_000);
+        if !(1_000..=31_536_000_000).contains(&millis) {
+            return Err(Error::Invalid(
+                "interval must be between 1 second and 365 days".into(),
+            ));
+        }
+        return Ok(ScheduleSpec::IntervalMs(millis));
+    }
     let fields: Vec<&str> = expression.split_whitespace().collect();
     if fields.len() != 5 {
         return Err(Error::Invalid(
-            "schedule must be `@every 15m` or a 5-field cron expression".into(),
+            "schedule must be `@every 15m`, `interval:60`, or a 5-field cron expression".into(),
         ));
     }
     Ok(ScheduleSpec::Cron(CronSpec {

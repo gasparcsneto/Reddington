@@ -40,6 +40,7 @@ import { canvasAnnotations } from './canvas-annotations.js'
 import { loopStudio } from './loop-studio.js'
 import { guardrailStudio } from './guardrail-studio.js'
 import { outputSchemaStudio } from './output-schema.js'
+import { triggerRuntime } from './trigger-runtime.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -79,6 +80,7 @@ let humanInput
 let codeNode
 let loopNode
 let guardrailNode
+let triggerNode
 let outputSchema
 let annotations
 let preflight
@@ -344,6 +346,20 @@ replay = runReplay({
 })
 byId('chat-open-replay')?.addEventListener('click', () => replay.open())
 byId('open-visual-replay')?.addEventListener('click', () => replay.open())
+triggerNode = triggerRuntime({
+  request,
+  scoped,
+  message,
+  getDoc: () => state.doc,
+  getRevision: () => state.revision,
+  saveWorkflow: async () => {
+    if (state.dirty || !state.revision) await save()
+  },
+  watchRun: (id) => watch(id),
+  openReplay: (id) => replay.open(id),
+  openWorkflow: (id) => openWorkflow(id),
+  draw,
+})
 let inference
 let effect
 let effectRequest
@@ -750,15 +766,12 @@ function draw() {
       }
     }
     if (node.kind === 'trigger') {
-      const triggerBadge = document.createElement('span')
-      triggerBadge.className = 'node-badge'
-      const binding = node.trigger ?? { trigger_type: 'manual' }
-      triggerBadge.textContent = binding.trigger_type === 'schedule'
-        ? `schedule · ${binding.schedule ?? ''}`
-        : binding.trigger_type === 'webhook'
-          ? `webhook · ${binding.path ?? ''}`
-          : 'manual'
-      badges.append(triggerBadge)
+      for (const text of triggerNode?.badges(node) ?? ['MANUAL']) {
+        const triggerBadge = document.createElement('span')
+        triggerBadge.className = 'node-badge'
+        triggerBadge.textContent = text
+        badges.append(triggerBadge)
+      }
     }
     if (node.kind === 'memory') {
       const memoryBadge = document.createElement('span')
@@ -1061,6 +1074,7 @@ function renderInspector() {
     byId('trigger-method').value = binding.method ?? 'POST'
     byId('trigger-secret').value = binding.secret_env ?? ''
     fillRoutineSelect()
+    triggerNode?.fillInspector(selected)
   }
   if (selected?.kind === 'checkpoint') {
     fillCheckpointSelects()
@@ -2918,6 +2932,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18 through schema-21 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Run Workflow Preflight Check', hint: 'Validate providers, env vars, variables, and topology', keywords: ['preflight', 'health', 'validate'], run: () => preflight.open() },
     { group: 'Actions', title: 'Replay Last Run', hint: 'Scrub the latest run on the canvas and pin a step output', keywords: ['replay', 'timeline', 'scrubber', 'time-travel'], run: () => replay.open() },
+    { group: 'Actions', title: 'Open Triggers & Run History', hint: 'Inspect live webhooks, schedules, and replay past runs', keywords: ['triggers', 'webhook', 'schedule', 'history', 'replay'], run: () => triggerNode.open() },
+    { group: 'Actions', title: 'Register Active Workflow Triggers', hint: 'Sync canvas trigger nodes into the live webhook and schedule runtime', keywords: ['register', 'sync', 'trigger', 'webhook'], run: () => triggerNode.syncActiveWorkflow() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
     { group: 'Add Nodes', title: 'Insert Knowledge Node', hint: 'Search or ingest the workspace knowledge base', keywords: ['knowledge', 'rag', 'insert'], run: () => insertStudioNode('knowledge') },
     { group: 'Add Nodes', title: 'Insert Crew Node', hint: 'Orchestrate a sequential, parallel, or debate agent team', keywords: ['crew', 'team', 'debate', 'agents', 'insert'], run: () => insertStudioNode('crew') },
@@ -3421,6 +3437,13 @@ for (const id of ['code-timeout', 'code-script']) {
   byId(id)?.addEventListener('change', action(() => {
     storeCode()
     codeNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
+for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-method', 'trigger-secret']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeTrigger()
+    triggerNode?.fillInspector(selectedNode())
     draw()
   }))
 }
@@ -5318,6 +5341,7 @@ async function startWorkspace() {
     await checkpoints.refresh()
     await refreshSideChat()
     await renderWorkspacePanels()
+    await triggerNode?.refresh()
     const saved = await listWorkflows()
     const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)

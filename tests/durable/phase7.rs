@@ -379,11 +379,16 @@ fn templates_instantiate_and_export_import_roundtrip_rejects_secrets() {
     let database = Database::new();
     let mut store = database.open();
     let templates = reddington::workflow_resilience::templates();
-    assert_eq!(templates.len(), 11);
+    assert_eq!(templates.len(), 12);
     assert!(
         templates
             .iter()
             .any(|item| item.id == "data-pipeline-code-transform-router")
+    );
+    assert!(
+        templates
+            .iter()
+            .any(|item| item.id == "webhook-triage-smart-router")
     );
     assert!(
         templates

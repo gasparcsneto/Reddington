@@ -28,6 +28,7 @@ mod skills_api;
 mod studio_analytics_api;
 mod studio_budget_api;
 mod studio_live_api;
+mod studio_triggers_api;
 mod supervision_cadence;
 mod workflow_code_api;
 mod workflow_compare_api;
@@ -1105,6 +1106,15 @@ fn app(
             }),
         )
         .route(
+            "/trigger-runtime.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/trigger-runtime.js"),
+                )
+            }),
+        )
+        .route(
             "/output-schema.js",
             get(|| async {
                 (
@@ -1142,7 +1152,8 @@ fn app(
     let public = public
         .merge(workflow_webhook_http::delivery_routes(webhooks))
         .merge(workspace_api::webhook_routes())
-        .merge(published_apps_api::public_routes());
+        .merge(published_apps_api::public_routes())
+        .merge(studio_triggers_api::public_routes());
     let protected = Router::new()
         .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
@@ -1159,6 +1170,7 @@ fn app(
         .merge(model_discovery_api::routes())
         .merge(studio_analytics_api::routes())
         .merge(studio_budget_api::routes())
+        .merge(studio_triggers_api::management_routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
         .merge(workspace_api::routes())
@@ -2515,6 +2527,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schedule_worker =
         workflow_scheduling.then(|| tokio::spawn(workflow_schedule_supervisor::run(store.clone())));
     let workspace_routine_worker = tokio::spawn(workspace_supervisor::run(store.clone()));
+    let trigger_scheduler = studio_triggers_api::scheduler_enabled()
+        .then(|| tokio::spawn(studio_triggers_api::run_scheduler(store.clone())));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
     let indexer = embeddings.clone().map(|runtime| {
         tokio::spawn(memory_semantic_api::index(
@@ -2556,6 +2570,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let result = server.await;
     collector.abort();
+    if let Some(trigger_scheduler) = trigger_scheduler {
+        trigger_scheduler.abort();
+        let _ = trigger_scheduler.await;
+    }
     workspace_routine_worker.abort();
     let _ = workspace_routine_worker.await;
     if let Some(schedule_worker) = schedule_worker {
