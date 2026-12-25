@@ -21,7 +21,7 @@ function formatTime(value) {
 }
 
 export function auditFeed({ request, scoped = path => path }) {
-  const state = { entityType: '', query: '', events: [], members: [] }
+  const state = { entityType: '', query: '', events: [], members: [], actor: '', note: '' }
 
   function download(filename, content, type) {
     const blob = new Blob([content], { type })
@@ -43,6 +43,73 @@ export function auditFeed({ request, scoped = path => path }) {
     // `request` carries the session when sign-in is on; the CSV is returned as text.
     if (format === 'csv') return request(path, undefined, 'GET', undefined, text => text)
     return request(path, undefined, 'GET')
+  }
+
+  // Owners change roles, remove members and reload the sign-in file here. New
+  // members are created on the server's machine, so no token ever crosses HTTP.
+  function memberAdmin(host) {
+    const panel = document.createElement('details')
+    panel.className = 'audit-member-admin'
+    panel.open = Boolean(state.note)
+    const title = document.createElement('summary')
+    title.textContent = 'Manage members'
+    const act = async (work, done) => {
+      try {
+        await work()
+        if (done !== undefined) state.note = done
+      } catch (error) {
+        state.note = error.message
+      }
+      await refresh(host)
+    }
+    const rows = state.members.map(member => {
+      const row = document.createElement('div')
+      row.className = 'audit-member-row'
+      const name = document.createElement('span')
+      name.textContent = member.id === state.actor ? `${member.id} (you)` : member.id
+      const fixed = member.id === state.actor || member.role === 'profile'
+      const role = document.createElement('select')
+      role.setAttribute('aria-label', `Role of ${member.id}`)
+      for (const option of member.role === 'profile' ? ['profile'] : ['owner', 'editor', 'viewer']) {
+        role.append(new Option(option, option, false, option === member.role))
+      }
+      role.disabled = fixed
+      role.addEventListener('change', () => act(
+        () => request(`/api/access/members/${encodeURIComponent(member.id)}`, { role: role.value }, 'PATCH'),
+        `${member.id} is now ${role.value}. They must sign in again.`,
+      ))
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = 'Remove'
+      remove.disabled = fixed
+      remove.addEventListener('click', () => {
+        if (remove.dataset.armed !== 'true') {
+          remove.dataset.armed = 'true'
+          remove.textContent = 'Confirm remove'
+          return
+        }
+        act(() => request(`/api/access/members/${encodeURIComponent(member.id)}`, undefined, 'DELETE'), `${member.id} was removed and signed out.`)
+      })
+      row.append(name, role, remove)
+      return row
+    })
+    const reload = document.createElement('button')
+    reload.type = 'button'
+    reload.textContent = 'Reload members'
+    reload.addEventListener('click', () => act(async () => {
+      const { changes } = await request('/api/access/members/reload', {})
+      const parts = ['added', 'removed', 'changed'].filter(key => changes[key].length).map(key => `${key}: ${changes[key].join(', ')}`)
+      state.note = parts.length ? `Reloaded — ${parts.join('; ')}.` : 'Reloaded — nothing changed.'
+    }))
+    const hint = document.createElement('p')
+    hint.className = 'audit-summary'
+    hint.textContent = 'To add a member, run `reddington auth-entry <id> <owner|editor|viewer> --write` on the server, hand them the token it prints, then press Reload members.'
+    const note = document.createElement('p')
+    note.className = 'audit-summary audit-member-note'
+    note.setAttribute('role', 'status')
+    note.textContent = state.note
+    panel.append(title, ...rows, reload, hint, note)
+    return panel
   }
 
   function render(host) {
@@ -103,7 +170,7 @@ export function auditFeed({ request, scoped = path => path }) {
       const members = document.createElement('p')
       members.className = 'audit-summary audit-members'
       members.textContent = `Members: ${state.members.map(member => `${member.id} (${member.role}${member.signed_in ? ', signed in' : ''})`).join(' · ')}`
-      host.append(members)
+      host.append(members, memberAdmin(host))
     }
     if (!state.events.length) {
       const empty = document.createElement('p')
@@ -146,6 +213,7 @@ export function auditFeed({ request, scoped = path => path }) {
       state.events = payload.events ?? []
       // Only the owner can list members; with sign-in off the list is empty.
       state.members = (await request('/api/access/members', undefined, 'GET').catch(() => null))?.members ?? []
+      if (state.members.length && !state.actor) state.actor = (await request('/api/access', undefined, 'GET').catch(() => null))?.actor ?? ''
       render(host)
     } catch (error) {
       if (!host) return

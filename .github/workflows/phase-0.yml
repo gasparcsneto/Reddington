@@ -154,6 +154,7 @@ jobs:
           python3 tests/studio_phase41_access_roles_smoke.py
           python3 tests/studio_phase42_packages_smoke.py
           python3 tests/studio_phase44_streaming_nodes_smoke.py
+          python3 tests/studio_phase47_members_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py
       - name: Install the pinned browser driver
