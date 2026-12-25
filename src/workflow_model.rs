@@ -241,6 +241,8 @@ mod tests {
                 prompt_path: Some(vec!["text".into()]),
                 output_field: Some("reply".into()),
             }),
+            permission_mode: None,
+            agent_id: None,
             position: None,
         };
         let input = json!({"text":"hello world"}).as_object().unwrap().clone();

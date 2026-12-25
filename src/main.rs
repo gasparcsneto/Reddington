@@ -7,6 +7,7 @@ mod mcp_workflow;
 mod memory_semantic_api;
 mod memory_sharing_api;
 mod model_providers_api;
+mod permission_api;
 mod profile_goals_api;
 mod profile_inference;
 mod profile_kanban_api;
@@ -197,7 +198,7 @@ async fn publish(
     Ok((StatusCode::CREATED, Json(revision)))
 }
 
-fn query_integer(query: Option<String>, expected: &str) -> ApiResult<Option<i64>> {
+pub(crate) fn query_integer(query: Option<String>, expected: &str) -> ApiResult<Option<i64>> {
     let Some(query) = query else { return Ok(None) };
     let Some((name, value)) = query.split_once('=') else {
         return Err(Error::Invalid(format!("expected numeric {expected} query parameter")).into());
@@ -733,6 +734,24 @@ fn app(
             }),
         )
         .route(
+            "/visual-explorer.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/visual-explorer.js"),
+                )
+            }),
+        )
+        .route(
+            "/studio-views.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/studio-views.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -763,6 +782,7 @@ fn app(
         .merge(memory_semantic_api::routes())
         .merge(memory_sharing_api::routes())
         .merge(model_providers_api::routes())
+        .merge(permission_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -838,6 +858,22 @@ async fn work(store: Store, id: String) {
         let worker = id.clone();
         match db(store.clone(), move |s| s.claim(&worker, now_ms())).await {
             Ok(Some(claim)) if claim.node.kind == NodeKind::Llm => {
+                let authorized = {
+                    let run_id = claim.run_id;
+                    let node_id = claim.node.id.clone();
+                    db(store.clone(), move |s| {
+                        s.authorize_llm_dispatch(run_id, &node_id)
+                    })
+                    .await
+                };
+                if authorized.is_err() {
+                    let claim_for_fail = claim.clone();
+                    let _ = db(store.clone(), move |s| {
+                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    continue;
+                }
                 let prepared = {
                     let node = claim.node.clone();
                     let input = claim.input.clone();

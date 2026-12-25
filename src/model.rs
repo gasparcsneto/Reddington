@@ -57,6 +57,8 @@ pub struct Workflow {
     pub name: String,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<crate::permission::PermissionMode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,6 +82,10 @@ pub struct Node {
     pub batch_size: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<crate::model_providers::ModelBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<crate::permission::PermissionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
@@ -199,6 +205,13 @@ impl Workflow {
                 return Err(Error::Invalid(
                     "model configuration requires an LLM node".into(),
                 ));
+            }
+            if node
+                .agent_id
+                .as_deref()
+                .is_some_and(|agent| !valid_id(agent))
+            {
+                return Err(Error::Invalid("invalid agent id".into()));
             }
             match (
                 node.kind,
