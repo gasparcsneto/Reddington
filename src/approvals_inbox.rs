@@ -120,6 +120,11 @@ pub fn action_preview(node: &crate::model::Node) -> String {
     if let Some(binding) = &node.transform {
         parts.push(binding.operation.as_str().into());
     }
+    if let Some(binding) = &node.crew {
+        parts.push(binding.mode.as_str().into());
+        parts.push(format!("{} members", binding.members.len()));
+        parts.push(binding.task_prompt.clone());
+    }
     if let Some(id) = &node.agent_id {
         parts.push(id.clone());
     }

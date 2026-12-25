@@ -33,7 +33,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Compare
             | NodeKind::Http
             | NodeKind::Transform
-            | NodeKind::Knowledge => {
+            | NodeKind::Knowledge
+            | NodeKind::Crew => {
                 return Err(Failure::InvalidOutput);
             }
         }

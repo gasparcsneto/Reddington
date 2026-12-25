@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–15 landed and published workflow apps. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–16 landed, including visual multi-agent crew orchestration. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -31,12 +31,12 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
 - **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step.
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–15 node catalog
+## Schema 1–16 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -57,8 +57,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 13 | Compare / Arena |
 | 14 | HTTP request, Transform |
 | 15 | Knowledge (`search` / `ingest`) |
+| 16 | Crew (`sequential` / `parallel_merge` / `debate`) |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16.
 
 ## Provider registry and secret hygiene
 
@@ -220,14 +221,26 @@ Open **Publish** in the Studio topbar or Chat / Split, the Explorer **Published*
 
 ## AI workflow generator
 
-`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-15 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
+`POST /api/workflows/generate` accepts `{ workspace_id, prompt, provider_id?, current_graph?, mode: "replace" | "patch" }` and returns a schema-16 graph with `nodes`, `edges`, positions, `summary`, and `source` (`provider` or `planner`).
 
-When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-15 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
+When `provider_id` is supplied and reachable, Studio asks that provider for structured JSON and validates it against schema-16 rules. If the provider is missing, unreachable, or returns an invalid graph, the deterministic offline PT/EN planner runs instead. The planner recognizes combinations of trigger, knowledge / RAG / pesquisa, HTTP / API / webhook, transform / JSON / filtrar, switch / condition / rotear, LLM / agent / compare / arena / standard vs abliterated, crew / equipe / time de agentes / debate / crítico / red team, memory / memória, and checkpoint / ponto de controle, and auto-binds registered `standard` and `abliterated` providers.
 
 Open **Generate Workflow** in the topbar, Chat / Split **Generate**, `Cmd/Ctrl+K` → **Generate Workflow from Prompt**, or type `/generate <description>` in Chat. The modal shows the node summary and preview badges, then **Apply to Canvas** records Undo/Redo and keeps the auto-layout.
 
 ## Visual execution replay
 
-`GET /api/runs/{id}/timeline` returns chronological steps: `step_index`, `node_id`, `node_kind`, `status`, `duration_ms`, `pinned`, `retries`, `input_preview`, `output_preview`, `error`, `started_at`, and `completed_at`. Secret material is redacted in previews.
+`GET /api/runs/{id}/timeline` returns chronological steps: `step_index`, `node_id`, `node_kind`, `status`, `duration_ms`, `pinned`, `retries`, `input_preview`, `output_preview`, `error`, `started_at`, and `completed_at`. Crew steps also include the structured `transcript`, `crew_mode`, and `final_output`. Secret material is redacted in previews.
 
 Open the bottom **Replay Scrubber** from Run History, Analytics recent runs, Split / Chat **Replay**, or `Cmd/Ctrl+K` → **Replay Last Run**. Use **Prev**, **Play / Pause**, **Next**, and the step slider. The canvas highlights the active node and dims completed versus upcoming nodes. **Pin Step Output** writes that historical payload onto the node for downstream testing.
+
+## Visual multi-agent crew
+
+A schema-16 `crew` node orchestrates an ordered team. Config fields: `mode` (`sequential`, `parallel_merge`, or `debate`), `members` (`id`, `name`, `role`, `provider_id`, `system_prompt`, optional `skill_id`), `task_prompt` (`{{input}}`, `{{vars.*}}`, and upstream outputs), and `rounds` (`1..=3`, default `2`, used in debate).
+
+- `sequential` — each member receives the original input plus the previous member output
+- `parallel_merge` — members run in parallel on the input, then a synthesizer / lead merges the handoffs
+- `debate` — members open, exchange `rounds` of critique and rebuttal, then synthesize
+
+Plan mode returns a deterministic crew execution plan with no network calls. Pinning, retry / `on_error`, permission modes, and secret redaction apply. Unreachable providers record structured error turns and still emit `transcript`, `final_output`, `mode`, `members_ran`, and `handoffs`. Live SSE emits `step.crew_handoff` events for each member turn.
+
+The canvas card shows a mode badge (`SEQUENTIAL` / `PARALLEL` / `DEBATE`) and member role chips. The Inspector edits mode, rounds, task prompt, and the member list with the Model Picker (`standard` / `abliterated`, `local` / `cloud`). Run Output, Split / Chat, and the Replay Scrubber render the Team Transcript / Handoff Viewer. The Templates gallery includes **Multi-Agent Research & Critique Crew**. `Cmd/Ctrl+K` includes **Insert Crew Node** and **Add Crew**.

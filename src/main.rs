@@ -1027,6 +1027,15 @@ fn app(
             }),
         )
         .route(
+            "/crew-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/crew-studio.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1300,6 +1309,53 @@ async fn work(store: Store, id: String) {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Crew => {
+                if reddington::workflow_pin::is_pinned(&claim.node) {
+                    let finished = db(store.clone(), move |s| {
+                        let output = reddington::workflow_pin::pinned_payload(&claim.node)?;
+                        s.finish(&claim, &output, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle a pinned crew step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    continue;
+                }
+                let authorized = {
+                    let run_id = claim.run_id;
+                    let node_id = claim.node.id.clone();
+                    db(store.clone(), move |s| {
+                        s.authorize_llm_dispatch(run_id, &node_id)
+                    })
+                    .await
+                };
+                if authorized.is_err() {
+                    let claim_for_fail = claim.clone();
+                    let _ = db(store.clone(), move |s| {
+                        s.fail(&claim_for_fail, Failure::InvalidOutput, now_ms())
+                    })
+                    .await;
+                    continue;
+                }
+                let outcome = run_crew_claim(store.clone(), &claim).await;
+                let finished = db(store.clone(), move |s| match outcome {
+                    Ok((binding, transcript, members_ran, final_output)) => s.finish_crew(
+                        &claim,
+                        &binding,
+                        transcript,
+                        members_ran,
+                        &final_output,
+                        now_ms(),
+                    ),
+                    Err(failure) => s.fail(&claim, failure, now_ms()),
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a crew step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
             Ok(Some(claim)) if claim.node.kind == NodeKind::Knowledge => {
                 let finished = db(store.clone(), move |s| {
                     s.execute_knowledge_claim(&claim, now_ms())
@@ -1556,6 +1612,211 @@ async fn work(store: Store, id: String) {
             }
         }
     }
+}
+
+async fn run_crew_claim(
+    store: Store,
+    claim: &model::Claim,
+) -> std::result::Result<
+    (
+        reddington::workflow_crew::CrewBinding,
+        Vec<reddington::workflow_crew::CrewTurn>,
+        Vec<String>,
+        String,
+    ),
+    Failure,
+> {
+    let prepared = {
+        let run_id = claim.run_id;
+        let node = claim.node.clone();
+        let input = claim.input.clone();
+        db(store.clone(), move |s| {
+            let view = s.run(run_id)?;
+            let binding = node
+                .crew
+                .clone()
+                .ok_or_else(|| model::Error::Invalid("crew nodes require a crew binding".into()))?;
+            let task = s.crew_task(&view.workflow_id, &node, &input)?;
+            Ok((binding, task, view.workflow_id))
+        })
+        .await
+        .map_err(|_| Failure::InvalidOutput)?
+    };
+    let (binding, task, _) = prepared;
+    let original = reddington::workflow_crew::original_input_text(&claim.input);
+    let mut transcript = Vec::new();
+    let mut members_ran = Vec::new();
+    let mut turn = 1usize;
+
+    async fn speak(
+        store: Store,
+        claim: &model::Claim,
+        member: &reddington::workflow_crew::CrewMember,
+        prompt: String,
+        meta: (usize, u8, &str, &str),
+    ) -> reddington::workflow_crew::CrewTurn {
+        let (turn, round, from, to) = meta;
+        let prepared = {
+            let node = claim.node.clone();
+            let input = claim.input.clone();
+            let member = member.clone();
+            db(store.clone(), move |s| {
+                s.prepare_crew_member(&node, &member, &prompt, &input)
+            })
+            .await
+        };
+        let reply = match prepared {
+            Ok(request) => reddington::workflow_crew::dispatch_member(&request).await,
+            Err(_) => Err("provider is unreachable".into()),
+        };
+        let recorded =
+            reddington::workflow_crew::turn_from_reply(turn, round, member, from, to, reply);
+        let run_id = claim.run_id;
+        let node_id = claim.node.id.clone();
+        let member_id = member.id.clone();
+        let preview = format!("{} → {}: {}", recorded.name, recorded.to, recorded.content);
+        let _ = db(store, move |s| {
+            s.record_crew_handoff(run_id, &node_id, &member_id, &preview, now_ms())
+        })
+        .await;
+        recorded
+    }
+
+    match binding.mode {
+        reddington::workflow_crew::CrewMode::Sequential => {
+            let mut prior = None;
+            for (index, member) in binding.members.iter().enumerate() {
+                let next = binding
+                    .members
+                    .get(index + 1)
+                    .map(|item| item.id.as_str())
+                    .unwrap_or("output");
+                let from = if index == 0 {
+                    "input"
+                } else {
+                    binding.members[index - 1].id.as_str()
+                };
+                let prompt = reddington::workflow_crew::sequential_prompt(
+                    member,
+                    &task,
+                    &original,
+                    prior.as_deref(),
+                    &transcript,
+                );
+                let recorded =
+                    speak(store.clone(), claim, member, prompt, (turn, 0, from, next)).await;
+                prior = Some(recorded.content.clone());
+                members_ran.push(member.id.clone());
+                transcript.push(recorded);
+                turn += 1;
+            }
+        }
+        reddington::workflow_crew::CrewMode::ParallelMerge => {
+            let synth = binding.synthesizer_index();
+            let mut jobs = Vec::new();
+            for (index, member) in binding.members.iter().enumerate() {
+                if index == synth {
+                    continue;
+                }
+                let prompt = reddington::workflow_crew::parallel_prompt(member, &task, &original);
+                jobs.push(speak(
+                    store.clone(),
+                    claim,
+                    member,
+                    prompt,
+                    (turn, 0, "input", binding.members[synth].id.as_str()),
+                ));
+                turn += 1;
+            }
+            let opened = futures_util::future::join_all(jobs).await;
+            for recorded in opened {
+                members_ran.push(recorded.member_id.clone());
+                transcript.push(recorded);
+            }
+            let synthesizer = &binding.members[synth];
+            let prompt =
+                reddington::workflow_crew::merge_prompt(synthesizer, &task, &original, &transcript);
+            let recorded = speak(
+                store.clone(),
+                claim,
+                synthesizer,
+                prompt,
+                (turn, 0, "members", "output"),
+            )
+            .await;
+            members_ran.push(synthesizer.id.clone());
+            transcript.push(recorded);
+        }
+        reddington::workflow_crew::CrewMode::Debate => {
+            for (index, member) in binding.members.iter().enumerate() {
+                let prompt =
+                    reddington::workflow_crew::debate_open_prompt(member, &task, &original);
+                let next = binding
+                    .members
+                    .get(index + 1)
+                    .map(|item| item.id.as_str())
+                    .unwrap_or("debate");
+                let recorded = speak(
+                    store.clone(),
+                    claim,
+                    member,
+                    prompt,
+                    (turn, 0, "input", next),
+                )
+                .await;
+                members_ran.push(member.id.clone());
+                transcript.push(recorded);
+                turn += 1;
+            }
+            for round in 1..=binding.rounds {
+                for member in &binding.members {
+                    let prompt = reddington::workflow_crew::debate_critique_prompt(
+                        member,
+                        &task,
+                        &original,
+                        &transcript,
+                        round,
+                    );
+                    let recorded = speak(
+                        store.clone(),
+                        claim,
+                        member,
+                        prompt,
+                        (turn, round, member.id.as_str(), "debate"),
+                    )
+                    .await;
+                    transcript.push(recorded);
+                    turn += 1;
+                }
+            }
+            let synth = binding.synthesizer_index();
+            let synthesizer = &binding.members[synth];
+            let prompt = reddington::workflow_crew::debate_synth_prompt(
+                synthesizer,
+                &task,
+                &original,
+                &transcript,
+            );
+            let recorded = speak(
+                store.clone(),
+                claim,
+                synthesizer,
+                prompt,
+                (turn, binding.rounds, "debate", "output"),
+            )
+            .await;
+            transcript.push(recorded);
+        }
+    }
+
+    let final_output = transcript
+        .iter()
+        .rev()
+        .find(|item| item.status == "ok")
+        .or_else(|| transcript.last())
+        .map(|item| item.content.clone())
+        .unwrap_or_else(|| "crew produced no member output".into());
+    Ok((binding, transcript, members_ran, final_output))
 }
 
 async fn collect_memory(store: Store, period: Duration) {

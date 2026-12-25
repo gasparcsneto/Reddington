@@ -68,7 +68,7 @@ export function workflowGenerate({
     const text = (description ?? prompt?.value ?? '').trim()
     if (!text) throw new Error('Describe the workflow to generate.')
     if (prompt && description) prompt.value = description
-    setStatus('Generating schema-15 graph…')
+    setStatus('Generating schema-16 graph…')
     const payload = {
       workspace_id: getWorkspaceId() || 'default',
       prompt: text,

@@ -94,5 +94,5 @@ export function modelPicker(providers) {
   attach(document.getElementById('agent-node-fallback'), 'None')
   fillModelList(document.getElementById('llm-model'))
 
-  return { refresh, fillSelect, renderBadges }
+  return { refresh, fillSelect, renderBadges, attach }
 }

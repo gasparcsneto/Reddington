@@ -250,6 +250,15 @@ fn node_provider(node: &Node) -> (Option<String>, Option<String>) {
         });
         return (binding.provider_id.clone(), class);
     }
+    if let Some(binding) = &node.crew {
+        return (
+            binding
+                .members
+                .first()
+                .map(|member| member.provider_id.clone()),
+            None,
+        );
+    }
     (None, None)
 }
 
@@ -573,6 +582,7 @@ pub fn templates() -> Vec<WorkflowTemplate> {
         resilient_pipeline(),
         crate::workflow_compare::arena_template(),
         crate::workflow_knowledge::rag_template(),
+        crate::workflow_crew::research_crew_template(),
     ]
 }
 
@@ -834,6 +844,7 @@ impl SqliteStore {
             )?);
         }
         let mut workflow = template.workflow;
+        self.bind_crew_template_providers(&mut workflow)?;
         for node in &mut workflow.nodes {
             if let Some(binding) = &mut node.subworkflow
                 && let Some((_, assigned)) =

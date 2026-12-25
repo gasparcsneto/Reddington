@@ -38,6 +38,7 @@ pub mod worker;
 mod workflow_batch;
 pub mod workflow_compare;
 pub mod workflow_conditions;
+pub mod workflow_crew;
 pub mod workflow_generate;
 pub mod workflow_http;
 mod workflow_join;
