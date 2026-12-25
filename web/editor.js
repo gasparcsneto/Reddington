@@ -51,6 +51,9 @@ import { cacheManager } from './cache-manager.js'
 import { webExtractStudio } from './web-extract-studio.js'
 import { edgeInsert } from './edge-insert.js'
 import { runProfiler } from './run-profiler.js'
+import { dataTableStudio } from './data-table-studio.js'
+import { tablesManager } from './tables-manager.js'
+import { canvasGroups } from './canvas-groups.js'
 
 const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
@@ -97,6 +100,9 @@ let runDiffModal
 let cacheNode
 let cacheStore
 let webExtractNode
+let dataTableNode
+let tablesStore
+let canvasGroupFrames
 let edgeInsertUi
 let profiler
 let files
@@ -219,6 +225,10 @@ const explorer = visualExplorer({
   renderCache: host => {
     cacheStore?.refresh().then(() => cacheStore.renderExplorer(host)).catch(() => cacheStore?.renderExplorer(host))
   },
+  onOpenTables: () => tablesStore?.open(),
+  renderTables: host => {
+    tablesStore?.refresh().then(() => tablesStore.renderExplorer(host)).catch(() => tablesStore?.renderExplorer(host))
+  },
   onOpenPublished: () => published?.refresh(),
   renderPublished: host => published?.renderExplorer(host),
   onOpenEvals: () => evals?.open(),
@@ -332,6 +342,8 @@ notifications = notificationsFeed({ request, scoped, message })
 cacheNode = cacheStudio({ request, scoped, message })
 cacheStore = cacheManager({ request, scoped, message })
 webExtractNode = webExtractStudio({ request, scoped, message })
+dataTableNode = dataTableStudio({ request, scoped, message })
+tablesStore = tablesManager({ request, scoped, message })
 profiler = runProfiler({
   request,
   message,
@@ -654,7 +666,13 @@ function fitGraph() {
     maxX = Math.max(maxX, pos.x + 190)
     maxY = Math.max(maxY, pos.y + 130)
   }
-  const pad = 56
+  for (const group of state.doc.groups ?? []) {
+    minX = Math.min(minX, group.x)
+    minY = Math.min(minY, group.y)
+    maxX = Math.max(maxX, group.x + group.width)
+    maxY = Math.max(maxY, group.y + group.height)
+  }
+  const pad = 72
   const scale = clamp(
     Math.min((rect.width - pad * 2) / Math.max(1, maxX - minX), (rect.height - pad * 2) / Math.max(1, maxY - minY), 1),
     minScale,
@@ -772,7 +790,7 @@ function draw() {
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
-    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert', cache: 'Cache / TTL', web_extract: 'Web Extract' }[node.kind]
+    kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert', cache: 'Cache / TTL', web_extract: 'Web Extract', data_table: 'Data Table' }[node.kind]
     element.append(name, kind)
     const badges = document.createElement('span')
     badges.className = 'node-badges'
@@ -985,6 +1003,14 @@ function draw() {
         badges.append(badge)
       }
     }
+    if (node.kind === 'data_table') {
+      for (const text of dataTableNode?.badges(node) ?? ['TABLE • INSERT']) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     const schemaBadge = outputSchema?.badge(state.runView?.steps?.find(step => step.node_id === node.id)?.output)
     if (schemaBadge) {
       const badge = document.createElement('span')
@@ -1060,6 +1086,7 @@ function draw() {
     }))
     graph.append(element)
   }
+  canvasGroupFrames?.render()
   annotations?.render()
   drawWires()
   renderInspector()
@@ -1133,6 +1160,7 @@ function renderInspector() {
   notifyNode?.fillInspector(selected)
   cacheNode?.fillInspector(selected)
   webExtractNode?.fillInspector(selected)
+  dataTableNode?.fillInspector(selected)
   outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
@@ -1254,6 +1282,7 @@ function renderInspector() {
   byId('add-notify-node').hidden = state.doc.schema_version === 2
   byId('add-cache-node').hidden = state.doc.schema_version === 2
   byId('add-web-extract-node').hidden = state.doc.schema_version === 2
+  byId('add-data-table-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1593,6 +1622,7 @@ function storeInspector() {
   storeNotify()
   storeCache()
   storeWebExtract()
+  storeDataTable()
   storeOutputSchema()
   storeResilience()
   storeNodePermission()
@@ -1774,6 +1804,17 @@ function storeWebExtract() {
   if (JSON.stringify(node.web_extract) !== JSON.stringify(next)) ergonomics?.record()
   node.web_extract = next
   bumpSchema(25)
+  markDirty()
+}
+
+function storeDataTable() {
+  const node = selectedNode()
+  if (node?.kind !== 'data_table') return
+  const next = dataTableNode.readInspector()
+  if (JSON.stringify(node.data_table) === JSON.stringify(next)) return
+  ergonomics?.record()
+  node.data_table = next
+  bumpSchema(26)
   markDirty()
 }
 
@@ -3005,6 +3046,7 @@ function defaultConfigForKind(kind) {
   }
   if (kind === 'cache') return { kind, cache: cacheNode.defaultBinding() }
   if (kind === 'web_extract') return { kind, web_extract: webExtractNode.defaultBinding() }
+  if (kind === 'data_table') return { kind, data_table: dataTableNode.defaultBinding() }
   if (kind === 'media') return { kind, media: mediaNode.defaultBinding() }
   if (kind === 'knowledge') return { kind, knowledge: { operation: 'search', query: '{{input.prompt}}', top_k: 5 } }
   if (kind === 'code') return { kind, code: codeNode.defaultBinding() }
@@ -3017,7 +3059,7 @@ function defaultConfigForKind(kind) {
   return { kind }
 }
 function bumpForKind(kind) {
-  const versions = { wait: 4, join: 5, batch: 6, llm: 7, agent: 8, trigger: 9, memory: 9, checkpoint: 10, switch: 11, subworkflow: 11, compare: 13, http: 14, transform: 14, knowledge: 15, crew: 16, router: 17, human_input: 18, code: 19, loop: 20, guardrail: 21, media: 22, notify: 23, cache: 24, web_extract: 25 }
+  const versions = { wait: 4, join: 5, batch: 6, llm: 7, agent: 8, trigger: 9, memory: 9, checkpoint: 10, switch: 11, subworkflow: 11, compare: 13, http: 14, transform: 14, knowledge: 15, crew: 16, router: 17, human_input: 18, code: 19, loop: 20, guardrail: 21, media: 22, notify: 23, cache: 24, web_extract: 25, data_table: 26 }
   if (versions[kind]) bumpSchema(versions[kind])
 }
 edgeInsertUi = edgeInsert({
@@ -3043,6 +3085,16 @@ annotations = canvasAnnotations({
   draw,
   view,
 })
+canvasGroupFrames = canvasGroups({
+  getDoc: () => state.doc,
+  getSelected: () => state.selected,
+  record: () => ergonomics?.record(),
+  markDirty,
+  bumpSchema,
+  draw,
+  view,
+})
+canvasGroupFrames.bindShortcut()
 
 const NODE_BUTTONS = {
   trigger: 'add-trigger-node',
@@ -3063,6 +3115,7 @@ const NODE_BUTTONS = {
   notify: 'add-notify-node',
   cache: 'add-cache-node',
   web_extract: 'add-web-extract-node',
+  data_table: 'add-data-table-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -3129,6 +3182,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Notifications Feed', hint: 'Inspect in-app and outbound notify deliveries', keywords: ['notifications', 'notify', 'alert', 'slack', 'feed'], run: () => notifications.open() },
     { group: 'Actions', title: 'Toggle Execution Profiler', hint: 'Overlay latency, cost, and cache-hit heat on the canvas', keywords: ['profiler', 'heatmap', 'bottleneck', 'gargalo', 'latency'], run: () => profiler.toggle() },
     { group: 'Actions', title: 'Open Workspace Cache', hint: 'Inspect SQLite TTL cache entries, hit counts, and remaining TTL', keywords: ['cache', 'ttl', 'hits', 'memorizar'], run: () => { explorer.showTab('cache'); return cacheStore.open() } },
+    { group: 'Actions', title: 'Open Data Tables', hint: 'Browse workspace structured tables, rows, and CSV export', keywords: ['tables', 'data_table', 'crm', 'tabela', 'planilha'], run: () => { explorer.showTab('tables'); return tablesStore.open() } },
     { group: 'Actions', title: 'Compare Recent Runs', hint: 'Open Triggers & Run History and compare two runs side by side', keywords: ['compare', 'runs', 'diff', 'history'], run: async () => { await triggerNode.open(); message('Select two runs, then click Compare Runs.') } },
     { group: 'Actions', title: 'Register Active Workflow Triggers', hint: 'Sync canvas trigger nodes into the live webhook and schedule runtime', keywords: ['register', 'sync', 'trigger', 'webhook'], run: () => triggerNode.syncActiveWorkflow() },
     { group: 'Actions', title: 'Open Published Apps', hint: 'List published workflows, runner apps, and invocation counts', keywords: ['published', 'apps', 'runner'], run: async () => { explorer.showTab('published'); await published.refresh() } },
@@ -3143,7 +3197,9 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Notify Node', hint: 'Deliver an in-app or outbound alert', keywords: ['notify', 'alert', 'slack', 'discord', 'telegram', 'insert'], run: () => insertStudioNode('notify') },
     { group: 'Add Nodes', title: 'Insert Cache Node', hint: 'Get, set, or invalidate a workspace TTL cache', keywords: ['cache', 'ttl', 'insert'], run: () => insertStudioNode('cache') },
     { group: 'Add Nodes', title: 'Add Web Extract Node', hint: 'Read a URL or inline HTML into markdown, text, links, or metadata', keywords: ['web_extract', 'scrape', 'url', 'site', 'insert'], run: () => insertStudioNode('web_extract') },
+    { group: 'Add Nodes', title: 'Insert Data Table Node', hint: 'Insert, upsert, query, count, or delete workspace table rows', keywords: ['data_table', 'table', 'crm', 'insert'], run: () => insertStudioNode('data_table') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
+    { group: 'Actions', title: 'Add Canvas Group Frame', hint: 'Wrap selected nodes in a color-coded N8N group frame', keywords: ['group', 'frame', 'canvas', 'organize'], run: () => canvasGroupFrames.addGroup() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
@@ -3321,6 +3377,7 @@ function addNode(config) {
   if (config.kind === 'notify' && state.doc.schema_version < 23) bumpSchema(23)
   if (config.kind === 'cache' && state.doc.schema_version < 24) bumpSchema(24)
   if (config.kind === 'web_extract' && state.doc.schema_version < 25) bumpSchema(25)
+  if (config.kind === 'data_table' && state.doc.schema_version < 26) bumpSchema(26)
   if ((config.output_schema || config.repair_on_invalid) && state.doc.schema_version < 20) bumpSchema(20)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
@@ -3666,8 +3723,19 @@ byId('add-web-extract-node').onclick = action(() => {
   })
   byId('web-extract-url').focus()
 })
+byId('add-data-table-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'data_table',
+    data_table: dataTableNode.defaultBinding(),
+  })
+  byId('data-table-name').focus()
+})
 byId('add-sticky-note')?.addEventListener('click', action(() => {
   annotations.addNote()
+}))
+byId('add-group-frame')?.addEventListener('click', action(() => {
+  canvasGroupFrames.addGroup()
 }))
 byId('code-test-snippet')?.addEventListener('click', action(() => codeNode.testSnippet()))
 for (const id of ['code-timeout', 'code-script']) {
@@ -3696,6 +3764,14 @@ for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-m
 }
 byId('cache-test-action')?.addEventListener('click', action(() => cacheNode.testAction()))
 byId('web-extract-test')?.addEventListener('click', action(() => webExtractNode.testExtract()))
+byId('data-table-test')?.addEventListener('click', action(() => dataTableNode.testAction()))
+for (const id of ['data-table-name', 'data-table-operation', 'data-table-key-field', 'data-table-record', 'data-table-filter-field', 'data-table-filter-value', 'data-table-limit', 'data-table-auto-create']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeDataTable()
+    dataTableNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
 byId('web-extract-html-toggle')?.addEventListener('change', action(() => {
   webExtractNode.syncHtmlFields()
   storeWebExtract()

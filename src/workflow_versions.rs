@@ -74,6 +74,12 @@ pub struct WorkflowDiff {
     pub removed_annotations: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modified_annotations: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_groups: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_groups: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modified_groups: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -227,6 +233,38 @@ pub fn diff_workflows(from: &Workflow, to: &Workflow) -> WorkflowDiff {
         })
         .map(|note| serde_json::to_value(note).unwrap_or(Value::Null))
         .collect();
+    let from_groups: BTreeMap<_, _> = from
+        .groups
+        .iter()
+        .map(|group| (group.id.as_str(), group))
+        .collect();
+    let to_groups: BTreeMap<_, _> = to
+        .groups
+        .iter()
+        .map(|group| (group.id.as_str(), group))
+        .collect();
+    let added_groups = to
+        .groups
+        .iter()
+        .filter(|group| !from_groups.contains_key(group.id.as_str()))
+        .map(|group| serde_json::to_value(group).unwrap_or(Value::Null))
+        .collect();
+    let removed_groups = from
+        .groups
+        .iter()
+        .filter(|group| !to_groups.contains_key(group.id.as_str()))
+        .map(|group| serde_json::to_value(group).unwrap_or(Value::Null))
+        .collect();
+    let modified_groups = to
+        .groups
+        .iter()
+        .filter(|group| {
+            from_groups
+                .get(group.id.as_str())
+                .is_some_and(|previous| *previous != *group)
+        })
+        .map(|group| serde_json::to_value(group).unwrap_or(Value::Null))
+        .collect();
     WorkflowDiff {
         workflow_id: from.id.clone(),
         from_version: 0,
@@ -240,6 +278,9 @@ pub fn diff_workflows(from: &Workflow, to: &Workflow) -> WorkflowDiff {
         added_annotations,
         removed_annotations,
         modified_annotations,
+        added_groups,
+        removed_groups,
+        modified_groups,
     }
 }
 

@@ -43,7 +43,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Media
             | NodeKind::Notify
             | NodeKind::Cache
-            | NodeKind::WebExtract => {
+            | NodeKind::WebExtract
+            | NodeKind::DataTable => {
                 return Err(Failure::InvalidOutput);
             }
         }

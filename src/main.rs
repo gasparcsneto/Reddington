@@ -35,6 +35,7 @@ mod supervision_cadence;
 mod workflow_cache_api;
 mod workflow_code_api;
 mod workflow_compare_api;
+mod workflow_data_table_api;
 mod workflow_generate_api;
 mod workflow_guardrail_api;
 mod workflow_human_input_api;
@@ -52,6 +53,7 @@ mod workspace_bundle_api;
 mod workspace_files_api;
 mod workspace_knowledge_api;
 mod workspace_supervisor;
+mod workspace_tables_api;
 mod workspace_vars_api;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State};
@@ -1230,6 +1232,33 @@ fn app(
             }),
         )
         .route(
+            "/canvas-groups.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/canvas-groups.js"),
+                )
+            }),
+        )
+        .route(
+            "/data-table-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/data-table-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/tables-manager.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/tables-manager.js"),
+                )
+            }),
+        )
+        .route(
             "/brand.png",
             get(|| async {
                 (
@@ -1290,6 +1319,8 @@ fn app(
         .merge(workflow_notify_api::routes())
         .merge(workflow_cache_api::routes())
         .merge(workflow_web_extract_api::routes())
+        .merge(workflow_data_table_api::routes())
+        .merge(workspace_tables_api::routes())
         .merge(run_compare_api::routes())
         .merge(run_profile_api::routes())
         .merge(workspace_files_api::routes())
@@ -1674,6 +1705,16 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle a cache step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::DataTable => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_data_table_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a data_table step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }

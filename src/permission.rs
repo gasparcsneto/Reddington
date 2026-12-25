@@ -209,6 +209,7 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         NodeKind::Notify => ActionClass::External,
         NodeKind::Cache => ActionClass::Mutating,
         NodeKind::WebExtract => ActionClass::External,
+        NodeKind::DataTable => ActionClass::Mutating,
         NodeKind::Http => ActionClass::External,
         NodeKind::Transform => ActionClass::Safe,
         NodeKind::Knowledge => ActionClass::Mutating,
@@ -273,6 +274,15 @@ pub fn action_class_for(node: &Node) -> ActionClass {
         return match node.cache.as_ref().map(|binding| binding.mode) {
             Some(
                 crate::workflow_cache::CacheMode::Get | crate::workflow_cache::CacheMode::GetOrPass,
+            ) => ActionClass::Safe,
+            _ => ActionClass::Mutating,
+        };
+    }
+    if node.kind == NodeKind::DataTable {
+        return match node.data_table.as_ref().map(|binding| binding.operation) {
+            Some(
+                crate::workflow_data_table::TableOperation::Query
+                | crate::workflow_data_table::TableOperation::Count,
             ) => ActionClass::Safe,
             _ => ActionClass::Mutating,
         };
@@ -600,6 +610,8 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                     crate::workflow_cache::planned_cache_tx(tx, node, input, run)?
                 } else if node.kind == NodeKind::WebExtract {
                     crate::workflow_web_extract::planned_web_extract_tx(tx, node, input, run)?
+                } else if node.kind == NodeKind::DataTable {
+                    crate::workflow_data_table::planned_data_table_tx(tx, node, input, run)?
                 } else {
                     planned_output(node, input)?
                 };

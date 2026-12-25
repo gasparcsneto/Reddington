@@ -55,6 +55,7 @@ impl SqliteStore {
         check_notify_nodes(&request.graph, &mut checks);
         check_cache_nodes(&request.graph, &mut checks);
         check_web_extract_nodes(&request.graph, &mut checks);
+        check_data_table_nodes(&request.graph, &mut checks);
         check_output_schemas(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
@@ -309,6 +310,17 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                         Some(node.id.clone()),
                         format!("Web extract node {} has no web_extract binding.", node.id),
                         "Set a URL template or inline HTML in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::DataTable => {
+                let empty = node.data_table.is_none();
+                if empty {
+                    checks.push(fail(
+                        "empty_data_table_binding",
+                        Some(node.id.clone()),
+                        format!("Data table node {} has no data_table binding.", node.id),
+                        "Choose a table name, operation, and record template in the inspector.",
                     ));
                 }
             }
@@ -811,6 +823,44 @@ fn check_web_extract_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                 Some(node.id.clone()),
                 format!("Web extract node {} is invalid: {error}", node.id),
                 "Fix url, html_input, mode, selector, max_chars, and timeout_s in the inspector.",
+            )),
+        }
+    }
+}
+
+fn check_data_table_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::DataTable {
+            continue;
+        }
+        let Some(binding) = node.data_table.as_ref() else {
+            continue;
+        };
+        if binding.table_name.trim().is_empty() {
+            checks.push(check(
+                "warn",
+                "data_table_name_missing",
+                Some(node.id.clone()),
+                format!("Data table node {} has an empty table_name.", node.id),
+                "Set a workspace table name in the inspector.",
+            ));
+            continue;
+        }
+        match binding.validate() {
+            Ok(()) => checks.push(pass(
+                "data_table_ok",
+                Some(node.id.clone()),
+                format!(
+                    "Data table node {} passed table name and operation validation.",
+                    node.id
+                ),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "invalid_data_table",
+                Some(node.id.clone()),
+                format!("Data table node {} is invalid: {error}", node.id),
+                "Fix table_name, operation, key_field, record_template, filters, and limit in the inspector.",
             )),
         }
     }

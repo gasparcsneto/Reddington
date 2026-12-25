@@ -55,6 +55,7 @@
         <span id="notifications-badge" class="approvals-badge" hidden>0</span>
       </button>
       <button id="cache-manager-open" type="button" aria-haspopup="dialog" aria-controls="cache-manager-drawer">Cache</button>
+      <button id="tables-manager-open" type="button" aria-haspopup="dialog" aria-controls="tables-manager-drawer">Tables</button>
       <button id="toggle-profiler" type="button" aria-pressed="false">⏱ Profiler</button>
       <label class="toolbar-field" for="version-note">Note
         <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
@@ -314,6 +315,16 @@
       <input id="cache-manager-search" maxlength="120" spellcheck="false" placeholder="key, namespace, or value">
     </label>
     <div id="cache-manager-list" class="notifications-feed-list" aria-label="Cached entries"></div>
+  </aside>
+  <aside id="tables-manager-drawer" class="triggers-drawer tables-drawer" hidden aria-label="Workspace data tables">
+    <div class="output-header">
+      <h2 id="tables-manager-title">Workspace Tables</h2>
+      <div class="chat-actions">
+        <button id="tables-manager-close" type="button">Close</button>
+      </div>
+    </div>
+    <p id="tables-drawer-summary">Structured SQLite tables for the active workspace. Export CSV or JSON from the grid.</p>
+    <div id="tables-manager-body" class="tables-manager" aria-label="Workspace tables grid"></div>
   </aside>
   <aside id="run-diff-modal" class="run-diff-modal" hidden aria-labelledby="run-diff-title">
     <h2 id="run-diff-title">Visual Run Diff</h2>
@@ -767,6 +778,7 @@
           <button id="add-notify-node" type="button" data-kind="notify">＋ Notify / Alert</button>
           <button id="add-cache-node" type="button" data-kind="cache">＋ Cache / TTL</button>
           <button id="add-web-extract-node" type="button" data-kind="web_extract">＋ Web Extract</button>
+          <button id="add-data-table-node" type="button" data-kind="data_table">＋ Data Table</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -779,11 +791,13 @@
           <button id="fit-view" type="button">Fit to view</button>
           <button id="auto-layout" type="button">Auto-Layout</button>
           <button id="add-sticky-note" type="button">+ Note</button>
+          <button id="add-group-frame" type="button">+ Group</button>
           <button id="canvas-undo" type="button" disabled>Undo</button>
           <button id="canvas-redo" type="button" disabled>Redo</button>
         </div>
         <div id="profiler-summary-bar" class="profiler-summary-bar" hidden aria-live="polite"></div>
         <div id="canvas">
+          <div id="groups" aria-label="Canvas group frames"></div>
           <div id="annotations" aria-label="Canvas sticky notes"></div>
           <svg id="wires" aria-hidden="true"></svg>
           <div id="edge-inserts" aria-label="Insert a node on a connection"></div>
@@ -1877,6 +1891,46 @@
         <button id="web-extract-test" type="button">Test Extract</button>
         <article id="web-extract-preview-card" class="notify-preview-card" hidden></article>
         <pre id="web-extract-test-result" class="code-test-result" aria-label="Web extract preview">Test Extract to preview the page title, markdown snippet, and link count.</pre>
+      </section>
+      <section id="data-table-fields" hidden>
+        <label for="data-table-name">Table name
+          <input id="data-table-name" maxlength="64" spellcheck="false" list="data-table-name-list" placeholder="research_crm">
+        </label>
+        <datalist id="data-table-name-list"></datalist>
+        <label for="data-table-operation">Operation
+          <select id="data-table-operation">
+            <option value="insert">Insert</option>
+            <option value="upsert">Upsert</option>
+            <option value="query">Query</option>
+            <option value="count">Count</option>
+            <option value="delete">Delete</option>
+          </select>
+        </label>
+        <label for="data-table-key-field">Key field
+          <input id="data-table-key-field" maxlength="32" spellcheck="false" placeholder="url">
+        </label>
+        <label for="data-table-record">Record template JSON
+          <textarea id="data-table-record" class="code-editor" rows="7" spellcheck="false">{
+  "title": "{{input.title}}",
+  "url": "{{input.url}}"
+}</textarea>
+        </label>
+        <label for="data-table-filter-field">Filter field
+          <input id="data-table-filter-field" maxlength="32" spellcheck="false" placeholder="url">
+        </label>
+        <label for="data-table-filter-value">Filter value
+          <input id="data-table-filter-value" maxlength="2048" spellcheck="false" placeholder="{{input.url}}">
+        </label>
+        <label for="data-table-limit">Limit
+          <input id="data-table-limit" type="number" min="1" max="500" step="1" value="50">
+        </label>
+        <label class="checkbox-row" for="data-table-auto-create">
+          <input id="data-table-auto-create" type="checkbox" checked>
+          Auto-create table if missing
+        </label>
+        <button id="data-table-test" type="button">Test Table Action</button>
+        <article id="data-table-preview-card" class="notify-preview-card" hidden></article>
+        <pre id="data-table-test-result" class="code-test-result" aria-label="Data table preview">Test Table Action to preview rows and counts.</pre>
       </section>
       <section id="code-fields" hidden>
         <label for="code-timeout">Timeout (ms)

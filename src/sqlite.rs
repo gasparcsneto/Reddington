@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::workflow_cache::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::workspace_tables::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -317,6 +317,10 @@ impl SqliteStore {
             crate::workflow_cache::migrate(&tx)?;
         }
         crate::workflow_cache::migrate(&tx)?;
+        if version < crate::workspace_tables::SCHEMA_VERSION {
+            crate::workspace_tables::migrate(&tx)?;
+        }
+        crate::workspace_tables::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -410,6 +414,7 @@ impl WorkflowStore for SqliteStore {
         self.validate_workflow_notify(&publication.workflow)?;
         self.validate_workflow_cache(&publication.workflow)?;
         self.validate_workflow_web_extract(&publication.workflow)?;
+        self.validate_workflow_data_table(&publication.workflow)?;
         self.persist_revision(publication)
     }
 
@@ -701,7 +706,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=25, _) => Ok(()),
+        (1 | 3..=26, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }

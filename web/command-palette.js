@@ -17,6 +17,7 @@ const NODE_KINDS = [
   { kind: 'notify', title: 'Notify / Alert', hint: 'Deliver in-app, Slack, Discord, Telegram, or webhook alerts' },
   { kind: 'cache', title: 'Cache / TTL', hint: 'Get, set, or invalidate a workspace SQLite TTL cache' },
   { kind: 'web_extract', title: 'Web Extract', hint: 'Read a URL or inline HTML into markdown, text, links, or metadata' },
+  { kind: 'data_table', title: 'Data Table', hint: 'Insert, upsert, query, count, or delete workspace table rows' },
   { kind: 'switch', title: 'Switch', hint: 'Route by named branches' },
   { kind: 'subworkflow', title: 'Subworkflow', hint: 'Invoke another saved workflow' },
   { kind: 'checkpoint', title: 'Checkpoint', hint: 'Save or restore a session snapshot' },

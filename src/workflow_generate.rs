@@ -74,6 +74,7 @@ struct Intents {
     notify: bool,
     cache: bool,
     web_extract: bool,
+    data_table: bool,
     memory: bool,
     checkpoint: bool,
     webhook_trigger: bool,
@@ -142,7 +143,7 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
     format!(
         "You generate Reddington schema-18, schema-19, or schema-20 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, 22 when a media node is present, 23 when a notify node is present, 24 when a cache node is present, or 25 when a web_extract node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, notify, cache, web_extract, memory, checkpoint, set.\n
+         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, 22 when a media node is present, 23 when a notify node is present, 24 when a cache node is present, 25 when a web_extract node is present, or 26 when a data_table node or canvas groups are present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, notify, cache, web_extract, data_table, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -315,7 +316,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.media
             && !intents.notify
             && !intents.cache
-            && !intents.web_extract)
+            && !intents.web_extract
+            && !intents.data_table)
     {
         chain.push(json!({
             "id": "shape",
@@ -374,6 +376,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
     }
     if intents.web_extract {
         chain.push(web_extract_node());
+    }
+    if intents.data_table {
+        chain.push(data_table_node());
     }
     if intents.cache {
         chain.push(cache_node());
@@ -945,6 +950,21 @@ fn detect_intents(prompt: &str) -> Intents {
                 "scraper",
             ],
         ),
+        data_table: contains_any(
+            &text,
+            &[
+                "tabela",
+                "banco de dados",
+                "salvar registros",
+                "crm",
+                "data_table",
+                "data table",
+                "planilha",
+                "database",
+                "spreadsheet",
+                "records",
+            ],
+        ),
         media: contains_any(
             &text,
             &[
@@ -1329,6 +1349,7 @@ fn node_label(node: &crate::model::Node) -> String {
         crate::model::NodeKind::Notify => "Notify / alert".into(),
         crate::model::NodeKind::Cache => "Cache / TTL".into(),
         crate::model::NodeKind::WebExtract => "Web extract".into(),
+        crate::model::NodeKind::DataTable => "Data table".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1342,6 +1363,13 @@ fn node_label(node: &crate::model::Node) -> String {
 
 fn generated_schema(workflow: &Workflow) -> u32 {
     if workflow
+        .nodes
+        .iter()
+        .any(|node| node.kind == crate::model::NodeKind::DataTable || node.data_table.is_some())
+        || !workflow.groups.is_empty()
+    {
+        26
+    } else if workflow
         .nodes
         .iter()
         .any(|node| node.kind == crate::model::NodeKind::WebExtract || node.web_extract.is_some())
@@ -1401,6 +1429,25 @@ fn web_extract_node() -> Value {
             "timeout_s": 12,
             "auto_ingest_knowledge": true,
             "knowledge_collection": "web-research"
+        }
+    })
+}
+
+fn data_table_node() -> Value {
+    json!({
+        "id": "crm",
+        "kind": "data_table",
+        "data_table": {
+            "table_name": "research_crm",
+            "operation": "upsert",
+            "key_field": "url",
+            "record_template": {
+                "title": "{{input.title}}",
+                "url": "{{input.url}}",
+                "summary": "{{input.reply}}"
+            },
+            "limit": 50,
+            "auto_create": true
         }
     })
 }

@@ -620,6 +620,7 @@ pub fn templates() -> Vec<WorkflowTemplate> {
         crate::workflow_notify::alert_triage_template(),
         crate::workflow_cache::cached_smart_pipeline_template(),
         crate::workflow_web_extract::web_research_digest_template(),
+        crate::workflow_data_table::web_research_crm_template(),
     ]
 }
 
