@@ -1,0 +1,88 @@
+# Release readiness
+
+State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
+release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
+Cutting a release, choosing its version and tagging it are the owner's decisions.
+
+## What is checked on every pull request
+
+`.github/workflows/phase-0.yml` runs, in order:
+
+| Check | Command |
+| --- | --- |
+| Contract and unit tests (Python) | `python3 -m unittest discover -s tests -v` |
+| Studio JavaScript syntax | `node --input-type=module --check` on every `web/*.js` |
+| Rust format, tests, lints | `cargo fmt --all --check`, `cargo test --locked --all-targets`, `cargo clippy --locked --all-targets -- -D warnings` |
+| API smokes, one per phase | `python3 tests/studio_phase*_smoke.py` and the earlier process smokes |
+| Browser audit | `python3 tests/studio_release_e2e.py` |
+
+## Browser audit
+
+`tests/studio_release_e2e.py` starts three local instances and a stand-in model
+endpoint, then drives Chromium through `tests/e2e/release_audit.cjs`:
+
+1. The shell: one-line header (`Editor | Executions | Chat | Split | Arena`), Save, Execute workflow, Copy CLI inside the `•••` menu.
+2. Canvas: open a workflow, execute it, the run succeeds.
+3. Chat: a direct-model thread streams a reply.
+4. Arena: two candidates answer side by side.
+5. Integrations: every hub section renders; a package from another instance is inspected, mapped to a local provider and imported.
+6. Audit: the log lists what happened.
+7. Sign-in on: a viewer cannot save, an owner sees the members, a wrong token is refused.
+
+The audit fails on any page error or unexpected 4xx/5xx response. To run it locally:
+
+```
+cargo build --locked
+npm install --no-save playwright@1.63.0 && npx playwright install chromium
+python3 tests/studio_release_e2e.py
+```
+
+It does not cover: the node editor's three panes field by field, triggers and
+schedules, the file vault, knowledge base, data tables, channel gateways, or
+mobile layouts. Those have API smokes only.
+
+## Measured runtime figures
+
+Measured once with `tests/runtime_benchmark.py` on a release build
+(`cargo build --locked --release`, rustc 1.92.0) in a 4-vCPU Linux container
+(Intel Xeon 2.1 GHz, 16 GB RAM), fresh SQLite database on local disk. The
+workflow is a chain of 20 `set` nodes: it measures the queue and the store, not
+models or network calls. Numbers from another machine will differ; they are a
+baseline, not a comparison with any other product.
+
+| Setup | Median run | p95 run | Runs per second | Server memory (RSS) after |
+| --- | --- | --- | --- | --- |
+| 1 client, 1 worker, 50 runs | 118 ms | 143 ms | 8.4 | 27 MB |
+| 8 clients, 1 worker, 200 runs | 871 ms | 1015 ms | 9.1 | 31 MB |
+| 8 clients, 4 workers, 200 runs | 791 ms | 893 ms | 10.1 | 32 MB |
+
+- The server accepts connections about 65 ms after start and uses about 25 MB before any run.
+- A restart finds the finished runs intact in about 25 ms.
+- Run latency includes the benchmark's 20 ms polling interval.
+
+What the figures show: a 20-step run costs about 110 ms, roughly 6 ms per
+step, and throughput stays near 9–10 runs per second (about 180–200 steps per
+second) whatever the number of clients or workers. Steps that only touch the
+store are serialized on SQLite's single writer, so extra workers add little
+for them. Workers help when steps wait on something else (a model, HTTP, an MCP
+server): `tests/studio_phase40_channels_workers_smoke.py` checks that slow
+steps overlap across four workers.
+
+To repeat: `REDDINGTON_WORKERS=4 python3 tests/runtime_benchmark.py --build release --runs 200 --concurrency 8 --nodes 20`.
+
+## Before a release
+
+Done on this branch:
+
+- [x] All phase smokes and the browser audit green in CI
+- [x] `CHANGELOG.md` with what changed and the known limits
+- [x] Secret hygiene checked by the smokes: no key, token or password in API responses, exports, packages or the SQLite file
+- [x] Migrations bring a fresh database to 58; upgrades from `user_version` 1, 9–14 and 27 are covered by Rust tests. Upgrades from versions 28–57 are not tested one by one
+
+Needs the owner:
+
+- [ ] Approve the release and its version number (the roadmap says `v1.0.0`; the crate says `0.1.0`)
+- [ ] Open and merge `consolidate/v0.1-editor` into `main`, then tag
+- [ ] Confirm the license for the release (the repository declares Apache-2.0)
+- [ ] Try the integrations against real accounts: MCP presets, OAuth2 with a real provider, Telegram, Slack, Discord and WhatsApp (Evolution API). They were only run against local stand-ins
+- [ ] Decide on the known limits in `CHANGELOG.md` that need a new dependency (Discord inbound, signed packages, WASM plugins)
