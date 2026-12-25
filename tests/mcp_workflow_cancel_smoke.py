@@ -32,7 +32,7 @@ def build_slow_fixture(root):
     source.mkdir()
     for name in ("src", "integrations", "web", "branding", "studio"):
         shutil.copytree(REPO / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("Cargo.toml", "Cargo.lock"):
+    for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
         shutil.copyfile(REPO / name, source / name)
     peer = source / "integrations/mcp_pure_peer.py"
     code = peer.read_text()

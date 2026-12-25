@@ -573,11 +573,15 @@ impl SqliteStore {
             .as_ref()
             .ok_or_else(|| Error::Invalid("router nodes require a router binding".into()))?;
         let prompt = self.interpolate_workflow_text(workflow_id, &binding.prompt, input)?;
-        if prompt.trim().is_empty() {
-            Ok(payload_text(input))
+        let prompt = if prompt.trim().is_empty() {
+            payload_text(input)
         } else {
-            Ok(prompt)
-        }
+            prompt
+        };
+        let (extra, _) = crate::workflow_media::multimodal_context(self, input);
+        Ok(crate::workflow_media::append_multimodal_text(
+            prompt, &extra,
+        ))
     }
 
     pub fn prepare_router_provider(

@@ -476,6 +476,7 @@ pub fn dispatch_request(target: &PreparedEvalTarget, prompt: &str) -> DispatchRe
         model_id: target.request_model_id.clone(),
         prompt: prompt.to_owned(),
         skill_markdown: None,
+        images: Vec::new(),
     }
 }
 

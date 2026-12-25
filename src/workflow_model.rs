@@ -19,6 +19,7 @@ pub struct DispatchRequest {
     pub model_id: String,
     pub prompt: String,
     pub skill_markdown: Option<String>,
+    pub images: Vec<String>,
 }
 
 pub fn assemble_prompt(
@@ -86,6 +87,13 @@ pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<Disp
         None => None,
     };
     let prompt = assemble_prompt(node, input, skill_markdown.as_deref())?;
+    let (extra, images) = crate::workflow_media::multimodal_context(store, input);
+    let prompt = crate::workflow_media::append_multimodal_text(prompt, &extra);
+    if prompt.trim().is_empty() || prompt.len() > 24_576 {
+        return Err(Error::Invalid(
+            "assembled model prompt is empty or too large".into(),
+        ));
+    }
     Ok(DispatchRequest {
         model_id: binding
             .model_id
@@ -94,6 +102,7 @@ pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<Disp
         provider,
         prompt,
         skill_markdown,
+        images,
     })
 }
 
@@ -159,7 +168,8 @@ pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, 
             crate::model_providers::Locality::Local => "local",
             crate::model_providers::Locality::Cloud => "cloud",
         },
-        "timeout_ms": 35_000
+        "timeout_ms": 35_000,
+        "images": request.images
     });
     let encoded = serde_json::to_vec(&payload).map_err(|_| Failure::InvalidOutput)?;
     let mut command = Command::new("/usr/bin/python3");
@@ -260,6 +270,7 @@ mod tests {
             code: None,
             loop_node: None,
             guardrail: None,
+            media: None,
             output_schema: None,
             repair_on_invalid: false,
             retry: None,

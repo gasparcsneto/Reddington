@@ -39,6 +39,8 @@ import { codeStudio } from './code-studio.js'
 import { canvasAnnotations } from './canvas-annotations.js'
 import { loopStudio } from './loop-studio.js'
 import { guardrailStudio } from './guardrail-studio.js'
+import { mediaStudio } from './media-studio.js'
+import { workspaceFiles } from './workspace-files.js'
 import { outputSchemaStudio } from './output-schema.js'
 import { triggerRuntime } from './trigger-runtime.js'
 
@@ -80,6 +82,8 @@ let humanInput
 let codeNode
 let loopNode
 let guardrailNode
+let mediaNode
+let files
 let triggerNode
 let outputSchema
 let annotations
@@ -191,6 +195,10 @@ const explorer = visualExplorer({
   renderVariables: host => variables?.renderExplorer(host),
   onOpenKnowledge: () => knowledge?.open(),
   renderKnowledge: host => knowledge?.renderExplorer(host),
+  onOpenFiles: () => files?.openExplorer(),
+  renderFiles: host => {
+    files?.refresh().then(() => files.renderExplorer(host)).catch(() => files?.renderExplorer(host))
+  },
   onOpenPublished: () => published?.refresh(),
   renderPublished: host => published?.renderExplorer(host),
   onOpenEvals: () => evals?.open(),
@@ -296,6 +304,11 @@ humanInput = humanInputStudio({
 codeNode = codeStudio({ request, scoped, message })
 loopNode = loopStudio({ providers, picker })
 guardrailNode = guardrailStudio({ request, scoped, message })
+files = workspaceFiles({ request, scoped, message })
+mediaNode = mediaStudio({ request, scoped, message, files })
+mediaNode.bindDropzone()
+files.bindComposer('chat-attach', 'chat-file-input')
+files.bindComposer('side-chat-attach', 'side-chat-file-input')
 outputSchema = outputSchemaStudio()
 published = publishedApps({
   request,
@@ -896,6 +909,14 @@ function draw() {
         badges.append(badge)
       }
     }
+    if (node.kind === 'media') {
+      for (const text of mediaNode?.badges(node, state.runView) ?? ['NO FILE']) {
+        const badge = document.createElement('span')
+        badge.className = 'node-badge'
+        badge.textContent = text
+        badges.append(badge)
+      }
+    }
     const schemaBadge = outputSchema?.badge(state.runView?.steps?.find(step => step.node_id === node.id)?.output)
     if (schemaBadge) {
       const badge = document.createElement('span')
@@ -1039,6 +1060,7 @@ function renderInspector() {
   codeNode?.fillInspector(selected)
   loopNode?.fillInspector(selected)
   guardrailNode?.fillInspector(selected)
+  mediaNode?.fillInspector(selected)
   outputSchema?.fillInspector(selected)
   if (selected?.kind === 'http') fillHttpInspector(selected)
   if (selected?.kind === 'transform') fillTransformInspector(selected)
@@ -1156,6 +1178,7 @@ function renderInspector() {
   byId('add-code-node').hidden = state.doc.schema_version === 2
   byId('add-loop-node').hidden = state.doc.schema_version === 2
   byId('add-guardrail-node').hidden = state.doc.schema_version === 2
+  byId('add-media-node').hidden = state.doc.schema_version === 2
   const previous = byId('previous')
   previous.replaceChildren()
   byId('previous-control').hidden = isJoin
@@ -1491,6 +1514,7 @@ function storeInspector() {
   storeCode()
   storeLoop()
   storeGuardrail()
+  storeMedia()
   storeOutputSchema()
   storeResilience()
   storeNodePermission()
@@ -1632,6 +1656,16 @@ function storeGuardrail() {
   if (JSON.stringify(node.guardrail) !== JSON.stringify(next)) ergonomics?.record()
   node.guardrail = next
   bumpSchema(21)
+  markDirty()
+}
+
+function storeMedia() {
+  const node = selectedNode()
+  if (node?.kind !== 'media') return
+  const next = mediaNode.readInspector()
+  if (JSON.stringify(node.media) !== JSON.stringify(next)) ergonomics?.record()
+  node.media = next
+  bumpSchema(22)
   markDirty()
 }
 
@@ -2871,6 +2905,7 @@ const NODE_BUTTONS = {
   code: 'add-code-node',
   loop: 'add-loop-node',
   guardrail: 'add-guardrail-node',
+  media: 'add-media-node',
   switch: 'add-switch-node',
   subworkflow: 'add-subworkflow-node',
   checkpoint: 'add-checkpoint-node',
@@ -2928,6 +2963,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Open Eval Suites', hint: 'Build and run multi-model evaluation matrices', keywords: ['eval', 'suite', 'matrix', 'score'], run: () => { explorer.showTab('evals'); return evals.open() } },
     { group: 'Actions', title: 'Open Variables', hint: 'Workspace variables and secret env-var status', keywords: ['variables', 'vars', 'secrets', 'env'], run: () => { explorer.showTab('variables'); return variables.open() } },
     { group: 'Actions', title: 'Open Knowledge Base', hint: 'Workspace documents, chunk search, and RAG citations', keywords: ['knowledge', 'rag', 'documents', 'search'], run: () => { explorer.showTab('knowledge'); return knowledge.open() } },
+    { group: 'Actions', title: 'Open Workspace Files', hint: 'Upload, preview, and attach workspace documents and images', keywords: ['files', 'upload', 'pdf', 'csv', 'image', 'arquivo'], run: async () => { explorer.showTab('files'); await files.refresh(); files.renderExplorer(document.getElementById('explorer-list')) } },
     { group: 'Actions', title: 'Publish Current Workflow', hint: 'Publish a chat or form app, REST webhook, and OpenAI-compatible model', keywords: ['publish', 'api', 'runner', 'openai'], run: () => published.open() },
     { group: 'Actions', title: 'Generate Workflow from Prompt', hint: 'Turn a PT/EN description into a schema-18 through schema-21 N8N graph', keywords: ['generate', 'prompt', 'planner', 'workflow'], run: () => generator.open() },
     { group: 'Actions', title: 'Run Workflow Preflight Check', hint: 'Validate providers, env vars, variables, and topology', keywords: ['preflight', 'health', 'validate'], run: () => preflight.open() },
@@ -2942,6 +2978,7 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Insert Code Node', hint: 'Run a sandboxed Python snippet', keywords: ['code', 'python', 'script', 'insert'], run: () => insertStudioNode('code') },
     { group: 'Add Nodes', title: 'Insert Loop Node', hint: 'For-each / map over items', keywords: ['loop', 'foreach', 'batch', 'items', 'insert'], run: () => insertStudioNode('loop') },
     { group: 'Add Nodes', title: 'Insert Guardrail Node', hint: 'Policy and PII filter for redact, flag, or block', keywords: ['guardrail', 'pii', 'policy', 'redact', 'insert'], run: () => insertStudioNode('guardrail') },
+    { group: 'Add Nodes', title: 'Insert Media Node', hint: 'Extract documents, tables, vision payloads, or ingest files', keywords: ['media', 'file', 'pdf', 'csv', 'vision', 'insert'], run: () => insertStudioNode('media') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
@@ -3116,6 +3153,7 @@ function addNode(config) {
   if (config.kind === 'code' && state.doc.schema_version < 19) bumpSchema(19)
   if (config.kind === 'loop' && state.doc.schema_version < 20) bumpSchema(20)
   if (config.kind === 'guardrail' && state.doc.schema_version < 21) bumpSchema(21)
+  if (config.kind === 'media' && state.doc.schema_version < 22) bumpSchema(22)
   if ((config.output_schema || config.repair_on_invalid) && state.doc.schema_version < 20) bumpSchema(20)
   if ((config.kind === 'switch' || config.kind === 'subworkflow' || config.kind === 'mcp_tool') && state.doc.schema_version < 11) {
     state.doc.schema_version = 11
@@ -3429,6 +3467,14 @@ byId('add-guardrail-node').onclick = action(() => {
   })
   byId('guardrail-action').focus()
 })
+byId('add-media-node').onclick = action(() => {
+  if (state.doc.schema_version === 2) return
+  addNode({
+    kind: 'media',
+    media: mediaNode.defaultBinding(),
+  })
+  byId('media-mode').focus()
+})
 byId('add-sticky-note')?.addEventListener('click', action(() => {
   annotations.addNote()
 }))
@@ -3448,6 +3494,14 @@ for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-m
   }))
 }
 byId('guardrail-test-policy')?.addEventListener('click', action(() => guardrailNode.testPolicy()))
+byId('media-test-extract')?.addEventListener('click', action(() => mediaNode.testExtract()))
+for (const id of ['media-file-id', 'media-mode', 'media-max-chars', 'media-collection', 'media-auto-ingest']) {
+  byId(id)?.addEventListener('change', action(() => {
+    storeMedia()
+    mediaNode?.fillInspector(selectedNode())
+    draw()
+  }))
+}
 for (const id of ['guardrail-redact-pii', 'guardrail-blocked', 'guardrail-required', 'guardrail-max-length', 'guardrail-action']) {
   byId(id)?.addEventListener('change', action(() => {
     storeGuardrail()
@@ -3690,6 +3744,11 @@ async function refreshPermissionApprovals(runId) {
 }
 async function executeWorkflow() {
   const input = object(byId('input').value, 'Run input', workflowJson)
+  const attachments = files?.attachmentIds?.() ?? []
+  if (attachments.length) {
+    input.attachments = attachments.map(file_id => ({ file_id }))
+    input.file_id = attachments[0]
+  }
   await save()
   if ((state.doc.permission_mode ?? 'auto') === 'plan') {
     await previewPlan()
@@ -3749,7 +3808,9 @@ byId('side-chat-thread').onchange = action(async ({ target }) => {
   renderSideChat()
 })
 byId('side-chat-send').onclick = action(async () => {
-  const content = byId('side-chat-prompt').value.trim()
+  const attached = files?.attachments?.() ?? []
+  const suffix = attached.length ? `\n\nAttachments: ${attached.map(item => item.filename).join(', ')}` : ''
+  const content = `${byId('side-chat-prompt').value.trim()}${suffix}`.trim()
   if (!content) throw new Error('Enter a side chat question.')
   if (!sideChat.thread()) {
     await sideChat.create({
@@ -3827,6 +3888,11 @@ byId('chat-run').onclick = action(async () => {
   if (prompt) {
     const input = object(byId('input').value, 'Run input', workflowJson)
     input.prompt = prompt
+    const attachments = files?.attachmentIds?.() ?? []
+    if (attachments.length) {
+      input.attachments = attachments.map(file_id => ({ file_id }))
+      input.file_id = attachments[0]
+    }
     byId('input').value = JSON.stringify(input, null, 2)
   }
   await executeWorkflow()

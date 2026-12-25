@@ -35,6 +35,7 @@ mod workflow_compare_api;
 mod workflow_generate_api;
 mod workflow_guardrail_api;
 mod workflow_human_input_api;
+mod workflow_media_api;
 mod workflow_preflight_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
@@ -43,6 +44,7 @@ mod workflow_versions_api;
 mod workflow_webhook_http;
 mod workspace_api;
 mod workspace_bundle_api;
+mod workspace_files_api;
 mod workspace_knowledge_api;
 mod workspace_supervisor;
 mod workspace_vars_api;
@@ -1106,6 +1108,24 @@ fn app(
             }),
         )
         .route(
+            "/media-studio.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/media-studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/workspace-files.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workspace-files.js"),
+                )
+            }),
+        )
+        .route(
             "/trigger-runtime.js",
             get(|| async {
                 (
@@ -1189,6 +1209,8 @@ fn app(
         .merge(workflow_human_input_api::routes())
         .merge(workflow_code_api::routes())
         .merge(workflow_guardrail_api::routes())
+        .merge(workflow_media_api::routes())
+        .merge(workspace_files_api::routes())
         .merge(workflow_preflight_api::routes())
         .merge(run_timeline_api::routes())
         .merge(studio_live_api::routes())
@@ -1259,7 +1281,7 @@ fn app(
         .layer(Extension(mcp))
         .layer(Extension(preview))
         .layer(Extension(workflow_preview))
-        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(local_guard))
 }
 
@@ -1550,6 +1572,16 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle a guardrail step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Media => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_media_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a media step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
@@ -1910,6 +1942,7 @@ async fn repair_schema_reply(store: Store, node: &model::Node, reply: String) ->
                 provider,
                 prompt,
                 skill_markdown: None,
+                images: Vec::new(),
             })
         })
         .await
@@ -2036,6 +2069,7 @@ async fn dispatch_loop_item(
                         provider,
                         prompt,
                         skill_markdown: None,
+                        images: Vec::new(),
                     })
                 })
                 .await
@@ -2070,6 +2104,7 @@ async fn dispatch_loop_item(
                             provider,
                             prompt,
                             skill_markdown: None,
+                            images: Vec::new(),
                         })
                     })
                     .await

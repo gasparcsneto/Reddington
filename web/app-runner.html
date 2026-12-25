@@ -25,9 +25,12 @@
     <section id="runner-chat" class="runner-panel" hidden>
       <ol id="runner-messages" class="runner-messages" aria-label="Conversation"></ol>
       <form id="runner-chat-form">
+        <div id="runner-file-chips" class="file-chips" hidden aria-label="App attachments"></div>
         <label for="runner-prompt">Message
           <textarea id="runner-prompt" rows="3" maxlength="8192" required placeholder="Ask the published workflow"></textarea>
         </label>
+        <button id="runner-attach" type="button">📎 Attach File</button>
+        <input id="runner-file-input" type="file" hidden>
         <button class="primary" type="submit">Send</button>
       </form>
     </section>

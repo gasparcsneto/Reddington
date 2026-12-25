@@ -18,6 +18,9 @@ h1 { margin: 4px 0; font-size: 1.6rem; }
 textarea, input, button { font: inherit; color: inherit; }
 textarea, input { width: 100%; border: 1px solid #3a3d44; border-radius: 10px; background: #1a1c21; padding: 10px 12px; }
 button { border: 1px solid #3a3d44; border-radius: 10px; background: #24272e; padding: 10px 14px; cursor: pointer; }
+.file-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: #1e3a4c; color: #dbeafe; font-size: .78rem; }
+.file-chip button { border: 0; background: transparent; padding: 0 2px; }
 button.primary { background: #ad3523; border-color: #ad3523; color: #fffdfa; }
 .runner-messages { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .runner-messages li { padding: 10px 12px; border-radius: 10px; background: #1a1c21; }

@@ -372,6 +372,7 @@ pub struct AgentDispatch {
     pub fallback: Option<ModelProvider>,
     pub prompt: String,
     pub timeout_ms: i64,
+    pub images: Vec<String>,
 }
 
 pub fn validate_harness(harness: &str) -> Result<()> {
@@ -1051,12 +1052,15 @@ impl SqliteStore {
         };
         let prompt = assemble_agent_prompt(self, node, input, &route)?;
         let prompt = self.interpolate_workflow_text(&workflow.id, &prompt, input)?;
+        let (extra, images) = crate::workflow_media::multimodal_context(self, input);
+        let prompt = crate::workflow_media::append_multimodal_text(prompt, &extra);
         Ok(AgentDispatch {
             timeout_ms: route.timeout_ms,
             route,
             provider,
             fallback,
             prompt,
+            images,
         })
     }
 
@@ -1434,6 +1438,7 @@ pub fn dispatch_request(
         provider,
         prompt: dispatch.prompt.clone(),
         skill_markdown: None,
+        images: dispatch.images.clone(),
     }
 }
 

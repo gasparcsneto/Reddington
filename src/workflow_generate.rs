@@ -70,6 +70,7 @@ struct Intents {
     code: bool,
     loop_items: bool,
     guardrail: bool,
+    media: bool,
     memory: bool,
     checkpoint: bool,
     webhook_trigger: bool,
@@ -138,7 +139,7 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
     format!(
         "You generate Reddington schema-18, schema-19, or schema-20 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, or 21 when a guardrail node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, memory, checkpoint, set.\n
+         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, or 22 when a media node is present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -152,6 +153,7 @@ pub fn dispatch_request(provider: &ModelProvider, prompt: &str) -> DispatchReque
         model_id: provider.model_id.clone(),
         prompt: prompt.to_owned(),
         skill_markdown: None,
+        images: Vec::new(),
     }
 }
 
@@ -306,7 +308,8 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             && !intents.human_input
             && !intents.code
             && !intents.loop_items
-            && !intents.guardrail)
+            && !intents.guardrail
+            && !intents.media)
     {
         chain.push(json!({
             "id": "shape",
@@ -333,6 +336,9 @@ fn plan_workflow(prompt: &str, providers: &[ModelProvider]) -> Result<Workflow> 
             }
         }));
         chain.push(loop_node());
+    }
+    if intents.media {
+        chain.push(media_node());
     }
     if intents.guardrail {
         chain.push(guardrail_node());
@@ -882,6 +888,34 @@ fn detect_intents(prompt: &str) -> Intents {
                 "foreach",
             ],
         ),
+        media: contains_any(
+            &text,
+            &[
+                "arquivo",
+                "pdf",
+                "csv",
+                "imagem",
+                "image",
+                "vision",
+                "upload",
+                "anexo",
+                "attachment",
+                "media node",
+            ],
+        ) || (contains_any(&text, &["documento", "document"])
+            && !contains_any(
+                &text,
+                &[
+                    "rag",
+                    "knowledge",
+                    "docs",
+                    "pesquisa",
+                    "conhecimento",
+                    "retrieval",
+                    "retrieve",
+                    "buscar docs",
+                ],
+            )),
         guardrail: contains_any(
             &text,
             &[
@@ -1234,6 +1268,7 @@ fn node_label(node: &crate::model::Node) -> String {
         crate::model::NodeKind::Code => "Sandboxed Python code".into(),
         crate::model::NodeKind::Loop => "For-each loop".into(),
         crate::model::NodeKind::Guardrail => "Policy and PII guardrail".into(),
+        crate::model::NodeKind::Media => "Media / file extractor".into(),
         crate::model::NodeKind::Compare => "Compare arena".into(),
         crate::model::NodeKind::Memory => "Memory write".into(),
         crate::model::NodeKind::Llm => node
@@ -1247,6 +1282,12 @@ fn node_label(node: &crate::model::Node) -> String {
 
 fn generated_schema(workflow: &Workflow) -> u32 {
     if workflow
+        .nodes
+        .iter()
+        .any(|node| node.kind == crate::model::NodeKind::Media || node.media.is_some())
+    {
+        22
+    } else if workflow
         .nodes
         .iter()
         .any(|node| node.kind == crate::model::NodeKind::Guardrail || node.guardrail.is_some())
@@ -1269,6 +1310,17 @@ fn generated_schema(workflow: &Workflow) -> u32 {
     } else {
         18
     }
+}
+
+fn media_node() -> Value {
+    json!({
+        "id": "media",
+        "kind": "media",
+        "media": {
+            "mode": "extract_text",
+            "max_chars": 12000
+        }
+    })
 }
 
 fn guardrail_node() -> Value {

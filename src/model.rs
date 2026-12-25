@@ -123,6 +123,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guardrail: Option<crate::workflow_guardrail::GuardrailBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<crate::workflow_media::MediaBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repair_on_invalid: bool,
@@ -166,6 +168,7 @@ pub enum NodeKind {
     Code,
     Loop,
     Guardrail,
+    Media,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,7 +230,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=21 => self.schema_version,
+            3..=22 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -354,6 +357,11 @@ impl Workflow {
             if node.kind != NodeKind::Guardrail && node.guardrail.is_some() {
                 return Err(Error::Invalid(
                     "guardrail configuration requires a guardrail node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Media && node.media.is_some() {
+                return Err(Error::Invalid(
+                    "media configuration requires a media node".into(),
                 ));
             }
             if node
@@ -550,6 +558,14 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Media, None, None, None, None, None) if expected_version >= 22 => {
+                    node.media
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("media nodes require a media binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -575,9 +591,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=21, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=22, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=21,
+                    3..=22,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -596,13 +612,14 @@ impl Workflow {
                     | NodeKind::HumanInput
                     | NodeKind::Code
                     | NodeKind::Loop
-                    | NodeKind::Guardrail,
+                    | NodeKind::Guardrail
+                    | NodeKind::Media,
                     Some(Port::Main),
                 ) => true,
-                (4..=21, NodeKind::Wait, Some(Port::Main))
-                | (5..=21, NodeKind::Join, Some(Port::Main))
-                | (6..=21, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=21, NodeKind::Switch, Some(port)) => {
+                (4..=22, NodeKind::Wait, Some(Port::Main))
+                | (5..=22, NodeKind::Join, Some(Port::Main))
+                | (6..=22, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=22, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -610,7 +627,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=21, _, Some(port))
+                (12..=22, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -624,10 +641,10 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=21, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=22, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=21, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=22, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -1148,6 +1165,22 @@ mod tests {
         let mut old_guard = guarded.clone();
         old_guard.schema_version = 20;
         assert!(old_guard.validate_manual().is_err());
+        let media: Workflow = serde_json::from_value(json!({
+            "schema_version":22,"id":"files","name":"Files",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"media","kind":"media","media":{
+                    "mode":"extract_text",
+                    "max_chars":12000
+                }}
+            ],
+            "edges":[{"from":"start","from_port":"main","to":"media","to_port":"main"}]
+        }))
+        .unwrap();
+        media.validate_manual().unwrap();
+        let mut old_media = media.clone();
+        old_media.schema_version = 21;
+        assert!(old_media.validate_manual().is_err());
         let previous: Workflow = serde_json::from_value(json!({
             "schema_version":18,"id":"review","name":"Review",
             "nodes":[

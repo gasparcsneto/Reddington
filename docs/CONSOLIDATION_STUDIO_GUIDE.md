@@ -1,6 +1,6 @@
 # Consolidated Studio Guide
 
-This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–21 landed, including live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
+This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–22 landed, including workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view.
 
 ## Launch locally
 
@@ -30,13 +30,13 @@ Every capability stays visually navigable on the canvas and usable from Chat / S
 
 `Cmd+K` / `Ctrl+K` (or the compact **Search** button) opens a keyboard-driven palette across the consolidated Studio:
 
-- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Triggers & Run History, Register Active Workflow Triggers, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note
-- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `loop`, `guardrail`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step. **Insert Loop Node** adds a schema-20 for-each / map-over-items step. **Insert Guardrail Node** adds a schema-21 policy and PII filter.
+- **Actions** — Run Live, Run Plan Preview, Auto-Layout, Fit to View, Undo / Redo, Switch View, Approvals Inbox, Side Chat, Discover Models, Open Analytics Dashboard, Open Triggers & Run History, Register Active Workflow Triggers, Open Version History, Open Prompt Library, Open Eval Suites, Open Variables, Open Knowledge Base, Open Workspace Files, Publish Current Workflow, Open Published Apps, Generate Workflow from Prompt, Run Workflow Preflight Check, Replay Last Run, Pin Selected Node Output, Unpin All Nodes, Export / Import Workflow JSON, Export Bundle, Import Bundle, Add Sticky Note
+- **Add Nodes** — insert any catalog node, including `trigger`, `memory`, `llm`, `agent`, `compare`, `http`, `transform`, `knowledge`, `crew`, `router`, `human_input`, `code`, `loop`, `guardrail`, `media`, `switch`, `subworkflow`, `checkpoint`, `set`, `condition`, `wait`, `join`, `batch`, and `mcp_pure`. **Insert Knowledge Node** adds a schema-15 knowledge step. **Insert Crew Node** adds a schema-16 crew step. **Insert Router Node** adds a schema-17 router step. **Insert Human Input Node** adds a schema-18 human-in-the-loop form. **Insert Code Node** adds a schema-19 sandboxed Python step. **Insert Loop Node** adds a schema-20 for-each / map-over-items step. **Insert Guardrail Node** adds a schema-21 policy and PII filter. **Insert Media Node** adds a schema-22 document and vision extractor.
 - **Navigate** — filter providers (`standard` / `abliterated`, `local` / `cloud`), agents, skills, prompts, eval suites, MCP connectors, routines, checkpoints, templates, and workspaces
 
 Use `ArrowUp` / `ArrowDown` / `Enter` / `Escape`. Palette shortcuts do not steal typing from other inputs or textareas.
 
-## Schema 1–21 node catalog
+## Schema 1–22 node catalog
 
 Workflows stay backward compatible. Saving a newer node bumps `schema_version`; older revisions keep their original schema.
 
@@ -63,8 +63,9 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | 19 | Sandboxed Python `code` node and canvas sticky-note `annotations` |
 | 20 | For-each `loop` node and structured JSON `output_schema` on `llm` / `agent` / `router` |
 | 21 | Policy and PII `guardrail` node |
+| 22 | Document and vision `media` node |
 
-Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19. Schema 1–19 documents remain valid. Loop nodes and `output_schema` require schema 20. Schema 1–20 documents remain valid. Guardrail nodes require schema 21.
+Schema 1–13 documents remain valid. HTTP and transform nodes require schema 14. Schema 1–14 documents remain valid. Knowledge nodes require schema 15. Schema 1–15 documents remain valid. Crew nodes require schema 16. Schema 1–16 documents remain valid. Router nodes require schema 17. Schema 1–17 documents remain valid. Human input nodes require schema 18. Schema 1–18 documents remain valid. Code nodes and sticky notes require schema 19. Schema 1–19 documents remain valid. Loop nodes and `output_schema` require schema 20. Schema 1–20 documents remain valid. Guardrail nodes require schema 21. Schema 1–21 documents remain valid. Media nodes require schema 22.
 
 ## Provider registry and secret hygiene
 
@@ -363,3 +364,11 @@ Schema-9 `trigger` nodes can be registered as live automations. `POST /api/trigg
 Schedules accept `@every 5m`, `interval:60`, or a 5-field cron expression. `POST /api/triggers/tick` fires due schedules; a lightweight background loop does the same unless `REDDINGTON_TRIGGER_SCHEDULER=off`. `POST /api/triggers/{id}/test` fires a webhook or schedule immediately with a custom JSON payload. `GET /api/runs/history` lists manual, webhook, schedule, and API runs with duration, cost, and node count so **Replay in Canvas** can open the Visual Replay Scrubber.
 
 The Trigger Inspector shows Manual / Webhook / Schedule, a copyable webhook URL and curl snippet, Register / Sync Trigger, Active / Paused, and Test Fire. Canvas cards show `WEBHOOK • LIVE`, `CRON • 5m`, `PAUSED`, or `MANUAL`. The **Triggers** toolbar button opens Triggers & Run History. The Templates gallery includes **Webhook Triage & Smart Router**. `Cmd/Ctrl+K` includes **Open Triggers & Run History** and **Register Active Workflow Triggers**. Offline generate pre-configures the `trigger` node when the prompt mentions webhook, agendado, cron, todo dia, or schedule.
+
+## Workspace files and schema-22 media nodes
+
+The workspace file vault stores uploaded bytes under the SQLite directory with sanitized filenames, a 10 MB cap, and path-traversal rejection. `POST /api/files/upload` accepts JSON `{ workspace_id, filename, mime_type, content_base64 }` or multipart form data, extracts text or table metadata, and returns the file record. `GET /api/files` lists files by workspace and optional `kind`. `GET /api/files/{id}` returns metadata and extracted text; `?include_data_uri=1` adds a vision-ready data URI for images. `GET /api/files/{id}/raw` serves the original bytes. `DELETE /api/files/{id}` removes the row and disk file.
+
+A schema-22 `media` node reads a configured `file_id` or a run attachment (`input.attachments` / `input.file_id`). Modes: `extract_text`, `parse_table`, `vision_payload`, and `ingest_knowledge`. Output is `{ file_id, filename, kind, mime_type, text, records, meta, vision_block, ingested_doc_id }` so downstream `llm`, `agent`, `router`, `crew`, `guardrail`, `loop`, and `code` nodes can consume `{{media.text}}` or parsed `records`. `POST /api/nodes/media/test` dry-runs extraction. When a run or upstream step includes attachments or a `vision_block`, OpenAI-compatible and Ollama chat payloads append extracted document text and, for images, multimodal `image_url` blocks.
+
+The canvas card shows `CSV • 12 rows`, `IMG • Vision`, `DOC • 4.2 KB`, or `NO FILE`. The Inspector has a drag-and-drop upload zone, workspace file picker, mode selector, `max_chars`, optional knowledge collection, and **Test Extract**. The Explorer **Files** tab uploads, previews, copies `file_id`, and deletes. Chat / Split and standalone `/app/{slug}` expose **Attach File**, removable chips, and `attachments: [{ file_id }]`. `POST /api/run/{slug}` accepts the same attachments. The Templates gallery includes **Document & Vision Triage Pipeline**. `Cmd/Ctrl+K` includes **Open Workspace Files** and **Insert Media Node**. Offline generate synthesizes a `media` node when the prompt mentions arquivo, pdf, csv, imagem, vision, or documento.

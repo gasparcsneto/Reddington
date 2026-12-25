@@ -51,6 +51,7 @@ impl SqliteStore {
         check_code_scripts(&request.graph, &mut checks);
         check_loop_nodes(&request.graph, &mut checks);
         check_guardrail_nodes(&request.graph, &mut checks);
+        check_media_nodes(&request.graph, &mut checks);
         check_output_schemas(&request.graph, &mut checks);
         if checks.iter().all(|check| check.severity != "fail")
             && request.graph.validate_manual().is_err()
@@ -261,6 +262,17 @@ fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                         Some(node.id.clone()),
                         format!("Guardrail node {} has no guardrail binding.", node.id),
                         "Configure PII redaction, blocked patterns, and an action in the inspector.",
+                    ));
+                }
+            }
+            NodeKind::Media => {
+                let empty = node.media.is_none();
+                if empty {
+                    checks.push(fail(
+                        "empty_media_binding",
+                        Some(node.id.clone()),
+                        format!("Media node {} has no media binding.", node.id),
+                        "Choose a workspace file, extraction mode, and max_chars in the inspector.",
                     ));
                 }
             }
@@ -588,6 +600,31 @@ fn check_loop_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
                     "Remove blocked imports, dunder attributes, and dangerous calls such as open, eval, or exec.",
                 )),
             }
+        }
+    }
+}
+
+fn check_media_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
+    for node in &graph.nodes {
+        if node.kind != NodeKind::Media {
+            continue;
+        }
+        let Some(binding) = node.media.as_ref() else {
+            continue;
+        };
+        match binding.validate() {
+            Ok(()) => checks.push(pass(
+                "media_ok",
+                Some(node.id.clone()),
+                format!("Media node {} passed file extraction validation.", node.id),
+                "No action needed.",
+            )),
+            Err(error) => checks.push(fail(
+                "invalid_media",
+                Some(node.id.clone()),
+                format!("Media node {} is invalid: {error}", node.id),
+                "Fix file_id, mode, max_chars, and knowledge_collection in the inspector.",
+            )),
         }
     }
 }

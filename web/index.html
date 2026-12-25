@@ -716,6 +716,7 @@
           <button id="add-code-node" type="button" data-kind="code">＋ Code</button>
           <button id="add-loop-node" type="button" data-kind="loop">＋ Loop</button>
           <button id="add-guardrail-node" type="button" data-kind="guardrail">＋ Guardrail</button>
+          <button id="add-media-node" type="button" data-kind="media">＋ Media / File</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -786,20 +787,26 @@
             <select id="side-chat-thread"></select>
           </label>
           <ol id="side-chat-messages" aria-label="Side chat messages"></ol>
+          <div id="side-chat-file-chips" class="file-chips" hidden aria-label="Side chat attachments"></div>
           <label for="side-chat-prompt">Side question
             <textarea id="side-chat-prompt" rows="2" maxlength="8192" placeholder="Ask without changing the main workflow."></textarea>
           </label>
           <div class="chat-actions">
+            <button id="side-chat-attach" type="button" title="Attach file">📎 Attach File</button>
+            <input id="side-chat-file-input" type="file" hidden>
             <button id="side-chat-send" class="primary" type="button">Ask</button>
             <button id="side-chat-promote-memory" type="button">Promote to Memory</button>
             <button id="side-chat-promote-main" type="button">Send to Main Thread</button>
           </div>
           <p id="side-chat-status" role="status"></p>
         </aside>
+        <div id="chat-file-chips" class="file-chips" hidden aria-label="Chat attachments"></div>
         <label for="chat-prompt">Prompt
           <textarea id="chat-prompt" rows="3" maxlength="8192" placeholder="Run the workflow or preview a plan."></textarea>
         </label>
         <div class="chat-actions">
+          <button id="chat-attach" type="button" title="Attach file">📎 Attach File</button>
+          <input id="chat-file-input" type="file" hidden>
           <button id="chat-run" class="primary" type="button">Send</button>
         </div>
         <pre id="plan-preview" aria-label="Plan preview">Plan previews appear here.</pre>
@@ -1651,6 +1658,35 @@
         </label>
         <button id="guardrail-test-policy" type="button">Test Policy</button>
         <pre id="guardrail-test-result" class="code-test-result" aria-label="Guardrail policy test result">Test a policy against sample text to preview redaction, flags, or blocks.</pre>
+      </section>
+      <section id="media-fields" hidden>
+        <div id="media-dropzone" class="files-dropzone">Drop a PDF, CSV, JSON, Markdown, or image here, or choose a file.
+          <input id="media-file-input" type="file" accept=".pdf,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.gif,.html,.py,.rs,.js,.ts,.yaml,.yml,.log">
+        </div>
+        <label for="media-file-id">Workspace file
+          <select id="media-file-id"></select>
+        </label>
+        <label for="media-mode">Mode
+          <select id="media-mode">
+            <option value="extract_text">Extract Text</option>
+            <option value="parse_table">Parse CSV/JSON</option>
+            <option value="vision_payload">Vision Payload</option>
+            <option value="ingest_knowledge">Ingest to Knowledge</option>
+          </select>
+        </label>
+        <label for="media-max-chars">Max characters
+          <input id="media-max-chars" type="number" min="1" max="48000" value="12000">
+        </label>
+        <label for="media-collection">Knowledge collection
+          <input id="media-collection" maxlength="32" spellcheck="false" placeholder="optional tag">
+        </label>
+        <label class="checkbox-row" for="media-auto-ingest">
+          <input id="media-auto-ingest" type="checkbox">
+          Auto-ingest extracted text into the Knowledge Base
+        </label>
+        <button id="media-test-extract" type="button">Test Extract</button>
+        <img id="media-test-thumb" class="files-thumb" alt="Media preview" hidden>
+        <pre id="media-test-result" class="code-test-result" aria-label="Media extraction preview">Test Extract to preview text, parsed rows, or an image thumbnail.</pre>
       </section>
       <section id="code-fields" hidden>
         <label for="code-timeout">Timeout (ms)

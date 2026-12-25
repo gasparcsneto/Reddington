@@ -39,7 +39,8 @@ impl NodeExecutor for PureExecutor {
             | NodeKind::Router
             | NodeKind::Code
             | NodeKind::Loop
-            | NodeKind::Guardrail => {
+            | NodeKind::Guardrail
+            | NodeKind::Media => {
                 return Err(Failure::InvalidOutput);
             }
         }

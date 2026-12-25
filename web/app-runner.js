@@ -3,6 +3,54 @@ const slug = body.dataset.slug
 const mode = body.dataset.mode === 'form' ? 'form' : 'chat'
 const authRequired = body.dataset.auth === 'true'
 const messages = []
+const attachments = []
+
+async function fileToBase64(file) {
+  const buffer = await file.arrayBuffer()
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
+function renderChips() {
+  const host = document.getElementById('runner-file-chips')
+  if (!host) return
+  host.replaceChildren()
+  for (const item of attachments) {
+    const chip = document.createElement('span')
+    chip.className = 'file-chip'
+    chip.textContent = item.filename
+    const remove = document.createElement('button')
+    remove.type = 'button'
+    remove.textContent = '×'
+    remove.onclick = () => {
+      const index = attachments.findIndex(entry => entry.id === item.id)
+      if (index >= 0) attachments.splice(index, 1)
+      renderChips()
+    }
+    chip.append(remove)
+    host.append(chip)
+  }
+  host.hidden = attachments.length === 0
+}
+
+async function uploadAttachment(file) {
+  const response = await fetch('/api/files/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filename: file.name,
+      mime_type: file.type || undefined,
+      content_base64: await fileToBase64(file),
+    }),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.message || `Upload failed (${response.status})`)
+  const record = data.file ?? data
+  attachments.push({ id: record.id, filename: record.filename })
+  renderChips()
+}
 
 function schemaFields() {
   try {
@@ -65,6 +113,19 @@ async function invoke(payload) {
 
 function setupChat() {
   document.getElementById('runner-chat').hidden = false
+  document.getElementById('runner-attach')?.addEventListener('click', () => {
+    document.getElementById('runner-file-input')?.click()
+  })
+  document.getElementById('runner-file-input')?.addEventListener('change', async event => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    try {
+      await uploadAttachment(file)
+    } catch (error) {
+      setStatus(error.message, true)
+    }
+    event.target.value = ''
+  })
   document.getElementById('runner-chat-form').addEventListener('submit', async event => {
     event.preventDefault()
     const prompt = document.getElementById('runner-prompt').value.trim()
@@ -73,7 +134,11 @@ function setupChat() {
     renderMessages()
     document.getElementById('runner-prompt').value = ''
     try {
-      const { output } = await invoke({ prompt, input: prompt, messages })
+      const payload = { prompt, input: prompt, messages }
+      if (attachments.length) payload.attachments = attachments.map(item => ({ file_id: item.id }))
+      const { output } = await invoke(payload)
+      attachments.splice(0, attachments.length)
+      renderChips()
       messages.push({ role: 'assistant', content: output })
       renderMessages()
     } catch (error) {
