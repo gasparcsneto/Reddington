@@ -203,7 +203,49 @@ fn helper_command(
     Ok((command, encoded))
 }
 
+/// Receives the text of model calls made while a workflow step runs.
+pub struct LiveTokens {
+    sink: Box<dyn Fn(&str) + Send + Sync>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+tokio::task_local! {
+    static LIVE_TOKENS: std::sync::Arc<LiveTokens>;
+}
+
+/// Runs `step` with every [`dispatch`] it makes streamed into `sink`, so a
+/// node that calls models several times (an agent turn, crew members, router
+/// attempts, compare candidates, loop items) shows its text as it arrives.
+/// Each call is introduced by a line naming the provider and model.
+pub async fn with_live_tokens<F: Future>(
+    sink: impl Fn(&str) + Send + Sync + 'static,
+    step: F,
+) -> F::Output {
+    let live = std::sync::Arc::new(LiveTokens {
+        sink: Box::new(sink),
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    LIVE_TOKENS.scope(live, step).await
+}
+
 pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, Failure> {
+    if let Ok(live) = LIVE_TOKENS.try_with(std::sync::Arc::clone) {
+        let earlier = live
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let lead = if earlier == 0 { "" } else { "\n\n" };
+        (live.sink)(&format!(
+            "{lead}▸ {} · {}\n",
+            request.provider.name, request.model_id
+        ));
+        // A cancelled run drops this future, which kills the provider call.
+        return match dispatch_stream(request, |delta| (live.sink)(delta), std::future::pending())
+            .await?
+        {
+            StreamEnd::Completed(text) => Ok(text),
+            StreamEnd::Cancelled(_) => Err(Failure::Transient),
+        };
+    }
     let (mut command, encoded) = helper_command(request, false)?;
     let mut child = command.spawn().map_err(|_| Failure::Transient)?;
     let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
