@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::session_checkpoints::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::skill_registry::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -258,6 +258,9 @@ impl SqliteStore {
         }
         if version < crate::session_checkpoints::SCHEMA_VERSION {
             tx.execute_batch(crate::session_checkpoints::SCHEMA)?;
+        }
+        if version < crate::skill_registry::SCHEMA_VERSION {
+            tx.execute_batch(crate::skill_registry::SCHEMA)?;
         }
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
@@ -602,7 +605,7 @@ impl SqliteStore {
 
 fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=10, _) => Ok(()),
+        (1 | 3..=11, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }
@@ -665,7 +668,7 @@ impl ExecutionQueue for SqliteStore {
         {
             let mut statement = tx.prepare(
                 "SELECT s.node_id,s.state,s.attempt,s.output,s.failure,s.chosen_port,s.skipped_by,
-                        t.wake_ms,t.state,b.cursor,b.total,b.state FROM steps s LEFT JOIN workflow_wait_timers t
+                        t.wake_ms,t.state,b.cursor,b.total,b.state,s.chosen_branch FROM steps s LEFT JOIN workflow_wait_timers t
                      ON t.run_id=s.run_id AND t.node_id=s.node_id LEFT JOIN workflow_batches b
                      ON b.run_id=s.run_id AND b.node_id=s.node_id WHERE s.run_id=?1 ORDER BY s.node_id",
             )?;
@@ -690,6 +693,7 @@ impl ExecutionQueue for SqliteStore {
                     r.get(7)?,
                     r.get(8)?,
                     batch,
+                    r.get::<_, Option<String>>(12)?,
                 ))
             })?;
             for row in rows {
@@ -704,8 +708,13 @@ impl ExecutionQueue for SqliteStore {
                     wake_ms,
                     timer_state,
                     batch,
+                    chosen_branch,
                 ) = row?;
-                let chosen_port = Port::from_checkpoint(chosen)?;
+                let chosen_port = if let Some(branch) = chosen_branch {
+                    Some(Port::parse(&branch)?)
+                } else {
+                    Port::from_checkpoint(chosen)?
+                };
                 let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
                 if !workflow.edges.iter().any(|edge| {
                     edge.from == node_id && (chosen_port.is_none() || edge.from_port == chosen_port)
@@ -739,6 +748,8 @@ impl ExecutionQueue for SqliteStore {
             input: decode(&input)?,
             output,
             steps,
+            switch_traces: self.list_switch_traces(id).unwrap_or_default(),
+            subworkflow_traces: self.list_subworkflow_traces(id).unwrap_or_default(),
         })
     }
 
@@ -928,6 +939,50 @@ impl SqliteStore {
             Err(_) => self.fail(claim, Failure::InvalidOutput, now),
         }
     }
+
+    pub fn execute_mcp_tool_claim(&mut self, claim: &Claim, now: i64) -> Result<()> {
+        let binding =
+            claim.node.mcp_tool.as_ref().ok_or_else(|| {
+                Error::Invalid("MCP tool nodes require a connector binding".into())
+            })?;
+        let view = ExecutionQueue::run(self, claim.run_id)?;
+        let workflow =
+            WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
+        let dry_run =
+            crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
+        let outcome = (|| {
+            let connector = self.mcp_connector(&binding.connector_id)?;
+            if !connector.enabled {
+                return Err(Error::Invalid("MCP connector is disabled".into()));
+            }
+            let mut output = claim.input.clone();
+            output.insert(
+                "mcp_connector".into(),
+                serde_json::Value::String(connector.id.clone()),
+            );
+            output.insert(
+                "mcp_transport".into(),
+                serde_json::Value::String(connector.transport.as_str().into()),
+            );
+            if let Some(tool) = &binding.tool_name {
+                output.insert("mcp_tool".into(), serde_json::Value::String(tool.clone()));
+            }
+            if dry_run {
+                output.insert("planned".into(), serde_json::Value::Bool(true));
+            } else {
+                output.insert(
+                    "mcp_status".into(),
+                    serde_json::Value::String(connector.health_status.as_str().into()),
+                );
+            }
+            validate_payload(&output)?;
+            Ok(output)
+        })();
+        match outcome {
+            Ok(output) => self.finish(claim, &output, now),
+            Err(_) => self.fail(claim, Failure::InvalidOutput, now),
+        }
+    }
 }
 
 pub(crate) fn finish_step(
@@ -948,14 +1003,28 @@ pub(crate) fn finish_step(
     } else {
         None
     };
+    let switch = if decision.is_none() {
+        crate::workflow_switch::SwitchDecision::for_step(tx, run, node)?
+    } else {
+        None
+    };
     if joined
         .as_ref()
         .is_some_and(|value| validate_payload(value).is_err())
     {
         return terminal_failure(tx, run, node, Failure::InvalidOutput.code(), now);
     }
+    let switch_output = switch.as_ref().map(|choice| {
+        let mut payload = choice.input.clone();
+        payload.insert(
+            "switch_branch".into(),
+            serde_json::Value::String(choice.branch.clone()),
+        );
+        payload
+    });
     let output = joined
         .as_ref()
+        .or(switch_output.as_ref())
         .or_else(|| decision.as_ref().map(|choice| &choice.input))
         .unwrap_or(output);
     tx.execute(
@@ -968,9 +1037,22 @@ pub(crate) fn finish_step(
         if let Some(choice) = &decision {
             choice.record_selection(tx, run, node, now)?;
         }
-        workflow_join::resolve(tx, run, node, decision.map(|choice| choice.port), now)?;
+        let selected = decision
+            .as_ref()
+            .map(|choice| choice.port.clone())
+            .or_else(|| {
+                switch
+                    .as_ref()
+                    .and_then(|choice| Port::parse(&choice.branch).ok())
+            });
+        if let Some(choice) = switch {
+            choice.record_selection(tx, run, node, now)?;
+        }
+        workflow_join::resolve(tx, run, node, selected, now)?;
     } else if let Some(decision) = decision {
         decision.record(tx, run, node, now)?;
+    } else if let Some(switch) = switch {
+        switch.record(tx, run, node, now)?;
     } else {
         workflow_mcp::open_child_gate(tx, run, node, now)?;
         tx.execute(

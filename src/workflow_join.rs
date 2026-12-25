@@ -42,6 +42,7 @@ pub(crate) fn register(tx: &Transaction<'_>, run: i64, workflow: &Workflow) -> R
         })?;
         let source_port = edge
             .from_port
+            .clone()
             .ok_or_else(|| Error::Storage("source port missing from the pinned workflow".into()))?;
         let ordinal = match &target.inputs {
             Some(inputs) => inputs
@@ -131,6 +132,7 @@ pub(crate) fn resolve(
         for (target, port, source_port) in targets {
             let decision = cause.as_deref().or_else(|| {
                 selected
+                    .as_ref()
                     .filter(|active| active.as_str() != source_port)
                     .map(|_| source.as_str())
             });

@@ -95,6 +95,12 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<crate::session_checkpoints::CheckpointBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<crate::workflow_switch::SwitchBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subworkflow: Option<crate::workflow_subworkflow::SubworkflowBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_tool: Option<crate::mcp_connectors::McpToolBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
 
@@ -113,6 +119,9 @@ pub enum NodeKind {
     Trigger,
     Memory,
     Checkpoint,
+    Switch,
+    Subworkflow,
+    McpTool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,7 +183,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=10 => self.schema_version,
+            3..=11 => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -236,6 +245,21 @@ impl Workflow {
             if node.kind != NodeKind::Checkpoint && node.checkpoint.is_some() {
                 return Err(Error::Invalid(
                     "checkpoint configuration requires a checkpoint node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Switch && node.switch.is_some() {
+                return Err(Error::Invalid(
+                    "switch configuration requires a switch node".into(),
+                ));
+            }
+            if node.kind != NodeKind::Subworkflow && node.subworkflow.is_some() {
+                return Err(Error::Invalid(
+                    "subworkflow configuration requires a subworkflow node".into(),
+                ));
+            }
+            if node.kind != NodeKind::McpTool && node.mcp_tool.is_some() {
+                return Err(Error::Invalid(
+                    "MCP tool configuration requires an MCP tool node".into(),
                 ));
             }
             if node
@@ -333,6 +357,30 @@ impl Workflow {
                         })?
                         .validate()?;
                 }
+                (NodeKind::Switch, None, None, None, None, None) if expected_version >= 11 => {
+                    node.switch
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("switch nodes require a switch binding".into())
+                        })?
+                        .validate()?;
+                }
+                (NodeKind::Subworkflow, None, None, None, None, None) if expected_version >= 11 => {
+                    node.subworkflow
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("subworkflow nodes require a subworkflow binding".into())
+                        })?
+                        .validate()?;
+                }
+                (NodeKind::McpTool, None, None, None, None, None) if expected_version >= 11 => {
+                    node.mcp_tool
+                        .as_ref()
+                        .ok_or_else(|| {
+                            Error::Invalid("MCP tool nodes require a connector binding".into())
+                        })?
+                        .validate()?;
+                }
                 _ => {
                     return Err(Error::Invalid(
                         "invalid node configuration for this workflow version".into(),
@@ -356,35 +404,43 @@ impl Workflow {
             if source == target || target == root {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
-            let valid_port = matches!(
-                (expected_version, from.kind, edge.from_port),
-                (3..=10, NodeKind::Condition, Some(Port::True | Port::False))
-                    | (
-                        3..=10,
-                        NodeKind::Manual
-                            | NodeKind::Set
-                            | NodeKind::Llm
-                            | NodeKind::Agent
-                            | NodeKind::Trigger
-                            | NodeKind::Memory
-                            | NodeKind::Checkpoint,
-                        Some(Port::Main)
-                    )
-                    | (4..=10, NodeKind::Wait, Some(Port::Main))
-                    | (5..=10, NodeKind::Join, Some(Port::Main))
-                    | (6..=10, NodeKind::Batch, Some(Port::Main))
-                    | (1 | 2, _, None)
-            );
+            let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
+                (3..=11, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (
+                    3..=11,
+                    NodeKind::Manual
+                    | NodeKind::Set
+                    | NodeKind::Llm
+                    | NodeKind::Agent
+                    | NodeKind::Trigger
+                    | NodeKind::Memory
+                    | NodeKind::Checkpoint
+                    | NodeKind::Subworkflow
+                    | NodeKind::McpTool,
+                    Some(Port::Main),
+                ) => true,
+                (4..=11, NodeKind::Wait, Some(Port::Main))
+                | (5..=11, NodeKind::Join, Some(Port::Main))
+                | (6..=11, NodeKind::Batch, Some(Port::Main)) => true,
+                (11, NodeKind::Switch, Some(port)) => from.switch.as_ref().is_some_and(|binding| {
+                    binding
+                        .branches()
+                        .iter()
+                        .any(|branch| branch == port.as_str())
+                }),
+                (1 | 2, _, None) => true,
+                _ => false,
+            };
             if !valid_port {
                 return Err(Error::Invalid(
                     "invalid source port for workflow version and node".into(),
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=10, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=11, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
                     port
                 }
-                (5..=10, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=11, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),
@@ -522,6 +578,10 @@ pub struct RunView {
     pub input: Payload,
     pub output: BTreeMap<String, Payload>,
     pub steps: Vec<StepView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switch_traces: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subworkflow_traces: Vec<crate::workflow_subworkflow::SubworkflowTrace>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -652,6 +712,39 @@ mod tests {
         let mut legacy = workflow.clone();
         legacy.schema_version = 9;
         assert!(legacy.validate_manual().is_err());
+    }
+
+    #[test]
+    fn switch_and_subworkflow_nodes_require_schema_eleven() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":11,"id":"route","name":"Route",
+            "nodes":[
+                {"id":"start","kind":"manual"},
+                {"id":"gate","kind":"switch","switch":{
+                    "rules":[{"branch":"creative","path":["task"],"op":"equals","value":"creative"}],
+                    "default_branch":"structured"
+                }},
+                {"id":"child","kind":"subworkflow","subworkflow":{"workflow_id":"nested","max_depth":4}},
+                {"id":"plain","kind":"set","fields":{"ok":true}}
+            ],
+            "edges":[
+                {"from":"start","from_port":"main","to":"gate","to_port":"main"},
+                {"from":"gate","from_port":"creative","to":"child","to_port":"main"},
+                {"from":"gate","from_port":"structured","to":"plain","to_port":"main"}
+            ]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut legacy = workflow.clone();
+        legacy.schema_version = 10;
+        assert!(legacy.validate_manual().is_err());
+        let v1: Workflow = serde_json::from_value(json!({
+            "schema_version":1,"id":"demo","name":"Demo",
+            "nodes":[{"id":"start","kind":"manual"},{"id":"set","kind":"set","fields":{"x":1}}],
+            "edges":[{"from":"start","to":"set"}]
+        }))
+        .unwrap();
+        v1.validate_manual().unwrap();
     }
 
     #[test]

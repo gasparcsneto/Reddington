@@ -17,20 +17,50 @@ PRAGMA user_version=22;
 
 const MAX_EXACT_INTEGER: u64 = (1 << 53) - 1;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Port {
     Main,
     True,
     False,
+    Branch(String),
+}
+
+impl Serialize for Port {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Port {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
 }
 
 impl Port {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Main => "main",
             Self::True => "true",
             Self::False => "false",
+            Self::Branch(name) => name.as_str(),
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Result<Self> {
+        match value {
+            "main" => Ok(Self::Main),
+            "true" => Ok(Self::True),
+            "false" => Ok(Self::False),
+            other if crate::model::valid_id(other) => Ok(Self::Branch(other.to_owned())),
+            _ => Err(Error::Invalid("invalid workflow port".into())),
         }
     }
 
@@ -39,6 +69,9 @@ impl Port {
             None => Ok(None),
             Some("true") => Ok(Some(Self::True)),
             Some("false") => Ok(Some(Self::False)),
+            Some(other) if crate::model::valid_id(other) => {
+                Ok(Some(Self::Branch(other.to_owned())))
+            }
             _ => Err(Error::Storage("invalid condition checkpoint port".into())),
         }
     }
@@ -121,7 +154,7 @@ impl Decision {
             .query_row(
                 "SELECT r.workflow_id,r.revision FROM runs r JOIN revisions v
              ON v.workflow_id=r.workflow_id AND v.revision=r.revision
-             WHERE r.id=?1 AND v.ir_version IN (3,4,5,6,7)",
+             WHERE r.id=?1 AND v.ir_version>=3",
                 [run],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -174,7 +207,7 @@ impl Decision {
         self.record_selection(tx, run, node, now)?;
         let mut to_skip = Vec::new();
         for edge in self.workflow.edges.iter().filter(|edge| edge.from == node) {
-            if edge.from_port == Some(self.port) {
+            if edge.from_port.as_ref() == Some(&self.port) {
                 tx.execute(
                     "UPDATE steps SET state='ready',ready_ms=?3 WHERE run_id=?1 AND node_id=?2 AND state='waiting'",
                     params![run,edge.to,now],

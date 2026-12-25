@@ -708,7 +708,7 @@ impl SqliteStore {
         if !valid_id(skill_id) {
             return Err(Error::Invalid("invalid skill id".into()));
         }
-        Ok(self
+        let published = self
             .connection
             .query_row(
                 "SELECT revision.markdown FROM skill_publications AS publication
@@ -721,7 +721,11 @@ impl SqliteStore {
                 [skill_id],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()?;
+        if published.is_some() {
+            return Ok(published);
+        }
+        self.studio_skill_template(skill_id)
     }
 
     pub(crate) fn validate_workflow_models(&self, workflow: &crate::model::Workflow) -> Result<()> {

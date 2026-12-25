@@ -118,6 +118,12 @@ pub struct PlanNode {
     pub locality: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_rules: Option<Vec<crate::workflow_switch::SwitchRule>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_branches: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subworkflow_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -167,6 +173,10 @@ pub struct NavigatorCatalog {
     pub memory: Vec<crate::workspace_memory::MemoryEntry>,
     #[serde(default)]
     pub checkpoints: Vec<crate::session_checkpoints::CheckpointView>,
+    #[serde(default)]
+    pub studio_skills: Vec<crate::skill_registry::StudioSkill>,
+    #[serde(default)]
+    pub mcp_connectors: Vec<crate::mcp_connectors::McpConnector>,
 }
 
 pub fn action_class(kind: NodeKind) -> ActionClass {
@@ -177,9 +187,10 @@ pub fn action_class(kind: NodeKind) -> ActionClass {
         | NodeKind::Wait
         | NodeKind::Join
         | NodeKind::Batch
-        | NodeKind::Trigger => ActionClass::Safe,
-        NodeKind::Llm | NodeKind::Agent => ActionClass::External,
-        NodeKind::McpPure => ActionClass::Mutating,
+        | NodeKind::Trigger
+        | NodeKind::Switch => ActionClass::Safe,
+        NodeKind::Llm | NodeKind::Agent | NodeKind::Subworkflow => ActionClass::External,
+        NodeKind::McpPure | NodeKind::McpTool => ActionClass::Mutating,
         NodeKind::Memory | NodeKind::Checkpoint => ActionClass::Mutating,
     }
 }
@@ -286,6 +297,12 @@ pub fn plan_workflow(workflow: &Workflow, revision: i64) -> Result<ExecutionPlan
                     .agent
                     .as_ref()
                     .and_then(|binding| binding.skill_ids.clone()),
+                switch_rules: node.switch.as_ref().map(|binding| binding.rules.clone()),
+                switch_branches: node.switch.as_ref().map(|binding| binding.branches()),
+                subworkflow_id: node
+                    .subworkflow
+                    .as_ref()
+                    .map(|binding| binding.workflow_id.clone()),
             }
         })
         .collect();
@@ -396,6 +413,22 @@ fn planned_output(node: &Node, mut input: Payload) -> Result<Payload> {
         }
     }
     input = crate::session_checkpoints::preview_checkpoint(node, input)?;
+    if node.kind == NodeKind::Switch {
+        input = crate::workflow_switch::preview_switch(node, input)?;
+    }
+    if let Some(binding) = &node.subworkflow {
+        input.insert(
+            "subworkflow_id".into(),
+            Value::String(binding.workflow_id.clone()),
+        );
+        input.insert("max_depth".into(), json!(binding.max_depth));
+    }
+    if let Some(binding) = &node.mcp_tool {
+        input.insert(
+            "mcp_connector".into(),
+            Value::String(binding.connector_id.clone()),
+        );
+    }
     let encoded = serde_json::to_string(&input).unwrap_or_default();
     if contains_secret_material(&encoded) {
         return Err(Error::Invalid(
@@ -427,7 +460,10 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
             let Some(node) = workflow.node(&node_id) else {
                 continue;
             };
-            if node.kind == NodeKind::McpPure {
+            if matches!(
+                node.kind,
+                NodeKind::McpPure | NodeKind::Subworkflow | NodeKind::McpTool
+            ) {
                 continue;
             }
             let mode = effective_mode(&workflow, node);
@@ -553,6 +589,23 @@ impl SqliteStore {
                 node.skill_ids = Some(route.skill_ids);
                 node.permission_mode = route.permission_mode;
                 node.requires_approval = route.requires_approval;
+            }
+        }
+        for node in &mut plan.nodes {
+            if node.kind != NodeKind::Subworkflow {
+                continue;
+            }
+            let Some(workflow_node) = revision.workflow.node(&node.id) else {
+                continue;
+            };
+            if let Ok((_, trace)) = crate::workflow_subworkflow::expand_plan(
+                self,
+                &revision.workflow,
+                workflow_node,
+                std::slice::from_ref(&revision.workflow.id),
+                1,
+            ) {
+                node.subworkflow_id = Some(trace.workflow_id);
             }
         }
         Ok(plan)
@@ -725,6 +778,9 @@ impl SqliteStore {
                     ..crate::session_checkpoints::CheckpointQuery::default()
                 },
             )?,
+            studio_skills: self.list_studio_skills(&crate::skill_registry::SkillQuery::default())?,
+            mcp_connectors: self
+                .list_mcp_connectors(&crate::mcp_connectors::ConnectorQuery::default())?,
         })
     }
 

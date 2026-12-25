@@ -3,6 +3,7 @@ mod delegation_api;
 mod identity;
 mod inference;
 mod mcp_catalog;
+mod mcp_connectors_api;
 mod mcp_preview;
 mod mcp_workflow;
 mod memory_semantic_api;
@@ -17,6 +18,7 @@ mod profile_routine_delivery_api;
 mod profile_routines_api;
 mod profile_routines_supervisor;
 mod session_api;
+mod skill_registry_api;
 mod skills_api;
 mod supervision_cadence;
 mod workflow_schedule_api;
@@ -783,6 +785,24 @@ fn app(
             }),
         )
         .route(
+            "/skill-registry.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/skill-registry.js"),
+                )
+            }),
+        )
+        .route(
+            "/mcp-connectors.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/mcp-connectors.js"),
+                )
+            }),
+        )
+        .route(
             "/agent-profiles.js",
             get(|| async {
                 (
@@ -828,6 +848,8 @@ fn app(
         .merge(agent_profiles_api::routes())
         .merge(workspace_api::routes())
         .merge(session_api::routes())
+        .merge(skill_registry_api::routes())
+        .merge(mcp_connectors_api::routes())
         .route("/api/workflows", get(list_workflows).post(publish))
         .route("/api/workflows/{id}", get(get_workflow))
         .route("/api/workflows/{id}/runs", get(list_runs))
@@ -1066,6 +1088,26 @@ async fn work(store: Store, id: String) {
                 .await;
                 if finished.is_err() {
                     eprintln!("worker could not settle a checkpoint step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::Subworkflow => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_subworkflow_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle a subworkflow step");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            Ok(Some(claim)) if claim.node.kind == NodeKind::McpTool => {
+                let finished = db(store.clone(), move |s| {
+                    s.execute_mcp_tool_claim(&claim, now_ms())
+                })
+                .await;
+                if finished.is_err() {
+                    eprintln!("worker could not settle an MCP tool step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }

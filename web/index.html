@@ -48,9 +48,71 @@
       <div class="line">
         <h1>Explorer</h1>
       </div>
-      <label for="explorer-search">Search AIs, agents, skills, routines, memory, checkpoints
+      <label for="explorer-search">Search AIs, agents, skills, tools, routines, memory, checkpoints
         <input id="explorer-search" maxlength="80" spellcheck="false" autocomplete="off">
       </label>
+      <details id="skill-create-panel" class="agent-create-panel" hidden>
+        <summary>Create or edit skill</summary>
+        <form id="skill-create" class="agent-create">
+          <label for="skill-create-id">Skill ID
+            <input id="skill-create-id" maxlength="64" spellcheck="false" required>
+          </label>
+          <label for="skill-create-name">Name
+            <input id="skill-create-name" maxlength="120" required>
+          </label>
+          <label for="skill-create-description">Description
+            <input id="skill-create-description" maxlength="512">
+          </label>
+          <label for="skill-create-template">Prompt template
+            <textarea id="skill-create-template" rows="3" maxlength="8192" required></textarea>
+          </label>
+          <label for="skill-create-tags">Tags
+            <input id="skill-create-tags" maxlength="128" spellcheck="false" placeholder="creative, studio">
+          </label>
+          <label for="skill-create-class">Preferred model class
+            <select id="skill-create-class">
+              <option value="any">Any</option>
+              <option value="standard">Standard</option>
+              <option value="abliterated">Abliterated</option>
+            </select>
+          </label>
+          <label for="skill-create-tools">Allowed tool / MCP IDs
+            <input id="skill-create-tools" maxlength="256" spellcheck="false" placeholder="local-files, github">
+          </label>
+          <button type="submit">Save skill</button>
+        </form>
+      </details>
+      <details id="mcp-create-panel" class="agent-create-panel" hidden>
+        <summary>Register MCP connector</summary>
+        <form id="mcp-create" class="agent-create">
+          <label for="mcp-create-id">Connector ID
+            <input id="mcp-create-id" maxlength="64" spellcheck="false" required>
+          </label>
+          <label for="mcp-create-name">Name
+            <input id="mcp-create-name" maxlength="120" required>
+          </label>
+          <label for="mcp-create-transport">Transport
+            <select id="mcp-create-transport">
+              <option value="builtin">Builtin</option>
+              <option value="http">HTTP</option>
+              <option value="stdio">stdio</option>
+            </select>
+          </label>
+          <label for="mcp-create-endpoint">HTTP endpoint
+            <input id="mcp-create-endpoint" maxlength="512" spellcheck="false" placeholder="http://127.0.0.1:3100/mcp">
+          </label>
+          <label for="mcp-create-command">stdio command
+            <input id="mcp-create-command" maxlength="256" spellcheck="false" placeholder="mcp-server">
+          </label>
+          <label for="mcp-create-secret">API key environment variable
+            <input id="mcp-create-secret" maxlength="64" spellcheck="false" placeholder="MCP_API_KEY" autocomplete="off">
+          </label>
+          <label for="mcp-create-tags">Tags
+            <input id="mcp-create-tags" maxlength="128" spellcheck="false" placeholder="files, studio">
+          </label>
+          <button type="submit">Save connector</button>
+        </form>
+      </details>
       <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Explorer sections"></div>
       <details id="routine-create-panel" class="agent-create-panel" hidden>
         <summary>Create routine</summary>
@@ -204,6 +266,8 @@
           <button id="add-trigger-node" type="button" data-kind="trigger">＋ Trigger</button>
           <button id="add-memory-node" type="button" data-kind="memory">＋ Memory</button>
           <button id="add-checkpoint-node" type="button" data-kind="checkpoint">＋ Checkpoint</button>
+          <button id="add-switch-node" type="button" data-kind="switch">＋ Switch</button>
+          <button id="add-subworkflow-node" type="button" data-kind="subworkflow">＋ Subworkflow</button>
           <button id="add-mcp-node" type="button" data-kind="mcp_pure" hidden>＋ MCP preview</button>
         </div>
       </header>
@@ -258,6 +322,14 @@
         <section id="delegation-traces" aria-labelledby="delegation-traces-title">
           <h3 id="delegation-traces-title">Delegation traces</h3>
           <ol id="delegation-trace-list" aria-label="Subagent steps"></ol>
+        </section>
+        <section id="switch-traces" aria-labelledby="switch-traces-title">
+          <h3 id="switch-traces-title">Switch decisions</h3>
+          <ol id="switch-trace-list" aria-label="Switch branch decisions"></ol>
+        </section>
+        <section id="subworkflow-traces" aria-labelledby="subworkflow-traces-title">
+          <h3 id="subworkflow-traces-title">Subworkflow traces</h3>
+          <ol id="subworkflow-trace-list" aria-label="Nested subworkflow steps"></ol>
         </section>
         <section id="routine-history-panel" aria-labelledby="routine-history-title">
           <h3 id="routine-history-title">Routine run history</h3>
@@ -902,6 +974,44 @@
         </label>
         <label for="trigger-secret">Secret environment variable
           <input id="trigger-secret" maxlength="64" spellcheck="false" placeholder="ROUTINE_WEBHOOK_SECRET" autocomplete="off">
+        </label>
+      </section>
+      <section id="switch-fields" hidden>
+        <label for="switch-rules">Ordered rules JSON
+          <textarea id="switch-rules" rows="6" maxlength="8192" spellcheck="false"></textarea>
+        </label>
+        <label for="switch-default">Default branch
+          <input id="switch-default" maxlength="64" spellcheck="false" value="default">
+        </label>
+        <pre id="switch-node-trace" aria-label="Selected switch decision">Select a run to inspect this switch.</pre>
+      </section>
+      <section id="subworkflow-fields" hidden>
+        <label for="subworkflow-id">Target workflow ID
+          <input id="subworkflow-id" maxlength="64" spellcheck="false">
+        </label>
+        <label for="subworkflow-map">Input map JSON
+          <textarea id="subworkflow-map" rows="3" maxlength="4096" spellcheck="false" placeholder='{"prompt":["task"]}'></textarea>
+        </label>
+        <label for="subworkflow-mode">Permission override
+          <select id="subworkflow-mode">
+            <option value="">Inherit</option>
+            <option value="manual">Manual</option>
+            <option value="auto">Auto</option>
+            <option value="plan">Plan</option>
+            <option value="full_access">Full access</option>
+          </select>
+        </label>
+        <label for="subworkflow-depth">Max depth
+          <input id="subworkflow-depth" type="number" min="1" max="8" step="1" value="4">
+        </label>
+        <pre id="subworkflow-node-trace" aria-label="Selected subworkflow trace">Select a run to inspect this subworkflow.</pre>
+      </section>
+      <section id="mcp-tool-fields" hidden>
+        <label for="mcp-tool-connector">MCP connector
+          <select id="mcp-tool-connector"></select>
+        </label>
+        <label for="mcp-tool-name">Tool name
+          <input id="mcp-tool-name" maxlength="64" spellcheck="false">
         </label>
       </section>
       <section id="checkpoint-fields" hidden>
