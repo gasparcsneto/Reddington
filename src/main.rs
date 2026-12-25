@@ -775,6 +775,15 @@ fn app(
             }),
         )
         .route(
+            "/n8n-shell.css",
+            get(|| async {
+                (
+                    [("content-type", "text/css; charset=utf-8")],
+                    include_str!("../web/n8n-shell.css"),
+                )
+            }),
+        )
+        .route(
             "/editor.js",
             get(|| async {
                 (
@@ -1374,6 +1383,15 @@ fn app(
                 (
                     [("content-type", "text/javascript; charset=utf-8")],
                     include_str!("../web/audit-feed.js"),
+                )
+            }),
+        )
+        .route(
+            "/n8n-shell.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/n8n-shell.js"),
                 )
             }),
         )

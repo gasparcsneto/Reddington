@@ -48,6 +48,11 @@ export function nodePalette() {
     if (isTypingTarget(event.target)) return
     if (document.querySelector('dialog[open]')) return
     event.preventDefault()
+    const drawer = document.getElementById('node-drawer')
+    if (drawer) {
+      drawer.hidden = false
+      drawer.dataset.open = 'true'
+    }
     search?.focus()
     search?.select()
   })
