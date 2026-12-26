@@ -290,8 +290,8 @@ CI runs the smoke twice: as the runner's user, and as root for the adversarial h
 - No memory limit and no CPU share: there is no cgroup. A command is bounded by CPU seconds, file size, process count and its 1–60 s timeout.
 - The disk allowance is checked between tool calls, not enforced by the kernel: one command can pass it by what it writes within its own limits, after which the sandbox is refused further work.
 - At `none` (server not root) a sandbox is a folder and nothing more.
-- Only the agent's file and shell tools use it. The `code` node, ACP harnesses and stdio MCP servers run as before.
-- A sandbox belongs to a run. Chat threads get one when harness sessions in chat exist.
+- The agent's file and shell tools use it, and since Phase 56 a chat thread's harness (section 13). The `code` node, the operator-run Hermes route and stdio MCP servers run as before.
+- A run's sandbox belongs to the run; a chat thread has its own, kept with the thread.
 - Removing a sandbox deletes its files in the ordinary way (`unlink`); nothing is overwritten.
 
 No benchmark was run for this phase: with the default scope nothing on the tool path changes, and a sandboxed call adds two short child processes and a walk of the sandbox's folder, which was not measured.
@@ -402,3 +402,52 @@ Locally the smoke passed as root and as an unprivileged user; CI runs it as the 
 - No dedicated canvas node: a workflow reaches the machine through an agent node's compute tools.
 
 **Measured.** Nothing was timed for this phase: the stand-in provider answers instantly, so start and destroy times here say nothing about a real one. A rental adds one row and three or more HTTP calls through the existing helper (one process per call). No model tokens are involved.
+
+## 13. Harness sessions in chat (Phase 56)
+
+**Risk.** A coding harness is a third party's program that reads prompts, calls a model and then reads files and runs commands. Started by the web process it would run with the server's permissions: the database, every `api_key_env` value in the server's environment, other threads' files. A request could try to choose which program runs. Its output is untrusted text shown in a browser and stored. It can run for a long time, leave processes behind, or never answer.
+
+**What changed** (`src/harness.rs`, `src/harness_api.rs`, `src/studio_chat_api.rs`; decision in ADR 0024).
+
+- The programs are the operator's: a file named by `REDDINGTON_HARNESSES`, read once at start and validated (absolute paths, no secret-shaped text, ids and variable names well formed, `hermes_acp` reserved). No request carries a command, a path or a variable name, and `/api/harnesses` shows neither commands nor values.
+- A turn runs in the thread's sandbox (section 10), keyed by the thread's id: its folder, and on a root server its own Linux user and namespaces. The environment is cleared and holds `PATH`, `HOME`, `TMPDIR`, `LANG` and the variables the file names.
+- `REDDINGTON_HARNESS_REQUIRE` defaults to `user`. The check is made before a turn is claimed and again before the program starts; a server that is not root refuses with the reason unless the operator set `none`.
+- The client's capabilities are empty: the harness cannot ask the server to read a file, write one or open a terminal. Such requests are answered with an error.
+- Permission requests follow the thread's mode. Only an `allow_once` or `reject_once` option is ever selected; when a harness offers only a standing grant, the answer is `cancelled`. The card sent to the browser has the tool's title and kind and the options' names, not their ids, and an answer is accepted once, for the request that is waiting.
+- One turn per thread, held in the server process. A turn has a time limit (`turn_seconds`), a 60 s handshake limit, a 1 MiB line limit and a 32 MiB limit on what the harness may send. At the end, on cancel, on error and when the client goes away, the process group is killed and then everything the sandbox's user still runs.
+- Text from the harness is treated as data: terminal codes and control characters are removed, credential-shaped strings and the exact values of the variables it was given are replaced by `[redacted]`, in the stream and before storing. The harness's own session id is stored and never serialized.
+- Thread sandboxes are exempt from the 24 h rule for runs. They are removed with the thread, when their thread no longer exists, or after `REDDINGTON_HARNESS_IDLE_DAYS`; the janitor does the last two on its timer, with the server idle.
+- Changing a thread's mode is written to the audit log.
+
+**Tests.**
+
+| Claim | Test |
+| --- | --- |
+| The API shows no command and no value; an undefined or missing harness is not ready and runs nothing | `tests/studio_phase56_harness_chat_smoke.py` (`chat`) |
+| Text arrives while the harness is still writing; the next turn reopens its session | same |
+| `manual` waits for a person, `plan` refuses, `auto` asks only about running things, `full_access` allows; a standing grant is never selected | same; `harness::tests` |
+| While a turn runs: a second message, a mode change, deleting the thread and removing its sandbox answer 409 | same |
+| A value the harness was given and a key-shaped string do not reach the stream, the stored message or the database file | same; `tests/durable/phase56.rs` |
+| Stop ends the harness and keeps its text; a crash ends the turn and the thread goes on; a reply too long is cut; a turn past its time is ended | same |
+| A process the harness detached is dead after the turn | same, as root |
+| From inside its sandbox a harness cannot read the database, the harness file, another thread's files or the server's environment, and runs as a user of its own | same, as root (`attack`) |
+| An idle or orphaned thread sandbox is removed with no request in flight; a run's rule does not take a thread's sandbox | same (`janitor`); `tests/durable/phase56.rs` |
+| A server that is not root refuses a harness by default; a bad harness file stops the start | same (`refusals`) |
+| A version 64 database is upgraded in place | `tests/durable/phase56.rs` |
+| File and line parsing, modes, scrubbing, quoting | `harness::tests` (5 unit tests) |
+
+CI runs the smoke twice: as the runner's user with `REDDINGTON_HARNESS_REQUIRE=none`, and as root for the isolation half. Locally it passed as root (level `namespaces`) and as an unprivileged user (level `none`); level `user` alone was not run for this phase. A headless browser check of the thread controls, the request card and Stop passed and is not part of CI.
+
+**What it does not do.**
+
+- Only a stand-in harness was run. No real harness (Claude Code, Codex or another ACP adapter) was installed, so nothing here says how one behaves: which requests it makes, how it resumes, what it needs on disk or on the network.
+- A permission request is the harness's cooperation. A harness that does not ask is limited by the sandbox and by nothing else; the mode is not a control.
+- The pending Hermes isolation gate is not closed. This is separation by Unix users and namespaces on one kernel, with no cgroup: no memory limit, no CPU share.
+- With `REDDINGTON_HARNESS_REQUIRE=none` a harness runs as the server's user: it can read the database and the server's environment, and a process it detaches can outlive the turn.
+- A variable given to a harness can be read, printed to a file or sent over the network by what the harness runs. Redaction covers the stream and the stored reply, not what a harness does with a key.
+- Redaction is pattern matching: known key prefixes, `Bearer`, `api_key=`, `authorization:` and the given values. A secret in another shape passes.
+- A harness's model calls are not metered or capped here: no token ceiling applies to a chat turn.
+- The turn registry is in the server's memory: after a restart a thread is free again and its harness was killed with the server (same process group rules; at level `none` a detached child can survive).
+- Editors can run a harness and answer its requests; there is no per-person rule.
+
+**Measured.** Nothing was timed: the stand-in answers at once, so turn and start times here say nothing about a real harness. A turn adds one sandbox lock, one row update and one process start.

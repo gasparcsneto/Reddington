@@ -441,6 +441,8 @@ pub(crate) async fn janitor(store: Store) {
         }
         // Sandboxes of runs nobody touched for the idle time: folder, row and user id.
         crate::sandbox_api::sweep_idle(&store).await;
+        // Sandboxes of chat threads that are gone, or unused for the harness idle time.
+        crate::harness_api::sweep(&store).await;
         // Compute sessions past their time or idle allowance, and their jobs on the host.
         crate::compute_api::sweep(&store).await;
         crate::compute_rental_api::sweep(&store).await;

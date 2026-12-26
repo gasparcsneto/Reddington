@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TITLE: usize = 120;
-const MAX_CONTENT: usize = 16_384;
+pub const MAX_CONTENT: usize = 16_384;
 const MAX_LIST: usize = 200;
 const MAX_QUERY: usize = 80;
 const UNTITLED: &str = "Untitled thread";
@@ -432,6 +432,10 @@ impl SqliteStore {
         load_session(self, id)?;
         self.connection
             .execute("DELETE FROM chat_messages WHERE session_id=?1", [id])?;
+        self.connection.execute(
+            "DELETE FROM chat_harness_sessions WHERE session_id=?1",
+            [id],
+        )?;
         self.connection
             .execute("DELETE FROM chat_sessions WHERE id=?1", [id])?;
         Ok(())
@@ -451,13 +455,27 @@ impl SqliteStore {
         session_id: &str,
         insert: ChatMessageInsert,
     ) -> Result<ChatMessage> {
+        if contains_secret_material(&insert.content) {
+            return Err(Error::Invalid(
+                "chat message is empty, too large, or contains secret material".into(),
+            ));
+        }
+        self.insert_chat_message_scrubbed(session_id, insert)
+    }
+
+    /// Stores a message whose text was already scrubbed of credential-shaped
+    /// strings (`crate::harness::scrub`), so the broad substring test that
+    /// refuses a person's message is not applied to it.
+    pub(crate) fn insert_chat_message_scrubbed(
+        &mut self,
+        session_id: &str,
+        insert: ChatMessageInsert,
+    ) -> Result<ChatMessage> {
         let session = load_session(self, session_id)?;
         if !matches!(insert.role.as_str(), "user" | "assistant" | "system") {
             return Err(Error::Invalid("invalid chat message role".into()));
         }
-        if !valid_text(&insert.content, MAX_CONTENT, true)
-            || contains_secret_material(&insert.content)
-        {
+        if !valid_text(&insert.content, MAX_CONTENT, true) {
             return Err(Error::Invalid(
                 "chat message is empty, too large, or contains secret material".into(),
             ));

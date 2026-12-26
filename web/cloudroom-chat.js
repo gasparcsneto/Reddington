@@ -8,6 +8,9 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     query: '',
     collapsed: false,
     streaming: null,
+    // Harnesses this server defines, and what the active thread's harness is set to.
+    harnesses: null,
+    harness: null,
   }
 
   function sessions() {
@@ -20,6 +23,21 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
 
   function currentSession() {
     return state.detail?.session ?? state.detail
+  }
+
+  // What a thread can talk to: models, and harnesses this server defines.
+  function chatProviders() {
+    const defined = new Set((state.harnesses ?? []).filter(item => item.available).map(item => item.id))
+    return (getProviders?.() ?? []).filter(item => item.kind !== 'acp' || defined.has(item.harness))
+  }
+
+  function defaultProvider() {
+    return chatProviders().find(item => item.kind !== 'acp')?.id ?? 'llama-local'
+  }
+
+  function isHarness(session) {
+    const provider = chatProviders().find(item => item.id === session?.provider_id)
+    return session?.mode === 'direct_model' && provider?.kind === 'acp'
   }
 
   async function refresh() {
@@ -35,32 +53,40 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     } else {
       state.detail = null
     }
+    if (state.harnesses === null) {
+      const listed = await request('/api/harnesses', undefined, 'GET').catch(() => null)
+      state.harnesses = listed?.harnesses ?? []
+    }
+    state.harness = isHarness(currentSession())
+      ? await request(`/api/chat/sessions/${state.activeId}/harness`, undefined, 'GET').catch(() => null)
+      : null
     render()
     return state.detail
   }
 
+  // A thread starts on the open workflow; one that was never saved has nothing
+  // to run, so the thread starts on a model instead.
+  async function openThread() {
+    const workflowId = getWorkflowId?.()
+    const direct = { title: 'Untitled thread', mode: 'direct_model', provider_id: defaultProvider() }
+    if (!workflowId) return request(scoped('/api/chat/sessions'), direct)
+    try {
+      return await request(scoped('/api/chat/sessions'), { title: 'Untitled thread', mode: 'workflow', workflow_id: workflowId })
+    } catch {
+      return request(scoped('/api/chat/sessions'), direct)
+    }
+  }
+
   async function ensureSession() {
     if (state.activeId) return state.detail
-    const workflowId = getWorkflowId?.()
-    const created = await request(scoped('/api/chat/sessions'), {
-      title: 'Untitled thread',
-      mode: workflowId ? 'workflow' : 'direct_model',
-      workflow_id: workflowId || undefined,
-      provider_id: workflowId ? undefined : 'llama-local',
-    })
+    const created = await openThread()
     state.activeId = created.id
     await refresh()
     return state.detail
   }
 
   async function createThread() {
-    const workflowId = getWorkflowId?.()
-    const created = await request(scoped('/api/chat/sessions'), {
-      title: 'Untitled thread',
-      mode: workflowId ? 'workflow' : 'direct_model',
-      workflow_id: workflowId || undefined,
-      provider_id: workflowId ? undefined : (getProviders?.()?.[0]?.id ?? 'llama-local'),
-    })
+    const created = await openThread()
     state.activeId = created.id
     await refresh()
     message(`Opened thread ${created.title}.`)
@@ -148,6 +174,10 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
             const host = byId('cloudroom-messages')
             if (host) host.scrollTop = host.scrollHeight
           }
+          if (name === 'tool' && live) showTool(live.parentElement, data)
+          if (name === 'permission') askLeave(data)
+          if (name === 'permission_resolved') settleLeave(data)
+          if (name === 'notice') appendLive('system', data.message)
           if (name === 'done') result = data
           if (name === 'error') failure = new Error(data.message)
         },
@@ -268,13 +298,15 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       workflow.value = session?.workflow_id ?? current
       workflow.hidden = mode.value !== 'workflow'
     }
-    const providers = getProviders?.() ?? []
+    const providers = chatProviders()
     if (provider) {
       provider.replaceChildren()
       for (const item of providers) {
         const option = document.createElement('option')
         option.value = item.id
-        option.textContent = `${item.name} · ${item.classification} · ${item.locality}`
+        option.textContent = item.kind === 'acp'
+          ? `${item.name} · harness`
+          : `${item.name} · ${item.classification} · ${item.locality}`
         provider.append(option)
       }
       provider.value = session?.provider_id ?? providers[0]?.id ?? 'llama-local'
@@ -283,8 +315,114 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     if (model) {
       const selected = providers.find(item => item.id === (provider?.value || session?.provider_id))
       model.value = session?.model_id ?? selected?.model_id ?? ''
-      model.hidden = mode.value !== 'direct_model'
+      model.hidden = mode.value !== 'direct_model' || isHarness(session)
     }
+    fillHarnessMode(session, model)
+  }
+
+  // A harness thread chooses what its harness may do without asking a person.
+  function fillHarnessMode(session, model) {
+    let leave = byId('cloudroom-harness-mode')
+    if (!leave && model) {
+      leave = document.createElement('select')
+      leave.id = 'cloudroom-harness-mode'
+      leave.setAttribute('aria-label', 'What the harness may do without asking')
+      const choices = [
+        ['plan', 'Harness: refuse requests'],
+        ['manual', 'Harness: ask me'],
+        ['auto', 'Harness: ask before running'],
+        ['full_access', 'Harness: allow requests'],
+      ]
+      for (const [value, label] of choices) {
+        const option = document.createElement('option')
+        option.value = value
+        option.textContent = label
+        leave.append(option)
+      }
+      leave.addEventListener('change', () => {
+        request(`/api/chat/sessions/${state.activeId}/harness`, { permission_mode: leave.value }, 'PATCH')
+          .then(() => refresh())
+          .catch(error => {
+            message(error.message, true)
+            refresh().catch(() => {})
+          })
+      })
+      // Laid out like the thread's other controls: a labelled field in the same row.
+      const field = document.createElement('label')
+      field.htmlFor = leave.id
+      field.textContent = 'Harness'
+      field.append(leave)
+      ;(model.closest('label') ?? model).after(field)
+    }
+    if (!leave) return
+    const harness = isHarness(session)
+    leave.hidden = !harness
+    leave.parentElement.hidden = !harness
+    leave.value = state.harness?.permission_mode ?? 'manual'
+    leave.title = harness && state.harness
+      ? `Runs in this thread's sandbox (isolation: ${state.harness.isolation?.offered ?? 'unknown'})`
+      : ''
+  }
+
+  function toolMark(status) {
+    return status === 'completed' ? '✓' : status === 'failed' ? '✕' : '•'
+  }
+
+  function showTool(article, tool) {
+    let pills = article.querySelector('.cloudroom-trace-pills')
+    if (!pills) {
+      pills = document.createElement('div')
+      pills.className = 'cloudroom-trace-pills'
+      pills.setAttribute('aria-label', 'Harness tool calls')
+      article.append(pills)
+    }
+    let pill = [...pills.children].find(item => item.dataset.tool === tool.id)
+    if (!pill) {
+      pill = document.createElement('span')
+      pill.className = 'cloudroom-trace-pill'
+      pill.dataset.tool = tool.id
+      pills.append(pill)
+    }
+    if (tool.title) pill.dataset.title = tool.title
+    pill.textContent = `${toolMark(tool.status)} ${pill.dataset.title ?? tool.id}`
+  }
+
+  // A request of the running harness that this thread's mode leaves to a person.
+  function askLeave(card) {
+    const host = byId('cloudroom-messages')
+    if (!host) return
+    const article = document.createElement('article')
+    article.className = 'cloudroom-message cloudroom-permission'
+    article.dataset.request = card.request_id
+    const heading = document.createElement('strong')
+    heading.textContent = 'harness asks'
+    const body = document.createElement('p')
+    body.textContent = `${card.tool.title ?? card.tool.id}${card.tool.kind ? ` (${card.tool.kind})` : ''}`
+    article.append(heading, body)
+    for (const [label, allow] of [['Allow once', true], ['Refuse', false]]) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.dataset.allow = String(allow)
+      button.textContent = label
+      button.onclick = () => {
+        article.querySelectorAll('button').forEach(item => { item.disabled = true })
+        request(`/api/chat/sessions/${state.activeId}/harness/permissions/${card.request_id}`, { allow })
+          .catch(error => message(error.message, true))
+      }
+      article.append(button)
+    }
+    host.append(article)
+    host.scrollTop = host.scrollHeight
+  }
+
+  function settleLeave(resolved) {
+    const article = [...(byId('cloudroom-messages')?.querySelectorAll('.cloudroom-permission') ?? [])]
+      .find(item => item.dataset.request === resolved.request_id)
+    if (!article) return
+    article.querySelectorAll('button').forEach(item => item.remove())
+    const outcome = document.createElement('em')
+    outcome.textContent = resolved.allowed ? 'Allowed once.' : 'Refused.'
+    article.append(outcome)
   }
 
   function renderMessages() {
@@ -313,6 +451,15 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         traces.className = 'cloudroom-trace-pills'
         traces.setAttribute('aria-label', 'Canvas node trace')
         for (const node of item.trace_nodes) {
+          // A harness's tool call is not a node on the canvas: it is shown, not linked.
+          if (node.kind === 'harness_tool') {
+            const pill = document.createElement('span')
+            pill.className = 'cloudroom-trace-pill'
+            pill.dataset.tool = node.node_id
+            pill.textContent = `${toolMark(node.status)} ${node.label || node.node_id}`
+            traces.append(pill)
+            continue
+          }
           const pill = document.createElement('button')
           pill.type = 'button'
           pill.className = 'cloudroom-trace-pill'
@@ -368,7 +515,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       const update = { mode }
       if (mode === 'workflow') update.workflow_id = byId('cloudroom-workflow')?.value || getWorkflowId?.()
       if (mode === 'direct_model') {
-        update.provider_id = byId('cloudroom-provider')?.value || getProviders?.()?.[0]?.id || 'llama-local'
+        update.provider_id = byId('cloudroom-provider')?.value || defaultProvider()
         update.model_id = byId('cloudroom-model')?.value || undefined
       }
       patchActive(update).catch(error => message(error.message, true))
@@ -380,7 +527,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     })
     byId('cloudroom-provider')?.addEventListener('change', () => {
       const providerId = byId('cloudroom-provider').value
-      const selected = (getProviders?.() ?? []).find(item => item.id === providerId)
+      const selected = chatProviders().find(item => item.id === providerId)
       patchActive({
         mode: 'direct_model',
         provider_id: providerId,

@@ -175,10 +175,10 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| Runs coding harnesses as their own CLIs (Claude Code, Codex, Pi, OpenCode, Cursor, others) | Partial | `integrations/acp_operator.py`, `src/hermes.rs` | Only an opt-in, operator-run Hermes ACP text turn; ACP providers are refused in direct chat |
-| Isolated sandbox per session (own Linux user, cgroup) | Partial | `src/sandbox.rs`, `src/agent_runtime.rs` | One sandbox per run for the agent's file and shell tools: own folder, own Linux user and namespaces where the server is root. No cgroup (memory, CPU share), and chat threads have none yet |
+| Runs coding harnesses as their own CLIs (Claude Code, Codex, Pi, OpenCode, Cursor, others) | Partial | `src/harness.rs`, `src/harness_api.rs` | Phase 56: any ACP harness the operator defines runs as a chat thread, streaming, with tool pills and permission cards. Only a stand-in was run: no real harness was installed, and none ships in the image |
+| Isolated sandbox per session (own Linux user, cgroup) | Partial | `src/sandbox.rs`, `src/harness_api.rs` | A sandbox per run for the agent's tools and per chat thread for its harness: own folder, own Linux user and namespaces where the server is root. No cgroup (memory, CPU share) |
 | Git branch and worktree per session; setup and teardown scripts | Missing | — | Searched `worktree` |
-| Recording of each harness's native session (journal, snapshots) | Partial | `src/run_events.rs`, `src/studio_chat.rs` | Reddington's own runs and threads in SQLite; no harness-native history |
+| Recording of each harness's native session (journal, snapshots) | Partial | `src/studio_chat.rs`, `src/harness.rs` | The thread stores the reply and its tool calls, and the harness reopens its own session (`session/load`); no journal or snapshots of the harness's native history |
 | Teleport of a running session between computer and cloud | Missing | — | Reddington's "teleport" (`src/session_checkpoints.rs`) restores a checkpoint onto another provider on the same instance; it is a different thing |
 | Live event stream that resumes by sequence | Has | `src/studio_live_api.rs` | SSE with `Last-Event-ID` |
 | Prompt queue while busy (edit, reorder, cancel) and steering a running turn | Missing | — | Searched `queue` in `src/studio_chat.rs`, `steer` |

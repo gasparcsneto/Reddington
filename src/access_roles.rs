@@ -76,6 +76,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/agent-tools", Viewer, Editor),
     ("/api/agent-memory", Viewer, Editor),
     ("/api/sandboxes", Viewer, Editor),
+    ("/api/harnesses", Viewer, Owner),
     // Registering a machine is the owner's; opening a session on one is an editor's.
     ("/api/compute", Viewer, Owner),
     ("/api/compute/sessions", Viewer, Editor),

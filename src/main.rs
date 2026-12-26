@@ -7,6 +7,7 @@ mod compute_rental_api;
 mod credential_profiles_api;
 mod delegation_api;
 mod eval_suites_api;
+mod harness_api;
 mod identity;
 mod inference;
 mod integrations_hub_api;
@@ -1489,6 +1490,7 @@ fn app(
         .merge(sandbox_api::routes())
         .merge(compute_api::routes())
         .merge(compute_rental_api::routes())
+        .merge(harness_api::routes())
         .merge(studio_triggers_api::management_routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
@@ -3260,6 +3262,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Every mode runs under the operator's sandbox settings, the headless
     // `run` included: a bad value stops the start in all of them.
     reddington::sandbox::configure()?;
+    // The harness file is read once, here: nothing sent later changes what may run.
+    reddington::harness::configure()?;
     let mut database = SqliteStore::open(path)?;
     let worker_id = format!("local-{}", std::process::id());
     if let Some(options) = headless {

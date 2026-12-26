@@ -59,6 +59,17 @@ async fn list(
     })))
 }
 
+/// A harness turn holds its sandbox for minutes: say so instead of waiting
+/// for its lock, and never stop what it runs.
+fn busy(key: &str) -> Result<(), Error> {
+    if crate::harness_api::running(key) {
+        return Err(Error::Conflict(
+            "a harness turn is running in this sandbox; stop the turn first".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Lists a folder of the session, as the agent's own `fs_list` would.
 async fn files(
     State(store): State<Store>,
@@ -68,6 +79,7 @@ async fn files(
     RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
+    busy(&key)?;
     let lookup = key.clone();
     let row = db(store, move |store| store.sandbox(&lookup)).await?;
     let path = query_value(query.as_deref(), "path").unwrap_or_else(|| ".".into());
@@ -121,6 +133,7 @@ async fn remove(
     Path(key): Path<String>,
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
+    busy(&key)?;
     let lookup = key.clone();
     let row = db(store.clone(), move |store| store.sandbox(&lookup)).await?;
     let (workspace_id, bytes) = (row.workspace_id.clone(), row.bytes);

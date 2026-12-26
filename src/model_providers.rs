@@ -727,7 +727,21 @@ impl SqliteStore {
             issues.push("OpenAI-compatible providers require a base URL".into());
         }
         if provider.kind == ProviderKind::Acp {
-            issues.push("ACP harness dispatch is registered as metadata only".into());
+            // A harness serves chat threads only, and only one the operator defined.
+            match provider
+                .harness
+                .as_deref()
+                .and_then(crate::harness::definition)
+            {
+                Some(definition) if definition.available() => {}
+                Some(_) => {
+                    issues.push("the harness's program is not installed on this server".into())
+                }
+                None => issues.push(format!(
+                    "ACP harness is not defined on this server ({})",
+                    crate::harness::FILE_ENV
+                )),
+            }
         }
         Ok(ProviderCheck {
             id: provider.id,
