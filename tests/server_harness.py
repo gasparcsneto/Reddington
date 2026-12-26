@@ -2,8 +2,15 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import selectors
 import subprocess
+
+
+def max_schema():
+    """The newest workflow schema the runtime reads, as the source declares it."""
+    model = (Path(__file__).resolve().parents[1] / "src" / "model.rs").read_text()
+    return int(re.search(r"pub const MAX_SCHEMA: u32 = (\d+);", model).group(1))
 
 
 def test_binary():

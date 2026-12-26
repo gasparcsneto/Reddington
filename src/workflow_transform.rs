@@ -1,12 +1,14 @@
 //! Schema-14 deterministic JSON transform nodes; schema-27 adds list operations
 //! (sort, limit, dedupe, summarize, split out) on an array inside the payload;
-//! schema-28 adds dates, hashes, encodings and operations on two lists.
+//! schema-28 adds dates, hashes, encodings and operations on two lists;
+//! schema-29 adds stopping a run with an error and answering a webhook.
 use crate::datetime::{DatePart, DateUnit, Moment, Rounding};
 use crate::model::{Error, Node, NodeKind, Payload, Result, valid_id, valid_text};
 use crate::model_providers::contains_secret_material;
 use crate::ports::ExecutionQueue;
 use crate::sqlite::SqliteStore;
 use crate::transform_codec::{Codec, DigestEncoding, HashAlgorithm};
+use crate::webhook_response::{RESPONSE_KEY, ResponseType};
 use crate::workspace_vars::{interpolate, interpolate_value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -39,6 +41,11 @@ pub const IR_VERSION: u32 = 14;
 pub const LIST_VERSION: u32 = 27;
 /// Dates, hashes, encodings and operations on two lists.
 pub const VALUE_VERSION: u32 = 28;
+/// Stopping a run with an error and answering a webhook.
+pub const FLOW_VERSION: u32 = 29;
+/// The output key that holds the message of a `stop_error` step.
+pub const STOP_KEY: &str = "stop_error";
+const MAX_STOP_MESSAGE: usize = 500;
 const MAX_FORMAT: usize = 64;
 const MAX_MATCH_KEYS: usize = 8;
 const MAX_KEYS: usize = 64;
@@ -71,6 +78,8 @@ pub enum TransformOp {
     Uuid,
     MergeLists,
     CompareLists,
+    StopError,
+    Respond,
 }
 
 impl TransformOp {
@@ -97,6 +106,8 @@ impl TransformOp {
             Self::Uuid => "uuid",
             Self::MergeLists => "merge_lists",
             Self::CompareLists => "compare_lists",
+            Self::StopError => "stop_error",
+            Self::Respond => "respond",
         }
     }
 
@@ -137,6 +148,7 @@ impl TransformOp {
             Self::Sort | Self::Limit | Self::Dedupe | Self::Summarize | Self::SplitOut => {
                 LIST_VERSION
             }
+            Self::StopError | Self::Respond => FLOW_VERSION,
             _ => VALUE_VERSION,
         }
     }
@@ -269,9 +281,65 @@ pub struct TransformBinding {
     pub codec: Option<Codec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<MergeMode>,
+    /// The HTTP status of a `respond` step, 200 to 599.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_code: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<ResponseType>,
+    /// Response headers; a value may hold `{{input.…}}` placeholders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<BTreeMap<String, String>>,
 }
 
 impl TransformBinding {
+    fn validate_flow_operation(&self) -> Result<()> {
+        let template_ok = |limit: usize| {
+            self.template.as_deref().is_none_or(|template| {
+                valid_text(template, limit, true) && !contains_secret_material(template)
+            })
+        };
+        if self.operation == TransformOp::StopError {
+            if self.template.is_none() || !template_ok(MAX_STOP_MESSAGE) {
+                return Err(Error::Invalid(
+                    "stop_error requires a message of 1 to 500 characters without secret material"
+                        .into(),
+                ));
+            }
+            return Ok(());
+        }
+        if self
+            .status_code
+            .is_some_and(|code| !crate::webhook_response::valid_status(code))
+        {
+            return Err(Error::Invalid(
+                "respond status_code must be 200 to 599".into(),
+            ));
+        }
+        if self.template.is_some() && self.value_path.is_some() {
+            return Err(Error::Invalid(
+                "respond takes its body from a template or from a value_path, not both".into(),
+            ));
+        }
+        if !template_ok(MAX_TEMPLATE) {
+            return Err(Error::Invalid(
+                "respond template is empty, too large, or contains secret material".into(),
+            ));
+        }
+        if self
+            .value_path
+            .as_deref()
+            .is_some_and(|path| !crate::model::valid_payload_path(path))
+        {
+            return Err(Error::Invalid(
+                "respond value_path must be 1 to 16 keys".into(),
+            ));
+        }
+        if let Some(headers) = &self.headers {
+            crate::webhook_response::validate_headers(headers)?;
+        }
+        Ok(())
+    }
+
     fn validate_value_operation(&self) -> Result<()> {
         let name = self.operation.as_str();
         let invalid = |what: &str| Err(Error::Invalid(format!("{name} {what}")));
@@ -352,6 +420,9 @@ impl TransformBinding {
         }
         if self.operation.min_schema() == VALUE_VERSION {
             self.validate_value_operation()?;
+        }
+        if self.operation.min_schema() == FLOW_VERSION {
+            self.validate_flow_operation()?;
         }
         let optional_field = |what: &str| match self.field.as_deref() {
             Some(field) if !valid_id(field) => {
@@ -1060,6 +1131,40 @@ pub fn apply_transform(
             output.insert(target, result);
             output.insert("transform_count".into(), count);
         }
+        TransformOp::StopError => {
+            let message = interpolate(binding.template.as_deref().unwrap_or(""), vars, input)?;
+            let message = message.trim();
+            if message.is_empty() {
+                return Err(Error::Invalid("stop_error wrote an empty message".into()));
+            }
+            output.insert(STOP_KEY.into(), json!(message));
+        }
+        TransformOp::Respond => {
+            let body = match (&binding.template, &binding.value_path) {
+                (Some(template), _) => Some(json!(interpolate(template, vars, input)?)),
+                (None, Some(path)) => Some(payload_at(input, path).cloned().ok_or_else(|| {
+                    Error::Invalid(format!("respond found nothing at {}", path.join(".")))
+                })?),
+                (None, None) => None,
+            };
+            // A body built from a template is text unless the step says otherwise.
+            let kind = binding
+                .content_type
+                .unwrap_or(if binding.template.is_some() {
+                    ResponseType::Text
+                } else {
+                    ResponseType::Json
+                });
+            let response = crate::webhook_response::build(
+                binding.status_code.unwrap_or(200),
+                kind,
+                binding.headers.as_ref(),
+                body,
+                vars,
+                input,
+            )?;
+            output.insert(RESPONSE_KEY.into(), response);
+        }
         TransformOp::DateNow
         | TransformOp::DateFormat
         | TransformOp::DateAdd
@@ -1115,10 +1220,24 @@ impl SqliteStore {
                 strip_expression_scope(&mut output, &claim.input, &scoped);
                 if dry_run {
                     output.insert("planned".into(), Value::Bool(true));
+                } else if binding.operation == TransformOp::StopError {
+                    // The run stops here on purpose, with the message as the reason.
+                    let message = output.get(STOP_KEY).and_then(Value::as_str).unwrap_or("");
+                    return self.fail_with_reason(
+                        claim,
+                        crate::ports::Failure::Stopped,
+                        message,
+                        now,
+                    );
                 }
                 self.finish(claim, &output, now)
             }
-            Err(_) => self.fail(claim, crate::ports::Failure::InvalidOutput, now),
+            Err(error) => self.fail_with_reason(
+                claim,
+                crate::ports::Failure::InvalidOutput,
+                &error.to_string(),
+                now,
+            ),
         }
     }
 }
@@ -1233,8 +1352,6 @@ mod tests {
         ] {
             assert_eq!(operation.min_schema(), schema, "{}", operation.as_str());
         }
-        // The newest schema the runtime reads is the newest any operation needs.
-        assert_eq!(VALUE_VERSION, crate::model::MAX_SCHEMA);
     }
 
     #[test]
@@ -1900,5 +2017,120 @@ mod tests {
             (sort.min_schema(), TransformOp::Pick.min_schema()),
             (LIST_VERSION, IR_VERSION)
         );
+    }
+
+    #[test]
+    fn stop_error_writes_its_message_and_respond_writes_a_response() {
+        let input =
+            json!({"order": {"id": "A-17", "total": 0, "url": "https://example.com/o/A-17"}});
+        let stopped = run(
+            "stop_error",
+            json!({"template": "  order {{input.order.id}} has no total  "}),
+            input.clone(),
+        )
+        .unwrap();
+        assert_eq!(stopped[STOP_KEY], json!("order A-17 has no total"));
+        // A message that renders to nothing is a mistake in the workflow.
+        assert!(
+            run(
+                "stop_error",
+                json!({"template": "{{input.missing}}"}),
+                input.clone()
+            )
+            .is_err()
+        );
+
+        let respond = |rest: Value| {
+            run("respond", rest, input.clone()).map(|output| output[RESPONSE_KEY].clone())
+        };
+        assert_eq!(
+            respond(json!({})).unwrap(),
+            json!({"status": 200, "content_type": "json", "headers": {}})
+        );
+        assert_eq!(
+            respond(json!({"status_code": 201, "value_path": ["order"]})).unwrap(),
+            json!({"status": 201, "content_type": "json", "headers": {}, "body": input["order"]})
+        );
+        // A body from a template is text unless the step says otherwise.
+        assert_eq!(
+            respond(json!({"template": "order {{input.order.id}} received"})).unwrap(),
+            json!({"status": 200, "content_type": "text", "headers": {}, "body": "order A-17 received"})
+        );
+        assert_eq!(
+            respond(json!({"template": "<h1>{{input.order.id}}</h1>", "content_type": "html"}))
+                .unwrap()["content_type"],
+            json!("html")
+        );
+        assert_eq!(
+            respond(json!({"status_code": 303, "headers": {"Location": "{{input.order.url}}"}}))
+                .unwrap(),
+            json!({"status": 303, "content_type": "json", "headers": {"Location": "https://example.com/o/A-17"}})
+        );
+        // The rest of the payload goes on to the next step.
+        let passed = run(
+            "respond",
+            json!({"value_path": ["order", "id"]}),
+            input.clone(),
+        )
+        .unwrap();
+        assert_eq!(passed["order"], input["order"]);
+        assert!(respond(json!({"value_path": ["missing"]})).is_err());
+        assert!(respond(json!({"headers": {"Location": "{{input.order.id}}"}})).is_err());
+    }
+
+    #[test]
+    fn the_flow_operations_say_what_they_need() {
+        let refused = |operation: &str, rest: Value| {
+            let mut document = rest.as_object().cloned().unwrap_or_default();
+            document.insert("operation".into(), json!(operation));
+            match serde_json::from_value::<TransformBinding>(Value::Object(document)) {
+                Ok(binding) => binding.validate().is_err(),
+                Err(_) => true,
+            }
+        };
+        assert!(!refused("stop_error", json!({"template": "stop"})));
+        assert!(refused("stop_error", json!({})));
+        assert!(refused("stop_error", json!({"template": ""})));
+        assert!(refused("stop_error", json!({"template": "x".repeat(501)})));
+        let key = format!("sk-{}", "a1B2".repeat(6));
+        assert!(refused(
+            "stop_error",
+            json!({ "template": format!("key {key}") })
+        ));
+
+        assert!(!refused("respond", json!({})));
+        assert!(!refused("respond", json!({"status_code": 599})));
+        assert!(refused("respond", json!({"status_code": 199})));
+        assert!(refused("respond", json!({"status_code": 600})));
+        assert!(refused("respond", json!({"status_code": "200"})));
+        assert!(refused(
+            "respond",
+            json!({"template": "a", "value_path": ["b"]})
+        ));
+        assert!(refused("respond", json!({"template": ""})));
+        assert!(refused("respond", json!({ "template": key })));
+        assert!(refused("respond", json!({"value_path": []})));
+        assert!(refused("respond", json!({"content_type": "xml"})));
+        assert!(refused(
+            "respond",
+            json!({"headers": {"Set-Cookie": "a=b"}})
+        ));
+        assert!(refused(
+            "respond",
+            json!({"headers": {"Content-Type": "text/html"}})
+        ));
+        assert!(!refused(
+            "respond",
+            json!({"headers": {"X-Request-Id": "{{input.id}}"}})
+        ));
+
+        for operation in ["stop_error", "respond"] {
+            let op: TransformOp = serde_json::from_value(json!(operation)).unwrap();
+            assert_eq!(op.min_schema(), FLOW_VERSION, "{operation}");
+            assert_eq!(op.as_str(), operation);
+        }
+        // The newest schema the runtime reads is the newest any operation needs.
+        assert_eq!(FLOW_VERSION, crate::model::MAX_SCHEMA);
+        assert_eq!(TransformOp::Hash.min_schema(), VALUE_VERSION);
     }
 }

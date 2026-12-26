@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from server_harness import launch, test_binary
+from server_harness import launch, max_schema, test_binary
 
 
 def call(base, path, *, method="GET", payload=None, status=200, timeout=20):
@@ -55,7 +55,7 @@ def main():
             js = call(base, "/n8n-shell.js").decode()
             assert "openDrawer" in js, js[:200]
             health = call(base, "/api/system/health")
-            assert health["schema_version"] == 28, health
+            assert health["schema_version"] == max_schema(), health
             assert health["studio_phase"] == 35, health
             assert health["node_kind_count"] == 28 or len(health.get("node_kinds", [])) == 28, health
             preview = call(

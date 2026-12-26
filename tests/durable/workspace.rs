@@ -423,6 +423,7 @@ fn schedule_and_webhook_triggers_validate_and_legacy_workflows_remain_valid() {
                     path: None,
                     method: None,
                     secret_env: None,
+                    response_mode: None,
                 },
                 permission_mode: PermissionMode::Auto,
                 enabled: true,

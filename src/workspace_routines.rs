@@ -188,6 +188,7 @@ fn read_routine(row: &Row<'_>) -> rusqlite::Result<RoutineView> {
             path: row.get(6)?,
             method: row.get(7)?,
             secret_env: row.get(8)?,
+            response_mode: None,
         },
         permission_mode: PermissionMode::parse(&row.get::<_, String>(9)?)
             .ok()

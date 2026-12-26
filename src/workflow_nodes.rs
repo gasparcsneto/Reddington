@@ -45,10 +45,18 @@ pub struct TriggerBinding {
     pub method: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_env: Option<String>,
+    /// When a webhook answers its caller. Absent: when the run ends, with a summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_mode: Option<crate::webhook_response::ResponseMode>,
 }
 
 impl TriggerBinding {
     pub fn validate(&self) -> Result<()> {
+        if self.response_mode.is_some() && self.trigger_type != TriggerType::Webhook {
+            return Err(Error::Invalid(
+                "response_mode belongs to webhook triggers".into(),
+            ));
+        }
         match self.trigger_type {
             TriggerType::Manual => {
                 if self.schedule.is_some()
@@ -456,6 +464,7 @@ impl Default for TriggerBinding {
             path: None,
             method: None,
             secret_env: None,
+            response_mode: None,
         }
     }
 }
@@ -487,6 +496,7 @@ mod tests {
             path: Some("studio/hooks".into()),
             method: Some("POST".into()),
             secret_env: Some("ROUTINE_WEBHOOK_SECRET".into()),
+            response_mode: None,
         };
         binding.validate().unwrap();
         let encoded = serde_json::to_string(&binding).unwrap();

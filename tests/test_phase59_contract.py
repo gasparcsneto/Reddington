@@ -78,7 +78,7 @@ class Phase59ContractTests(unittest.TestCase):
 
     def test_the_documents_say_what_is_and_is_not_there(self):
         changelog = read("CHANGELOG.md")
-        self.assertIn("Workflows use schema-28 (28 Studio node kinds)", changelog)
+        self.assertRegex(changelog, r"Workflows use schema-\d+ \(28 Studio node kinds\)")
         self.assertIn("(Phase 59)", changelog)
         self.assertIn("No MD5 or SHA-1", changelog)
         guide = read("docs/CONSOLIDATION_STUDIO_GUIDE.md")

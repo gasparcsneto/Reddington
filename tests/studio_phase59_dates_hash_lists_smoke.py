@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from server_harness import launch, test_binary
+from server_harness import launch, max_schema, test_binary
 
 # The NAME is what a workflow holds. The value lives in the server's environment only.
 KEY_NAME = "PHASE59_SIGNING_KEY"
@@ -210,7 +210,7 @@ def gating(base):
     assert run["state"] == "succeeded" and [row["id"] for row in output(run, "top")["orders"]] == [1, 3, 2], run
     save(base, chain("p59-older", [transform("only", operation="pick", keys=["orders"])], schema=26))
     assert run_to_end(base, "p59-older", {"orders": ORDERS, "noise": 1})["state"] == "succeeded"
-    save(base, chain("p59-future", [PIPELINE[0]], schema=29), status=400)
+    save(base, chain("p59-future", [PIPELINE[0]], schema=max_schema() + 1), status=400)
 
     path = ["order", "placed"]
     bad = [
@@ -282,7 +282,7 @@ def failures(base):
 
 def surfaces(base, binary, database, tmp, environment):
     health = call(base, "/api/system/health")
-    assert health["schema_version"] == 28 and health["node_kind_count"] == 28, health
+    assert health["schema_version"] == max_schema() >= 28 and health["node_kind_count"] == 28, health
     assert call(base, "/api/system/self-check", method="POST", payload={})["ok"] is True
     stored = call(base, "/api/workflows/p59-order")
     node = next(item for item in stored["workflow"]["nodes"] if item["id"] == "signature")
