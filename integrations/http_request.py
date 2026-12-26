@@ -113,6 +113,31 @@ def apply_credential_auth(outbound, spec):
     return None
 
 
+class Redirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is followed like a first request would be allowed, and a
+    credential is never carried to another origin."""
+
+    def __init__(self, secret_headers, allow_private):
+        self.secret_headers = {name.lower() for name in secret_headers}
+        self.allow_private = allow_private
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlparse(newurl)
+        if target.scheme not in {"http", "https"} or not target.hostname or target.username or target.password:
+            raise urllib.error.URLError("redirect to an address that is not allowed")
+        if not self.allow_private and private_host(target.hostname):
+            raise urllib.error.URLError("redirect to a private or loopback host")
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        origin = urlparse(req.full_url)
+        if redirected is not None and (target.scheme, target.hostname, target.port) != (
+            origin.scheme, origin.hostname, origin.port
+        ):
+            for store in (redirected.headers, redirected.unredirected_hdrs):
+                for name in [name for name in store if name.lower() in self.secret_headers]:
+                    del store[name]
+        return redirected
+
+
 def main():
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if len(raw) > MAX_REQUEST:
@@ -152,6 +177,7 @@ def main():
     if type(timeout_ms) is not int or not 100 <= timeout_ms <= 30_000:
         return fail("invalid timeout")
     outbound = {}
+    secret_headers = {"authorization", "proxy-authorization", "cookie"}
     for key, value in headers.items():
         if not isinstance(key, str) or not isinstance(value, str):
             return fail("headers must be strings")
@@ -166,6 +192,7 @@ def main():
         applied = apply_credential_auth(outbound, credential_auth)
         if applied:
             return fail(applied)
+        secret_headers.add(str(credential_auth.get("header_name") or "Authorization").lower())
     data = None
     if body is not None:
         if not isinstance(body, str):
@@ -175,7 +202,8 @@ def main():
     started = time.monotonic()
     http_request = urllib.request.Request(url, data=data, headers=outbound, method=method)
     try:
-        with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
+        opener = urllib.request.build_opener(Redirects(secret_headers, allow_private))
+        with opener.open(http_request, timeout=timeout_ms / 1000) as response:
             payload = response.read(max_response + 1)
             status = response.status
             response_headers = {key: value for key, value in response.headers.items()}

@@ -7,6 +7,7 @@ pub mod approvals_inbox;
 pub mod backup;
 pub mod channel_gateways;
 pub mod compute;
+pub mod compute_rental;
 pub mod credential_profiles;
 pub mod delegation;
 pub mod effects;

@@ -349,3 +349,56 @@ Locally the smoke passed as root and as an unprivileged user; CI runs it as the 
 - No dedicated canvas node: a workflow reaches a host through an agent node's tools.
 
 **Measured.** One call opens one SSH connection. An empty command to the same machine through `POST /api/compute/sessions/{id}/run` took 224–228 ms (median of 40 calls, two rounds, release build, 4 vCPUs); the 95th percentile was 250 ms. No connection is kept open between calls; that was not tried. No model tokens are involved.
+
+## 12. GPU rental on the owner's provider account (Phase 55)
+
+**Risk.** Renting a machine spends the owner's money through the owner's API key. What could go wrong: the key stored or shown; an agent renting by itself, or a person approving one price and getting another; a ceiling that is passed; an instance that outlives its session because a destroy call failed, the server restarted, or two code paths raced; the key travelling to another site; SSH going to an address a compromised or mistaken API answer chose; a new machine's host key accepted without anyone having seen it.
+
+**What changed** (`src/compute_rental.rs`, `src/compute_rental_api.rs`, `src/compute_api.rs`, `integrations/http_request.py`).
+
+- A provider stores the NAME of the key's variable, a manifest of three calls, a price and two ceilings. The manifest is refused when it is not `https`, carries credentials or a query in its address, uses a placeholder other than `{{id}}`, `{{name}}` and `{{minutes}}`, has a path that climbs, a `status` or `destroy` that names no instance, or text that looks like a secret. The key is put on the request by the HTTP helper from its own environment; it does not pass through the server's request data.
+- The only call that creates a rental is `POST /api/compute/rentals`, by a signed-in editor or owner. It must carry the amount of the card that was read; a different amount is refused. The amount compared with both ceilings is the session's minutes plus the start allowance at the declared price. Both ceilings are mandatory. The monthly amount is recomputed from the rentals' own rows.
+- One instance per provider is a unique index over the states `creating`, `running` and `destroying`, not only code.
+- No session exists while the instance starts. It opens only after the address passed the checks below and the machine answered SSH with the registered user and key. A provider's host cannot be edited, scanned into, granted a session or removed through the plain host routes.
+- The address a provider reports must be a plain host name or IP address (it is passed to `ssh` after `--`), and not private, loopback or link-local. A reported price above the approved one, a reported address that fails the check, a state in `gone_values`, or no SSH within the start allowance destroy the instance and fail the rental.
+- An instance id is accepted only as plain characters, because it is put into request paths.
+- Ending the session, by any path, marks the rental `destroying` and sends the destroy call. `destroyed` is recorded only when the provider answers 404 or a gone state after the call. Until then the janitor repeats the call on every pass, the provider stays busy, and the row and the API say that it is not confirmed and still counting. The confirmation is recorded once even when two passes ask at the same time.
+- A rental found `creating` after a restart is resumed when its instance id is known. When it is not known, it is marked failed with the label to look for at the provider. A person's stop is refused for the seconds the create call is in flight, because stopping then would leave an instance nobody holds the id of.
+- A rental found `running` without an active session is destroyed by the janitor. A request that is ending a session holds a guard, so the janitor does not do the same work at the same time.
+- The HTTP helper drops credential headers when a redirect leads to another origin, and refuses a redirect to a private or loopback host unless private hosts are allowed. This applies to every node that uses it.
+
+**Tests.** The smoke runs a stand-in provider API on the runner, and a real `sshd` as the rented machine.
+
+| Claim | Test |
+| --- | --- |
+| A key where a name goes, a key inside the manifest, a path that climbs, a destroy that names no instance, a private address, an unknown field are refused | `tests/studio_phase55_gpu_rental_smoke.py`; `compute_rental::tests::a_manifest_is_three_plain_calls_and_holds_no_key` |
+| The provider is not called before an approval, nor by an agent's request | smoke |
+| An approval above the session ceiling, above the monthly ceiling, or for another amount than the card's is refused | smoke; `tests/durable/phase55.rs` |
+| The ceilings count the start allowance; a failed rental counts nothing; a new month starts at zero | `tests/durable/phase55.rs`; `compute_rental::tests::prices_and_months_add_up` |
+| One instance per provider, also while a destroy is owed | smoke; `tests/durable/phase55.rs` |
+| The approved rental opens the session the agent asked for, on the machine the provider reported, and the agent's tools work there | smoke |
+| Ending the session stops its job and destroys the instance; the host forgets the address and its key | smoke; `tests/durable/phase55.rs` |
+| A provider that refuses the destroy is asked again until it confirms; the rental keeps counting | smoke; `tests/durable/phase55.rs` |
+| A higher reported price, or an option-like address, destroy the instance and open no session | smoke; `compute_rental::tests::a_reported_address_is_checked_before_ssh_goes_there` |
+| A refused create leaves nothing owed and nothing counted | smoke |
+| A redirect to another origin does not receive the key | smoke |
+| Stopping an instance that is still starting destroys it and closes the waiting request | smoke; `tests/durable/phase55.rs` |
+| A server stopped while an instance starts resumes it without creating a second one; one stopped with a session open keeps the rental tied to it | smoke |
+| A session being ended is not also ended by the janitor | smoke, 4 runs of a variant that failed 3 of 3 before the guard |
+| The API key, the SSH key and its path are in no API answer, audit entry or database file | smoke |
+| The owner describes providers; editors approve and stop rentals | `access_roles::tests::the_owner_describes_rental_providers_and_editors_approve` |
+| A version 63 database is upgraded in place | `tests/durable/phase55.rs` |
+
+**What it does not do.**
+
+- No real provider was called. The manifest form was designed from the common shape of such APIs (create, read, delete an instance); a provider that needs a multi-step create, an operation id to poll, or a signed request does not fit it yet.
+- Amounts are the declared price times time. The provider's bill can differ: minimum billing periods, storage, network, taxes, a price that changed. Only a reported price above the declared one is caught, and only when the manifest names where it is reported.
+- The ceilings bound what an approval commits to up to the moment the destroy is asked for. A provider that does not confirm the destroy keeps costing beyond them; Reddington keeps asking and says so, and cannot do more.
+- If the server stops during the create call, or the provider creates an instance and its answer is lost, the instance exists with no id recorded here. The rental says which label to look for.
+- While the server is down nothing ends and nothing is destroyed.
+- The host key of a new machine is trusted on first contact with the address the provider's API reported. Someone able to answer in that address's place at that moment, with a machine that accepts the owner's public key, would be trusted for that instance.
+- The monthly ceiling counts only rentals made through Reddington, in UTC months.
+- Editors can approve inside the owner's ceilings. There is no per-person ceiling.
+- No dedicated canvas node: a workflow reaches the machine through an agent node's compute tools.
+
+**Measured.** Nothing was timed for this phase: the stand-in provider answers instantly, so start and destroy times here say nothing about a real one. A rental adds one row and three or more HTTP calls through the existing helper (one process per call). No model tokens are involved.

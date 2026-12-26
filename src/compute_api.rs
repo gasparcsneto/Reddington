@@ -38,6 +38,55 @@ fn operator(access: &Access, identity: &identity::Config) -> Result<String, Erro
     Ok(actor.to_owned())
 }
 
+/// Hosts whose session a request of this process is ending right now. The
+/// janitor leaves them alone: it would stop the same jobs, and destroy the
+/// same rented machine, at the same time.
+static FINISHING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<(String, String)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+struct Finishing((String, String));
+
+impl Finishing {
+    fn hold(workspace: &str, host: &str) -> Self {
+        let key = (workspace.to_owned(), host.to_owned());
+        if let Ok(mut set) = FINISHING.lock() {
+            set.insert(key.clone());
+        }
+        Self(key)
+    }
+}
+
+impl Drop for Finishing {
+    fn drop(&mut self) {
+        if let Ok(mut set) = FINISHING.lock() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+pub(crate) fn finishing(workspace: &str, host: &str) -> bool {
+    FINISHING
+        .lock()
+        .is_ok_and(|set| set.contains(&(workspace.to_owned(), host.to_owned())))
+}
+
+/// A provider's host is filled in and cleared by its rentals alone.
+async fn not_rented(store: &Store, workspace: &str, id: &str) -> Result<(), Error> {
+    let (workspace, id) = (workspace.to_owned(), id.to_owned());
+    let rented = db(store.clone(), move |store| {
+        store.is_compute_provider(&workspace, &id)
+    })
+    .await
+    .map_err(|error| error.0)?;
+    if rented {
+        return Err(Error::Conflict(
+            "this host belongs to a rental provider: change the provider, or approve a rental to open a session".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -103,6 +152,7 @@ async fn save_host(
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
     let workspace = query_workspace(query.as_deref())?;
+    not_rented(&store, &workspace, &draft.id).await?;
     let host = db(store, move |store| {
         store.save_compute_host(&workspace, draft, now_ms())
     })
@@ -119,6 +169,7 @@ async fn delete_host(
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
     let workspace = query_workspace(query.as_deref())?;
+    not_rented(&store, &workspace, &id).await?;
     let removed = db(store, move |store| {
         store.delete_compute_host(&workspace, &id)
     })
@@ -179,6 +230,7 @@ async fn grant(
 ) -> ApiResult<Json<Value>> {
     let actor = operator(&access, &identity)?;
     let workspace = query_workspace(query.as_deref())?;
+    not_rented(&store, &workspace, &body.host_id).await?;
     // The machine is reached before the session opens: a host that does not
     // answer, or answers with another key, gets no session.
     let (lookup, host_id) = (workspace.clone(), body.host_id.clone());
@@ -254,17 +306,20 @@ pub(crate) async fn finish(
     reason: &'static str,
 ) -> Result<Option<Value>, Error> {
     let ended = db(store.clone(), move |store| {
+        let session = store.compute_session(id)?;
+        // Held from before the session ends until its machine is dealt with.
+        let held = Finishing::hold(&session.workspace_id, &session.host_id);
         let Some(session) = store.end_compute_session(id, reason, now_ms())? else {
             return Ok(None);
         };
         let host = store
             .compute_host(&session.workspace_id, &session.host_id)
             .ok();
-        Ok(Some((session, host)))
+        Ok(Some((session, host, held)))
     })
     .await
     .map_err(|error| error.0)?;
-    let Some((session, host)) = ended else {
+    let Some((session, host, _held)) = ended else {
         return Ok(None);
     };
     let stopped = match host.as_ref().map(compute::target) {
@@ -294,9 +349,16 @@ pub(crate) async fn finish(
         "delete",
         format!("Compute session ended ({reason})"),
     );
-    Ok(Some(
-        json!({ "session": session, "jobs_stopped": jobs_stopped, "cleanup": cleanup }),
-    ))
+    // A rented machine is destroyed with its session.
+    let rental =
+        crate::compute_rental_api::after_session(store, &session.workspace_id, &session.host_id)
+            .await;
+    Ok(Some(json!({
+        "session": session,
+        "jobs_stopped": jobs_stopped,
+        "cleanup": cleanup,
+        "rental": rental,
+    })))
 }
 
 async fn stop(
@@ -375,6 +437,9 @@ pub(crate) async fn sweep(store: &Store) -> usize {
     .await
     .unwrap_or_default();
     for (session, host) in owed {
+        if finishing(&session.workspace_id, &session.host_id) {
+            continue;
+        }
         let Ok(target) = compute::target(&host) else {
             continue;
         };

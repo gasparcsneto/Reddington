@@ -284,10 +284,11 @@ async fn compute_tool(
 ) -> Result<Value, Error> {
     let workspace = context.workspace_id.clone();
     if tool == "compute_hosts" {
-        let (hosts, sessions) = stored(store, move |store| {
+        let (hosts, sessions, providers) = stored(store, move |store| {
             Ok((
                 store.compute_hosts(&workspace)?,
                 store.compute_sessions(&workspace, 50)?,
+                store.compute_providers(&workspace, now_ms())?,
             ))
         })
         .await?;
@@ -302,6 +303,11 @@ async fn compute_tool(
                     "id": host.id,
                     "name": host.name,
                     "enabled": host.enabled,
+                    // A machine rented by the hour: a person approves its price first.
+                    "rented": providers.iter().find(|provider| provider.id == host.id).map(|provider| json!({
+                        "hourly_usd": provider.hourly_usd,
+                        "max_session_usd": provider.max_session_usd,
+                    })),
                     "session": open.map(|session| json!({
                         "status": session.status,
                         "expires_ms": session.expires_ms,

@@ -305,7 +305,8 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
   // with an assistant that maps its providers, credentials and connectors.
   // Machines the owner already has, reached over SSH. A session is a window of
   // time a person opens here; agents can ask for one and can never open it.
-  function computeSection(compute) {
+  function computeSection(compute, rented = { providers: [] }) {
+    const providers = new Set(rented.providers.map(provider => provider.id))
     const field = (placeholder, value = '') => element('input', { type: 'text', placeholder, value, spellcheck: 'false' })
     const id = field('Host id (e.g. gpu-box)')
     const address = field('Host name or IP address')
@@ -329,7 +330,9 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       await refresh()
     })
     const list = element('ul', { class: 'hub-list' })
-    for (const host of compute.hosts) {
+    // A rental provider's machine is listed under GPU rental, where its price is approved.
+    const own = compute.hosts.filter(host => !providers.has(host.id))
+    for (const host of own) {
       const open = compute.sessions.find(session => session.host_id === host.id && ['active', 'requested'].includes(session.status))
       const machine = open?.info ? ` · ${open.info.system}, ${open.info.processors} CPU${open.info.gpus?.length ? `, ${open.info.gpus.join('; ')}` : ', no GPU found'}` : ''
       const state = open?.status === 'active'
@@ -379,9 +382,97 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       list.append(row(`${host.name} · ${host.username}@${host.host}:${host.port}`,
         `key file ${host.identity_status} · host key ${host.host_key_fingerprint ?? 'not pinned'} · ${state}`, controls))
     }
-    return section(`Compute hosts (${compute.hosts.length})`,
+    return section(`Compute hosts (${own.length})`,
       'Your own machines, reached over SSH. Only the NAME of the variable that holds the key path is stored. Nothing runs on a host outside a session you open here.',
       [id, address, port, user, keyEnv, workdir, add, list])
+  }
+
+  const RENTAL_EXAMPLE = {
+    id: 'gpu', name: 'My GPU provider', api_key_env: 'GPU_PROVIDER_API_KEY', auth_header: 'Authorization', auth_prefix: 'Bearer ',
+    manifest: {
+      base_url: 'https://api.provider.example',
+      create: { method: 'POST', path: '/v1/instances', body: { name: '{{name}}', type: 'the-instance-type-you-priced' } },
+      status: { method: 'GET', path: '/v1/instances/{{id}}' },
+      destroy: { method: 'DELETE', path: '/v1/instances/{{id}}' },
+      id_path: 'data.id', state_path: 'data.status', ready_values: ['running'], gone_values: ['terminated'],
+      host_path: 'data.ip', start_minutes: 15,
+    },
+    hourly_usd: 0.5, max_session_usd: 2, max_month_usd: 20,
+    username: 'ubuntu', identity_file_env: 'GPU_KEY_FILE', workdir: '/home/ubuntu/reddington', max_minutes: 240, idle_minutes: 20,
+  }
+
+  function rentalSection(compute, rented) {
+    const usd = value => `$${Number(value).toFixed(2)}`
+    const draft = element('textarea', { rows: '6', spellcheck: 'false', placeholder: 'Provider description (JSON): the three API calls, the price you saw, your ceilings. Use "Example" to start.' })
+    draft.title = 'api_key_env and identity_file_env are NAMES of server environment variables. A key pasted here is refused.'
+    const example = button('Example', async () => { draft.value = JSON.stringify(RENTAL_EXAMPLE, null, 2) })
+    const save = button('Save provider', async () => {
+      const made = await request(scoped('/api/compute/providers'), JSON.parse(draft.value))
+      message(`Provider ${made.id} saved (API key: ${made.api_key_status}). Nothing is rented until you approve a price.`)
+      await refresh()
+    })
+    const list = element('ul', { class: 'hub-list' })
+    for (const provider of rented.providers) {
+      const live = rented.rentals.find(rental => rental.provider_id === provider.id && ['creating', 'running', 'destroying'].includes(rental.status))
+      const session = compute.sessions.find(entry => entry.host_id === provider.id && ['active', 'requested'].includes(entry.status))
+      const asked = session?.status === 'requested' ? session : null
+      const state = live?.status === 'running' && session
+        ? `RENTED · session open until ${new Date(session.expires_ms).toLocaleTimeString()} · about ${usd(live.cost_usd)} so far`
+        : live?.status === 'creating' ? `starting ${live.label}…`
+          : live?.status === 'destroying' ? `DESTROY NOT CONFIRMED for ${live.label} (${live.attempts} tries: ${live.last_error ?? 'waiting'}) · still costing, about ${usd(live.cost_usd)} · check the provider's console`
+            : asked ? `${asked.requested_by} asks for ${asked.minutes} min${asked.reason ? `: ${asked.reason}` : ''}` : 'nothing rented'
+      const controls = []
+      if (live) {
+        controls.push(button(live.status === 'destroying' ? 'Retry destroy' : 'Stop and destroy', async () => {
+          const ended = await request(scoped(`/api/compute/rentals/${live.id}/stop`), {})
+          message(ended.status === 'destroyed'
+            ? `${ended.label} destroyed. About ${usd(ended.cost_usd)} at the declared price.`
+            : `${ended.label}: the provider has not confirmed the destroy (${ended.last_error ?? 'no answer'}). It is asked again automatically; check the provider's console.`, ended.status !== 'destroyed')
+          await refresh()
+        }))
+      } else {
+        controls.push(button(asked ? 'Review price' : 'Rent', async () => {
+          const minutes = Number(globalThis.prompt?.('Minutes', String(asked?.minutes ?? 30)))
+          if (!minutes) return
+          const card = await get(scoped(`/api/compute/providers/${provider.id}/quote?minutes=${minutes}`))
+          const lines = [
+            `Rent ${card.name} for ${card.minutes} min?`, '',
+            `Price: $${card.hourly_usd}/h, about ${usd(card.session_usd)} for the session.`,
+            `At most ${usd(card.max_usd)} before the destroy is asked for (includes up to ${card.start_minutes} min to start).`,
+            `Ceilings: ${usd(card.max_session_usd)} per session, ${usd(card.month_usd)} of ${usd(card.max_month_usd)} used this month.`, '',
+            "The instance is destroyed when the session ends. The price is the one you declared; the bill is the provider's.",
+          ]
+          if (!card.within_ceilings) {
+            message(`${lines[3]} That is above a ceiling. ${lines[4]} Nothing was rented.`, true)
+            return
+          }
+          if (!globalThis.confirm?.(lines.join('\n'))) return
+          const rental = await request(scoped('/api/compute/rentals'), { provider_id: provider.id, minutes: card.minutes, accept_usd: card.max_usd })
+          message(`${rental.label} is starting. The session opens when its SSH answers.`)
+          await refresh()
+        }))
+        if (asked) {
+          controls.push(button('Deny', async () => {
+            await request(scoped(`/api/compute/sessions/${asked.id}/deny`), {})
+            await refresh()
+          }))
+        }
+        controls.push(button('Remove', async () => {
+          await request(scoped(`/api/compute/providers/${provider.id}`), undefined, 'DELETE')
+          await refresh()
+        }))
+      }
+      list.append(row(`${provider.name} · $${provider.hourly_usd}/h`,
+        `API key ${provider.api_key_status} · ceilings ${usd(provider.max_session_usd)}/session, ${usd(provider.month_usd)} of ${usd(provider.max_month_usd)} this month · ${state}`, controls))
+    }
+    const recent = rented.rentals.filter(rental => ['destroyed', 'failed'].includes(rental.status)).slice(0, 5)
+    for (const rental of recent) {
+      list.append(row(`${rental.label} · ${rental.status}`,
+        `${rental.minutes} min approved by ${rental.approved_by} · about ${usd(rental.cost_usd)}${rental.last_error ? ` · ${rental.last_error}` : ''}`))
+    }
+    return section(`GPU rental (${rented.providers.length})`,
+      "A machine rented by the hour on your own provider account. You describe the provider's API and the price you saw; the key stays in a server environment variable. Nothing is rented until you approve a price inside your ceilings, and the instance is destroyed when its session ends.",
+      [draft, example, save, list])
   }
 
   function packageSection(installed, available) {
@@ -482,7 +573,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
   }
 
   async function load(host) {
-    const [catalog, packages, templates, connections, plugins, channels, compute, installed, workflows, prompts, skills, tables] = await Promise.all([
+    const [catalog, packages, templates, connections, plugins, channels, compute, rented, installed, workflows, prompts, skills, tables] = await Promise.all([
       get('/api/integrations/mcp-catalog'),
       get('/api/integrations/packages'),
       get('/api/integrations/credential-templates'),
@@ -490,6 +581,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       get('/api/integrations/plugins'),
       get('/api/channels'),
       get(scoped('/api/compute')),
+      get(scoped('/api/compute/providers')),
       get(scoped('/api/packages')),
       get(scoped('/api/workflows')),
       get(scoped('/api/prompts')),
@@ -506,11 +598,27 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       credentialSection(templates, connections),
       pluginSection(plugins),
       channelSection(channels),
-      computeSection(compute),
+      computeSection(compute, rented),
+      rentalSection(compute, rented),
       packageSection(installed, { workflows, prompts, skills, tables: tables.tables }),
       n8nSection(),
     ]))
     host.querySelectorAll('.hub-section').forEach((node, index) => { node.open = open[index] ?? false })
+    // A rental that is starting or being destroyed changes by itself: look again
+    // soon, but never while someone is typing in a form of this panel.
+    clearTimeout(state.poll)
+    if (rented.rentals.some(rental => ['creating', 'destroying'].includes(rental.status))) {
+      const again = () => {
+        // The same panel shows other tabs: only a hub that is still on screen is redrawn.
+        if (!host.isConnected || !host.querySelector('.integrations-hub')) return
+        if (host.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+          state.poll = setTimeout(again, 3000)
+          return
+        }
+        refresh(host).catch(() => {})
+      }
+      state.poll = setTimeout(again, 3000)
+    }
   }
 
   return { refresh, loadActions, actions: () => state.actions }

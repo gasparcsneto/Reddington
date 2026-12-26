@@ -877,3 +877,44 @@ Each session works in `<folder>/s-<session id>` on the host, created with mode `
 - The server needs `ssh` and `ssh-keyscan` (`openssh-client`; the Docker image now has it). The host needs a POSIX `sh` and `timeout`, `setsid`, `nohup`, `tail`, `tr` and `grep` — any current Linux. macOS hosts were not tried and lack `timeout` and `setsid` by default.
 - A command runs as the registered user with everything that user may do on the host. Use a user made for this, without `sudo`.
 - One call opens one SSH connection: about 225 ms for an empty command to the same machine (median of 40, twice). A remote host adds its network round trips.
+
+## Phase 55 GPU rental on your own provider account
+
+SQLite `user_version` becomes 64 (two tables, `compute_providers` and `compute_rentals`); workflows stay on `schema-26`. Threat model, tests and limits: section 12 of `docs/OPERATIONAL_PROTECTION.md`.
+
+A rental provider is a cloud that rents machines by the hour through an HTTP API, on **your** account and at **your** cost. Reddington has no account of its own anywhere and adds no fee. It was built and tested against a stand-in provider; no real provider was called. Expect to adjust the manifest the first time, and watch the provider's console while you do.
+
+**Describing a provider** (owner; Explorer > Integrations > GPU rental). Paste a JSON description; **Example** fills in a skeleton.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name` | How it is listed. The provider also stands as a compute host with this id. |
+| `api_key_env` | The NAME of the server environment variable that holds the API key. `auth_header` (default `Authorization`) and `auth_prefix` (default `Bearer `) say how it is sent. |
+| `manifest.base_url` | The API's `https://` address. |
+| `manifest.create` / `status` / `destroy` | One call each: `method`, `path`, optional JSON `body`. `{{name}}` is the label Reddington gives the instance (`reddington-<id>-<n>`), `{{id}}` the instance id, `{{minutes}}` the approved time. `status` and `destroy` must name `{{id}}`. |
+| `manifest.id_path` | Where the create answer carries the instance id, as a dotted path (`data.id`, `instances.0.id`). |
+| `manifest.state_path`, `ready_values`, `gone_values` | Where the status answer carries the state, which values mean "accepts SSH" and which mean "no longer exists". HTTP 404 always means gone. |
+| `manifest.host_path`, `port_path` | Where the status answer carries the SSH address and, if not 22, the port. |
+| `manifest.hourly_usd_path` | Optional: where the status answer carries the price. If it is higher than `hourly_usd`, the instance is destroyed at once. |
+| `manifest.start_minutes`, `poll_seconds` | How long an instance may take to accept SSH before it is destroyed (default 15), and how often its status is read (default 5 s). |
+| `hourly_usd` | The price per hour you saw at the provider for what `create` asks for. Every amount shown is this price times time. |
+| `max_session_usd`, `max_month_usd` | Your ceilings. Both are required. An approval is compared with the session's minutes **plus** the start allowance. |
+| `username`, `identity_file_env`, `workdir`, `max_minutes`, `idle_minutes` | As for a compute host (Phase 54): the Unix user of the image, the NAME of the variable with the private key's path, a folder for session files, and the session's limits. The matching public key must be the one the provider puts on new instances. |
+
+A key pasted anywhere in the description is refused. `allow_private_hosts` exists for tests against a local stand-in; leave it out.
+
+**Renting.** **Rent** (or **Review price**, when an agent asked) asks for the minutes and shows a card: the hourly price, the cost of the session, the most it can cost before the destroy is asked for, and both ceilings with what the month has used. Only confirming the card rents. The row then shows `starting`, and `RENTED` with the session's end time once the machine accepts SSH with your key. From there it is a compute session: `compute_run`, `compute_logs`, `compute_push` and `compute_pull` work as on any host.
+
+**The host key.** A new machine has a new host key that nobody could have compared beforehand. Reddington takes the key the address presents at first contact, pins it for the life of that instance, and forgets it when the instance is destroyed. The address itself comes from the provider's API over HTTPS with your key.
+
+**Ending.** **Stop and destroy**, the session's time, or its idle allowance end the session; its jobs are stopped and the destroy call is sent. The rental is `destroyed` only when the provider says so (a 404, or a state in `gone_values`). Until then the row reads `DESTROY NOT CONFIRMED`, keeps counting, shows the provider's last answer, and the call is repeated on every janitor pass, also after a restart. Nothing else can be rented from that provider meanwhile. If it stays that way, destroy the instance in the provider's console: it is the one named in the row.
+
+**What an agent can do.** `compute_hosts` shows a rental provider with `rented: {hourly_usd, max_session_usd}`; `compute_request` leaves a request with a reason and minutes. Neither calls the provider.
+
+**API.** `GET /api/compute/providers` (providers with this month's amount, and recent rentals); `POST /api/compute/providers`, `DELETE /api/compute/providers/{id}` (owner); `GET /api/compute/providers/{id}/quote?minutes=N` (the card); `POST /api/compute/rentals` with `provider_id`, `minutes` and `accept_usd` (the card's `max_usd`); `POST /api/compute/rentals/{id}/stop` (editor).
+
+**For the operator.**
+- Amounts are the declared price times the time between the create call and the confirmed destroy. The provider's bill is the truth: minimum billing periods, storage, network and taxes are not known here.
+- The monthly ceiling counts calendar months in UTC and only what was rented through Reddington.
+- If the server stops while the provider is answering the create call, the instance's id is never learned. The rental is then marked `failed` with a note to look for its label in the provider's console.
+- While the server is down nothing is destroyed. It catches up at the next start; a session past its time is ended then.

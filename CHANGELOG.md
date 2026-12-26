@@ -6,9 +6,20 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 63.
+Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 64.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### GPU rental on the owner's provider account (Phase 55)
+- A machine rented by the hour: under Explorer > Integrations > GPU rental the owner describes a provider as three HTTP calls (create, status, destroy), the hourly price seen at the provider, and two ceilings, per session and per calendar month. The API key is the NAME of an environment variable.
+- Nothing is rented without a person approving a price card (minutes, price, the most it can cost, the ceilings). An agent can ask (`compute_request`) and sees the price in `compute_hosts`; it cannot rent. An approval above a ceiling, or for a price other than the one shown, is refused.
+- The rented machine becomes an ordinary compute session (Phase 54): the same six agent tools work on it. When the session ends, by a person, by time or by idleness, the instance is destroyed; the destroy is asked again until the provider confirms it, also after a restart, and the row says so while it is not confirmed.
+- An instance is destroyed without a session when the provider reports a higher price than the one approved, reports an address this server does not connect to, or does not accept SSH within its start allowance.
+- API: `/api/compute/providers` (owner), `/api/compute/providers/{id}/quote`, `/api/compute/rentals` (editor).
+- Changed: the HTTP helper used by `http`, `web_extract`, `notify` and imported API actions no longer carries a credential header to another origin on a redirect, and no longer follows a redirect to a private or loopback host unless the node allows private hosts.
+- Changed: a request that ends a compute session and the janitor no longer stop the same session's jobs at once (the count in the answer could be wrong).
+- Not included: a catalogue of providers (the owner writes the manifest from the provider's API documentation; none was tried against a real provider), reading the real bill (costs shown are the declared price times time), a dedicated canvas node. See section 12 of `docs/OPERATIONAL_PROTECTION.md`.
+- SQLite `user_version` is 64 (`compute_providers`, `compute_rentals`); workflows stay on `schema-26`.
 
 ### Compute hosts over SSH (Phase 54)
 - A machine the owner already has (a GPU box, a server) can be registered under Explorer > Integrations > Compute hosts: host, port, user, the NAME of the variable that holds the private key's path, and the host's public key, pinned after a person compares its fingerprint.
