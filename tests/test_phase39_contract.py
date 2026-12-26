@@ -37,7 +37,11 @@ class Phase39ContractTests(unittest.TestCase):
         hub = (ROOT / "src" / "integrations_hub.rs").read_text()
         self.assertIn("WASM adapters are not supported by this build", hub)
         self.assertIn("contains secret material", hub)
-        self.assertIn('"permission_mode": "plan"', hub)
+        # The n8n converter moved to its own module (Phase 61); what it writes still arrives in plan mode.
+        self.assertIn("pub use crate::n8n_convert::convert_n8n;", hub)
+        converter = (ROOT / "src" / "n8n_convert.rs").read_text()
+        start = converter.index("pub fn convert_n8n(")
+        self.assertIn('"permission_mode": "plan"', converter[start:converter.index("\n}\n", start)])
 
     def test_studio_docs_and_ci_cover_phase_39(self):
         self.assertIn("integrationsHub", (ROOT / "web" / "editor.js").read_text())

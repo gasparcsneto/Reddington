@@ -80,7 +80,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | HTTP Request | Partial | `src/workflow_http.rs` | 5 methods, JSON or text body; no pagination, batching, multipart, cURL import, OAuth1 |
 | GraphQL, Send Email, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `smtp`, `ldap`; agents have `shell_run` and, since Phase 54, `compute_run` over SSH, but there is no node for any of these |
 | Code node (JavaScript and Python, per-item mode) | Partial | `src/workflow_code.rs` | Python only, 7 allowed imports, 5 s cap |
-| Webhook and Schedule options | Partial | `src/studio_triggers_api.rs`, `src/workflow_schedule.rs` | Webhook: 5 methods, shared-secret or bearer; Phase 60: answers when the run ends, at once, or from a `respond` step; no test URL, JWT/Basic, CORS preflight, IP list, raw or binary body. Schedule: 5-field cron, no timezone |
+| Webhook and Schedule options | Partial | `src/studio_triggers_api.rs`, `src/workflow_schedule.rs` | Webhook: 5 methods, shared-secret or bearer; Phase 60: answers when the run ends, at once, or from a `respond` step; no test URL, JWT/Basic, CORS preflight, IP list, raw or binary body. Schedule: 5-field cron with lists and ranges (Phase 61), no month or weekday names, no timezone |
 | Node versioning | Partial | `src/model.rs` | One `schema_version` (1–26) per workflow, not per node |
 | Custom API calls with a stored credential; risky nodes off by default | Has | `src/credential_profiles.rs`, `src/agent_tools.rs` | Shell and stdio MCP need explicit env flags |
 
@@ -262,7 +262,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Gateway: one process for channels, schedules and API | Has | `src/main.rs`, `src/channel_gateways.rs` | No service installer |
 | Install methods and platforms | Partial | `Dockerfile` | cargo and Docker; no install script, Nix, Windows or Termux packages |
 | Hermes Cloud | Not planned | — | |
-| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer; UI is English |
+| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer (Phase 61: triggers, conditions, expressions that read one field, list, date, hash, stop and respond nodes; AI and app nodes stay placeholders); UI is English |
 
 ### 2. Agent loop
 
@@ -340,7 +340,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Cron scheduler | Has | `src/workflow_schedule.rs`, `src/workflow_schedule_supervisor.rs` | |
-| Schedule formats and job features | Partial | `src/studio_triggers.rs` | `@every`, `interval:N`, 5-field cron; no one-shot, natural language, timezone or jitter |
+| Schedule formats and job features | Partial | `src/studio_triggers.rs` | `@every`, `interval:N`, 5-field cron with lists and ranges; no one-shot, natural language, timezone or jitter |
 | Scheduling by the agent in natural language | Partial | `src/workflow_generate.rs` | Generator sets a schedule trigger from a prompt; no agent tool |
 | Script-only jobs and event-triggered jobs | Has | `src/studio_triggers.rs` | A workflow without model nodes; webhook triggers |
 | Delivery targets | Partial | `src/profile_routine_delivery.rs`, `src/channel_gateways.rs` | Local inbox and one chat per rule |
@@ -407,7 +407,7 @@ Sizes: S = days, M = one phase, L = several phases.
 
 1. Data and flow nodes (n8n) — done as `transform` operations: sort, limit, dedupe, summarize/aggregate, split out (Phase 57); date and time, hash/HMAC, encodings, merge and compare of two lists (Phase 59); stop-and-error and respond-to-webhook with webhook answer modes (Phase 60). Left: MD5/SHA-1, JWT and named time zones (each needs a dependency), binary responses, SQL-style merge.
 2. Expression functions and drag-to-map (n8n) — M
-3. Webhook options (response modes, test URL, Basic/JWT, CORS) and schedule timezone, one-shot times (n8n, Hermes) — S
+3. Webhook options (test URL, Basic/JWT, CORS preflight, IP list, raw body) and schedule timezone, one-shot times (n8n, Hermes) — S. Done: response modes (Phase 60), cron lists and ranges (Phase 61)
 4. Editor ergonomics: duplicate, copy/paste, run up to a node, deactivate, tags and folders, convert to sub-workflow (n8n) — M
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M

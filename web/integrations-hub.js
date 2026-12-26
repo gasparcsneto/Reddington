@@ -230,7 +230,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
     const convert = save => button(save ? 'Import as workflow' : 'Preview conversion', async () => {
       const done = await request(scoped('/api/integrations/n8n/convert'), { workflow: JSON.parse(source.value), save })
       report.replaceChildren(
-        element('li', { class: 'hub-meta', text: `${done.report.mapped.length} of ${done.report.source_nodes} nodes mapped · ${done.report.pending.length} to review` }),
+        element('li', { class: 'hub-meta', 'data-n8n-summary': 'true', text: `${done.report.converted} of ${done.report.source_nodes} nodes converted · ${done.report.placeholders} kept as placeholders · ${done.report.dropped.length} notes left out · ${done.report.pending.length} to review` }),
         ...done.report.pending.map(item => row(item.node, item.reason)),
       )
       if (done.saved) {
