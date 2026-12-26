@@ -284,6 +284,8 @@ enum CronField {
     Any,
     Step(u32),
     Value(u32),
+    /// A list or a range (`1,3`, `1-5`, `0-30/10`): one bit per value.
+    Set(u64),
 }
 
 pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
@@ -364,12 +366,50 @@ fn parse_cron_field(value: &str, min: u32, max: u32) -> Result<CronField> {
             .ok_or_else(|| Error::Invalid("invalid cron step".into()))?;
         return Ok(CronField::Step(step));
     }
+    if value.contains([',', '-', '/']) {
+        return parse_cron_set(value, min, max).map(CronField::Set);
+    }
     let parsed: u32 = value
         .parse()
         .ok()
+        // Sunday may be written 0 or 7.
+        .map(|item| if max == 6 && item == 7 { 0 } else { item })
         .filter(|item| (*item >= min) && (*item <= max))
         .ok_or_else(|| Error::Invalid("invalid cron field".into()))?;
     Ok(CronField::Value(parsed))
+}
+
+/// `1,3`, `1-5` and `0-30/10`, as one bit per value.
+fn parse_cron_set(value: &str, min: u32, max: u32) -> Result<u64> {
+    let invalid = || Error::Invalid("invalid cron list or range".into());
+    let number = |text: &str| -> Result<u32> {
+        let plain = !text.is_empty() && text.len() <= 2 && text.bytes().all(|b| b.is_ascii_digit());
+        text.parse()
+            .ok()
+            .filter(|item| plain && (min..=max).contains(item))
+            .ok_or_else(invalid)
+    };
+    let mut set = 0u64;
+    for part in value.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((range, step)) => (range, number(step).ok().filter(|step| *step > 0)),
+            None => (part, Some(1)),
+        };
+        let step = step.ok_or_else(invalid)?;
+        let (first, last) = match range.split_once('-') {
+            Some((first, last)) => (number(first)?, number(last)?),
+            // A step needs a range to walk: `5/10` is not read.
+            None if part.contains('/') => return Err(invalid()),
+            None => (number(range)?, number(range)?),
+        };
+        if first > last {
+            return Err(invalid());
+        }
+        for item in (first..=last).step_by(step as usize) {
+            set |= 1 << item;
+        }
+    }
+    Ok(set)
 }
 
 impl CronField {
@@ -378,6 +418,7 @@ impl CronField {
             Self::Any => true,
             Self::Step(step) => value.is_multiple_of(*step),
             Self::Value(expected) => value == *expected,
+            Self::Set(set) => value < 64 && set & (1 << value) != 0,
         }
     }
 }
@@ -486,6 +527,74 @@ mod tests {
         assert!(parse_schedule("*/15 * * * *").is_ok());
         assert!(parse_schedule("not a schedule").is_err());
         assert!(next_fire_ms("@every 15m", 1_000).unwrap() == 901_000);
+    }
+
+    #[test]
+    fn cron_fields_take_lists_ranges_and_stepped_ranges() {
+        const MINUTE: i64 = 60_000;
+        const HOUR: i64 = 60 * MINUTE;
+        const DAY: i64 = 24 * HOUR;
+        // 1970-01-01 was a Thursday; 1970-01-05 the first Monday.
+        let weekdays = "0 9 * * 1-5";
+        assert_eq!(next_fire_ms(weekdays, 0).unwrap(), 9 * HOUR);
+        assert_eq!(next_fire_ms(weekdays, 9 * HOUR).unwrap(), DAY + 9 * HOUR);
+        // After Friday 09:00 the next fire is Monday, not Saturday.
+        assert_eq!(
+            next_fire_ms(weekdays, DAY + 9 * HOUR).unwrap(),
+            4 * DAY + 9 * HOUR
+        );
+        assert_eq!(
+            next_fire_ms("5 8 * * 1,3", 0).unwrap(),
+            4 * DAY + 8 * HOUR + 5 * MINUTE
+        );
+        assert_eq!(
+            next_fire_ms("5 8 * * 1,3", 5 * DAY).unwrap(),
+            6 * DAY + 8 * HOUR + 5 * MINUTE
+        );
+        // Sunday is 0 or 7.
+        assert_eq!(
+            next_fire_ms("0 0 * * 7", 0).unwrap(),
+            next_fire_ms("0 0 * * 0", 0).unwrap()
+        );
+        assert_eq!(next_fire_ms("0 0 * * 0", 0).unwrap(), 3 * DAY);
+        let stepped = "0-30/10 6 * * *";
+        let fires: Vec<i64> = (0..4)
+            .scan(0, |after, _| {
+                *after = next_fire_ms(stepped, *after).unwrap();
+                Some(*after)
+            })
+            .collect();
+        assert_eq!(
+            fires,
+            [
+                6 * HOUR,
+                6 * HOUR + 10 * MINUTE,
+                6 * HOUR + 20 * MINUTE,
+                6 * HOUR + 30 * MINUTE
+            ]
+        );
+        assert_eq!(next_fire_ms("0 0 1,15 * *", DAY).unwrap(), 14 * DAY);
+        // What was accepted before reads as before.
+        assert_eq!(next_fire_ms("*/15 * * * *", 0).unwrap(), 15 * MINUTE);
+        assert_eq!(
+            next_fire_ms("30 6 * * *", 0).unwrap(),
+            6 * HOUR + 30 * MINUTE
+        );
+        for refused in [
+            "0 9 * * 1-8",
+            "0 9 * * 5-1",
+            "61,2 * * * *",
+            "0 9 * * 1,,3",
+            "0 9 * * -3",
+            "5/10 * * * *",
+            "0-30/0 * * * *",
+            "0 9 * * mon-fri",
+            "0 9 * * 1-5-6",
+            "1,+2 * * * *",
+            "0 25-26 * * *",
+        ] {
+            assert!(parse_schedule(refused).is_err(), "{refused}");
+        }
     }
 
     #[test]

@@ -11,6 +11,20 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### The n8n converter reads triggers, branches, expressions and data nodes; cron lists and ranges (Phase 61)
+- `POST /api/integrations/n8n/convert` (Explorer > Integrations > Convert an n8n workflow) now converts, where it used to leave a placeholder:
+  - **Webhook** triggers, with path, method and response mode (`onReceived` → at once, `responseNode` → from a respond step); **Schedule** triggers, as `@every …` or a cron line.
+  - **If** as a condition node and **Switch** as a switch node, each output wired to its own branch. A negated test is the same test with its outputs swapped; a `contains` test is a switch with one rule.
+  - Expressions that read one field of the current item: `={{ $json.order.id }}` and `=Order {{ $json.id }}` become `{{input.order.id}}`. In a **Set / Edit Fields** node the fixed values stay on a `set` node and each field read from the payload becomes a template step after it.
+  - **HTTP Request** with its URL, query, headers and JSON body; **Sort**, **Limit**, **Remove Duplicates**, **Summarize**, **Split Out**, **Filter**, **Date & Time**, **Crypto** (SHA-256/384/512, HMAC, UUID), **Stop and Error** and **Respond to Webhook** as `transform` operations.
+  - A **No Operation** node is looked through instead of cutting the flow; what a second trigger started is kept under the one root.
+- Every node the converter writes is checked with the validation a saved workflow goes through; what does not pass stays a placeholder with the reason. The report gains `converted` and `placeholders` counts and a `placeholder` flag per node; the workflow's schema is the lowest that holds what was used (26 to 29).
+- Never copied from an export: credentials, header values that carry one (`Authorization`, `Cookie`, names with key/token/secret), any value shaped like a key, and an HMAC secret (the step is written with the variable name `N8N_HMAC_KEY` to fill in).
+- Not converted, and said so in the report: AI/LangChain nodes, app nodes, JavaScript, expressions that call a function or read another node (`$('Node')`, `$now`, `.length`), conditions with more than one test, Merge and Compare Datasets, Loop Over Items, sub-workflow calls. n8n runs list nodes on the items flowing through a node; here a list lives in one field of the payload, so those steps are written against a field named `items` to point at your list.
+- Cron lines accept lists and ranges in every field: `0 9 * * 1-5`, `5 8 * * 1,3`, `0-30/10 6 * * *`, and `7` for Sunday. Names (`MON-FRI`) are still refused. Lines accepted before read as before.
+- Checked against 12 example exports from n8n's public documentation (155 nodes): all convert to a valid workflow; 30 nodes are converted, 73 stay placeholders (34 AI nodes, 27 app nodes, the rest code and flow nodes) and 52 notes and no-ops are left out. The examples are not part of this repository.
+- The converter reads the JSON of an export; it uses no n8n code. No workflow schema change, no SQLite migration, no new dependency.
+
 ### Stopping a run with an error, answering a webhook, and failure reasons (Phase 60)
 - `stop_error`, an operation of the `transform` node: the run stops there with the message you wrote (`order {{input.order.id}} has no total`). The step's failure reads `stopped: <message>`, the dead-letter queue shows it, and the workflow's error workflow fires as for any failed run. A stop is never retried, whatever the node's retry policy; the node's "on error: continue" and error branch still apply. In plan mode nothing stops and the plan shows the message.
 - `respond`, an operation of the `transform` node: writes the HTTP reply of a webhook — status 200–599, a body from the payload (JSON) or from a template (text, or an HTML page), and up to 16 headers whose values may use `{{input.…}}`. Several respond steps may sit on different branches; the one that runs answers.

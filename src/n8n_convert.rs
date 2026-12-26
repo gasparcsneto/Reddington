@@ -1,0 +1,2291 @@
+//! Best-effort conversion of a workflow exported from n8n.
+//!
+//! This reads the JSON shape of an export and writes Reddington nodes; it
+//! shares no code with n8n. Every node it writes is checked against the real
+//! workflow validation, and what it cannot convert is kept as a placeholder
+//! and listed in the report.
+use crate::integrations_hub::slug;
+use crate::model::{Error, MAX_SCHEMA, Result, Workflow, valid_id};
+use crate::model_providers::contains_secret_material;
+use crate::workflow_nodes::{parse_schedule, valid_http_method, valid_webhook_path};
+use crate::workflow_transform::{FLOW_VERSION, TransformOp};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The schema a conversion without newer features is written in.
+const BASE_SCHEMA: u32 = 26;
+/// Where the list of a list operation is expected; n8n has no such field.
+const LIST_PLACE: &str = "items";
+/// Expression fields of one Set node that become steps of their own.
+const MAX_CHAIN: usize = 8;
+const MAX_PATH: usize = 8;
+/// The variable an HMAC step reads; the export's secret is never copied.
+const HMAC_KEY_ENV: &str = "N8N_HMAC_KEY";
+
+const ITEMS_NOTE: &str = "n8n ran this on the items flowing through the node; here a list lives in one field of the payload. `items` was written as its place: point List path at the field that holds your list";
+const ZONE_NOTE: &str =
+    "n8n used the workflow's time zone; no time zone is applied here, check the offset";
+
+/// What an n8n parameter holds.
+#[derive(Debug, PartialEq)]
+enum Expr {
+    /// Plain text.
+    Literal(String),
+    /// Exactly one field of the current item: `={{ $json.a.b }}`.
+    Path(Vec<String>),
+    /// Text with `{{input.…}}` placeholders.
+    Template(String),
+    /// An expression this converter does not read.
+    Unknown,
+}
+
+impl Expr {
+    /// The text for a field that takes `{{input.…}}` placeholders.
+    fn template(&self) -> Option<String> {
+        let text = match self {
+            Self::Literal(text) if !text.contains("{{") => text.clone(),
+            Self::Path(path) => placeholder(path),
+            Self::Template(text) => text.clone(),
+            _ => return None,
+        };
+        (!contains_secret_material(&text)).then_some(text)
+    }
+
+    fn path(&self) -> Option<&[String]> {
+        match self {
+            Self::Path(path) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+fn placeholder(path: &[String]) -> String {
+    format!("{{{{input.{}}}}}", path.join("."))
+}
+
+/// `$json.a.b`, `$json["a"].b`: the fields of the current item, nothing else.
+fn json_path(inner: &str) -> Option<Vec<String>> {
+    let mut rest = inner.trim().strip_prefix("$json")?;
+    let mut path = Vec::new();
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('.') {
+            let end = after
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                .unwrap_or(after.len());
+            if end == 0 {
+                return None;
+            }
+            path.push(after[..end].to_owned());
+            rest = &after[end..];
+        } else if let Some(after) = rest.strip_prefix('[') {
+            let quote = after.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
+            let after = &after[1..];
+            let end = after.find(quote)?;
+            if !valid_id(&after[..end]) {
+                return None;
+            }
+            path.push(after[..end].to_owned());
+            rest = after[end + 1..].strip_prefix(']')?;
+        } else {
+            return None;
+        }
+    }
+    // `.length` is a property of a list or a text, not a field.
+    let field = path.last().is_some_and(|last| last != "length");
+    (field && path.len() <= MAX_PATH).then_some(path)
+}
+
+fn read_expression(value: &Value) -> Expr {
+    let Some(text) = value.as_str() else {
+        return Expr::Unknown;
+    };
+    let Some(body) = text.strip_prefix('=') else {
+        return Expr::Literal(text.to_owned());
+    };
+    if !body.contains("{{") {
+        return Expr::Literal(body.to_owned());
+    }
+    let whole = body
+        .trim()
+        .strip_prefix("{{")
+        .and_then(|rest| rest.strip_suffix("}}"))
+        .filter(|inner| !inner.contains("{{") && !inner.contains("}}"));
+    if let Some(inner) = whole {
+        return json_path(inner).map_or(Expr::Unknown, Expr::Path);
+    }
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            return Expr::Unknown;
+        };
+        let Some(path) = json_path(&after[..end]) else {
+            return Expr::Unknown;
+        };
+        out.push_str(&placeholder(&path));
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    Expr::Template(out)
+}
+
+/// The nodes one n8n node became, and the port each of its outputs leaves by.
+struct Piece {
+    nodes: Vec<Value>,
+    ports: Vec<String>,
+    placeholder: bool,
+}
+
+impl Piece {
+    fn one(node: Value) -> Self {
+        Self {
+            nodes: vec![node],
+            ports: Vec::new(),
+            placeholder: false,
+        }
+    }
+}
+
+struct Notes<'a> {
+    name: &'a str,
+    kind: &'a str,
+    pending: &'a mut Vec<Value>,
+}
+
+impl Notes<'_> {
+    fn add(&mut self, reason: &str) {
+        self.pending
+            .push(json!({ "node": self.name, "type": self.kind, "reason": reason }));
+    }
+}
+
+/// Whether a node would be accepted in a workflow of the newest schema.
+fn fits(node: &Value) -> bool {
+    let probe = "n8n-probe";
+    let (nodes, from, to) = if node["kind"] == "trigger" {
+        let after = json!({ "id": probe, "kind": "set", "fields": { "probe": true } });
+        (json!([node, after]), node["id"].clone(), json!(probe))
+    } else {
+        let before =
+            json!({ "id": probe, "kind": "trigger", "trigger": { "trigger_type": "manual" } });
+        (json!([before, node]), json!(probe), node["id"].clone())
+    };
+    let workflow = json!({
+        "schema_version": MAX_SCHEMA, "id": "n8n-probe-flow", "name": "probe", "permission_mode": "plan",
+        "nodes": nodes,
+        "edges": [{ "from": from, "from_port": "main", "to": to, "to_port": "main" }],
+    });
+    serde_json::from_value::<Workflow>(workflow)
+        .is_ok_and(|workflow| workflow.validate_manual().is_ok())
+}
+
+fn text<'a>(parameters: &'a Value, key: &str) -> Option<&'a str> {
+    parameters.get(key).and_then(Value::as_str)
+}
+
+fn list<'a>(parameters: &'a Value, pointer: &str) -> &'a [Value] {
+    parameters
+        .pointer(pointer)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn whole_number(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+}
+
+fn keep_placeholder(id: &str, short: &str) -> Piece {
+    Piece {
+        nodes: vec![json!({ "id": id, "kind": "set", "fields": { "converted_from": short } })],
+        ports: Vec::new(),
+        placeholder: true,
+    }
+}
+
+/// A transform node, or a placeholder when the binding is not accepted.
+fn transform(id: &str, short: &str, binding: Value, notes: &mut Notes) -> Piece {
+    let node = json!({ "id": id, "kind": "transform", "transform": binding });
+    if fits(&node) {
+        return Piece::one(node);
+    }
+    notes.add("the node's settings could not be written as a transform step; rebuild it in the node editor");
+    keep_placeholder(id, short)
+}
+
+fn webhook(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
+    let raw = text(parameters, "path").unwrap_or("").trim_matches('/');
+    let mut path = raw.to_owned();
+    if !valid_webhook_path(&path) {
+        path = slug(if raw.is_empty() { id } else { raw });
+        notes.add(&format!("the webhook path was rewritten as `{path}`"));
+    }
+    let asked = parameters
+        .get("httpMethod")
+        .and_then(|method| method.as_str().or_else(|| method.get(0)?.as_str()))
+        .unwrap_or("GET")
+        .to_ascii_uppercase();
+    let method = if valid_http_method(&asked) {
+        asked
+    } else {
+        notes.add(&format!(
+            "method {asked} is not available on a webhook trigger; POST was written"
+        ));
+        "POST".into()
+    };
+    let mut trigger = json!({ "trigger_type": "webhook", "path": path, "method": method });
+    match text(parameters, "responseMode").unwrap_or("onReceived") {
+        "onReceived" => trigger["response_mode"] = json!("immediately"),
+        "responseNode" => trigger["response_mode"] = json!("respond_node"),
+        "lastNode" => notes.add(
+            "n8n answered with the last node's data; here the caller receives a summary of the run. Add a respond step and choose `when a respond step finishes`",
+        ),
+        _ => notes.add("this response mode has no equivalent; the caller receives a summary of the run"),
+    }
+    if text(parameters, "authentication").is_some_and(|kind| kind != "none") {
+        notes.add("webhook authentication is not converted; name a secret variable on the trigger");
+    }
+    notes.add(
+        "n8n put the request under body, query and headers; here the fields of a JSON body are at the top of the payload and the rest under `webhook`. Check every expression that reads the request",
+    );
+    let node = json!({ "id": id, "kind": "trigger", "trigger": trigger });
+    if fits(&node) {
+        return node;
+    }
+    notes.add("the webhook could not be converted; recreate it in the Trigger Inspector");
+    json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } })
+}
+
+/// The first rule of an n8n Schedule Trigger as `@every …` or a 5-field cron line.
+fn schedule_expression(parameters: &Value) -> Option<String> {
+    let rule = list(parameters, "/rule/interval").first()?;
+    let number = |key: &str, default: i64| rule.get(key).and_then(whole_number).unwrap_or(default);
+    let minute = number("triggerAtMinute", 0);
+    let hour = number("triggerAtHour", 0);
+    let every = |key: &str| number(key, 1);
+    let expression = match text(rule, "field").unwrap_or("days") {
+        "seconds" => format!("@every {}s", number("secondsInterval", 30)),
+        "minutes" => format!("@every {}m", number("minutesInterval", 5)),
+        "hours" if every("hoursInterval") == 1 => format!("{minute} * * * *"),
+        "hours" => format!("@every {}h", every("hoursInterval")),
+        "days" if every("daysInterval") == 1 => format!("{minute} {hour} * * *"),
+        "days" => format!("@every {}d", every("daysInterval")),
+        "weeks" if every("weeksInterval") == 1 => {
+            let days: Vec<String> = list(rule, "/triggerAtDay")
+                .iter()
+                .filter_map(whole_number)
+                .filter(|day| (0..=6).contains(day))
+                .map(|day| day.to_string())
+                .collect();
+            let days = if days.is_empty() {
+                "0".into()
+            } else {
+                days.join(",")
+            };
+            format!("{minute} {hour} * * {days}")
+        }
+        "months" if every("monthsInterval") == 1 => {
+            format!("{minute} {hour} {} * *", number("triggerAtDayOfMonth", 1))
+        }
+        "cronExpression" => {
+            let fields: Vec<&str> = text(rule, "expression")?.split_whitespace().collect();
+            match fields.as_slice() {
+                [_, _, _, _, _] => fields.join(" "),
+                // A leading seconds field of zero adds nothing.
+                ["0", rest @ ..] if rest.len() == 5 => rest.join(" "),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    parse_schedule(&expression).is_ok().then_some(expression)
+}
+
+fn schedule(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
+    let manual = json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } });
+    let Some(expression) = schedule_expression(parameters) else {
+        notes.add("the schedule could not be converted; recreate it in the Trigger Inspector");
+        return manual;
+    };
+    if list(parameters, "/rule/interval").len() > 1 {
+        notes.add("only the first schedule rule was converted");
+    }
+    notes.add(&format!(
+        "schedule written as `{expression}`. n8n used the workflow's time zone; no time zone is applied here, check the hour and the weekday"
+    ));
+    let node = json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "schedule", "schedule": expression } });
+    if fits(&node) { node } else { manual }
+}
+
+/// The one condition of an If, Filter or Switch rule: left, operation, right, type.
+fn single_condition(holder: &Value) -> Option<(&Value, String, Value, String)> {
+    let conditions = holder.get("conditions")?;
+    if let Some(current) = conditions.get("conditions").and_then(Value::as_array) {
+        let [condition] = current.as_slice() else {
+            return None;
+        };
+        let operator = condition.get("operator")?;
+        return Some((
+            condition.get("leftValue")?,
+            text(operator, "operation")?.to_owned(),
+            condition.get("rightValue").cloned().unwrap_or(Value::Null),
+            text(operator, "type").unwrap_or("string").to_owned(),
+        ));
+    }
+    // The older shape: one list per type.
+    let mut found = None;
+    for (kind, entries) in conditions.as_object()? {
+        for entry in entries.as_array().into_iter().flatten() {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((
+                entry.get("value1")?,
+                text(entry, "operation").unwrap_or("equal").to_owned(),
+                entry.get("value2").cloned().unwrap_or(Value::Null),
+                kind.clone(),
+            ));
+        }
+    }
+    found
+}
+
+/// A comparison this runtime has: (operator, path, value, negated).
+fn comparison(
+    left: &Value,
+    operation: &str,
+    right: &Value,
+    kind: &str,
+) -> Option<(&'static str, Vec<String>, Option<Value>, bool)> {
+    let path = read_expression(left).path()?.to_vec();
+    let literal = || match right {
+        Value::String(text) if text.starts_with('=') || contains_secret_material(text) => None,
+        Value::String(text) if kind == "number" => text
+            .trim()
+            .parse::<i64>()
+            .map(Value::from)
+            .ok()
+            .or_else(|| text.trim().parse::<f64>().ok().map(Value::from)),
+        Value::String(text) if kind == "boolean" => {
+            text.trim().parse::<bool>().ok().map(Value::from)
+        }
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+        other => Some(other.clone()),
+    };
+    let whole = || whole_number(right);
+    Some(match operation {
+        "equals" | "equal" => ("eq", path, Some(literal()?), false),
+        "notEquals" | "notEqual" => ("eq", path, Some(literal()?), true),
+        "exists" => ("exists", path, None, false),
+        "notExists" => ("exists", path, None, true),
+        "true" => ("eq", path, Some(json!(true)), false),
+        "false" => ("eq", path, Some(json!(false)), false),
+        "gt" | "larger" => ("gt", path, Some(json!(whole()?)), false),
+        "lt" | "smaller" => ("lt", path, Some(json!(whole()?)), false),
+        // Whole numbers only: at least n is more than n - 1.
+        "gte" | "largerEqual" => ("gt", path, Some(json!(whole()?.checked_sub(1)?)), false),
+        "lte" | "smallerEqual" => ("lt", path, Some(json!(whole()?.checked_add(1)?)), false),
+        "contains" if right.as_str().is_some() => ("contains", path, Some(literal()?), false),
+        "notContains" if right.as_str().is_some() => ("contains", path, Some(literal()?), true),
+        _ => return None,
+    })
+}
+
+/// n8n compared without regard to case; nothing here does.
+fn case_note(holder: &Value, notes: &mut Notes) {
+    if holder.pointer("/conditions/options/caseSensitive") == Some(&json!(false)) {
+        notes.add("n8n compared text without regard to upper and lower case; the comparison here is exact");
+    }
+}
+
+fn condition(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
+    let converted = single_condition(parameters)
+        .and_then(|(left, operation, right, kind)| comparison(left, &operation, &right, &kind))
+        .and_then(|(op, path, value, negated)| {
+            // A condition node has no `contains`; a switch with one rule does.
+            let (node, yes, no) = if op == "contains" {
+                let rule = json!({ "branch": "yes", "path": path, "op": op, "value": value });
+                let switch = json!({ "rules": [rule], "default_branch": "no" });
+                (
+                    json!({ "id": id, "kind": "switch", "switch": switch }),
+                    "yes",
+                    "no",
+                )
+            } else {
+                let mut predicate = json!({ "op": op, "path": path });
+                if let Some(value) = value {
+                    predicate["value"] = value;
+                }
+                (
+                    json!({ "id": id, "kind": "condition", "predicate": predicate }),
+                    "true",
+                    "false",
+                )
+            };
+            let ports = if negated { [no, yes] } else { [yes, no] };
+            fits(&node).then_some((node, ports))
+        });
+    let Some((node, ports)) = converted else {
+        notes.add(
+            "the condition is not a single comparison of one field with a fixed value; rebuild it on a condition node",
+        );
+        return keep_placeholder(id, "if");
+    };
+    case_note(parameters, notes);
+    Piece {
+        nodes: vec![node],
+        ports: ports.map(str::to_owned).to_vec(),
+        placeholder: false,
+    }
+}
+
+fn switch(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
+    let rules = list(parameters, "/rules/values");
+    let converted: Option<Vec<Value>> = (text(parameters, "mode").unwrap_or("rules") == "rules"
+        && !rules.is_empty())
+    .then(|| {
+        rules
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| {
+                let (left, operation, right, kind) = single_condition(rule)?;
+                let (op, path, value, negated) = comparison(left, &operation, &right, &kind)?;
+                let op = if op == "eq" { "equals" } else { op };
+                let mut rule = json!({ "branch": format!("case-{index}"), "path": path, "op": op });
+                if let Some(value) = value {
+                    rule["value"] = value;
+                }
+                (!negated).then_some(rule)
+            })
+            .collect()
+    })
+    .flatten();
+    let node = converted.map(|rules| {
+        json!({ "id": id, "kind": "switch", "switch": { "rules": rules, "default_branch": "default" } })
+    });
+    let Some(node) = node.filter(fits) else {
+        notes.add(
+            "the switch is not a list of single comparisons of one field with a fixed value; rebuild it on a switch node",
+        );
+        return keep_placeholder(id, "switch");
+    };
+    let mut ports: Vec<String> = (0..rules.len())
+        .map(|index| format!("case-{index}"))
+        .collect();
+    if parameters
+        .pointer("/options/fallbackOutput")
+        .and_then(Value::as_str)
+        == Some("extra")
+    {
+        ports.push("default".into());
+    }
+    for rule in rules {
+        if rule.pointer("/conditions/options/caseSensitive") == Some(&json!(false)) {
+            case_note(rule, notes);
+            break;
+        }
+    }
+    if parameters.pointer("/options/allMatchingOutputs") == Some(&json!(true)) {
+        notes.add(
+            "n8n sent the item to every matching output; here the first matching rule decides",
+        );
+    }
+    Piece {
+        nodes: vec![node],
+        ports,
+        placeholder: false,
+    }
+}
+
+/// Fixed values become a `set` node; each field read from the payload becomes a template step.
+fn set(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
+    let mut entries: Vec<&Value> = list(parameters, "/assignments/assignments")
+        .iter()
+        .collect();
+    for kind in ["string", "number", "boolean"] {
+        entries.extend(list(parameters, &format!("/values/{kind}")));
+    }
+    // Between those two shapes: one list, the value under a key named after its type.
+    entries.extend(list(parameters, "/fields/values"));
+    let mut fields = Map::new();
+    let mut templates = Vec::new();
+    let (mut unread, mut withheld) = (0, 0);
+    for entry in entries {
+        let value = ["value", "stringValue", "numberValue", "booleanValue"]
+            .iter()
+            .find_map(|key| entry.get(*key));
+        let (Some(key), Some(value)) = (text(entry, "name").filter(|key| valid_id(key)), value)
+        else {
+            unread += 1;
+            continue;
+        };
+        match (value, read_expression(value)) {
+            (Value::String(_), Expr::Literal(text)) if contains_secret_material(&text) => {
+                withheld += 1
+            }
+            (Value::String(_), Expr::Literal(text)) => {
+                fields.insert(key.to_owned(), json!(text));
+            }
+            (Value::String(_), expression) => match expression.template() {
+                Some(template) if templates.len() < MAX_CHAIN => templates.push((key, template)),
+                _ => unread += 1,
+            },
+            (other, _) => {
+                fields.insert(key.to_owned(), other.clone());
+            }
+        }
+    }
+    if unread > 0 {
+        notes.add(&format!(
+            "{unread} field(s) use an expression or a name that could not be converted; add them in the node editor"
+        ));
+    }
+    if withheld > 0 {
+        notes.add(&format!(
+            "{withheld} value(s) shaped like a credential were not copied"
+        ));
+    }
+    if !templates.is_empty() {
+        notes.add("fields read from the payload are written by template steps, as text");
+    }
+    let mut nodes = Vec::new();
+    if !fields.is_empty() || templates.is_empty() {
+        if fields.is_empty() {
+            fields.insert("converted".into(), json!(true));
+        }
+        nodes.push(json!({ "id": id, "kind": "set", "fields": fields }));
+    }
+    for (key, template) in templates {
+        let node = json!({ "id": id, "kind": "transform", "transform": {
+            "operation": "template", "template": template, "output_field": key } });
+        if fits(&node) {
+            nodes.push(node);
+        } else {
+            notes.add(&format!(
+                "the field `{key}` could not be written as a template step"
+            ));
+        }
+    }
+    if nodes.is_empty() {
+        nodes.push(json!({ "id": id, "kind": "set", "fields": { "converted": true } }));
+    }
+    Piece {
+        nodes,
+        ports: Vec::new(),
+        placeholder: false,
+    }
+}
+
+fn credential_header(name: &str) -> bool {
+    let lowered = name.to_ascii_lowercase();
+    [
+        "authorization",
+        "cookie",
+        "key",
+        "token",
+        "secret",
+        "password",
+    ]
+    .iter()
+    .any(|word| lowered.contains(word))
+}
+
+/// Name and value pairs of an n8n parameter list, values as templates.
+fn pairs(
+    parameters: &Value,
+    pointer: &str,
+    headers: bool,
+    skipped: &mut usize,
+) -> Map<String, Value> {
+    let mut out = Map::new();
+    for entry in list(parameters, pointer) {
+        let name = text(entry, "name").unwrap_or("");
+        let value = entry
+            .get("value")
+            .map(read_expression)
+            .and_then(|value| value.template());
+        match value {
+            Some(value) if !(name.is_empty() || headers && credential_header(name)) => {
+                out.insert(name.to_owned(), json!(value));
+            }
+            _ => *skipped += 1,
+        }
+    }
+    out
+}
+
+fn http(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
+    let method = text(parameters, "method")
+        .or_else(|| text(parameters, "requestMethod"))
+        .map(str::to_ascii_uppercase)
+        .filter(|method| valid_http_method(method))
+        .unwrap_or_else(|| "GET".into());
+    let bare = |url: &str| json!({ "id": id, "kind": "http", "http": { "method": method, "url": url, "timeout_ms": 15_000 } });
+    if parameters
+        .get("authentication")
+        .is_some_and(|kind| kind != "none")
+    {
+        notes.add("credentials are not converted; attach a credential profile");
+    }
+    let url = parameters
+        .get("url")
+        .map(read_expression)
+        .and_then(|url| url.template());
+    let Some(url) = url.filter(|url| !url.is_empty() && fits(&bare(url))) else {
+        notes.add("the URL is missing or uses an expression that could not be converted; set it in the node editor");
+        return Piece::one(bare("https://example.invalid/replace-me"));
+    };
+    let mut full = bare(&url);
+    let mut skipped = 0;
+    if parameters.get("sendQuery") == Some(&json!(true)) {
+        let query = pairs(
+            parameters,
+            "/queryParameters/parameters",
+            false,
+            &mut skipped,
+        );
+        if !query.is_empty() {
+            full["http"]["query_params"] = Value::Object(query);
+        }
+    }
+    if parameters.get("sendHeaders") == Some(&json!(true)) {
+        let headers = pairs(
+            parameters,
+            "/headerParameters/parameters",
+            true,
+            &mut skipped,
+        );
+        if !headers.is_empty() {
+            full["http"]["headers"] = Value::Object(headers);
+        }
+    }
+    if parameters.get("sendBody") == Some(&json!(true)) {
+        let written = text(parameters, "jsonBody")
+            .filter(|body| !body.starts_with('=') && !contains_secret_material(body))
+            .and_then(|body| serde_json::from_str::<Value>(body).ok())
+            .filter(Value::is_object);
+        let fields = pairs(
+            parameters,
+            "/bodyParameters/parameters",
+            false,
+            &mut skipped,
+        );
+        match written {
+            Some(body) => full["http"]["body_json"] = body,
+            None if !fields.is_empty() => full["http"]["body_json"] = Value::Object(fields),
+            None => notes.add("the request body could not be converted; set it in the node editor"),
+        }
+    }
+    if skipped > 0 {
+        notes.add(&format!(
+            "{skipped} query, header or body value(s) were not copied: an expression that could not be converted, or a header that carries a credential (use a credential profile)"
+        ));
+    }
+    if fits(&full) {
+        return Piece::one(full);
+    }
+    notes.add("query, headers and body could not be converted; set them in the node editor");
+    Piece::one(bare(&url))
+}
+
+fn wait(id: &str, parameters: &Value) -> Value {
+    let amount = parameters
+        .get("amount")
+        .and_then(Value::as_f64)
+        .unwrap_or(1.0);
+    let unit = match text(parameters, "unit").unwrap_or("seconds") {
+        "minutes" => 60_000.0,
+        "hours" => 3_600_000.0,
+        "days" => 86_400_000.0,
+        _ => 1_000.0,
+    };
+    json!({ "id": id, "kind": "wait", "wait_ms": ((amount * unit) as i64).clamp(1, 86_400_000) })
+}
+
+fn names(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn list_operation(short: &str, parameters: &Value, notes: &mut Notes) -> Option<Value> {
+    let place = json!([LIST_PLACE]);
+    Some(match short {
+        "sort" => {
+            let keys = list(parameters, "/sortFieldsUi/sortField");
+            let first = keys.first()?;
+            if keys.len() > 1 || text(parameters, "type").is_some_and(|kind| kind != "simple") {
+                notes.add("only the first sort field was converted");
+            }
+            let order = if text(first, "order") == Some("descending") {
+                "desc"
+            } else {
+                "asc"
+            };
+            json!({ "operation": "sort", "array_path": place, "field": text(first, "fieldName")?, "order": order })
+        }
+        "limit" => {
+            let from = if text(parameters, "keep") == Some("lastItems") {
+                "last"
+            } else {
+                "first"
+            };
+            let count = parameters
+                .get("maxItems")
+                .and_then(whole_number)
+                .unwrap_or(1);
+            json!({ "operation": "limit", "array_path": place, "count": count, "from": from })
+        }
+        "removeDuplicates" => {
+            if text(parameters, "operation").is_some_and(|kind| kind != "removeDuplicateInputItems")
+            {
+                return None;
+            }
+            match text(parameters, "compare").unwrap_or("allFields") {
+                "allFields" => json!({ "operation": "dedupe", "array_path": place }),
+                "selectedFields" => {
+                    json!({ "operation": "dedupe", "array_path": place, "keys": names(text(parameters, "fieldsToCompare")?) })
+                }
+                _ => return None,
+            }
+        }
+        "summarize" => {
+            let mut columns = Vec::new();
+            for column in list(parameters, "/fieldsToSummarize/values") {
+                let function = match text(column, "aggregation").unwrap_or("count") {
+                    "count" => "count",
+                    "countUnique" => "count_unique",
+                    "sum" => "sum",
+                    "average" => "avg",
+                    "min" => "min",
+                    "max" => "max",
+                    "append" => "collect",
+                    _ => return None,
+                };
+                let field = text(column, "field")?;
+                columns.push(json!({ "function": function, "field": field, "as": format!("{function}_{field}") }));
+            }
+            let mut binding =
+                json!({ "operation": "summarize", "array_path": place, "aggregations": columns });
+            match names(text(parameters, "fieldsToSplitBy").unwrap_or("")).as_slice() {
+                [] => {}
+                [group] => binding["group_by"] = json!(group),
+                _ => return None,
+            }
+            notes.add("summary columns are named `function_field`; n8n named them differently");
+            binding
+        }
+        "splitOut" => match names(text(parameters, "fieldToSplitOut")?).as_slice() {
+            [field] => json!({ "operation": "split_out", "array_path": place, "field": field }),
+            _ => return None,
+        },
+        "filter" => {
+            let (left, operation, right, kind) = single_condition(parameters)?;
+            let (op, path, value, negated) = comparison(left, &operation, &right, &kind)?;
+            let [field] = path.as_slice() else {
+                return None;
+            };
+            let matcher = match op {
+                "eq" => "equals",
+                "contains" | "exists" => op,
+                _ => return None,
+            };
+            let mut binding = json!({ "operation": "filter_array", "array_path": place, "field": field, "matcher": matcher });
+            if let Some(value) = value {
+                binding["value"] = value;
+            }
+            (!negated).then_some(binding)?
+        }
+        _ => return None,
+    })
+}
+
+fn date_unit(name: &str) -> Option<&'static str> {
+    Some(match name.trim_end_matches('s') {
+        "second" => "second",
+        "minute" => "minute",
+        "hour" => "hour",
+        "day" => "day",
+        "week" => "week",
+        "month" => "month",
+        "year" => "year",
+        _ => return None,
+    })
+}
+
+/// Whether every letter of a date pattern is a token this runtime writes.
+fn known_date_format(format: &str) -> bool {
+    const TOKENS: [&str; 24] = [
+        "yyyy", "yy", "MMMM", "MMM", "MM", "M", "dd", "d", "EEEE", "EEE", "HH", "H", "hh", "h",
+        "a", "mm", "m", "ss", "s", "SSS", "ZZZ", "ZZ", "X", "x",
+    ];
+    let mut quoted = false;
+    let mut run = String::new();
+    for ch in format.chars().chain([' ']) {
+        if ch == '\'' {
+            quoted = !quoted;
+        }
+        let letter = !quoted && ch.is_ascii_alphabetic();
+        if !run.is_empty() && (!letter || !run.ends_with(ch)) {
+            if !TOKENS.contains(&run.as_str()) {
+                return false;
+            }
+            run.clear();
+        }
+        if letter {
+            run.push(ch);
+        }
+    }
+    !format.trim().is_empty() && !quoted
+}
+
+fn date_operation(parameters: &Value) -> Option<Value> {
+    let field = |key: &str| {
+        parameters
+            .get(key)
+            .map(read_expression)?
+            .path()
+            .map(<[String]>::to_vec)
+    };
+    let output = |default: &str| {
+        text(parameters, "outputFieldName")
+            .unwrap_or(default)
+            .to_owned()
+    };
+    Some(
+        match text(parameters, "operation").unwrap_or("getCurrentDate") {
+            "getCurrentDate" => {
+                json!({ "operation": "date_now", "output_field": output("currentDate") })
+            }
+            operation @ ("addToDate" | "subtractFromDate") => {
+                let mut amount = parameters.get("duration").and_then(whole_number)?;
+                let unit = match text(parameters, "timeUnit").unwrap_or("days") {
+                    "quarters" => {
+                        amount = amount.checked_mul(3)?;
+                        "month"
+                    }
+                    unit => date_unit(unit)?,
+                };
+                if operation == "subtractFromDate" {
+                    amount = amount.checked_neg()?;
+                }
+                json!({ "operation": "date_add", "value_path": field("magnitude")?, "amount": amount, "unit": unit,
+                    "output_field": output("newDate") })
+            }
+            "formatDate" => {
+                let format = match text(parameters, "format").unwrap_or("MM/dd/yyyy") {
+                    "custom" => text(parameters, "customFormat")?,
+                    preset => preset,
+                };
+                if !known_date_format(format) {
+                    return None;
+                }
+                json!({ "operation": "date_format", "value_path": field("date")?, "format": format,
+                    "output_field": output("formattedDate") })
+            }
+            "getTimeBetweenDates" => {
+                let [unit] = list(parameters, "/units") else {
+                    return None;
+                };
+                json!({ "operation": "date_diff", "value_path": field("startDate")?, "other_path": field("endDate")?,
+                    "unit": date_unit(unit.as_str()?)?, "output_field": output("timeDifference") })
+            }
+            "extractDate" => {
+                let part = text(parameters, "part").unwrap_or("month");
+                json!({ "operation": "date_extract", "value_path": field("date")?, "part": date_unit(part)?,
+                    "output_field": output("datePart") })
+            }
+            "roundDate" => {
+                let rounding = if text(parameters, "mode") == Some("roundUp") {
+                    "up"
+                } else {
+                    "down"
+                };
+                let unit = text(parameters, "toNearest")
+                    .or_else(|| text(parameters, "to"))
+                    .unwrap_or("month");
+                json!({ "operation": "date_round", "value_path": field("date")?, "unit": date_unit(unit)?,
+                    "rounding": rounding, "output_field": output("roundedDate") })
+            }
+            _ => return None,
+        },
+    )
+}
+
+fn crypto_operation(parameters: &Value, notes: &mut Notes) -> Option<Value> {
+    let output = text(parameters, "dataPropertyName").unwrap_or("data");
+    let action = text(parameters, "action").unwrap_or("hash");
+    if action == "generate" {
+        return (text(parameters, "encodingType").unwrap_or("uuid") == "uuid")
+            .then(|| json!({ "operation": "uuid", "output_field": output }));
+    }
+    if !matches!(action, "hash" | "hmac") {
+        return None;
+    }
+    let algorithm = match text(parameters, "type").unwrap_or("MD5") {
+        "SHA256" => "sha256",
+        "SHA384" => "sha384",
+        "SHA512" => "sha512",
+        other => {
+            notes.add(&format!(
+                "{other} is not available here: SHA-256, SHA-384 and SHA-512 are"
+            ));
+            return None;
+        }
+    };
+    let value = parameters.get("value").map(read_expression)?;
+    let mut binding = json!({ "operation": "hash", "value_path": value.path()?, "algorithm": algorithm,
+        "encoding": if text(parameters, "encoding") == Some("base64") { "base64" } else { "hex" },
+        "output_field": output });
+    if action == "hmac" {
+        binding["key_env"] = json!(HMAC_KEY_ENV);
+        notes.add(&format!(
+            "the HMAC secret was not copied: put it in an environment variable of the server and write the variable's name in Key variable (`{HMAC_KEY_ENV}` was written)"
+        ));
+    }
+    Some(binding)
+}
+
+fn stop(parameters: &Value, notes: &mut Notes) -> Value {
+    let message = parameters
+        .get("errorMessage")
+        .filter(|_| text(parameters, "errorType").unwrap_or("errorMessage") == "errorMessage")
+        .map(read_expression)
+        .and_then(|message| message.template())
+        .map(|message| message.trim().chars().take(500).collect::<String>())
+        .filter(|message| !message.is_empty());
+    let message = message.unwrap_or_else(|| {
+        notes.add("the error message could not be converted; write it in the node editor");
+        "Stopped by the workflow".into()
+    });
+    json!({ "operation": "stop_error", "template": message })
+}
+
+fn respond(parameters: &Value, notes: &mut Notes) -> Value {
+    let mut binding = json!({ "operation": "respond" });
+    let options = parameters.get("options").unwrap_or(&Value::Null);
+    let mut status = options.get("responseCode").and_then(whole_number);
+    let mut headers = BTreeMap::new();
+    for entry in list(options, "/responseHeaders/entries") {
+        let value = entry
+            .get("value")
+            .map(read_expression)
+            .and_then(|value| value.template());
+        let (Some(name), Some(value)) = (text(entry, "name"), value) else {
+            notes.add("a response header could not be converted");
+            continue;
+        };
+        let single = BTreeMap::from([(name.to_owned(), value.clone())]);
+        if crate::webhook_response::validate_headers(&single).is_ok() {
+            headers.insert(name.to_owned(), value);
+        } else {
+            notes.add(&format!(
+                "the response header `{name}` cannot be set by a workflow here"
+            ));
+        }
+    }
+    let body = parameters.get("responseBody").map(read_expression);
+    match text(parameters, "respondWith").unwrap_or("firstIncomingItem") {
+        "noData" => {}
+        "text" => match body.and_then(|body| body.template()) {
+            Some(template) if !template.is_empty() => binding["template"] = json!(template),
+            _ => notes.add("the response text could not be converted; write it in Body text"),
+        },
+        "json" => match body.as_ref().and_then(Expr::path) {
+            Some(path) => binding["value_path"] = json!(path),
+            None => notes.add(
+                "a JSON body written as text is not converted: put the value in the payload and point Body from path at it",
+            ),
+        },
+        "redirect" => {
+            let target = parameters.get("redirectURL").map(read_expression).and_then(|url| url.template());
+            match target.filter(|url| url.starts_with("http://") || url.starts_with("https://") || url.starts_with("{{")) {
+                Some(url) => {
+                    headers.insert("Location".into(), url);
+                    status = status.or(Some(307));
+                }
+                None => notes.add("the redirect address could not be converted; write it in a Location header"),
+            }
+        }
+        "firstIncomingItem" | "allIncomingItems" => notes.add(
+            "n8n answered with the incoming item; choose the field to send in Body from path",
+        ),
+        _ => notes.add("this kind of response (file or signed token) is not available; the step answers without a body"),
+    }
+    if let Some(status) = status {
+        binding["status_code"] = json!(status);
+    }
+    if !headers.is_empty() {
+        binding["headers"] = json!(headers);
+    }
+    binding
+}
+
+fn node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) -> Option<Piece> {
+    let empty = json!({});
+    let parameters = source.get("parameters").unwrap_or(&empty);
+    let name = source.get("name").and_then(Value::as_str).unwrap_or(id);
+    let short = kind.rsplit('.').next().unwrap_or(kind);
+    let mut notes = Notes {
+        name,
+        kind,
+        pending,
+    };
+    let manual = || json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } });
+    Some(match short {
+        "noOp" | "stickyNote" => return None,
+        "manualTrigger" | "start" => Piece::one(manual()),
+        "webhook" => Piece::one(webhook(id, parameters, &mut notes)),
+        "scheduleTrigger" => Piece::one(schedule(id, parameters, &mut notes)),
+        "executeWorkflowTrigger" => {
+            notes.add("n8n started this workflow from another one; here a subworkflow node calls it, and it starts with a manual trigger");
+            Piece::one(manual())
+        }
+        "errorTrigger" => {
+            notes.add("n8n ran this workflow when another one failed; here name it as the error workflow of that one, and it starts with a manual trigger");
+            Piece::one(manual())
+        }
+        "cron" | "chatTrigger" | "formTrigger" => {
+            notes.add("trigger converted to a manual trigger; recreate the webhook or schedule in the Trigger Inspector");
+            Piece::one(manual())
+        }
+        "httpRequest" => http(id, parameters, &mut notes),
+        "set" | "editFields" => set(id, parameters, &mut notes),
+        "wait" => Piece::one(wait(id, parameters)),
+        "if" => condition(id, parameters, &mut notes),
+        "switch" => switch(id, parameters, &mut notes),
+        "sort" | "limit" | "removeDuplicates" | "summarize" | "splitOut" | "filter" => {
+            match list_operation(short, parameters, &mut notes) {
+                Some(binding) => {
+                    let piece = transform(id, short, binding, &mut notes);
+                    if !piece.placeholder {
+                        notes.add(ITEMS_NOTE);
+                    }
+                    piece
+                }
+                None => {
+                    notes.add("this list operation's settings have no equivalent; rebuild it on a transform node");
+                    keep_placeholder(id, short)
+                }
+            }
+        }
+        "dateTime" => match date_operation(parameters) {
+            Some(binding) => {
+                let piece = transform(id, short, binding, &mut notes);
+                if !piece.placeholder {
+                    notes.add(ZONE_NOTE);
+                }
+                piece
+            }
+            None => {
+                notes.add("this date operation reads something other than one field of the payload, or has no equivalent; rebuild it on a transform node");
+                keep_placeholder(id, short)
+            }
+        },
+        "crypto" => match crypto_operation(parameters, &mut notes) {
+            Some(binding) => transform(id, short, binding, &mut notes),
+            None => {
+                notes.add("this crypto action has no equivalent, or its value is not one field of the payload; rebuild it on a transform node");
+                keep_placeholder(id, short)
+            }
+        },
+        "stopAndError" => {
+            let binding = stop(parameters, &mut notes);
+            transform(id, short, binding, &mut notes)
+        }
+        "respondToWebhook" => {
+            let binding = respond(parameters, &mut notes);
+            transform(id, short, binding, &mut notes)
+        }
+        "code" | "function" | "functionItem" => {
+            notes.add("JavaScript is not converted; rewrite the logic in the Python code node");
+            // The logic is not carried over: a code node to rewrite counts as a placeholder.
+            Piece {
+                nodes: vec![
+                    json!({ "id": id, "kind": "code", "code": { "language": "python", "script": "result = dict(input)" } }),
+                ],
+                ports: Vec::new(),
+                placeholder: true,
+            }
+        }
+        "merge" | "compareDatasets" => {
+            notes.add("n8n joined two inputs; here use a join node for two branches, or merge_lists / compare_lists on two lists of one payload");
+            keep_placeholder(id, short)
+        }
+        "aggregate" | "itemLists" | "splitInBatches" | "executeWorkflow" => {
+            notes.add("flow-control node kept as a pass-through; rebuild it with a transform, loop or subworkflow node");
+            keep_placeholder(id, short)
+        }
+        _ if kind.contains("langchain") => {
+            notes.add("AI node kept as a pass-through; pick a provider on an llm or agent node");
+            keep_placeholder(id, short)
+        }
+        _ => {
+            notes.add("app node has no direct equivalent; replace it with an http, mcp_tool, or imported API operation");
+            keep_placeholder(id, short)
+        }
+    })
+}
+
+/// The schema the converted nodes need: 26 unless a newer feature is used.
+fn needed_schema(nodes: &[Value]) -> u32 {
+    nodes
+        .iter()
+        .map(|node| {
+            if node.pointer("/trigger/response_mode").is_some() {
+                return FLOW_VERSION;
+            }
+            node.pointer("/transform/operation")
+                .and_then(|operation| serde_json::from_value::<TransformOp>(operation.clone()).ok())
+                .map_or(BASE_SCHEMA, TransformOp::min_schema)
+        })
+        .fold(BASE_SCHEMA, u32::max)
+}
+
+/// The targets of each output of a node, in the export's order.
+fn outputs<'a>(source: &'a Value, name: &str) -> Vec<Vec<&'a str>> {
+    source
+        .pointer("/connections")
+        .and_then(|connections| connections.get(name)?.get("main")?.as_array())
+        .into_iter()
+        .flatten()
+        .map(|output| {
+            output
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|target| target.get("node")?.as_str())
+                .collect()
+        })
+        .collect()
+}
+
+/// The nodes an output reaches, looking through nodes that were dropped.
+fn reach<'a>(
+    source: &'a Value,
+    target: &'a str,
+    dropped: &BTreeSet<String>,
+    seen: &mut BTreeSet<&'a str>,
+    found: &mut Vec<&'a str>,
+) {
+    if !seen.insert(target) {
+        return;
+    }
+    if !dropped.contains(target) {
+        found.push(target);
+        return;
+    }
+    for next in outputs(source, target).into_iter().flatten() {
+        reach(source, next, dropped, seen, found);
+    }
+}
+
+/// Best-effort conversion of an exported n8n workflow. Returns the workflow
+/// document plus a report of mapped nodes and what still needs attention.
+pub fn convert_n8n(source: &Value) -> Result<Value> {
+    let nodes = source
+        .get("nodes")
+        .and_then(Value::as_array)
+        .filter(|nodes| !nodes.is_empty() && nodes.len() <= 200)
+        .ok_or_else(|| Error::Invalid("n8n export must contain 1 to 200 nodes".into()))?;
+    let name = source
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Imported n8n workflow");
+    let mut pending = Vec::new();
+    let mut mapped = Vec::new();
+    // Original name -> (first id, last id, port of each output).
+    let mut pieces: BTreeMap<&str, (String, String, Vec<String>)> = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    let mut converted = Vec::new();
+    let mut edges = Vec::new();
+    let mut has_parent = BTreeSet::new();
+    let mut dropped = BTreeSet::new();
+    let mut placeholders = 0;
+    for (index, source_node) in nodes.iter().enumerate() {
+        let original = source_node
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("node");
+        let kind = source_node
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let mut id = slug(original);
+        if taken.contains(&id) {
+            id = format!("{}-{index}", id.chars().take(56).collect::<String>());
+        }
+        let Some(piece) = node(kind, &id, source_node, &mut pending) else {
+            dropped.insert(original.to_owned());
+            continue;
+        };
+        placeholders += usize::from(piece.placeholder);
+        let mut ids = Vec::new();
+        for (step, mut value) in piece.nodes.into_iter().enumerate() {
+            let mut own = id.clone();
+            if step > 0 {
+                let stem: String = id.chars().take(52).collect();
+                own = (step + 1..)
+                    .map(|number| format!("{stem}-{number}"))
+                    .find(|candidate| !taken.contains(candidate))
+                    .unwrap_or_default();
+                value["id"] = json!(own);
+            }
+            taken.insert(own.clone());
+            if let Some(previous) = ids.last() {
+                edges.push(
+                    json!({ "from": previous, "from_port": "main", "to": own, "to_port": "main" }),
+                );
+                has_parent.insert(own.clone());
+            }
+            ids.push(own);
+            converted.push(value);
+        }
+        let first = ids.first().cloned().unwrap_or_default();
+        let last = ids.last().cloned().unwrap_or_default();
+        let head = converted.iter().find(|value| value["id"] == json!(first));
+        let mut entry = json!({ "node": original, "type": kind, "id": first,
+            "kind": head.map_or(Value::Null, |value| value["kind"].clone()), "placeholder": piece.placeholder });
+        if ids.len() > 1 {
+            entry["nodes"] = json!(ids);
+        }
+        mapped.push(entry);
+        pieces.insert(original, (first, last, piece.ports));
+    }
+    // Reddington steps have one predecessor: keep the first edge into each node.
+    for source_node in nodes {
+        let from = source_node
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("node");
+        let Some((_, from_id, ports)) = pieces.get(from) else {
+            continue;
+        };
+        for (index, targets) in outputs(source, from).into_iter().enumerate() {
+            let port = ports.get(index).map_or("main", String::as_str);
+            let mut found = Vec::new();
+            for target in targets {
+                reach(source, target, &dropped, &mut BTreeSet::new(), &mut found);
+            }
+            for to in found {
+                let Some((to_id, ..)) = pieces.get(to) else {
+                    continue;
+                };
+                if to_id == from_id || !has_parent.insert(to_id.clone()) {
+                    pending.push(json!({ "node": to, "type": "connection",
+                        "reason": format!("extra incoming connection from `{from}` dropped; use a join node to merge branches") }));
+                    continue;
+                }
+                edges.push(
+                    json!({ "from": from_id, "from_port": port, "to": to_id, "to_port": "main" }),
+                );
+            }
+        }
+    }
+    // One trigger root: anything else without a parent hangs off it.
+    let trigger = converted
+        .iter()
+        .find(|node| node["kind"] == "trigger")
+        .and_then(|node| node["id"].as_str().map(str::to_owned));
+    let root = match trigger {
+        Some(id) => id,
+        None => {
+            converted.insert(0, json!({ "id": "start", "kind": "trigger", "trigger": { "trigger_type": "manual" } }));
+            pending.push(json!({ "node": "start", "type": "trigger", "reason": "no trigger found; a manual trigger was added" }));
+            "start".into()
+        }
+    };
+    let mut orphans = Vec::new();
+    converted.retain(|node| {
+        let id = node["id"].as_str().unwrap_or("");
+        if id == root || has_parent.contains(id) {
+            return true;
+        }
+        if node["kind"] == "trigger" {
+            orphans.push(id.to_owned());
+            return false;
+        }
+        edges.push(json!({ "from": root, "from_port": "main", "to": id, "to_port": "main" }));
+        true
+    });
+    for orphan in &orphans {
+        // What an extra trigger started now starts at the root.
+        for edge in edges
+            .iter_mut()
+            .filter(|edge| edge["from"] == json!(orphan))
+        {
+            edge["from"] = json!(root);
+        }
+        pending.push(json!({ "node": orphan, "type": "trigger", "reason": "additional trigger dropped; a workflow has one root" }));
+    }
+    let known: BTreeSet<&str> = converted
+        .iter()
+        .filter_map(|node| node["id"].as_str())
+        .collect();
+    edges.retain(|edge| {
+        known.contains(edge["from"].as_str().unwrap_or(""))
+            && known.contains(edge["to"].as_str().unwrap_or(""))
+    });
+    let workflow = json!({
+        "schema_version": needed_schema(&converted),
+        "id": slug(name),
+        "name": name.chars().take(120).collect::<String>(),
+        "permission_mode": "plan",
+        "nodes": converted,
+        "edges": edges,
+    });
+    let validation = serde_json::from_value::<Workflow>(workflow.clone())
+        .map_err(|error| error.to_string())
+        .and_then(|parsed| {
+            parsed
+                .validate_manual()
+                .map_err(|error| format!("{error:?}"))
+        });
+    Ok(json!({
+        "workflow": workflow,
+        "report": {
+            "source_nodes": nodes.len(),
+            "mapped": mapped,
+            "converted": mapped.len() - placeholders,
+            "placeholders": placeholders,
+            "pending": pending,
+            "dropped": dropped,
+            "valid": validation.is_ok(),
+            "validation_error": validation.err(),
+            "note": "Best-effort conversion: review every pending item. The workflow is imported in plan mode.",
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n8n(kind: &str, name: &str, parameters: Value) -> Value {
+        json!({ "name": name, "type": format!("n8n-nodes-base.{kind}"), "parameters": parameters })
+    }
+
+    fn wire(from: &str, outputs: &[&[&str]]) -> (String, Value) {
+        let main: Vec<Vec<Value>> = outputs
+            .iter()
+            .map(|targets| {
+                targets
+                    .iter()
+                    .map(|to| json!({ "node": to, "type": "main", "index": 0 }))
+                    .collect()
+            })
+            .collect();
+        (from.to_owned(), json!({ "main": main }))
+    }
+
+    fn export(nodes: Vec<Value>, wires: Vec<(String, Value)>) -> Value {
+        json!({ "name": "Converted", "nodes": nodes, "connections": Value::Object(wires.into_iter().collect()) })
+    }
+
+    fn find<'a>(converted: &'a Value, id: &str) -> &'a Value {
+        converted["workflow"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("no node {id} in {}", converted["workflow"]["nodes"]))
+    }
+
+    fn edge(converted: &Value, from: &str, port: &str, to: &str) -> bool {
+        converted["workflow"]["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| {
+                edge["from"] == json!(from)
+                    && edge["from_port"] == json!(port)
+                    && edge["to"] == json!(to)
+            })
+    }
+
+    fn reasons(converted: &Value) -> String {
+        converted["report"]["pending"].to_string()
+    }
+
+    #[test]
+    fn expressions_that_read_one_item_become_placeholders() {
+        let read = |text: &str| read_expression(&json!(text));
+        assert_eq!(read("plain"), Expr::Literal("plain".into()));
+        assert_eq!(read("=plain"), Expr::Literal("plain".into()));
+        assert_eq!(
+            read("={{ $json.order.id }}"),
+            Expr::Path(vec!["order".into(), "id".into()])
+        );
+        assert_eq!(
+            read("={{$json[\"order\"]['id']}}"),
+            Expr::Path(vec!["order".into(), "id".into()])
+        );
+        assert_eq!(
+            read("=Order {{ $json.id }} for {{ $json.customer.name }}!"),
+            Expr::Template("Order {{input.id}} for {{input.customer.name}}!".into())
+        );
+        for unread in [
+            "={{ $json.name.toUpperCase() }}",
+            "={{ $json.items.length }}",
+            "={{ $('Fetch').item.json.id }}",
+            "={{ $now }}",
+            "={{ $json.a + $json.b }}",
+            "={{ $json['two words'] }}",
+            "={{ $json }}",
+            "=Hello {{ $node.Fetch.json.id }}",
+            "=open {{ $json.a",
+        ] {
+            assert_eq!(read(unread), Expr::Unknown, "{unread}");
+        }
+        assert_eq!(read_expression(&json!(7)), Expr::Unknown);
+        // A value shaped like a credential is never written into a template.
+        let key = format!("sk-{}", "a1B2".repeat(6));
+        assert_eq!(Expr::Literal(format!("Bearer {key}")).template(), None);
+        assert_eq!(Expr::Literal("{{input.raw}}".into()).template(), None);
+    }
+
+    #[test]
+    fn n8n_exports_convert_to_a_valid_plan_mode_workflow_with_a_report() {
+        let export = export(
+            vec![
+                n8n("manualTrigger", "When clicking", json!({})),
+                n8n(
+                    "httpRequest",
+                    "Fetch lead",
+                    json!({"method": "POST", "url": "https://crm.example.com/leads"}),
+                ),
+                n8n(
+                    "set",
+                    "Tag",
+                    json!({"assignments": {"assignments": [
+                    {"name": "stage", "value": "new"}, {"name": "owner", "value": "={{ $json.owner }}"}]}}),
+                ),
+                n8n("wait", "Pause", json!({"amount": 2, "unit": "minutes"})),
+                n8n("slack", "Slack", json!({})),
+                n8n("stickyNote", "Note", json!({})),
+            ],
+            vec![
+                wire("When clicking", &[&["Fetch lead"]]),
+                wire("Fetch lead", &[&["Tag"]]),
+                wire("Tag", &[&["Pause", "Slack"]]),
+                wire("Pause", &[&["Slack"]]),
+            ],
+        );
+        let converted = convert_n8n(&export).unwrap();
+        let report = &converted["report"];
+        assert_eq!(report["valid"], json!(true), "{report}");
+        assert_eq!(report["dropped"], json!(["Note"]));
+        assert_eq!(report["mapped"].as_array().unwrap().len(), 5);
+        assert_eq!(
+            (&report["converted"], &report["placeholders"]),
+            (&json!(4), &json!(1))
+        );
+        assert_eq!(converted["workflow"]["permission_mode"], json!("plan"));
+        assert_eq!(converted["workflow"]["schema_version"], json!(26));
+        assert_eq!(
+            find(&converted, "fetch-lead")["http"]["method"],
+            json!("POST")
+        );
+        assert_eq!(find(&converted, "tag")["fields"], json!({"stage": "new"}));
+        // The field read from the item is a step of its own, after the fixed values.
+        assert_eq!(
+            find(&converted, "tag-2")["transform"],
+            json!({"operation": "template", "template": "{{input.owner}}", "output_field": "owner"})
+        );
+        assert!(
+            edge(&converted, "tag", "main", "tag-2") && edge(&converted, "tag-2", "main", "pause")
+        );
+        assert_eq!(find(&converted, "pause")["wait_ms"], json!(120_000));
+        let reasons = reasons(&converted);
+        assert!(
+            reasons.contains("no direct equivalent")
+                && reasons.contains("extra incoming connection")
+        );
+        assert!(convert_n8n(&json!({"nodes": []})).is_err());
+    }
+
+    #[test]
+    fn webhooks_schedules_and_answers_are_converted() {
+        let hook = export(
+            vec![
+                n8n(
+                    "webhook",
+                    "Order in",
+                    json!({"path": "/orders/new/", "httpMethod": "POST",
+                    "responseMode": "responseNode", "authentication": "headerAuth"}),
+                ),
+                n8n(
+                    "if",
+                    "Has total",
+                    json!({"conditions": {"combinator": "and", "conditions": [
+                    {"leftValue": "={{ $json.order.total }}", "rightValue": "0",
+                     "operator": {"type": "number", "operation": "gt"}}]}}),
+                ),
+                n8n(
+                    "respondToWebhook",
+                    "Created",
+                    json!({"respondWith": "json", "responseBody": "={{ $json.order }}",
+                    "options": {"responseCode": 201, "responseHeaders": {"entries": [
+                        {"name": "X-Order", "value": "={{ $json.order.id }}"},
+                        {"name": "Set-Cookie", "value": "session=1"}]}}}),
+                ),
+                n8n(
+                    "stopAndError",
+                    "No total",
+                    json!({"errorMessage": "=order {{ $json.order.id }} has no total"}),
+                ),
+                n8n(
+                    "respondToWebhook",
+                    "Go",
+                    json!({"respondWith": "redirect", "redirectURL": "={{ $json.next }}"}),
+                ),
+                n8n("noOp", "Nothing", json!({})),
+            ],
+            vec![
+                wire("Order in", &[&["Has total"]]),
+                wire("Has total", &[&["Nothing"], &["No total"]]),
+                wire("Nothing", &[&["Created"]]),
+                wire("Created", &[&["Go"]]),
+            ],
+        );
+        let converted = convert_n8n(&hook).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        assert_eq!(converted["workflow"]["schema_version"], json!(29));
+        assert_eq!(
+            find(&converted, "order-in")["trigger"],
+            json!({"trigger_type": "webhook", "path": "orders/new", "method": "POST", "response_mode": "respond_node"})
+        );
+        assert_eq!(
+            find(&converted, "has-total")["predicate"],
+            json!({"op": "gt", "path": ["order", "total"], "value": 0})
+        );
+        // The true output goes through the dropped no-op to the answer; the false output stops.
+        assert!(
+            edge(&converted, "has-total", "true", "created"),
+            "{}",
+            converted["workflow"]["edges"]
+        );
+        assert!(edge(&converted, "has-total", "false", "no-total"));
+        assert_eq!(
+            find(&converted, "created")["transform"],
+            json!({"operation": "respond", "value_path": ["order"], "status_code": 201,
+                   "headers": {"X-Order": "{{input.order.id}}"}})
+        );
+        assert_eq!(
+            find(&converted, "no-total")["transform"],
+            json!({"operation": "stop_error", "template": "order {{input.order.id}} has no total"})
+        );
+        assert_eq!(
+            find(&converted, "go")["transform"],
+            json!({"operation": "respond", "status_code": 307, "headers": {"Location": "{{input.next}}"}})
+        );
+        let reasons = reasons(&converted);
+        for expected in [
+            "authentication is not converted",
+            "`Set-Cookie` cannot be set",
+            "under `webhook`",
+        ] {
+            assert!(reasons.contains(expected), "{expected}: {reasons}");
+        }
+
+        // Response modes and a path that has to be rewritten.
+        let mode = |parameters: Value| {
+            let converted =
+                convert_n8n(&export(vec![n8n("webhook", "In", parameters)], vec![])).unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            (
+                find(&converted, "in")["trigger"].clone(),
+                converted["workflow"]["schema_version"].clone(),
+            )
+        };
+        assert_eq!(
+            mode(json!({"path": "a"})),
+            (
+                json!({"trigger_type": "webhook", "path": "a", "method": "GET", "response_mode": "immediately"}),
+                json!(29)
+            )
+        );
+        assert_eq!(
+            mode(json!({"path": "hook/:id", "httpMethod": "HEAD", "responseMode": "lastNode"})),
+            (
+                json!({"trigger_type": "webhook", "path": "hook-id", "method": "POST"}),
+                json!(26)
+            )
+        );
+
+        let every = |rule: Value| {
+            let node = n8n(
+                "scheduleTrigger",
+                "Tick",
+                json!({"rule": {"interval": [rule]}}),
+            );
+            let converted = convert_n8n(&export(vec![node], vec![])).unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            find(&converted, "tick")["trigger"].clone()
+        };
+        let scheduled =
+            |expression: &str| json!({"trigger_type": "schedule", "schedule": expression});
+        assert_eq!(
+            every(json!({"field": "minutes", "minutesInterval": 15})),
+            scheduled("@every 15m")
+        );
+        assert_eq!(
+            every(json!({"field": "hours", "triggerAtMinute": 30})),
+            scheduled("30 * * * *")
+        );
+        assert_eq!(
+            every(json!({"field": "hours", "hoursInterval": 6})),
+            scheduled("@every 6h")
+        );
+        assert_eq!(every(json!({"triggerAtHour": 9})), scheduled("0 9 * * *"));
+        assert_eq!(
+            every(
+                json!({"field": "weeks", "triggerAtDay": [1, 3], "triggerAtHour": 8, "triggerAtMinute": 5})
+            ),
+            scheduled("5 8 * * 1,3")
+        );
+        assert_eq!(
+            every(json!({"field": "months", "triggerAtDayOfMonth": 15})),
+            scheduled("0 0 15 * *")
+        );
+        assert_eq!(
+            every(json!({"field": "cronExpression", "expression": "0 */10 * * * *"})),
+            scheduled("*/10 * * * *")
+        );
+        assert_eq!(
+            every(json!({"field": "cronExpression", "expression": "15 6 * * 1-5"})),
+            scheduled("15 6 * * 1-5")
+        );
+        for unread in [
+            json!({"field": "cronExpression", "expression": "*/5 * * * * *"}),
+            json!({"field": "weeks", "weeksInterval": 2}),
+            json!({"field": "minutes", "minutesInterval": 0}),
+        ] {
+            assert_eq!(every(unread), json!({"trigger_type": "manual"}));
+        }
+    }
+
+    #[test]
+    fn conditions_and_switches_keep_their_branches() {
+        let branch = |operator: Value, right: Value| {
+            let node = n8n(
+                "if",
+                "Check",
+                json!({"conditions": {"conditions": [
+                {"leftValue": "={{ $json.status }}", "rightValue": right, "operator": operator}]}}),
+            );
+            let converted = convert_n8n(&export(
+                vec![
+                    n8n("manualTrigger", "Go", json!({})),
+                    node,
+                    n8n("set", "Yes", json!({})),
+                    n8n("set", "No", json!({})),
+                ],
+                vec![
+                    wire("Go", &[&["Check"]]),
+                    wire("Check", &[&["Yes"], &["No"]]),
+                ],
+            ))
+            .unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            let yes = if edge(&converted, "check", "true", "yes") {
+                "true"
+            } else {
+                "other"
+            };
+            (
+                find(&converted, "check")["predicate"].clone(),
+                yes,
+                edge(&converted, "check", "false", "yes"),
+            )
+        };
+        let text = |operation: &str| json!({"type": "string", "operation": operation});
+        let number = |operation: &str| json!({"type": "number", "operation": operation});
+        let path = json!(["status"]);
+        assert_eq!(
+            branch(text("equals"), json!("paid")),
+            (
+                json!({"op": "eq", "path": path, "value": "paid"}),
+                "true",
+                false
+            )
+        );
+        // A negated comparison is the same test with its outputs swapped.
+        assert_eq!(
+            branch(text("notEquals"), json!("paid")),
+            (
+                json!({"op": "eq", "path": path, "value": "paid"}),
+                "other",
+                true
+            )
+        );
+        assert_eq!(
+            branch(text("notExists"), json!("")),
+            (json!({"op": "exists", "path": path}), "other", true)
+        );
+        assert_eq!(
+            branch(number("equals"), json!("3")),
+            (json!({"op": "eq", "path": path, "value": 3}), "true", false)
+        );
+        assert_eq!(
+            branch(number("gte"), json!(10)),
+            (json!({"op": "gt", "path": path, "value": 9}), "true", false)
+        );
+        assert_eq!(
+            branch(number("lte"), json!("10")),
+            (
+                json!({"op": "lt", "path": path, "value": 11}),
+                "true",
+                false
+            )
+        );
+        assert_eq!(
+            branch(
+                json!({"type": "boolean", "operation": "true", "singleValue": true}),
+                json!("")
+            ),
+            (
+                json!({"op": "eq", "path": path, "value": true}),
+                "true",
+                false
+            )
+        );
+
+        // What is not one comparison of one field with a fixed value stays a placeholder.
+        let kept = |conditions: Value| {
+            let converted = convert_n8n(&export(
+                vec![n8n("if", "Check", json!({"conditions": conditions}))],
+                vec![],
+            ))
+            .unwrap();
+            assert_eq!(converted["report"]["valid"], json!(true));
+            assert_eq!(converted["report"]["placeholders"], json!(1));
+            find(&converted, "check")["fields"].clone()
+        };
+        let one = |left: &str, right: Value, operation: &str| json!({"leftValue": left, "rightValue": right, "operator": {"type": "number", "operation": operation}});
+        for conditions in [
+            json!({"conditions": [one("={{ $json.a }}", json!(1), "gt"), one("={{ $json.b }}", json!(1), "gt")]}),
+            json!({"conditions": [one("={{ $json.a }}", json!("={{ $json.b }}"), "gt")]}),
+            json!({"conditions": [one("={{ $json.a.length }}", json!(1), "gt")]}),
+            json!({"conditions": [one("={{ $json.a }}", json!(1.5), "gt")]}),
+            json!({"conditions": [one("={{ $json.a }}", json!(1), "regex")]}),
+        ] {
+            assert_eq!(kept(conditions), json!({"converted_from": "if"}));
+        }
+        // The older shape of an If node.
+        let old = n8n(
+            "if",
+            "Check",
+            json!({"conditions": {"number": [
+            {"value1": "={{ $json.total }}", "operation": "larger", "value2": 100}]}}),
+        );
+        let converted = convert_n8n(&export(vec![old], vec![])).unwrap();
+        assert_eq!(
+            find(&converted, "check")["predicate"],
+            json!({"op": "gt", "path": ["total"], "value": 100})
+        );
+
+        let rule = |value: &str| {
+            json!({"conditions": {"conditions": [
+            {"leftValue": "={{ $json.kind }}", "rightValue": value, "operator": {"type": "string", "operation": "equals"}}]}})
+        };
+        let routed = convert_n8n(&export(
+            vec![
+                n8n("manualTrigger", "Go", json!({})),
+                n8n("switch", "Route", json!({"rules": {"values": [rule("a"), rule("b")]}, "options": {"fallbackOutput": "extra"}})),
+                n8n("set", "A", json!({})),
+                n8n("set", "B", json!({})),
+                n8n("set", "Rest", json!({})),
+            ],
+            vec![wire("Go", &[&["Route"]]), wire("Route", &[&["A"], &["B"], &["Rest"]])],
+        ))
+        .unwrap();
+        assert_eq!(
+            routed["report"]["valid"],
+            json!(true),
+            "{}",
+            routed["report"]
+        );
+        assert_eq!(
+            find(&routed, "route")["switch"],
+            json!({"rules": [
+                {"branch": "case-0", "path": ["kind"], "op": "equals", "value": "a"},
+                {"branch": "case-1", "path": ["kind"], "op": "equals", "value": "b"}], "default_branch": "default"})
+        );
+        assert!(edge(&routed, "route", "case-0", "a") && edge(&routed, "route", "case-1", "b"));
+        assert!(edge(&routed, "route", "default", "rest"));
+    }
+
+    #[test]
+    fn shapes_seen_in_real_exports_are_read() {
+        // An If that tests `contains` is a switch with one rule; its outputs keep their order.
+        let contains = |operation: &str, case: bool| {
+            let node = n8n(
+                "if",
+                "Check",
+                json!({"conditions": {"options": {"caseSensitive": case}, "combinator": "and", "conditions": [
+                    {"id": "x", "leftValue": "={{ $json.classType }}", "rightValue": "C",
+                     "operator": {"type": "string", "operation": operation}}]}, "options": {}}),
+            );
+            convert_n8n(&export(
+                vec![
+                    n8n("manualTrigger", "Go", json!({})),
+                    node,
+                    n8n("set", "Yes", json!({})),
+                    n8n("set", "No", json!({})),
+                ],
+                vec![
+                    wire("Go", &[&["Check"]]),
+                    wire("Check", &[&["Yes"], &["No"]]),
+                ],
+            ))
+            .unwrap()
+        };
+        let plain = contains("contains", true);
+        assert_eq!(plain["report"]["valid"], json!(true), "{}", plain["report"]);
+        assert_eq!(
+            find(&plain, "check")["switch"],
+            json!({"rules": [{"branch": "yes", "path": ["classType"], "op": "contains", "value": "C"}], "default_branch": "no"})
+        );
+        assert!(edge(&plain, "check", "yes", "yes") && edge(&plain, "check", "no", "no"));
+        assert!(!reasons(&plain).contains("upper and lower case"));
+        let negated = contains("notContains", false);
+        assert!(edge(&negated, "check", "no", "yes") && edge(&negated, "check", "yes", "no"));
+        assert!(reasons(&negated).contains("upper and lower case"));
+
+        // A Set node of the versions that keep the value under a key named after its type.
+        let set = n8n(
+            "set",
+            "Fields",
+            json!({"fields": {"values": [
+            {"name": "row", "stringValue": "={{ $json.row_number }}"}, {"name": "kind", "stringValue": "lead"},
+            {"name": "count", "numberValue": 3}, {"name": "open", "booleanValue": true}, {"name": "empty"}]}, "options": {}}),
+        );
+        let converted = convert_n8n(&export(vec![set], vec![])).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        assert_eq!(
+            find(&converted, "fields")["fields"],
+            json!({"kind": "lead", "count": 3, "open": true})
+        );
+        assert_eq!(
+            find(&converted, "fields-2")["transform"]["template"],
+            json!("{{input.row_number}}")
+        );
+
+        // What a second trigger started is kept, under the one root.
+        let two = convert_n8n(&export(
+            vec![
+                n8n("manualTrigger", "Go", json!({})),
+                n8n(
+                    "scheduleTrigger",
+                    "Nightly",
+                    json!({"rule": {"interval": [{"triggerAtHour": 2}]}}),
+                ),
+                n8n("set", "A", json!({})),
+                n8n("set", "B", json!({})),
+            ],
+            vec![wire("Go", &[&["A"]]), wire("Nightly", &[&["B"]])],
+        ))
+        .unwrap();
+        assert_eq!(two["report"]["valid"], json!(true), "{}", two["report"]);
+        assert!(
+            edge(&two, "go", "main", "a") && edge(&two, "go", "main", "b"),
+            "{}",
+            two["workflow"]["edges"]
+        );
+        assert!(reasons(&two).contains("additional trigger dropped"));
+
+        for (pattern, known) in [
+            ("yyyy-MM-dd'T'HH:mm:ssZZ", true),
+            ("dd/MM/yyyy", true),
+            ("EEEE, d MMMM yyyy 'at' h:mm a", true),
+            ("X", true),
+            ("x", true),
+            ("DDD", false),
+            ("MMMMM", false),
+            ("yyyy-MM-dd'T", false),
+            ("", false),
+            ("LLL dd", false),
+            ("ccc", false),
+        ] {
+            assert_eq!(known_date_format(pattern), known, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn data_nodes_become_transform_operations() {
+        let nodes = vec![
+            n8n("manualTrigger", "Go", json!({})),
+            n8n(
+                "sort",
+                "Sort",
+                json!({"sortFieldsUi": {"sortField": [{"fieldName": "total", "order": "descending"}]}}),
+            ),
+            n8n(
+                "limit",
+                "Limit",
+                json!({"maxItems": 3, "keep": "lastItems"}),
+            ),
+            n8n(
+                "removeDuplicates",
+                "Unique",
+                json!({"compare": "selectedFields", "fieldsToCompare": "email, name"}),
+            ),
+            n8n(
+                "summarize",
+                "Totals",
+                json!({"fieldsToSummarize": {"values": [
+                {"aggregation": "sum", "field": "total"}, {"aggregation": "countUnique", "field": "customer"}]},
+                "fieldsToSplitBy": "region"}),
+            ),
+            n8n("splitOut", "Lines", json!({"fieldToSplitOut": "lines"})),
+            n8n(
+                "filter",
+                "Paid",
+                json!({"conditions": {"conditions": [
+                {"leftValue": "={{ $json.status }}", "rightValue": "paid", "operator": {"type": "string", "operation": "equals"}}]}}),
+            ),
+            n8n("dateTime", "Now", json!({})),
+            n8n(
+                "dateTime",
+                "Due",
+                json!({"operation": "subtractFromDate", "magnitude": "={{ $json.placed }}",
+                "timeUnit": "quarters", "duration": 2, "outputFieldName": "due"}),
+            ),
+            n8n(
+                "dateTime",
+                "Pretty",
+                json!({"operation": "formatDate", "date": "={{ $json.placed }}",
+                "format": "custom", "customFormat": "dd/MM/yyyy"}),
+            ),
+            n8n(
+                "dateTime",
+                "Age",
+                json!({"operation": "getTimeBetweenDates", "startDate": "={{ $json.placed }}",
+                "endDate": "={{ $json.shipped }}", "units": ["hour"]}),
+            ),
+            n8n(
+                "dateTime",
+                "Month",
+                json!({"operation": "extractDate", "date": "={{ $json.placed }}", "part": "month"}),
+            ),
+            n8n(
+                "dateTime",
+                "Floor",
+                json!({"operation": "roundDate", "date": "={{ $json.placed }}", "toNearest": "day"}),
+            ),
+            n8n(
+                "crypto",
+                "Digest",
+                json!({"type": "SHA256", "value": "={{ $json.email }}", "dataPropertyName": "digest"}),
+            ),
+            n8n(
+                "crypto",
+                "Sign",
+                json!({"action": "hmac", "type": "SHA512", "value": "={{ $json.body }}",
+                "secret": "my-signing-secret", "encoding": "base64"}),
+            ),
+            n8n("crypto", "Id", json!({"action": "generate"})),
+        ];
+        let names: Vec<String> = nodes
+            .iter()
+            .map(|node| node["name"].as_str().unwrap().to_owned())
+            .collect();
+        let wires = names
+            .windows(2)
+            .map(|pair| wire(&pair[0], &[&[&pair[1]]]))
+            .collect();
+        let converted = convert_n8n(&export(nodes, wires)).unwrap();
+        let report = &converted["report"];
+        assert_eq!(report["valid"], json!(true), "{report}");
+        assert_eq!(report["placeholders"], json!(0), "{report}");
+        assert_eq!(converted["workflow"]["schema_version"], json!(28));
+        let expected = [
+            (
+                "sort",
+                json!({"operation": "sort", "array_path": ["items"], "field": "total", "order": "desc"}),
+            ),
+            (
+                "limit",
+                json!({"operation": "limit", "array_path": ["items"], "count": 3, "from": "last"}),
+            ),
+            (
+                "unique",
+                json!({"operation": "dedupe", "array_path": ["items"], "keys": ["email", "name"]}),
+            ),
+            (
+                "totals",
+                json!({"operation": "summarize", "array_path": ["items"], "group_by": "region", "aggregations": [
+                {"function": "sum", "field": "total", "as": "sum_total"},
+                {"function": "count_unique", "field": "customer", "as": "count_unique_customer"}]}),
+            ),
+            (
+                "lines",
+                json!({"operation": "split_out", "array_path": ["items"], "field": "lines"}),
+            ),
+            (
+                "paid",
+                json!({"operation": "filter_array", "array_path": ["items"], "field": "status", "matcher": "equals", "value": "paid"}),
+            ),
+            (
+                "now",
+                json!({"operation": "date_now", "output_field": "currentDate"}),
+            ),
+            (
+                "due",
+                json!({"operation": "date_add", "value_path": ["placed"], "amount": -6, "unit": "month", "output_field": "due"}),
+            ),
+            (
+                "pretty",
+                json!({"operation": "date_format", "value_path": ["placed"], "format": "dd/MM/yyyy", "output_field": "formattedDate"}),
+            ),
+            (
+                "age",
+                json!({"operation": "date_diff", "value_path": ["placed"], "other_path": ["shipped"], "unit": "hour", "output_field": "timeDifference"}),
+            ),
+            (
+                "month",
+                json!({"operation": "date_extract", "value_path": ["placed"], "part": "month", "output_field": "datePart"}),
+            ),
+            (
+                "floor",
+                json!({"operation": "date_round", "value_path": ["placed"], "unit": "day", "rounding": "down", "output_field": "roundedDate"}),
+            ),
+            (
+                "digest",
+                json!({"operation": "hash", "value_path": ["email"], "algorithm": "sha256", "encoding": "hex", "output_field": "digest"}),
+            ),
+            (
+                "sign",
+                json!({"operation": "hash", "value_path": ["body"], "algorithm": "sha512", "encoding": "base64",
+                            "output_field": "data", "key_env": "N8N_HMAC_KEY"}),
+            ),
+            ("id", json!({"operation": "uuid", "output_field": "data"})),
+        ];
+        for (id, binding) in expected {
+            assert_eq!(find(&converted, id)["transform"], binding, "{id}");
+        }
+        // The secret typed into the export is nowhere in what was written.
+        assert!(!converted.to_string().contains("my-signing-secret"));
+        let noted = reasons(&converted);
+        for expected in [
+            "point List path at the field",
+            "HMAC secret was not copied",
+            "no time zone is applied",
+        ] {
+            assert!(noted.contains(expected), "{expected}");
+        }
+
+        // What has no equivalent stays a placeholder, with the reason.
+        let kept = [
+            n8n("crypto", "Old", json!({"value": "={{ $json.email }}"})),
+            n8n(
+                "crypto",
+                "Fixed",
+                json!({"type": "SHA256", "value": "fixed text"}),
+            ),
+            n8n(
+                "dateTime",
+                "Named",
+                json!({"operation": "formatDate", "date": "={{ $json.placed }}", "format": "custom", "customFormat": "DDD 'at' t"}),
+            ),
+            n8n(
+                "dateTime",
+                "Two",
+                json!({"operation": "getTimeBetweenDates", "startDate": "={{ $json.a }}",
+                "endDate": "={{ $json.b }}", "units": ["day", "hour"]}),
+            ),
+            n8n(
+                "summarize",
+                "Joined",
+                json!({"fieldsToSummarize": {"values": [{"aggregation": "concatenate", "field": "name"}]}}),
+            ),
+            n8n(
+                "removeDuplicates",
+                "Except",
+                json!({"compare": "allFieldsExcept", "fieldsToExclude": "id"}),
+            ),
+            n8n("merge", "Merge", json!({})),
+            n8n("compareDatasets", "Compare", json!({})),
+        ];
+        let count = kept.len();
+        let converted = convert_n8n(&export(kept.to_vec(), vec![])).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        assert_eq!(
+            converted["report"]["placeholders"],
+            json!(count),
+            "{}",
+            converted["report"]
+        );
+        assert!(reasons(&converted).contains("MD5 is not available here"));
+    }
+
+    #[test]
+    fn requests_keep_their_parts_and_never_their_credentials() {
+        let key = format!("sk-{}", "c3D4".repeat(6));
+        let request = n8n(
+            "httpRequest",
+            "Call",
+            json!({
+            "method": "POST", "url": "=https://api.example.com/orders/{{ $json.order.id }}",
+            "authentication": "genericCredentialType",
+            "sendQuery": true, "queryParameters": {"parameters": [
+                {"name": "expand", "value": "lines"}, {"name": "since", "value": "={{ $now.minus(1) }}"}]},
+            "sendHeaders": true, "headerParameters": {"parameters": [
+                {"name": "Accept", "value": "application/json"},
+                {"name": "Authorization", "value": format!("Bearer {key}")},
+                {"name": "X-Api-Key", "value": "plain-looking"}]},
+            "sendBody": true, "bodyParameters": {"parameters": [{"name": "status", "value": "={{ $json.status }}"}]}}),
+        );
+        let fields = n8n(
+            "set",
+            "Fields",
+            json!({"assignments": {"assignments": [
+            {"name": "token", "value": key.clone()}, {"name": "note", "value": "kept"}, {"name": "n", "value": 3},
+            {"name": "bad name", "value": "x"}, {"name": "upper", "value": "={{ $json.name.toUpperCase() }}"}]}}),
+        );
+        let converted = convert_n8n(&export(vec![request, fields], vec![])).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        assert_eq!(
+            find(&converted, "call")["http"],
+            json!({"method": "POST", "url": "https://api.example.com/orders/{{input.order.id}}", "timeout_ms": 15000,
+                   "query_params": {"expand": "lines"}, "headers": {"Accept": "application/json"},
+                   "body_json": {"status": "{{input.status}}"}})
+        );
+        assert_eq!(
+            find(&converted, "fields")["fields"],
+            json!({"note": "kept", "n": 3})
+        );
+        let written = converted.to_string();
+        assert!(!written.contains(&key) && !written.contains("plain-looking"));
+        let reasons = reasons(&converted);
+        for expected in [
+            "attach a credential profile",
+            "3 query, header or body value(s) were not copied",
+            "1 value(s) shaped like a credential were not copied",
+            "2 field(s) use an expression or a name",
+        ] {
+            assert!(reasons.contains(expected), "{expected}: {reasons}");
+        }
+        // A URL that cannot be read is replaced, never guessed.
+        let unread = n8n(
+            "httpRequest",
+            "Call",
+            json!({"url": "={{ $json.base + '/x' }}"}),
+        );
+        let converted = convert_n8n(&export(vec![unread], vec![])).unwrap();
+        assert_eq!(
+            find(&converted, "call")["http"]["url"],
+            json!("https://example.invalid/replace-me")
+        );
+    }
+
+    #[test]
+    fn many_expression_fields_become_a_chain_with_unique_ids() {
+        let assignments: Vec<Value> = (0..10)
+            .map(|index| json!({"name": format!("f{index}"), "value": format!("={{{{ $json.v{index} }}}}")}))
+            .collect();
+        let converted = convert_n8n(&export(
+            vec![
+                n8n("manualTrigger", "Go", json!({})),
+                n8n(
+                    "set",
+                    "Fill",
+                    json!({"assignments": {"assignments": assignments}}),
+                ),
+                n8n(
+                    "set",
+                    "Fill 2",
+                    json!({"assignments": {"assignments": [{"name": "a", "value": "b"}]}}),
+                ),
+                n8n("set", "After", json!({})),
+            ],
+            vec![
+                wire("Go", &[&["Fill"]]),
+                wire("Fill", &[&["Fill 2"]]),
+                wire("Fill 2", &[&["After"]]),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        let ids: Vec<&str> = converted["workflow"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap())
+            .collect();
+        let unique: BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), unique.len(), "{ids:?}");
+        // Eight template steps for the first node; the other two fields are reported.
+        assert_eq!(
+            ids.iter().filter(|id| id.starts_with("fill")).count(),
+            9,
+            "{ids:?}"
+        );
+        assert_eq!(
+            find(&converted, "fill")["transform"]["output_field"],
+            json!("f0")
+        );
+        assert!(reasons(&converted).contains("2 field(s) use an expression"));
+        // The chain's last step is the one wired to what followed the n8n node.
+        let last = converted["report"]["mapped"][1]["nodes"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            edge(&converted, &last, "main", "fill-2")
+                || edge(&converted, &last, "main", "fill-2-2"),
+            "{}",
+            converted["workflow"]["edges"]
+        );
+    }
+}

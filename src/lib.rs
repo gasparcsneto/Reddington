@@ -26,6 +26,7 @@ pub mod model;
 pub mod model_discovery;
 pub mod model_providers;
 pub mod model_turns;
+pub mod n8n_convert;
 pub mod oauth_connections;
 pub mod ops_guard;
 pub mod permission;

@@ -583,7 +583,7 @@ SQLite `user_version` is 55 (`mcp_connector_tools`, `integration_packages`, `int
 
 OAuth2 connections (`GET|POST /api/integrations/oauth`, `GET|DELETE …/{id}`) store only URLs, scopes, and the **names** of the environment variables holding the client id, client secret, and an optional long-lived refresh token. Supported grants: `authorization_code` (with PKCE S256: `POST …/{id}/authorize` returns the URL to open; the provider redirects to `/api/integrations/oauth/callback`), `client_credentials`, and `refresh_token`. Access and refresh tokens are kept **in server memory only** and renewed automatically shortly before expiry; they never reach SQLite, API responses, logs, or run output. Consequence: after a restart an authorization-code connection must be authorized again unless `refresh_token_env` is set. A connection id is used anywhere a credential profile id is (`http`, `web_extract`, `notify`), and an MCP connector can use one as its bearer by setting `api_key_env` to the connection's `token_env_var`. Profile ids and connection ids share one namespace.
 
-**4. Plugins and n8n.** A plugin is a JSON manifest (`manifest_version: 1`, `id`, `name`, `version`, optional `credential.env_var_name`, and `operations` of type `http`, `mcp`, or `script`) installed at runtime with `POST /api/integrations/plugins` — no rebuild. `POST …/plugins/validate` checks one, `PATCH …/plugins/{id} {"enabled": false}` hides its operations, `DELETE` removes it. Each operation is validated with the same rules as the node it becomes; manifests containing secret material are refused. WASM adapters are not implemented and are rejected. `POST /api/integrations/n8n/convert` converts an exported n8n workflow on a best-effort basis: triggers, HTTP Request, Set/Edit Fields, and Wait are mapped; other nodes become labelled placeholders; n8n expressions, credentials, and JavaScript are not converted. The reply carries the workflow, an importable bundle, and a report (`mapped`, `pending`, `dropped`); `"save": true` imports it in plan mode.
+**4. Plugins and n8n.** A plugin is a JSON manifest (`manifest_version: 1`, `id`, `name`, `version`, optional `credential.env_var_name`, and `operations` of type `http`, `mcp`, or `script`) installed at runtime with `POST /api/integrations/plugins` — no rebuild. `POST …/plugins/validate` checks one, `PATCH …/plugins/{id} {"enabled": false}` hides its operations, `DELETE` removes it. Each operation is validated with the same rules as the node it becomes; manifests containing secret material are refused. WASM adapters are not implemented and are rejected. `POST /api/integrations/n8n/convert` converts an exported n8n workflow on a best-effort basis: triggers, HTTP Request, Set/Edit Fields, and Wait are mapped; other nodes become labelled placeholders; credentials and JavaScript are not converted (Phase 61 below lists everything the converter reads today). The reply carries the workflow, an importable bundle, and a report (`mapped`, `pending`, `dropped`); `"save": true` imports it in plan mode.
 
 ## Phase 40 channel gateways and worker pool
 
@@ -1154,4 +1154,52 @@ Safety:
 - Replies are never cached (`Cache-Control: no-store`).
 
 Limits: no binary files and no JWT in replies; no CORS preflight (`OPTIONS`); the 20-second wait is fixed; a run that pauses on a `human_input` step answers `504`.
+
+## Phase 61 what the n8n converter reads, and cron lists and ranges
+
+**Explorer > Integrations > Convert an n8n workflow** (or `POST /api/integrations/n8n/convert` with `{"workflow": <export>, "save": true}`). Paste an exported workflow, preview, read the list of things to review, then import. The workflow arrives in plan mode: nothing runs for real until you have reviewed it and changed the permission mode.
+
+The summary line reads `7 of 10 nodes converted · 1 kept as placeholders · 2 notes left out · 6 to review`.
+
+| n8n node | Becomes |
+| --- | --- |
+| Manual Trigger | manual trigger |
+| Webhook | webhook trigger: path, method, **Answer the caller** from the response mode (`onReceived` → at once, `responseNode` → when a respond step finishes; `lastNode` → a summary, with a note) |
+| Schedule Trigger | schedule trigger: `@every 15m`, or a cron line for "at a time of day / week / month" and for cron expressions |
+| HTTP Request | `http` with URL, query, headers and JSON body |
+| Set / Edit Fields | `set` for fixed values, then one template step per field that reads the payload |
+| If | `condition` (`true` / `false` branches kept); a `contains` test becomes a `switch` with one rule |
+| Switch (rules) | `switch`, one branch per rule plus the fallback |
+| Sort, Limit, Remove Duplicates, Summarize, Split Out, Filter | `transform` list operations |
+| Date & Time | `transform` date operations |
+| Crypto | `hash` (SHA-256/384/512, plain or HMAC) and `uuid` |
+| Stop and Error | `stop_error` |
+| Respond to Webhook | `respond`: text, a field as JSON, no data, or a redirect, with status and headers |
+| Wait | `wait` |
+| No Operation, Sticky Note | left out; the flow passes through a no-op |
+| Code, Function | a Python `code` node to rewrite |
+| anything else | a labelled `set` placeholder, listed for review |
+
+What to check after importing:
+
+- **Expressions.** Only expressions that read a field of the current item are converted (`$json.a.b`, `$json["a"]`). Anything that calls a function, does arithmetic or reads another node is reported and left for you.
+- **Lists.** n8n passes many items from node to node; Reddington passes one payload, and a list is one of its fields. Converted list steps point at a field named `items`: change **List path** to the field that holds your list.
+- **The webhook's payload.** n8n puts the request under `body`, `query` and `headers`. Here the fields of a JSON body are at the top of the payload and the rest is under `webhook`.
+- **Secrets.** Nothing shaped like a credential is copied, and no header that carries one. Attach a credential profile; for an HMAC step, put the secret in an environment variable of the server and write its name in **Key variable** (the converter writes `N8N_HMAC_KEY`).
+- **Time.** Schedules and date steps have no time zone here.
+- **Text comparisons** are exact; n8n's "ignore case" option is reported.
+- **Every node has one incoming connection.** A second connection into a node is dropped and reported; use a `join` node to bring branches together.
+
+The converter was written from the shape of exported files and checked against example exports from n8n's public documentation. It has not been checked against exports from every n8n version; older node versions may be read as placeholders.
+
+**Cron lines** now take lists and ranges in every field:
+
+| Line | Fires |
+| --- | --- |
+| `0 9 * * 1-5` | 09:00 Monday to Friday |
+| `5 8 * * 1,3` | 08:05 on Monday and Wednesday |
+| `0-30/10 6 * * *` | 06:00, 06:10, 06:20, 06:30 |
+| `0 0 1,15 * *` | midnight on the 1st and the 15th |
+
+Sunday is `0` or `7`. Month and weekday names are not read. Times are UTC. When both the day of the month and the weekday are given, both must match.
 
