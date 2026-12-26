@@ -1235,7 +1235,8 @@ function draw() {
       moveNode(element, node, current.x + x, current.y + y)
     })
     element.addEventListener('pointerdown', action((start) => {
-      if (start.button !== 0 || start.target.closest('.port') || spacePan) return
+      // Buttons drawn on the node keep their own clicks: capturing the pointer here would retarget them to the node.
+      if (start.button !== 0 || start.target.closest('.port, .node-leaf-add, .node-hover-actions') || spacePan) return
       const before = point(node)
       ergonomics?.record()
       select(node)

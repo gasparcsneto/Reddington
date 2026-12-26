@@ -84,6 +84,101 @@ async function audit(browser) {
     return `run ${runId} succeeded`
   })
 
+  await step('node editor: a double-click opens INPUT | Parameters | OUTPUT', async () => {
+    await page.locator('#nodes .graph-node[data-node="ask"]').dblclick()
+    await page.waitForSelector('#node-editor-modal[data-open="true"]')
+    const editor = await page.evaluate(() => ({
+      panes: [...document.querySelectorAll('#node-editor-modal .node-editor-pane')].map(pane => pane.dataset.pane),
+      visible: [...document.querySelectorAll('#node-editor-modal .node-editor-pane')].every(pane => pane.getBoundingClientRect().width > 100),
+      title: document.getElementById('node-editor-center-title').textContent.trim(),
+      back: !!document.getElementById('node-editor-back'), execute: !!document.getElementById('node-editor-execute-step'),
+    }))
+    check(editor.panes.join('|') === 'input|center|output', `panes: ${editor.panes}`)
+    check(editor.visible && editor.title && editor.back && editor.execute, JSON.stringify(editor))
+    await page.click('#node-editor-back')
+    await page.waitForSelector('#node-editor-modal[data-open="false"]', { state: 'attached' })
+    return `${editor.title}: ${editor.panes.join(' | ')}`
+  })
+
+  await step('drawer: the + on a node opens "What happens next?" and adds a connected node', async () => {
+    // Real mouse clicks: the buttons drawn on a node must not be swallowed by the node's drag handling.
+    await page.locator('#nodes .graph-node[data-node="mark"] .node-leaf-add').click()
+    await page.waitForSelector('#node-drawer[data-open="true"]')
+    await page.fill('#node-palette-search', 'guardrail')
+    await page.locator('#node-drawer button[data-kind="guardrail"]').first().click()
+    await page.waitForFunction(count => document.querySelectorAll('#nodes .graph-node').length === count, config.nodeCount + 1)
+    check(await page.locator('#node-drawer').isHidden(), 'the drawer stayed open after adding a node')
+    const added = await page.evaluate(() => {
+      const node = document.querySelector('#nodes .graph-node[aria-pressed="true"]')
+      return { id: node?.dataset.node, kind: node?.dataset.kind }
+    })
+    check(added.kind === 'guardrail', `the new node is ${JSON.stringify(added)}`)
+    // Dragging a node still works, and the hover action removes the new node again.
+    const node = page.locator(`#nodes .graph-node[data-node="${added.id}"]`)
+    const before = await node.boundingBox()
+    await page.mouse.move(before.x + 30, before.y + 20)
+    await page.mouse.down()
+    await page.mouse.move(before.x + 90, before.y + 70, { steps: 5 })
+    await page.mouse.up()
+    const after = await node.boundingBox()
+    check(Math.abs(after.x - before.x - 60) < 12 && Math.abs(after.y - before.y - 50) < 12, `dragged by ${after.x - before.x}, ${after.y - before.y}`)
+    await node.hover()
+    await node.locator('.node-hover-actions button[title="Delete"]').click()
+    await page.waitForFunction(count => document.querySelectorAll('#nodes .graph-node').length === count, config.nodeCount)
+    return `added, dragged and removed a ${added.kind} node`
+  })
+
+  await step('command palette: Ctrl+K finds Copy CLI', async () => {
+    await page.keyboard.press('Control+k')
+    await page.waitForSelector('#command-palette[open]')
+    await page.fill('#command-palette-query', 'cli')
+    await page.waitForFunction(() => /cli/i.test(document.getElementById('command-palette-results').textContent))
+    const results = await page.locator('#command-palette-results').innerText()
+    await page.keyboard.press('Escape')
+    check(!(await page.locator('#command-palette').evaluate(dialog => dialog.open)), 'the palette stayed open')
+    return results.split('\n').filter(Boolean).slice(0, 2).join(' / ').slice(0, 120)
+  })
+
+  await step('executions: the header view lists the run that just finished', async () => {
+    await page.click('#header-executions')
+    await page.waitForFunction(() => /succeeded/i.test(document.getElementById('runs')?.innerText ?? ''))
+    check(await page.evaluate(() => document.body.classList.contains('logs-open')), 'the logs bar did not open')
+    await page.click('[data-studio-view="canvas"]')
+    return (await page.locator('#runs').innerText()).split('\n').filter(Boolean).slice(0, 2).join(' / ').slice(0, 120)
+  })
+
+  await step('explorer: every tab of every rail panel renders', async () => {
+    const seen = []
+    const opened = new Set()
+    const openDrawers = () => page.evaluate(() => [...document.querySelectorAll('aside button[id$="-close"]')]
+      .filter(button => button.getBoundingClientRect().width > 0).map(button => button.id))
+    const baseline = await openDrawers()
+    for (const panel of ['ai', 'data', 'credentials', 'system']) {
+      await page.click(`[data-rail-panel="${panel}"]`)
+      await page.waitForFunction(expected => document.getElementById('workspace').dataset.panel === expected, panel)
+      const names = await page.locator('#explorer-tabs button').evaluateAll(buttons => buttons
+        .filter(button => button.getBoundingClientRect().width > 0).map(button => button.textContent.trim()))
+      check(names.length > 0, `the ${panel} panel shows no tab`)
+      for (const name of names) {
+        await page.locator('#explorer-tabs button', { hasText: new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).first().click()
+        await page.waitForLoadState('networkidle')
+        const text = (await page.locator('#explorer-list').innerText()).trim()
+        check(!/^(failed|error|not found|forbidden)\b/i.test(text), `${panel} > ${name}: ${text.slice(0, 120)}`)
+        // Some tabs open their own drawer (tables, tests, triggers…): close it before the next tab.
+        for (const id of await openDrawers()) {
+          if (baseline.includes(id)) continue
+          await page.click(`#${id}`)
+          opened.add(id.replace(/-close$/, ''))
+        }
+        seen.push(name)
+      }
+    }
+    // Put the side drawers away, as a person does before going back to work.
+    await page.click('[data-rail-panel="system"]')
+    check(await page.evaluate(() => !document.getElementById('workspace').dataset.panel), 'the side drawer did not close')
+    return `${seen.length} tabs; drawers opened and closed: ${[...opened].join(', ') || 'none'}`.slice(0, 400)
+  })
+
   await step('chat: a direct-model thread streams a reply', async () => {
     await page.click('[data-studio-view="chat"]')
     await page.click('#cloudroom-new-thread')
@@ -191,6 +286,23 @@ async function audit(browser) {
       return label
     })
   }
+  await step('phone: the Studio fits a 390 px screen without sideways scrolling', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    const phone = await context.newPage()
+    watch(phone, 'phone')
+    await phone.goto(config.base + '/', { waitUntil: 'networkidle' })
+    await phone.waitForSelector('#workspace:not([hidden])')
+    const layout = await phone.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      run: (() => { const box = document.getElementById('run').getBoundingClientRect(); return box.width > 0 && box.left >= 0 && box.right <= innerWidth })(),
+      save: (() => { const box = document.getElementById('save').getBoundingClientRect(); return box.width > 0 && box.left >= 0 && box.right <= innerWidth })(),
+    }))
+    await context.close()
+    check(layout.overflow <= 1, `the page is ${layout.overflow}px wider than the screen`)
+    check(layout.run && layout.save, `Execute/Save off screen: ${JSON.stringify(layout)}`)
+    return 'no horizontal overflow; Save and Execute workflow on screen'
+  })
+
   await step('sign-in: a wrong token is refused', async () => {
     const context = await browser.newContext()
     const refused = await context.newPage()
