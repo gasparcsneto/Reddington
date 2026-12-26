@@ -40,12 +40,30 @@ function insertAtCursor(field, token) {
   field.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+// Adds a function to the token the cursor is in, or the one that ends right
+// before it: `{{input.name}}` becomes `{{input.name | upper}}`.
+function applyFunction(field, usage) {
+  const cursor = field.selectionEnd ?? field.value.length
+  const open = field.value.lastIndexOf('{{', Math.max(cursor - 1, 0))
+  if (open < 0) return false
+  const close = field.value.indexOf('}}', open)
+  if (close < 0 || close + 2 < cursor) return false
+  const inner = field.value.slice(open + 2, close).trimEnd()
+  if (!inner.trim()) return false
+  const token = `{{${inner} | ${usage}}}`
+  field.value = `${field.value.slice(0, open)}${token}${field.value.slice(close + 2)}`
+  field.focus()
+  field.setSelectionRange(open + token.length, open + token.length)
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
+}
+
 export function expressionPicker({ request, scoped, getWorkflow, getSelected, getWorkspaceId, message }) {
   const popover = byId('expression-picker')
   const search = byId('expression-picker-search')
   const groups = byId('expression-picker-groups')
   const preview = byId('expression-picker-preview')
-  const state = { field: null, catalog: null }
+  const state = { field: null, catalog: null, functions: null }
 
   function close() {
     if (popover) popover.hidden = true
@@ -108,9 +126,14 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
       const meta = document.createElement('span')
       meta.textContent = item.preview || item.label || ''
       button.append(token, meta)
+      if (item.usage) button.dataset.expressionFunction = item.name
       button.onclick = () => {
         if (!state.field) return
-        insertAtCursor(state.field, item.token)
+        if (!item.usage) insertAtCursor(state.field, item.token)
+        else if (!applyFunction(state.field, item.usage)) {
+          message?.('Put the cursor in a {{field}} first, then pick a function for it.', true)
+          return
+        }
         refreshPreview()
       }
       section.append(button)
@@ -146,6 +169,19 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
       empty.textContent = 'No matching tokens. Pin a node or run the workflow to populate upstream data.'
       groups.append(empty)
     }
+    addGroup(
+      'Date and time',
+      (state.functions?.clock ?? [])
+        .filter(name => matches(query, [name, 'now today date time clock']))
+        .map(name => ({ token: `{{${name}}}`, preview: name === '$now' ? 'This instant, UTC' : 'Today, UTC' })),
+    )
+    // Functions change the field the cursor is in: {{input.name}} -> {{input.name | upper}}.
+    const byGroup = new Map()
+    for (const item of state.functions?.functions ?? []) {
+      if (!matches(query, [item.name, item.group, item.about, 'function'])) continue
+      byGroup.set(item.group, [...(byGroup.get(item.group) ?? []), { token: `| ${item.usage}`, preview: item.about, usage: item.usage, name: item.name }])
+    }
+    for (const [group, items] of byGroup) addGroup(`Functions · ${group}`, items)
   }
 
   async function openFor(field) {
@@ -164,6 +200,7 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
         undefined,
         'GET',
       )
+      state.functions ??= await request('/api/expressions/functions', undefined, 'GET').catch(() => null)
       renderCatalog()
       await refreshPreview()
       search?.focus()
@@ -196,6 +233,13 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
   }
 
   search?.addEventListener('input', renderCatalog)
+  // The preview follows what is typed in the field while the picker is open for it.
+  let typed = null
+  document.addEventListener('input', (event) => {
+    if (!state.field || event.target !== state.field) return
+    clearTimeout(typed)
+    typed = setTimeout(refreshPreview, 250)
+  })
   byId('expression-picker-close')?.addEventListener('click', close)
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && popover && !popover.hidden) close()

@@ -530,7 +530,9 @@ fn replace_payload_tokens(template: &str, input: &Payload, root: &str) -> String
         let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
             let raw = after[..end].trim();
-            if raw == root || raw.starts_with(&format!("{root}.")) {
+            // A token with functions (`item.name | upper`) is left for the
+            // template renderer, which reads the same fields.
+            if !raw.contains('|') && (raw == root || raw.starts_with(&format!("{root}."))) {
                 output.push_str(&lookup_text(input, raw));
             } else {
                 output.push_str("{{");

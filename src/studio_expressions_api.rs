@@ -10,6 +10,7 @@ use reddington::studio_expressions::{PreviewRequest, PreviewResponse, UpstreamFi
 pub fn routes() -> Router<Store> {
     Router::new()
         .route("/api/expressions/preview", post(preview_expression))
+        .route("/api/expressions/functions", get(functions))
         .route(
             "/api/workflows/{workflow_id}/nodes/{node_id}/upstream-fields",
             get(upstream_fields),
@@ -41,6 +42,19 @@ fn query_value(query: Option<&str>, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The functions a token can take (`{{input.name | upper}}`), for the picker.
+async fn functions(
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+) -> ApiResult<Json<serde_json::Value>> {
+    operator(&access, &identity)?;
+    Ok(Json(serde_json::json!({
+        "functions": reddington::expression_filters::catalog(),
+        "max_per_token": reddington::expression_filters::MAX_CALLS,
+        "clock": ["$now", "$today"],
+    })))
 }
 
 async fn preview_expression(

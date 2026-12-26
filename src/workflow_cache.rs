@@ -291,7 +291,8 @@ fn interpolate_cache(
         let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
             let raw = after[..end].trim();
-            if let Some(path) = raw.strip_prefix("trigger.") {
+            // A token with functions is left for the template renderer.
+            if let Some(path) = raw.strip_prefix("trigger.").filter(|_| !raw.contains('|')) {
                 let replacement = payload_lookup(input, &format!("trigger.{path}"))
                     .or_else(|| payload_lookup(input, &format!("webhook.{path}")))
                     .or_else(|| payload_lookup(input, path))

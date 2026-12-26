@@ -3,6 +3,7 @@ use crate::model::{Error, Payload, Result, valid_id, valid_text};
 use crate::model_providers::{contains_secret_material, secret_configured, valid_env_name};
 use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::{DEFAULT_WORKSPACE, resolve_workspace_id};
+use crate::{datetime, expression_filters};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -177,12 +178,24 @@ fn row_variable(row: &Row<'_>) -> rusqlite::Result<WorkspaceVariable> {
     })
 }
 
+/// One step into a value: a field of an object, or an item of a list by its
+/// position counted from 0 (`input.items.0.name`).
+fn step<'a>(current: &'a Value, part: &str) -> Option<&'a Value> {
+    match current {
+        Value::Object(fields) => fields.get(part),
+        Value::Array(items) if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) => {
+            items.get(part.parse::<usize>().ok()?)
+        }
+        _ => None,
+    }
+}
+
 fn payload_lookup<'a>(input: &'a Payload, path: &str) -> Option<&'a Value> {
     let mut parts = path.split('.');
     let first = parts.next()?;
     let mut current = input.get(first)?;
     for part in parts {
-        current = current.as_object()?.get(part)?;
+        current = step(current, part)?;
     }
     Some(current)
 }
@@ -224,7 +237,91 @@ pub fn interpolate(
     Ok(output)
 }
 
+/// The moment a token reads the clock: `$now` (ISO 8601, UTC) and `$today`.
+fn clock(raw: &str) -> Option<String> {
+    match raw {
+        "$now" => Some(datetime::to_iso(datetime::now())),
+        "$today" => Some(datetime::format(datetime::now(), "yyyy-MM-dd")),
+        _ => None,
+    }
+}
+
+/// Whether the start of a token with functions names a value at all: a path
+/// of names, not free text.
+fn names_a_value(head: &str) -> bool {
+    !head.is_empty()
+        && head.len() <= 256
+        && head.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'$'))
+        })
+}
+
+/// The value a token with functions starts from; a missing one is `null`, so
+/// that `default` can stand in for it.
+fn head_value(head: &str, vars: &BTreeMap<String, String>, input: &Payload) -> Value {
+    if let Some(now) = clock(head) {
+        return Value::String(now);
+    }
+    let text =
+        |value: Option<&String>| value.map_or(Value::Null, |text| Value::String(text.clone()));
+    let found = |value: Option<&Value>| value.cloned().unwrap_or(Value::Null);
+    if let Some(key) = head.strip_prefix("vars.") {
+        return text(vars.get(key));
+    }
+    if let Some(path) = head.strip_prefix("input.") {
+        return found(payload_lookup(input, path));
+    }
+    if let Some(path) = head.strip_prefix("trigger.") {
+        return found(
+            payload_lookup(input, &format!("trigger.{path}"))
+                .or_else(|| payload_lookup(input, path))
+                .or_else(|| {
+                    path.strip_prefix("body.")
+                        .and_then(|body| payload_lookup(input, body).or_else(|| input.get(body)))
+                }),
+        );
+    }
+    if let Some(path) = head.strip_prefix("$node.") {
+        return found(lookup_node_token(input, path));
+    }
+    if valid_variable_key(head) {
+        return match vars.get(head) {
+            Some(value) => Value::String(value.clone()),
+            None => found(input.get(head)),
+        };
+    }
+    found(payload_lookup(input, head).or_else(|| lookup_node_token(input, head)))
+}
+
+/// A token with functions (`input.name | trim | upper`): the text it becomes,
+/// or `None` when it cannot be worked out and stays in the text as written.
+fn with_functions(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> Option<String> {
+    let (head, calls) = expression_filters::split(raw)?.ok()?;
+    if !names_a_value(head)
+        || head
+            .strip_prefix("vars.")
+            .is_some_and(looks_like_secret_key)
+    {
+        return None;
+    }
+    Some(
+        match expression_filters::apply(head_value(head, vars, input), &calls)? {
+            Value::Null => String::new(),
+            value => stringify(&value),
+        },
+    )
+}
+
 pub fn resolve_token(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> String {
+    if expression_filters::split(raw).is_some() {
+        return with_functions(raw, vars, input).unwrap_or_else(|| format!("{{{{{raw}}}}}"));
+    }
+    if let Some(now) = clock(raw) {
+        return now;
+    }
     if let Some(key) = raw.strip_prefix("vars.") {
         return vars.get(key).cloned().unwrap_or_default();
     }
@@ -277,12 +374,18 @@ fn lookup_object_path<'a>(map: &'a Map<String, Value>, path: &str) -> Option<&'a
     let first = parts.next()?;
     let mut current = map.get(first)?;
     for part in parts {
-        current = current.as_object()?.get(part)?;
+        current = step(current, part)?;
     }
     Some(current)
 }
 
 pub fn token_is_resolved(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> bool {
+    if expression_filters::split(raw).is_some() {
+        return with_functions(raw, vars, input).is_some();
+    }
+    if clock(raw).is_some() {
+        return true;
+    }
     if let Some(key) = raw.strip_prefix("vars.") {
         return vars.contains_key(key);
     }
@@ -641,6 +744,118 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mapped, "Hello mapper / Hello mapper / ");
+    }
+
+    #[test]
+    fn tokens_take_functions_list_positions_and_the_clock() {
+        let mut vars = BTreeMap::new();
+        vars.insert("REGION".into(), "eu-west".into());
+        vars.insert("SESSION_TOKEN".into(), "plain".into());
+        let key = format!("sk-{}", "aB3d".repeat(8));
+        let input = json!({
+            "customer": {"name": "  ana souza ", "email": ""},
+            "items": [{"sku": "a", "price": 5}, {"sku": "b", "price": 20.5}],
+            "total": 25.5,
+            "created": "2026-03-09T14:05:00Z",
+            "key": key,
+            "$node": {"fetch": {"rows": [1, 2, 3]}},
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let render = |template: &str| interpolate(template, &vars, &input).unwrap();
+        assert_eq!(
+            render("{{input.customer.name | trim | capitalize}}"),
+            "Ana souza"
+        );
+        assert_eq!(
+            render("{{ input.customer.email | default: \"none\" }}"),
+            "none"
+        );
+        assert_eq!(
+            render("{{input.customer.phone | default: \"none\"}}"),
+            "none"
+        );
+        assert_eq!(
+            render(
+                "{{input.items | length}} items, {{input.items | pluck: \"sku\" | join: \"+\"}}"
+            ),
+            "2 items, a+b"
+        );
+        assert_eq!(render("{{input.total | times: 1.2 | round: 2}}"), "30.6");
+        assert_eq!(
+            render("{{input.created | date: \"dd/MM/yyyy\"}}"),
+            "09/03/2026"
+        );
+        assert_eq!(
+            render("{{vars.REGION | upper}} {{REGION | upper}} {{total | plus: 1}}"),
+            "EU-WEST EU-WEST 26.5"
+        );
+        assert_eq!(
+            render("{{$node.fetch.rows | sum}} {{fetch.rows | last}}"),
+            "6 3"
+        );
+        assert_eq!(
+            render("{{input.items | first}}"),
+            "{\"price\":5,\"sku\":\"a\"}"
+        );
+        assert_eq!(
+            render("{{input.none | first}}{{input.items | slice: 5 | first}}"),
+            "{{input.none | first}}"
+        );
+        // A position in a list, counted from 0.
+        assert_eq!(
+            render(
+                "{{input.items.1.sku}}/{{input.items.0.price}}/{{input.items.2.sku}}/{{input.items.-1.sku}}"
+            ),
+            "b/5//"
+        );
+        assert_eq!(render("{{$node.fetch.rows.2}}"), "3");
+        // What cannot be worked out stays as written.
+        for kept in [
+            "{{input.customer.name | shout}}",
+            "{{input.customer | upper}}",
+            "{{input.total | divided_by: 0}}",
+            "{{input.customer.name | upper: 1}}",
+            "{{input.customer.name | replace: \"a\"}}",
+            "{{input.customer.name |}}",
+            "{{| upper}}",
+            "{{some text | upper}}",
+            "{{\"text\" | upper}}",
+            "{{input..name | upper}}",
+            "{{input.key | slice: 3}}",
+            "{{input.key | upper}}",
+            "{{vars.SESSION_TOKEN | upper}}",
+        ] {
+            assert_eq!(render(kept), kept);
+            let token = kept.trim_start_matches("{{").trim_end_matches("}}").trim();
+            assert!(!token_is_resolved(token, &vars, &input), "{kept}");
+        }
+        for token in [
+            "input.customer.phone | default: 1",
+            "input.items | length",
+            "$now",
+            "$today | date: \"yyyy\"",
+        ] {
+            assert!(token_is_resolved(token, &vars, &input), "{token}");
+        }
+        // The clock: an instant in UTC, and the day.
+        let now = render("{{$now}}");
+        assert!(
+            matches!(now.len(), 20 | 24) && now.ends_with('Z') && now.as_bytes()[10] == b'T',
+            "{now}"
+        );
+        let today = render("{{$today}}");
+        assert_eq!(today, now[..10]);
+        assert_eq!(render("{{$now | date: \"yyyy-MM-dd\"}}"), today);
+        assert_eq!(
+            render("{{$today | date_add: 1, \"day\" | date: \"yyyy\" | length}}"),
+            "4"
+        );
+        assert_eq!(
+            collect_tokens("{{ input.a | default: \"x\" }} {{$now}}"),
+            vec!["input.a | default: \"x\"", "$now"]
+        );
     }
 
     #[test]

@@ -11,6 +11,19 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Functions in templates, positions in lists and the clock (Phase 62)
+- A template token can now take functions, each after a `|`: `{{input.name | trim | upper}}`, `{{input.items | length}}`, `{{input.email | default: "none"}}`, `{{input.total | times: 1.2 | round: 2}}`, `{{input.created | date: "dd/MM/yyyy"}}`. They work wherever templates already did: transform templates, HTTP URL, headers, query and body, notifications, loop templates, cache keys, prompts.
+- 33 functions in four groups. Text: `upper`, `lower`, `capitalize`, `trim`, `replace`, `truncate`, `slice`, `split`, `url_encode`, `length`, `default`, `json`. List: `first`, `last`, `join`, `reverse`, `sum`, `min`, `max`, `pluck`, `keys`. Number: `number`, `plus`, `minus`, `times`, `divided_by`, `modulo`, `round`, `floor`, `ceil`, `abs`. Date: `date`, `date_add`. Up to 8 per token.
+- `{{$now}}` is this instant (ISO 8601, UTC) and `{{$today}}` the day. `{{input.items.0.name}}` reads an item of a list by its position, counted from 0.
+- The **Map Data** picker (`{x}` beside a field) lists the functions by group and the two clock tokens: put the cursor in a `{{field}}` and click a function to add it. The preview now follows what is typed in the field.
+- A token whose function is unknown, gets the wrong kind of value or fails (a division by zero, a text that is not a date) is left in the text as it was written, and the preview names it as unresolved. A value shaped like a key is never passed through a function.
+- The functions are plain Rust over JSON values: no code is evaluated, whole-number arithmetic is checked for overflow, and every result is bounded (16 KiB of text, 1,000 items).
+- The n8n converter writes them: `$json.name.trim().toUpperCase()`, `$json.items.length`, `$json.items[0].name`, `$json.tags.join(", ")`, `.split`, `.replaceAll`, `.first()`, `.last()`, `.sum()`, `$now`, `$now.toFormat("yyyy-MM-dd")`. Arithmetic between fields, other methods and reads of other nodes are still reported.
+- Fixed: since the redesign the node editor covered the Map Data picker, which opened behind it and could not be clicked. The picker is now drawn above the editor.
+- Fixed: the preflight check named a variable with its functions (`REGION | upper`) as missing.
+- Behaviour change: a text that already held a token with a `|` and a function name from the list above (for example an example of another template language inside a prompt) was sent as written and is now worked out. `{{$now}}` and `{{$today}}` were also sent as written before.
+- No workflow schema change, no SQLite migration, no new dependency. `GET /api/expressions/functions` lists the functions.
+
 ### The n8n converter reads triggers, branches, expressions and data nodes; cron lists and ranges (Phase 61)
 - `POST /api/integrations/n8n/convert` (Explorer > Integrations > Convert an n8n workflow) now converts, where it used to leave a placeholder:
   - **Webhook** triggers, with path, method and response mode (`onReceived` → at once, `responseNode` → from a respond step); **Schedule** triggers, as `@every …` or a cron line.
