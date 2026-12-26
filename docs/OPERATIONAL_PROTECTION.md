@@ -1,0 +1,194 @@
+# Operational protection
+
+Audit of worker integrity, resource limits and data retention, done on
+`consolidate/v0.1-editor` at `66d3961` (after the pull requests of Phases 47,
+48 and 49). This page says what was found, what was changed, how each claim
+was tested, what was measured, and what is still open.
+
+SQLite `user_version` becomes 60 (the relay table gains the attempt's fencing
+token). Workflows stay on schema-26. SQLite stays the default store.
+
+A passing CI run is not the evidence here. Each finding below names the test
+that reproduces the problem on the old code or shows the fix holding.
+
+## 1. Findings
+
+| # | Finding | Status |
+| --- | --- | --- |
+| A | A sign-in that raced a member's removal could leave that member with a live session. | Reproduced, fixed |
+| B | Two `auth-entry --write` processes, or the CLI and the server, could lose each other's changes to the sign-in file. | Reproduced, fixed |
+| C | A member change was applied even when its audit entry could not be written, and refused attempts left no trace. | Confirmed by reading, fixed |
+| D | An owner demoted while their own change was waiting could still complete it. | Confirmed by reading, fixed |
+| E | A revoked session kept receiving token streams (run tokens, chat, Arena) until they ended. | Confirmed by reading, fixed |
+| F | A worker that lost its lease could keep writing live text, and its end marker, into the attempt that replaced it. | Reproduced, fixed |
+| G | The worker's relay queue had no bound, drained without a batch limit and discarded write errors silently. | Confirmed by reading, fixed |
+| H | Relayed text was deleted only when the next text was relayed: an idle system kept it indefinitely, and a backup copied it. | Confirmed by reading, fixed |
+| I | The end of a stream waited a guessed time for relayed text, and in a mixed setup could miss the last of it. | Confirmed by reading, fixed |
+| J | Expired cache entries stayed until that workspace's cache was next used. | Confirmed by reading, fixed |
+| K | Workflow-mode chat could answer with the user's own prompt, depending on how the nodes were named. | Reproduced, fixed |
+| L | "Audit events do not record the authenticated actor." | Refuted: they did, through the request actor set on every store call. The entry now also repeats the actor in its details. |
+| M | "Cancel does not reach a separate worker process." | Refuted: the worker polls the run's state in the store. Covered again by the new smoke. |
+
+Reproductions, on the code before this change:
+
+- **A**: 400 removals raced by four sign-in threads left 187, 187 and 199 live sessions of the removed member in three runs. Test: `a_removed_member_never_keeps_a_session_from_a_racing_sign_in` (now 0, with no settling time).
+- **B**: eight parallel `auth-entry mN editor --write` kept 3, 4, 4, 3 and 4 of 8 entries in five rounds. Now 8 of 8 (`tests/studio_phase50_identity_gate_smoke.py`).
+- **F**: an overtaken worker's `delta` and `abandon` rows were stored and would have been republished. Now refused: `a_worker_that_was_overtaken_cannot_write_into_the_new_attempt`.
+- **K**: a workflow whose model node is named `ask` (sorts before `start`) replied `go` to the message `go`.
+
+## 2. What changed
+
+### Members and sessions (`src/identity.rs`, `src/access_api.rs`)
+
+- Sign-in verifies the token and issues the session while holding the member table's read lock. A member change swaps the table and revokes sessions while holding its write lock. The two can no longer interleave.
+- Every member change runs under one edit lock inside the server and one advisory file lock (`<file>.lock`) shared with `reddington auth-entry --write`, so writers in other processes are serialized too.
+- The acting owner is checked again under the edit lock, against the members as they are at that moment. A session that was revoked or demoted in the meantime gets `403`.
+- The audit entry is written before the file is replaced, in the same store call. If it cannot be written, nothing changes: not the file, not the members, not the sessions. Refused and failed attempts are recorded too, with the actor, the outcome and the reason.
+- Token streams end within half a second of their session being revoked. Ending a stream drops its receiver, which stops the work feeding it.
+
+### Worker-to-server token relay (`src/run_token_relay.rs`, `src/token_streams.rs`)
+
+**Fencing.** Every relayed row carries the step's `epoch`, the token the queue already raises on each claim. A row is stored only if, in the same transaction, it belongs to the step's latest attempt. Text also needs that attempt in good standing: lease not expired, step not cancelled, dead-lettered or waiting for a retry. End markers need only the epoch, so an attempt can always say it ended. The server fences by epoch a second time when it republishes, for rows that were valid when written and overtaken before they were read. Readers get a `node_begin` event when a new attempt starts, and the canvas clears the old text.
+
+**Announcement in the claim.** In a `reddington worker` process, claiming a node that streams stores that attempt's `begin` row in the claim transaction itself. The announcement is atomic with the attempt.
+
+**Bounded queue.** The worker holds at most 2,048 events and 1 MiB of text on their way to the store, and writes at most 256 rows per transaction. When the queue is full, new text is dropped and remembered per attempt; the next write carries a `gap` marker and readers get a `gap` event ("live preview is incomplete"). Markers are never dropped. This is the backpressure policy: the model call is never slowed and memory never grows; the live preview is what gives. The step's stored output does not pass through this queue and is always complete.
+
+**Write failures.** A relay write that fails is retried twice (100 ms, 400 ms). Then its text becomes a gap, its markers are kept for the next write, and the failure is counted.
+
+**Exact end of stream.** A finished run's stream ends once every attempt of that run that announced itself has said `done` or `abandon` and the server has read every row, or after 2 s. An attempt that was overtaken is not waited for. A run executed inside the server has nothing pending and does not wait.
+
+**Stopping and dying.** A worker asked to stop hands over what it holds and marks its attempt abandoned (up to 2 s). A killed worker says nothing; the stream of its run still ends within the 2 s bound.
+
+**Memory on the server.** Live text kept for late readers is bounded per node (32 KiB), in total (8 MiB) and by number of runs (512; the longest-silent unwatched run is evicted first). A slow reader that falls behind is told so with a `gap` event and does not hold others back.
+
+### Retention (`token_streams::janitor`)
+
+A janitor runs on a timer for as long as the server does, whether or not anything else happens, and once immediately at start:
+
+- relayed text of finished runs is deleted two minutes after it was written; of runs that never finished, after one hour;
+- cache entries past their TTL are deleted in every workspace;
+- live text of unwatched runs is dropped from memory.
+
+`reddington backup` never copies relayed text.
+
+### One place for limits and counters (`src/ops_guard.rs`)
+
+Limits are read once at start from the environment. A value that is not a whole number inside its range stops the start, in the server and in a worker: a typo never silently removes a limit.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REDDINGTON_STREAM_QUEUE_EVENTS` | 2048 | Events a worker process holds on their way to the store |
+| `REDDINGTON_STREAM_QUEUE_BYTES` | 1048576 | Bytes of text those events hold |
+| `REDDINGTON_STREAM_BATCH_ROWS` | 256 | Rows per relay write |
+| `REDDINGTON_STREAM_RETAIN_SECS` | 120 | Keep time of relayed text of finished runs |
+| `REDDINGTON_STREAM_OPEN_RETAIN_SECS` | 3600 | Keep time of relayed text of runs that never finished |
+| `REDDINGTON_STREAM_RELAY_BYTES` | 16777216 | Bytes of relayed text the store holds in total |
+| `REDDINGTON_STREAM_RUNS` | 512 | Runs whose live text the server keeps in memory |
+| `REDDINGTON_STREAM_BYTES` | 8388608 | Bytes of live text the server keeps in memory |
+| `REDDINGTON_STREAM_IDLE_SECS` | 600 | Silence after which an unwatched run's live text is dropped |
+| `REDDINGTON_JANITOR_SECS` | 30 | Janitor interval |
+
+`GET /api/system/health` has a new `protection` section: the limits in force, counters of what the guards refused or dropped since the process started, the relay's size and its store-wide totals (`rows_refused_stale`, `bytes_dropped_full`, `rows_purged`, which include what worker processes were refused), and what the server holds in memory for live readers. Numbers only.
+
+## 3. The protection layer, and what future code inherits
+
+No new service and no model call is involved. Every check is deterministic Rust at the point of use.
+
+| Concern | Mechanism | New code gets it by |
+| --- | --- | --- |
+| Who may run a step | Lease, `epoch`, worker, deadline (`valid_lease`) | Using the queue: every claim is fenced |
+| Who may write live text | Relay rows fenced by `epoch` in the store and again in memory | Publishing through `LiveAttempt` |
+| Who may call an endpoint | Route policy closed by default (`access_roles::required_role`): a route nobody classified needs an owner | Adding a route: it is owner-only until classified |
+| Who may still receive a stream | Session checked while streaming (`token_streams::sse`) | Returning streams through `token_streams::sse` |
+| Member changes | One lock domain, audit before effect | Going through `Identity::edit_member` / `reload_members` |
+| Runaway loops | Step attempts (3) and dead-letter queue, loop `max_iterations`, agent iteration limit, sub-workflow depth, error-workflow recursion guard | Being a node: the engine applies them |
+| Token and cost budget | Provider and workspace budgets (Phase 23), reply cap of 32 KiB per call | Calling models through `workflow_model` |
+| Tools and plugins | Permission modes, approvals inbox, MCP approval receipts, shell and file tools confined to the workspace directory | Registering in the tool registry |
+| Outbound calls | SSRF protection, credential profiles that hold only variable names | Using the HTTP helpers |
+| Secrets | `api_key_env` only; leak scan on health output; smokes scan the SQLite file | Never storing a value, only a variable name |
+| Memory and storage | `ops_guard` limits, janitor, existing memory retention collector | Reading limits from `ops_guard` |
+| Visibility | `ops_guard` counters in `/api/system/health`, audit log | Counting through `ops_guard::count` |
+| Regression | Tests in section 4, in CI on every pull request | — |
+
+## 4. Tests
+
+| Where | What it shows |
+| --- | --- |
+| `src/identity.rs` (7 tests) | Sign-in against removal, role change and token rotation under contention: no stale session survives. Two owners acting at once: a demoted owner changes nothing. Audit or file failure: nothing changes. Eight outside writers plus server edits: nothing lost. |
+| `src/token_streams.rs` (11 tests) | Epoch fencing in memory, idempotent duplicates, memory bounds and accounting, eviction, a flooded queue staying inside its limits (62 MiB offered, 256 KiB limit), failed batch handling, streams ending on revocation. |
+| `src/ops_guard.rs` (4 tests) | Limits parse, out-of-range values refused. |
+| `tests/durable/phase50.rs` (14 tests) | Store-level adversarial cases: overtaken worker, expired lease, cancel, retry, late batch after finish, forged epochs, writers racing a takeover, full relay, exact pending check, retention, what a purge leaves in the files, backup, upgrade from version 59, cache expiry, chat reply. |
+| `tests/studio_phase50_identity_gate_smoke.py` | Real processes: eight parallel CLI writers; a viewer's stream cut on removal while the owner's continues; refused and applied changes in the audit log with actor and outcome; no token in the log. |
+| `tests/studio_phase50_relay_protection_smoke.py` | Real processes: a worker frozen with `SIGSTOP`, declared dead, replaced, then woken (its rows are refused; the new attempt's text is exactly the model's answer); a worker killed with `SIGKILL`; a worker stopped with `SIGTERM`; a model faster than a 4 KiB queue (in one run: preview 4,000 of 30,000 bytes, gap of 26,000, stored output whole); chat through a worker process; retention after a restart and while idle; a mixed setup; a bad limit refused. |
+
+The browser audit (`tests/studio_release_e2e.py`, 16 steps including the canvas interactions fixed in Phase 48) passes on this change.
+
+## 5. Measurements
+
+Release builds, one 4-vCPU cloud container, local mock model. `base` is `66d3961`. Each line is the range over the rounds run. These numbers describe this machine and these scripts; they are not a claim about other hardware.
+
+**Queue runtime** (`tests/runtime_benchmark.py`, 20-node workflow, four rounds each):
+
+| | base | this change |
+| --- | --- | --- |
+| Start until listening | 57–76 ms | 56–82 ms |
+| 1 client: mean latency | 114–121 ms | 107–131 ms |
+| 1 client: p95 / p99 | 138–143 / 142–145 ms | 119–151 / 128–188 ms |
+| 1 client: runs per second | 8.2–8.7 | 7.6–9.4 |
+| 8 clients, 4 workers: mean latency | 745–903 ms | 815–965 ms |
+| 8 clients, 4 workers: p95 / p99 | 800–1030 / 816–1049 ms | 878–1190 / 883–1216 ms |
+| 8 clients, 4 workers: runs per second | 8.8–10.7 | 8.2–9.8 |
+| Server CPU (8 clients) | 14.9–17.8 s | 16.2–18.9 s |
+| Server memory at start | 22.5–23.5 MiB | 24.5–25.5 MiB |
+| Server memory after the 8-client load | 31.2–31.6 MiB | 32.5–33.6 MiB |
+| Restart, verify and stop | 20–36 ms | 22–36 ms |
+
+The ranges overlap everywhere except memory. No speed-up or slow-down of the queue can be claimed from these runs. Memory is about 2 MiB higher from the start and does not grow with load; the process usually has one more thread. Two of the four rounds of this change ran on an intermediate build that differed from the final one only in the relay path, which this benchmark does not use.
+
+**Live text through worker processes** (`tests/streaming_benchmark.py --mode external`, 2 workers, 2 clients, 30 runs, 8,000-byte answer over 1 s, model's first chunk after a random 0–300 ms, three rounds each):
+
+| | base | this change |
+| --- | --- | --- |
+| Time to first token, mean | 403–424 ms | 366–374 ms |
+| Time to first token, p95 / p99 | 610–613 / 625–656 ms | 504–525 / 534–541 ms |
+| Stream completion, mean | 1958–1970 ms | 1703–1718 ms |
+| Stream completion, p95 / p99 | 2120–2138 / 2123–2160 ms | 1834–1894 / 1870–1949 ms |
+| Previews delivered whole | 30 of 30 | 30 of 30 |
+| Server CPU | 0.34–0.36 s | 0.35–0.39 s |
+| Worker CPU (both) | 1.83–1.92 s | 1.65–1.85 s |
+| Server peak memory | 24.4–24.6 MiB | 25.8–26.6 MiB |
+| Worker peak memory | 17.4–17.6 MiB | 19.0–19.7 MiB |
+| Relay rows written | 348–349 | 428–433 |
+
+Streams end about 0.25 s sooner, because the end is now read from the store, not guessed. First text arrives 30–60 ms sooner on average when the model's first chunk comes at an arbitrary moment. With a model whose first chunk always comes at the same instant, the base's fixed read cycle happened to line up with it, and this change measured 16–29 ms later on average over three rounds (207–212 ms against 225–236 ms). About a quarter more relay rows are written, and each process uses about 2 MiB more memory.
+
+**With local workers** (same script, `--mode local`): time to first token 244 ms against 236 ms mean, completion 1618 ms against 1610 ms. No difference. A server that runs its own workers writes nothing to the relay.
+
+**Tokens.** This change makes no model call and changes no prompt. It does not reduce or increase token use; nothing here was measured as a token saving.
+
+**Recovery.** A stream whose worker was killed ends 2.2–2.3 s after the run is cancelled. A frozen worker's step is taken over after the existing 15 s heartbeat limit (unchanged).
+
+## 6. What deletion means here
+
+- **Logical deletion**: the row is gone from the table. A purge does this.
+- **Expiry**: the janitor does the logical deletion on a timer, without anyone asking.
+- **Removal from the live database files**: the purge runs with SQLite's `secure_delete` (freed pages are overwritten with zeros) and then empties the write-ahead log when no other connection is holding it. The test `purged_text_is_no_longer_in_the_live_database_files` finds the text in the files before the purge and does not find it after.
+- **Not claimed**: that the text is unrecoverable. Earlier backups, file-system or volume snapshots, the operating system's cache, and blocks a storage device has remapped are outside what this process controls. If a second process holds the database open, the write-ahead log is emptied at its next checkpoint, not at once.
+- **Cryptographic erasure** (destroying a key so stored data becomes unreadable) is not implemented: the database is not encrypted at rest. See below.
+
+Relayed rows hold model output. Reddington never writes a credential there, but it cannot know what a model chose to say, which is why they are short-lived and kept out of backups. The same text is, by design, stored durably as the step's output.
+
+## 7. Open, and why
+
+| Item | Why it is open |
+| --- | --- |
+| Encryption at rest | Needs a new dependency (SQLCipher or equivalent) and a key-management decision. Owner decision. Until then, protect the data directory with file-system permissions and disk encryption. |
+| Retention of runs, step outputs, chat, agent traces, audit log, trigger history, dead-letter entries | These have no automatic expiry today; they are deleted only on request, where a delete exists. Choosing keep times changes what the product remembers. Owner decision; the janitor is the place to add them. |
+| Limits per user, per agent or per workflow | Limits are global and per run. Budgets (Phase 23) are per provider and workspace. |
+| CPU and memory limits of helper processes | Model, sandbox and MCP helpers have time limits and output caps, not cgroup limits. |
+| Anomaly detection | Counters are exposed; nothing alerts on them. |
+| Transport encryption | The server speaks plain HTTP and is meant to sit behind a TLS proxy. Unchanged. |
+| PostgreSQL | The optional PostgreSQL work lives on its own line of pull requests and is untouched. The relay and the janitor are SQLite code; they need a port when that line is merged. The pending multi-host gate is not affected or advanced by this change. |
+| Hermes isolation gate | Untouched. Nothing here relaxes it. |
+| Discord inbound, plugin signing, WASM plugins | As listed in `docs/RELEASE_READINESS.md`. |

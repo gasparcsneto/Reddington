@@ -148,7 +148,7 @@ def main():
             assert not [value for value in tokens.values() if value.encode() in blob], "a token reached SQLite"
             with sqlite3.connect(database) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                assert version == 59, version
+                assert version == 60, version
         finally:
             del os.environ["REDDINGTON_AUTH_FILE"]
 

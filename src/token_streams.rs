@@ -19,12 +19,13 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream};
 use reddington::model::Error;
+use reddington::ops_guard::{self, Counter};
 use reddington::ports::ExecutionQueue;
 use reddington::run_token_relay::{self as relay_store, Chunk};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::{Notify, broadcast, mpsc, watch};
@@ -34,79 +35,289 @@ const RUN_CHANNEL: usize = 512;
 const RUN_POLL: Duration = Duration::from_millis(300);
 /// How long a worker gathers text before writing one batch for the server.
 const RELAY_FLUSH: Duration = Duration::from_millis(120);
+/// Pauses before a failed relay write is tried again.
+const RELAY_RETRIES: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(400)];
 /// How often the server looks for relayed text while runs are active, and when idle.
 const BRIDGE_POLL: Duration = Duration::from_millis(200);
 const BRIDGE_IDLE_POLL: Duration = Duration::from_millis(1_000);
 const BRIDGE_ACTIVE: Duration = Duration::from_secs(10);
 const BRIDGE_BATCH: usize = 500;
-/// After a run ends, how long its last relayed text may still be on its way.
-const RELAY_MARGIN: Duration = Duration::from_millis(80);
+/// Once an attempt has announced itself, how often the server looks for its
+/// first text, and for how long, before it falls back to the normal pace.
+const BRIDGE_FIRST_TEXT_POLL: Duration = Duration::from_millis(40);
+const BRIDGE_FIRST_TEXT_WINDOW: Duration = Duration::from_millis(1_500);
+/// How many attempts' first text the server waits for at the faster pace at once.
+const BRIDGE_EXPECTING: usize = 256;
+/// The longest a finished run's stream waits for an attempt that announced
+/// itself and never said it was done, such as one whose worker was killed.
 const RELAY_SETTLE: Duration = Duration::from_secs(2);
 
 /// The newest relayed row the bridge has republished.
 static BRIDGE_CURSOR: AtomicI64 = AtomicI64::new(0);
-/// Whether any worker process has relayed text to this server.
-static RELAY_SEEN: AtomicBool = AtomicBool::new(false);
 
 fn bridge_wake() -> &'static Notify {
     static WAKE: OnceLock<Notify> = OnceLock::new();
     WAKE.get_or_init(Notify::new)
 }
 
-/// Call when a run has just ended, before closing its token stream: waits
-/// briefly for text a worker process relayed for it. A worker writes its last
-/// batch a moment after the step result, and the bridge reads it a moment
-/// later still. Returns at once when this server does all the work itself.
-pub(crate) async fn settle_relay(store: Store) {
-    if reddington::queue_workers::configured() > 0 && !RELAY_SEEN.load(Ordering::Relaxed) {
-        return;
-    }
-    tokio::time::sleep(RELAY_FLUSH + RELAY_MARGIN).await;
-    let Ok(latest) = db(store, |s| s.latest_run_token_chunk_id()).await else {
-        return;
-    };
+/// Call when a run has just ended, before closing its token stream: waits for
+/// text a worker process relayed for it. The wait is exact, not a guess: a
+/// worker process stores an attempt's `begin` before the model is called, so
+/// the store shows whether an attempt of this run is still due its `done`,
+/// and whether the bridge has read everything written so far. A run whose
+/// steps all ran in this process has nothing pending and returns at once.
+pub(crate) async fn settle_relay(store: Store, run_id: i64) {
     let deadline = std::time::Instant::now() + RELAY_SETTLE;
-    while BRIDGE_CURSOR.load(Ordering::Acquire) < latest && std::time::Instant::now() < deadline {
+    loop {
+        let read = BRIDGE_CURSOR.load(Ordering::Acquire);
+        let pending = db(store.clone(), move |s| {
+            s.run_token_relay_pending(run_id, read)
+        })
+        .await
+        .unwrap_or(false);
+        if !pending || std::time::Instant::now() >= deadline {
+            return;
+        }
         bridge_wake().notify_one();
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
 
-/// Set only in a `reddington worker` process: where run tokens go on their way to the server.
-static RELAY: OnceLock<mpsc::UnboundedSender<Chunk>> = OnceLock::new();
+/// What a worker process holds on its way to the server. Bounded in events
+/// and bytes: when it is full, new text is dropped and remembered as a gap,
+/// so a slow store or a very fast model costs preview, never memory.
+#[derive(Default)]
+struct RelayQueue {
+    chunks: VecDeque<Chunk>,
+    bytes: usize,
+    /// Bytes dropped per attempt since its last gap marker was sent.
+    gaps: BTreeMap<(i64, String, i64), u64>,
+}
 
-fn relay(run_id: i64, node_id: &str, kind: &'static str, text: &str) {
-    if let Some(sender) = RELAY.get() {
-        let _ = sender.send(Chunk {
+struct Relay {
+    queue: Mutex<RelayQueue>,
+    wake: Notify,
+}
+
+/// Set only in a `reddington worker` process.
+static RELAY: OnceLock<Relay> = OnceLock::new();
+
+impl RelayQueue {
+    /// Takes one event, or drops it when the queue is full. Only text is ever
+    /// dropped, and what is dropped is remembered as a gap for its attempt.
+    /// Markers are a few bytes each, at most three per attempt, and always fit.
+    fn offer(
+        &mut self,
+        limits: &ops_guard::Limits,
+        (run_id, node_id, epoch): (i64, &str, i64),
+        kind: &'static str,
+        text: &str,
+    ) -> bool {
+        if kind == relay_store::KIND_DELTA {
+            let joins = self.chunks.back().is_some_and(|last| {
+                last.kind == relay_store::KIND_DELTA
+                    && last.run_id == run_id
+                    && last.epoch == epoch
+                    && last.node_id == node_id
+                    && last.text.len() + text.len() <= relay_store::MAX_CHUNK_BYTES
+            });
+            if self.bytes + text.len() > limits.stream_queue_bytes
+                || (!joins && self.chunks.len() >= limits.stream_queue_events)
+            {
+                *self
+                    .gaps
+                    .entry((run_id, node_id.to_owned(), epoch))
+                    .or_default() += text.len() as u64;
+                return false;
+            }
+            self.bytes += text.len();
+            if joins {
+                self.chunks.back_mut().unwrap().text.push_str(text);
+                return true;
+            }
+        }
+        self.chunks.push_back(Chunk {
             run_id,
             node_id: node_id.to_owned(),
+            epoch,
             kind,
             text: text.to_owned(),
         });
+        true
+    }
+}
+
+fn relay(run_id: i64, node_id: &str, epoch: i64, kind: &'static str, text: &str) {
+    let Some(relay) = RELAY.get() else { return };
+    let kept = relay.queue.lock().unwrap().offer(
+        ops_guard::limits(),
+        (run_id, node_id, epoch),
+        kind,
+        text,
+    );
+    if kept {
+        relay.wake.notify_one();
+    } else {
+        ops_guard::count(Counter::PreviewBytesDropped, text.len() as u64);
+    }
+}
+
+/// Takes the next batch for one write: at most the row limit, followed by a
+/// gap marker for every attempt that lost text since its last marker.
+fn next_relay_batch(queue: &mut RelayQueue, rows: usize) -> Vec<Chunk> {
+    let take = queue.chunks.len().min(rows);
+    let mut batch: Vec<Chunk> = queue.chunks.drain(..take).collect();
+    queue.bytes -= batch.iter().map(|chunk| chunk.text.len()).sum::<usize>();
+    for ((run_id, node_id, epoch), dropped) in std::mem::take(&mut queue.gaps) {
+        batch.push(Chunk {
+            run_id,
+            node_id,
+            epoch,
+            kind: relay_store::KIND_GAP,
+            text: dropped.to_string(),
+        });
+    }
+    batch
+}
+
+/// A batch that could not be written: its text becomes gaps and its markers
+/// go back to the front, so the server still learns each attempt ended.
+fn requeue_failed_batch(queue: &mut RelayQueue, batch: Vec<Chunk>) {
+    for chunk in batch.into_iter().rev() {
+        match chunk.kind {
+            relay_store::KIND_DELTA => {
+                ops_guard::count(Counter::PreviewBytesDropped, chunk.text.len() as u64);
+                *queue
+                    .gaps
+                    .entry((chunk.run_id, chunk.node_id, chunk.epoch))
+                    .or_default() += chunk.text.len() as u64;
+            }
+            relay_store::KIND_GAP => {
+                *queue
+                    .gaps
+                    .entry((chunk.run_id, chunk.node_id, chunk.epoch))
+                    .or_default() += chunk.text.parse::<u64>().unwrap_or(0);
+            }
+            _ => queue.chunks.push_front(chunk),
+        }
     }
 }
 
 /// Makes this process hand its run tokens to the server through the store.
-/// Text is gathered for a moment and written as one batch, so a fast model
-/// costs a few writes a second, not one per token.
+/// Text is gathered for a moment and written as one bounded batch, so a fast
+/// model costs a few writes a second, not one per token.
 pub(crate) fn start_relay(store: Store) -> tokio::task::JoinHandle<()> {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
-    let _ = RELAY.set(sender);
+    let _ = RELAY.set(Relay {
+        queue: Mutex::default(),
+        wake: Notify::new(),
+    });
     tokio::spawn(async move {
-        while let Some(first) = receiver.recv().await {
-            let mut batch = vec![first];
-            tokio::time::sleep(RELAY_FLUSH).await;
-            while let Ok(next) = receiver.try_recv() {
-                batch.push(next);
+        let relay = RELAY.get().expect("relay was just set");
+        loop {
+            let empty = {
+                let queue = relay.queue.lock().unwrap();
+                queue.chunks.is_empty() && queue.gaps.is_empty()
+            };
+            if empty {
+                relay.wake.notified().await;
+                tokio::time::sleep(RELAY_FLUSH).await;
             }
-            let batch = relay_store::coalesce(batch);
-            // Losing a batch only costs live preview: the step's output is stored on its own.
-            let _ = db(store.clone(), move |s| {
-                s.append_run_token_chunks(&batch, now_ms())
-            })
-            .await;
+            flush_relay_batch(&store, relay).await;
         }
     })
+}
+
+async fn flush_relay_batch(store: &Store, relay: &'static Relay) {
+    let limits = ops_guard::limits();
+    let batch = next_relay_batch(&mut relay.queue.lock().unwrap(), limits.stream_batch_rows);
+    if batch.is_empty() {
+        return;
+    }
+    let mut pauses = RELAY_RETRIES.iter();
+    loop {
+        let attempt = batch.clone();
+        let written = db(store.clone(), move |s| {
+            s.append_run_token_chunks(&attempt, limits.stream_relay_bytes, now_ms())
+        })
+        .await;
+        match written {
+            Ok(appended) => {
+                ops_guard::count(Counter::StaleRelayRefused, appended.stale as u64);
+                ops_guard::count(Counter::PreviewBytesDropped, appended.dropped_bytes as u64);
+                return;
+            }
+            Err(_) => match pauses.next() {
+                Some(pause) => tokio::time::sleep(*pause).await,
+                None => {
+                    // The store is not taking writes. Live preview is lost for this batch;
+                    // the step's own result is written, and fails, on its own path.
+                    ops_guard::count(Counter::RelayWriteFailures, 1);
+                    requeue_failed_batch(&mut relay.queue.lock().unwrap(), batch);
+                    tokio::time::sleep(RELAY_RETRIES[1]).await;
+                    return;
+                }
+            },
+        }
+    }
+}
+
+/// Gives a stopping worker a moment to hand over what it still holds.
+pub(crate) async fn drain_relay(store: &Store, patience: Duration) {
+    let Some(relay) = RELAY.get() else { return };
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        let empty = {
+            let queue = relay.queue.lock().unwrap();
+            queue.chunks.is_empty() && queue.gaps.is_empty()
+        };
+        if empty || std::time::Instant::now() >= deadline {
+            return;
+        }
+        flush_relay_batch(store, relay).await;
+    }
+}
+
+/// The live text of one attempt of a node. Dropping it before `finish` (a
+/// cancelled run, a stopping worker) abandons that attempt, and only that one.
+pub(crate) struct LiveAttempt {
+    run_id: i64,
+    node_id: String,
+    epoch: i64,
+    ended: bool,
+}
+
+impl LiveAttempt {
+    /// Opens the live text of an attempt the worker has just claimed. In a
+    /// worker process the claim itself stored the attempt's `begin`, in the
+    /// same transaction, so the server already knows text is to come.
+    pub(crate) fn open(run_id: i64, node_id: &str, epoch: i64) -> Self {
+        hub_begin(run_id, node_id, epoch);
+        Self {
+            run_id,
+            node_id: node_id.to_owned(),
+            epoch,
+            ended: false,
+        }
+    }
+
+    /// A handle that publishes text of this attempt from another closure.
+    pub(crate) fn publisher(&self) -> impl Fn(&str) + Send + Sync + 'static + use<> {
+        let (run_id, node_id, epoch) = (self.run_id, self.node_id.clone(), self.epoch);
+        move |delta| publish_run(run_id, &node_id, epoch, delta)
+    }
+
+    pub(crate) fn finish(mut self) {
+        self.ended = true;
+        finish_run_node(self.run_id, &self.node_id, self.epoch);
+    }
+}
+
+impl Drop for LiveAttempt {
+    fn drop(&mut self) {
+        if !self.ended {
+            abandon_run_node(self.run_id, &self.node_id, self.epoch);
+        }
+    }
 }
 
 /// Republishes what worker processes relayed, so canvas and chat subscribers
@@ -120,6 +331,10 @@ pub(crate) async fn bridge(store: Store) {
     };
     BRIDGE_CURSOR.store(cursor, Ordering::Release);
     let mut last_seen = std::time::Instant::now() - BRIDGE_ACTIVE;
+    // A worker's claim stores the attempt's `begin` before the model is
+    // called, so the server knows whose first text is due and looks more
+    // often until it comes, for a short window per attempt.
+    let mut expecting: HashMap<(i64, String, i64), std::time::Instant> = HashMap::new();
     loop {
         let rows = db(store.clone(), move |s| {
             s.run_token_chunks_after(cursor, BRIDGE_BATCH)
@@ -128,7 +343,11 @@ pub(crate) async fn bridge(store: Store) {
         .unwrap_or_default();
         if rows.is_empty() {
             let active = last_seen.elapsed() < BRIDGE_ACTIVE || has_subscribers();
-            let pause = if active {
+            let now = std::time::Instant::now();
+            expecting.retain(|_, until| now < *until);
+            let pause = if !expecting.is_empty() {
+                BRIDGE_FIRST_TEXT_POLL
+            } else if active {
                 BRIDGE_POLL
             } else {
                 BRIDGE_IDLE_POLL
@@ -140,14 +359,34 @@ pub(crate) async fn bridge(store: Store) {
             continue;
         }
         last_seen = std::time::Instant::now();
-        RELAY_SEEN.store(true, Ordering::Relaxed);
         for row in rows {
             cursor = row.id;
+            // The hub fences by epoch again: a row that was valid when written
+            // may have been overtaken by a newer attempt before it was read.
             match row.kind.as_str() {
-                relay_store::KIND_BEGIN => begin_run_node(row.run_id, &row.node_id),
-                relay_store::KIND_DELTA => publish_run(row.run_id, &row.node_id, &row.text),
-                relay_store::KIND_DONE => finish_run_node(row.run_id, &row.node_id),
-                relay_store::KIND_ABANDON => abandon_run(row.run_id),
+                relay_store::KIND_BEGIN => {
+                    if expecting.len() < BRIDGE_EXPECTING {
+                        expecting.insert(
+                            (row.run_id, row.node_id.clone(), row.epoch),
+                            std::time::Instant::now() + BRIDGE_FIRST_TEXT_WINDOW,
+                        );
+                    }
+                    hub_begin(row.run_id, &row.node_id, row.epoch);
+                }
+                relay_store::KIND_DELTA => {
+                    if !expecting.is_empty() {
+                        expecting.remove(&(row.run_id, row.node_id.clone(), row.epoch));
+                    }
+                    hub_publish(row.run_id, &row.node_id, row.epoch, &row.text);
+                }
+                relay_store::KIND_DONE => hub_finish(row.run_id, &row.node_id, row.epoch, true),
+                relay_store::KIND_ABANDON => hub_finish(row.run_id, &row.node_id, row.epoch, false),
+                relay_store::KIND_GAP => {
+                    // Counted here too, so the server shows what its worker processes dropped.
+                    let dropped = row.text.parse().unwrap_or(0);
+                    ops_guard::count(Counter::PreviewBytesDropped, dropped);
+                    hub_gap(row.run_id, &row.node_id, row.epoch, dropped);
+                }
                 _ => {}
             }
         }
@@ -160,26 +399,103 @@ fn has_subscribers() -> bool {
         .runs
         .lock()
         .unwrap()
+        .map
         .values()
         .any(|tokens| tokens.sender.receiver_count() > 0)
 }
 
+/// Runs for as long as the server does, whether or not anything else
+/// happens: deletes relayed text past its keep time and cache entries past
+/// their TTL, and forgets live text nobody is watching. The first pass runs
+/// at once, which covers a restart.
+pub(crate) async fn janitor(store: Store) {
+    let limits = ops_guard::limits();
+    loop {
+        let purged = db(store.clone(), move |s| {
+            s.purge_run_token_chunks(
+                now_ms(),
+                limits.stream_retain_ms,
+                limits.stream_open_retain_ms,
+            )
+        })
+        .await
+        .unwrap_or(0);
+        ops_guard::count(Counter::RelayRowsPurged, purged as u64);
+        let expired = db(store.clone(), |s| {
+            s.purge_expired_cache_everywhere(now_ms())
+        })
+        .await
+        .unwrap_or(0);
+        ops_guard::count(Counter::CacheRowsPurged, expired as u64);
+        sweep(std::time::Instant::now());
+        ops_guard::count(Counter::JanitorPasses, 1);
+        tokio::time::sleep(Duration::from_millis(limits.janitor_interval_ms)).await;
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RunToken {
-    Delta { node_id: String, delta: String },
-    NodeDone { node_id: String },
+    /// A new attempt of the node started; text shown for an older one is void.
+    Begin {
+        node_id: String,
+        epoch: i64,
+    },
+    Delta {
+        node_id: String,
+        delta: String,
+    },
+    NodeDone {
+        node_id: String,
+    },
+    /// Some live text was dropped on the way; the stored output is unaffected.
+    Gap {
+        node_id: String,
+        dropped_bytes: u64,
+    },
+}
+
+/// The live text of the latest attempt of one node.
+struct NodeTokens {
+    epoch: i64,
+    text: String,
+    open: bool,
 }
 
 struct RunTokens {
     sender: broadcast::Sender<RunToken>,
-    backlog: BTreeMap<String, String>,
-    streaming: usize,
+    nodes: BTreeMap<String, NodeTokens>,
+    touched: std::time::Instant,
+}
+
+impl RunTokens {
+    fn open_nodes(&self) -> bool {
+        self.nodes.values().any(|node| node.open)
+    }
+
+    fn bytes(&self) -> usize {
+        self.nodes.values().map(|node| node.text.len()).sum()
+    }
+}
+
+#[derive(Default)]
+struct Runs {
+    map: HashMap<i64, RunTokens>,
+    /// Bytes of live text held across every run.
+    bytes: usize,
+}
+
+impl Runs {
+    fn forget(&mut self, run_id: i64) {
+        if let Some(tokens) = self.map.remove(&run_id) {
+            self.bytes -= tokens.bytes();
+        }
+    }
 }
 
 #[derive(Default)]
 struct Hub {
     cancels: Mutex<HashMap<String, watch::Sender<bool>>>,
-    runs: Mutex<HashMap<i64, RunTokens>>,
+    runs: Mutex<Runs>,
 }
 
 fn hub() -> &'static Hub {
@@ -239,58 +555,173 @@ pub(crate) fn cancel(id: &str) -> bool {
         .is_some_and(|sender| sender.send(true).is_ok())
 }
 
-fn entry(runs: &mut HashMap<i64, RunTokens>, run_id: i64) -> &mut RunTokens {
-    runs.entry(run_id).or_insert_with(|| RunTokens {
+fn entry(runs: &mut Runs, run_id: i64) -> &mut RunTokens {
+    if !runs.map.contains_key(&run_id) {
+        // A limit on how many runs hold live text at once: the one silent for
+        // longest goes first, preferring one nobody is watching.
+        while runs.map.len() >= ops_guard::limits().stream_runs {
+            let Some(oldest) = runs
+                .map
+                .iter()
+                .min_by_key(|(_, tokens)| (tokens.sender.receiver_count() > 0, tokens.touched))
+                .map(|(id, _)| *id)
+            else {
+                break;
+            };
+            runs.forget(oldest);
+            ops_guard::count(Counter::StreamRunsEvicted, 1);
+        }
+    }
+    let tokens = runs.map.entry(run_id).or_insert_with(|| RunTokens {
         sender: broadcast::channel(RUN_CHANNEL).0,
-        backlog: BTreeMap::new(),
-        streaming: 0,
-    })
+        nodes: BTreeMap::new(),
+        touched: std::time::Instant::now(),
+    });
+    tokens.touched = std::time::Instant::now();
+    tokens
 }
 
-pub(crate) fn begin_run_node(run_id: i64, node_id: &str) {
-    relay(run_id, node_id, relay_store::KIND_BEGIN, "");
-    let mut runs = hub().runs.lock().unwrap();
-    let tokens = entry(&mut runs, run_id);
-    tokens.streaming += 1;
-    tokens.backlog.remove(node_id);
+/// Fencing for live text. Returns whether `epoch` is the node's current
+/// attempt, starting it if it is newer than the one known. Anything from an
+/// older attempt is refused: a worker that lost its lease cannot write into
+/// the attempt that replaced it.
+fn admit(runs: &mut Runs, run_id: i64, node_id: &str, epoch: i64) -> bool {
+    let known = runs
+        .map
+        .get(&run_id)
+        .and_then(|tokens| tokens.nodes.get(node_id))
+        .map(|node| node.epoch);
+    match known {
+        Some(current) if epoch < current => {
+            ops_guard::count(Counter::StaleStreamDropped, 1);
+            false
+        }
+        Some(current) if epoch == current => true,
+        _ => {
+            let freed = {
+                let tokens = entry(runs, run_id);
+                let freed = tokens.nodes.get(node_id).map_or(0, |node| node.text.len());
+                tokens.nodes.insert(
+                    node_id.to_owned(),
+                    NodeTokens {
+                        epoch,
+                        text: String::new(),
+                        open: true,
+                    },
+                );
+                let _ = tokens.sender.send(RunToken::Begin {
+                    node_id: node_id.to_owned(),
+                    epoch,
+                });
+                freed
+            };
+            runs.bytes -= freed;
+            true
+        }
+    }
 }
 
-pub(crate) fn publish_run(run_id: i64, node_id: &str, delta: &str) {
-    relay(run_id, node_id, relay_store::KIND_DELTA, delta);
+fn hub_begin(run_id: i64, node_id: &str, epoch: i64) {
     let mut runs = hub().runs.lock().unwrap();
+    admit(&mut runs, run_id, node_id, epoch);
+}
+
+fn hub_publish(run_id: i64, node_id: &str, epoch: i64, delta: &str) {
+    let mut runs = hub().runs.lock().unwrap();
+    if !admit(&mut runs, run_id, node_id, epoch) {
+        return;
+    }
+    // Text kept for readers that join late is bounded per node and overall.
+    // Past either bound the text still reaches whoever is watching now.
+    let room = runs.bytes + delta.len() <= ops_guard::limits().stream_bytes;
     let tokens = entry(&mut runs, run_id);
-    let text = tokens.backlog.entry(node_id.to_owned()).or_default();
-    if text.len() + delta.len() <= MAX_BACKLOG_BYTES {
-        text.push_str(delta);
+    let node = tokens.nodes.get_mut(node_id).expect("admitted node");
+    let kept = room && node.text.len() + delta.len() <= MAX_BACKLOG_BYTES;
+    if kept {
+        node.text.push_str(delta);
     }
     let _ = tokens.sender.send(RunToken::Delta {
         node_id: node_id.to_owned(),
         delta: delta.to_owned(),
     });
+    if kept {
+        runs.bytes += delta.len();
+    }
 }
 
-pub(crate) fn finish_run_node(run_id: i64, node_id: &str) {
-    relay(run_id, node_id, relay_store::KIND_DONE, "");
+/// Ends the node's current attempt. `completed` is false when the attempt
+/// was dropped (cancelled run, stopped worker) and so has no result to show.
+fn hub_finish(run_id: i64, node_id: &str, epoch: i64, completed: bool) {
     let mut runs = hub().runs.lock().unwrap();
-    let Some(tokens) = runs.get_mut(&run_id) else {
+    let Some(tokens) = runs.map.get_mut(&run_id) else {
         return;
     };
-    tokens.streaming = tokens.streaming.saturating_sub(1);
-    let _ = tokens.sender.send(RunToken::NodeDone {
-        node_id: node_id.to_owned(),
-    });
-    if tokens.streaming == 0 && tokens.sender.receiver_count() == 0 {
-        runs.remove(&run_id);
+    match tokens.nodes.get_mut(node_id) {
+        Some(node) if node.epoch == epoch => node.open = false,
+        Some(_) => {
+            ops_guard::count(Counter::StaleStreamDropped, 1);
+            return;
+        }
+        None => return,
     }
+    tokens.touched = std::time::Instant::now();
+    if completed {
+        let _ = tokens.sender.send(RunToken::NodeDone {
+            node_id: node_id.to_owned(),
+        });
+    }
+    if !tokens.open_nodes() && tokens.sender.receiver_count() == 0 {
+        runs.forget(run_id);
+    }
+}
+
+fn hub_gap(run_id: i64, node_id: &str, epoch: i64, dropped_bytes: u64) {
+    let runs = hub().runs.lock().unwrap();
+    let current = runs
+        .map
+        .get(&run_id)
+        .and_then(|tokens| tokens.nodes.get(node_id))
+        .is_some_and(|node| node.epoch == epoch);
+    if current && let Some(tokens) = runs.map.get(&run_id) {
+        let _ = tokens.sender.send(RunToken::Gap {
+            node_id: node_id.to_owned(),
+            dropped_bytes,
+        });
+    }
+}
+
+/// Starts the live text of one attempt (`epoch`) of a node.
+#[cfg(test)]
+pub(crate) fn begin_run_node(run_id: i64, node_id: &str, epoch: i64) {
+    relay(run_id, node_id, epoch, relay_store::KIND_BEGIN, "");
+    hub_begin(run_id, node_id, epoch);
+}
+
+pub(crate) fn publish_run(run_id: i64, node_id: &str, epoch: i64, delta: &str) {
+    relay(run_id, node_id, epoch, relay_store::KIND_DELTA, delta);
+    hub_publish(run_id, node_id, epoch, delta);
+}
+
+pub(crate) fn finish_run_node(run_id: i64, node_id: &str, epoch: i64) {
+    relay(run_id, node_id, epoch, relay_store::KIND_DONE, "");
+    hub_finish(run_id, node_id, epoch, true);
+}
+
+/// Ends an attempt whose step was dropped mid-stream. Only that attempt: a
+/// worker that was overtaken cannot end the stream of the attempt after it.
+pub(crate) fn abandon_run_node(run_id: i64, node_id: &str, epoch: i64) {
+    relay(run_id, node_id, epoch, relay_store::KIND_ABANDON, "");
+    hub_finish(run_id, node_id, epoch, false);
 }
 
 pub(crate) fn subscribe_run(run_id: i64) -> (Vec<(String, String)>, broadcast::Receiver<RunToken>) {
     let mut runs = hub().runs.lock().unwrap();
     let tokens = entry(&mut runs, run_id);
     let backlog = tokens
-        .backlog
+        .nodes
         .iter()
-        .map(|(node, text)| (node.clone(), text.clone()))
+        .filter(|(_, node)| !node.text.is_empty())
+        .map(|(id, node)| (id.clone(), node.text.clone()))
         .collect();
     (backlog, tokens.sender.subscribe())
 }
@@ -298,10 +729,44 @@ pub(crate) fn subscribe_run(run_id: i64) -> (Vec<(String, String)>, broadcast::R
 pub(crate) fn release_run(run_id: i64) {
     let mut runs = hub().runs.lock().unwrap();
     if runs
+        .map
         .get(&run_id)
-        .is_some_and(|tokens| tokens.streaming == 0 && tokens.sender.receiver_count() == 0)
+        .is_some_and(|tokens| !tokens.open_nodes() && tokens.sender.receiver_count() == 0)
     {
-        runs.remove(&run_id);
+        runs.forget(run_id);
+    }
+}
+
+/// What this process holds in memory for live readers. Numbers only.
+pub(crate) fn stats() -> Value {
+    let runs = hub().runs.lock().unwrap();
+    json!({
+        "runs": runs.map.len(),
+        "bytes": runs.bytes,
+        "readers": runs.map.values().map(|tokens| tokens.sender.receiver_count()).sum::<usize>(),
+        "cancellable_streams": hub().cancels.lock().unwrap().len(),
+    })
+}
+
+/// Forgets live text nobody is watching: runs with no attempt in progress,
+/// and runs silent past the idle limit, whose worker most likely died.
+fn sweep(now: std::time::Instant) {
+    let idle = Duration::from_millis(ops_guard::limits().stream_idle_ms as u64);
+    let mut runs = hub().runs.lock().unwrap();
+    let gone: Vec<(i64, bool)> = runs
+        .map
+        .iter()
+        .filter(|(_, tokens)| tokens.sender.receiver_count() == 0)
+        .filter_map(|(id, tokens)| {
+            let silent = now.saturating_duration_since(tokens.touched) >= idle;
+            (!tokens.open_nodes() || silent).then_some((*id, tokens.open_nodes()))
+        })
+        .collect();
+    for (run_id, was_open) in gone {
+        runs.forget(run_id);
+        if was_open {
+            ops_guard::count(Counter::StreamRunsEvicted, 1);
+        }
     }
 }
 
@@ -320,29 +785,39 @@ pub(crate) async fn run_cancelled(store: Store, run_id: i64) {
     }
 }
 
-/// Forgets the nodes of a run whose step was dropped mid-stream.
-pub(crate) fn abandon_run(run_id: i64) {
-    relay(run_id, "", relay_store::KIND_ABANDON, "");
-    let mut runs = hub().runs.lock().unwrap();
-    if let Some(tokens) = runs.get_mut(&run_id) {
-        tokens.streaming = 0;
-        if tokens.sender.receiver_count() == 0 {
-            runs.remove(&run_id);
-        }
-    }
-}
-
 pub(crate) fn event(name: &str, payload: Value) -> SseEvent {
     SseEvent::default().event(name).data(payload.to_string())
 }
 
+/// How often an open stream checks that its session is still valid.
+const SESSION_POLL: Duration = Duration::from_millis(500);
+
+/// An event stream that ends when its events do, or as soon as the session
+/// that opened it is revoked (sign-out, a newer sign-in, removal or a role
+/// change). Ending it drops the receiver, which stops the work feeding it.
 pub(crate) fn sse(
     receiver: mpsc::Receiver<SseEvent>,
+    access: Access,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
-    let stream = stream::unfold(receiver, |mut receiver| async move {
-        receiver.recv().await.map(|event| (Ok(event), receiver))
-    });
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Sse::new(guarded(receiver, access)).keep_alive(KeepAlive::default())
+}
+
+fn guarded<T: Send + 'static>(
+    receiver: mpsc::Receiver<T>,
+    access: Access,
+) -> impl Stream<Item = Result<T, Infallible>> {
+    stream::unfold((receiver, access), |(mut receiver, access)| async move {
+        loop {
+            if !access.active() {
+                ops_guard::count(Counter::StreamsRevoked, 1);
+                return None;
+            }
+            tokio::select! {
+                event = receiver.recv() => return event.map(|event| (Ok(event), (receiver, access))),
+                _ = tokio::time::sleep(SESSION_POLL) => {}
+            }
+        }
+    })
 }
 
 pub(crate) fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
@@ -373,12 +848,22 @@ async fn cancel_stream(
     Ok(Json(json!({"stream_id": id, "cancelled": true})))
 }
 
-fn token_event(token: RunToken) -> SseEvent {
+pub(crate) fn token_event(token: RunToken) -> SseEvent {
     match token {
+        RunToken::Begin { node_id, epoch } => {
+            event("node_begin", json!({"node_id": node_id, "attempt": epoch}))
+        }
         RunToken::Delta { node_id, delta } => {
             event("token", json!({"node_id": node_id, "delta": delta}))
         }
         RunToken::NodeDone { node_id } => event("node_done", json!({"node_id": node_id})),
+        RunToken::Gap {
+            node_id,
+            dropped_bytes,
+        } => event(
+            "gap",
+            json!({"node_id": node_id, "dropped_bytes": dropped_bytes}),
+        ),
     }
 }
 
@@ -406,7 +891,15 @@ async fn watch_run_tokens(
                 _ = sender.closed() => break,
                 token = tokens.recv() => match token {
                     Ok(token) => Some(token),
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                        // This reader fell behind; others are unaffected. Say so and go on.
+                        ops_guard::count(Counter::StreamReadersLagged, 1);
+                        let gap = event("gap", json!({"skipped_events": skipped}));
+                        if sender.send(gap).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
                 _ = tokio::time::sleep(RUN_POLL) => None,
@@ -422,7 +915,7 @@ async fn watch_run_tokens(
                 Err(_) => break,
             };
             if !matches!(state.as_str(), "queued" | "running" | "waiting_human") {
-                settle_relay(store.clone()).await;
+                settle_relay(store.clone(), id).await;
                 while let Ok(token) = tokens.try_recv() {
                     let _ = sender.send(token_event(token)).await;
                 }
@@ -435,7 +928,7 @@ async fn watch_run_tokens(
         drop(tokens);
         release_run(id);
     });
-    Ok(sse(receiver))
+    Ok(sse(receiver, access))
 }
 
 #[cfg(test)]
@@ -454,36 +947,345 @@ mod tests {
         assert!(!cancel(&id));
     }
 
+    fn delta(node: &str, text: &str) -> RunToken {
+        RunToken::Delta {
+            node_id: node.into(),
+            delta: text.into(),
+        }
+    }
+
+    fn drain(receiver: &mut broadcast::Receiver<RunToken>) -> Vec<RunToken> {
+        std::iter::from_fn(|| receiver.try_recv().ok()).collect()
+    }
+
     #[test]
     fn run_tokens_reach_subscribers_and_late_joiners_get_a_snapshot() {
         let run = -41;
-        begin_run_node(run, "ask");
         let (backlog, mut live) = subscribe_run(run);
         assert!(backlog.is_empty());
-        publish_run(run, "ask", "Hel");
-        publish_run(run, "ask", "lo");
+        begin_run_node(run, "ask", 1);
+        publish_run(run, "ask", 1, "Hel");
+        publish_run(run, "ask", 1, "lo");
         assert_eq!(
-            live.try_recv().unwrap(),
-            RunToken::Delta {
-                node_id: "ask".into(),
-                delta: "Hel".into()
-            }
+            drain(&mut live),
+            vec![
+                RunToken::Begin {
+                    node_id: "ask".into(),
+                    epoch: 1
+                },
+                delta("ask", "Hel"),
+                delta("ask", "lo"),
+            ]
         );
         let (late, late_live) = subscribe_run(run);
         assert_eq!(late, vec![("ask".to_owned(), "Hello".to_owned())]);
-        finish_run_node(run, "ask");
-        assert!(hub().runs.lock().unwrap().contains_key(&run));
+        finish_run_node(run, "ask", 1);
+        assert!(hub().runs.lock().unwrap().map.contains_key(&run));
         drop((live, late_live));
         release_run(run);
-        assert!(!hub().runs.lock().unwrap().contains_key(&run));
+        assert!(!hub().runs.lock().unwrap().map.contains_key(&run));
     }
 
     #[test]
     fn idle_run_entries_are_dropped_when_the_node_finishes() {
         let run = -42;
-        begin_run_node(run, "ask");
-        publish_run(run, "ask", "x");
-        finish_run_node(run, "ask");
-        assert!(!hub().runs.lock().unwrap().contains_key(&run));
+        begin_run_node(run, "ask", 1);
+        publish_run(run, "ask", 1, "x");
+        finish_run_node(run, "ask", 1);
+        assert!(!hub().runs.lock().unwrap().map.contains_key(&run));
+    }
+
+    /// A worker that lost its lease keeps publishing after the step was taken
+    /// over. Nothing it sends reaches the new attempt: not text, not the end
+    /// of the stream, not a gap marker.
+    #[test]
+    fn an_overtaken_attempt_cannot_touch_the_attempt_that_replaced_it() {
+        let run = -43;
+        let (_, mut live) = subscribe_run(run);
+        begin_run_node(run, "ask", 1);
+        publish_run(run, "ask", 1, "old ");
+        begin_run_node(run, "ask", 2);
+        publish_run(run, "ask", 2, "new ");
+        let refused = ops_guard::counted(Counter::StaleStreamDropped);
+        publish_run(run, "ask", 1, "STALE ");
+        begin_run_node(run, "ask", 1);
+        finish_run_node(run, "ask", 1);
+        abandon_run_node(run, "ask", 1);
+        hub_gap(run, "ask", 1, 99);
+        publish_run(run, "ask", 2, "text");
+        assert!(ops_guard::counted(Counter::StaleStreamDropped) >= refused + 4);
+        assert_eq!(
+            drain(&mut live),
+            vec![
+                RunToken::Begin {
+                    node_id: "ask".into(),
+                    epoch: 1
+                },
+                delta("ask", "old "),
+                RunToken::Begin {
+                    node_id: "ask".into(),
+                    epoch: 2
+                },
+                delta("ask", "new "),
+                delta("ask", "text"),
+            ]
+        );
+        // A late reader sees only the current attempt, still in progress.
+        let (snapshot, late) = subscribe_run(run);
+        assert_eq!(snapshot, vec![("ask".to_owned(), "new text".to_owned())]);
+        finish_run_node(run, "ask", 2);
+        assert_eq!(
+            drain(&mut live),
+            vec![RunToken::NodeDone {
+                node_id: "ask".into()
+            }]
+        );
+        drop((live, late));
+        release_run(run);
+    }
+
+    /// Repeated or reordered events of the current attempt are harmless:
+    /// a second `begin` does not erase text, and text before `begin` starts the attempt.
+    #[test]
+    fn duplicate_and_early_events_of_the_current_attempt_are_idempotent() {
+        let run = -44;
+        let (_, mut live) = subscribe_run(run);
+        publish_run(run, "ask", 3, "a");
+        begin_run_node(run, "ask", 3);
+        publish_run(run, "ask", 3, "b");
+        finish_run_node(run, "ask", 3);
+        finish_run_node(run, "ask", 3);
+        assert_eq!(
+            drain(&mut live),
+            vec![
+                RunToken::Begin {
+                    node_id: "ask".into(),
+                    epoch: 3
+                },
+                delta("ask", "a"),
+                delta("ask", "b"),
+                RunToken::NodeDone {
+                    node_id: "ask".into()
+                },
+                RunToken::NodeDone {
+                    node_id: "ask".into()
+                },
+            ]
+        );
+        let (snapshot, late) = subscribe_run(run);
+        assert_eq!(snapshot, vec![("ask".to_owned(), "ab".to_owned())]);
+        drop((live, late));
+        release_run(run);
+    }
+
+    /// Bytes this run holds, and whether the hub's total still equals the sum over all runs.
+    fn held(run: i64) -> (usize, bool) {
+        let runs = hub().runs.lock().unwrap();
+        let total: usize = runs.map.values().map(RunTokens::bytes).sum();
+        (
+            runs.map.get(&run).map_or(0, RunTokens::bytes),
+            total == runs.bytes,
+        )
+    }
+
+    /// Text kept for late readers is bounded per node; a watcher still gets everything.
+    #[test]
+    fn kept_text_is_bounded_and_accounted_while_watchers_get_it_all() {
+        let run = -45;
+        let (_, mut live) = subscribe_run(run);
+        let piece = "x".repeat(1024);
+        for _ in 0..40 {
+            publish_run(run, "ask", 1, &piece);
+        }
+        assert_eq!(drain(&mut live).len(), 41);
+        let (snapshot, late) = subscribe_run(run);
+        assert_eq!(snapshot[0].1.len(), MAX_BACKLOG_BYTES);
+        assert_eq!(held(run), (MAX_BACKLOG_BYTES, true));
+        // A new attempt frees what the old one held.
+        begin_run_node(run, "ask", 2);
+        assert_eq!(held(run), (0, true));
+        publish_run(run, "ask", 2, "abc");
+        assert_eq!(held(run), (3, true));
+        finish_run_node(run, "ask", 2);
+        drop((live, late));
+        release_run(run);
+        assert_eq!(held(run), (0, true));
+    }
+
+    /// The janitor forgets finished runs nobody watches, and runs whose
+    /// attempt never ended once they have been silent past the idle limit.
+    #[test]
+    fn the_sweep_forgets_unwatched_runs_that_ended_or_went_silent() {
+        let (ended, silent, watched) = (-46, -47, -48);
+        begin_run_node(silent, "ask", 1);
+        publish_run(silent, "ask", 1, "partial");
+        let (_, watching) = subscribe_run(watched);
+        begin_run_node(watched, "ask", 1);
+        {
+            // An ended run that still has an entry: its last reader left without releasing it.
+            let (_, reader) = subscribe_run(ended);
+            begin_run_node(ended, "ask", 1);
+            finish_run_node(ended, "ask", 1);
+            drop(reader);
+        }
+        let now = std::time::Instant::now();
+        sweep(now);
+        let known = |run: i64| hub().runs.lock().unwrap().map.contains_key(&run);
+        assert!(!known(ended) && known(silent) && known(watched));
+        let idle = Duration::from_millis(ops_guard::limits().stream_idle_ms as u64);
+        let evicted = ops_guard::counted(Counter::StreamRunsEvicted);
+        sweep(now + idle + Duration::from_secs(1));
+        assert!(!known(silent), "a run silent past the limit kept its text");
+        assert!(known(watched), "a run someone is watching was forgotten");
+        assert!(ops_guard::counted(Counter::StreamRunsEvicted) > evicted);
+        drop(watching);
+        finish_run_node(watched, "ask", 1);
+    }
+
+    #[test]
+    fn a_full_relay_queue_drops_text_as_gaps_and_keeps_every_marker() {
+        let mut queue = RelayQueue::default();
+        let chunk = |kind: &'static str, text: &str| Chunk {
+            run_id: 9,
+            node_id: "ask".into(),
+            epoch: 4,
+            kind,
+            text: text.into(),
+        };
+        queue.chunks.extend([
+            chunk(relay_store::KIND_BEGIN, ""),
+            chunk(relay_store::KIND_DELTA, "kept"),
+            chunk(relay_store::KIND_DELTA, "more"),
+            chunk(relay_store::KIND_DONE, ""),
+        ]);
+        queue.bytes = 8;
+        queue.gaps.insert((9, "ask".into(), 4), 120);
+        // A batch never exceeds its row limit, and gap markers ride along.
+        let first = next_relay_batch(&mut queue, 2);
+        assert_eq!(
+            first
+                .iter()
+                .map(|chunk| (chunk.kind, chunk.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("begin", ""), ("delta", "kept"), ("gap", "120")]
+        );
+        assert_eq!(
+            (queue.chunks.len(), queue.bytes, queue.gaps.len()),
+            (2, 4, 0)
+        );
+        // The write fails: the text becomes a gap, the marker goes back in front.
+        requeue_failed_batch(&mut queue, first);
+        assert_eq!(queue.gaps[&(9, "ask".to_owned(), 4)], 124);
+        assert_eq!(
+            queue
+                .chunks
+                .iter()
+                .map(|chunk| chunk.kind)
+                .collect::<Vec<_>>(),
+            vec!["begin", "delta", "done"]
+        );
+        assert_eq!(queue.bytes, 4);
+    }
+
+    /// Saturation: a model floods the queue while nothing drains it (the store
+    /// is not taking writes). Memory held stays under the limits however much
+    /// arrives, every dropped byte is accounted for, and markers still fit.
+    #[test]
+    fn a_flooded_relay_queue_stays_inside_its_limits() {
+        let limits = ops_guard::Limits {
+            stream_queue_events: 64,
+            stream_queue_bytes: 256 * 1024,
+            ..ops_guard::Limits::default()
+        };
+        let mut queue = RelayQueue::default();
+        let piece = "0123456789abcdef".repeat(64);
+        let (mut offered, mut kept) = (0usize, 0usize);
+        // Sixteen attempts take turns, which defeats joining and fills the event limit too.
+        for round in 0..4_000 {
+            for attempt in 0..16 {
+                offered += piece.len();
+                if queue.offer(
+                    &limits,
+                    (attempt, "ask", 1),
+                    relay_store::KIND_DELTA,
+                    &piece,
+                ) {
+                    kept += piece.len();
+                }
+            }
+            if round % 500 == 0 {
+                assert!(queue.offer(&limits, (round, "ask", 1), relay_store::KIND_DONE, ""));
+            }
+        }
+        assert_eq!(offered, 4_000 * 16 * 1_024);
+        assert!(queue.bytes <= limits.stream_queue_bytes, "{}", queue.bytes);
+        assert_eq!(queue.bytes, kept);
+        let markers = queue
+            .chunks
+            .iter()
+            .filter(|chunk| chunk.kind == relay_store::KIND_DONE)
+            .count();
+        assert_eq!(markers, 8);
+        assert!(
+            queue.chunks.len() <= limits.stream_queue_events + markers,
+            "{}",
+            queue.chunks.len()
+        );
+        assert_eq!(queue.gaps.values().sum::<u64>() as usize, offered - kept);
+        assert_eq!(
+            queue.gaps.len(),
+            16,
+            "one gap counter per attempt, not per dropped event"
+        );
+        // Draining returns everything in bounded batches and leaves the queue empty.
+        let mut drained = 0;
+        loop {
+            let batch = next_relay_batch(&mut queue, 32);
+            if batch.is_empty() {
+                break;
+            }
+            assert!(batch.len() <= 32 + 16);
+            drained += batch
+                .iter()
+                .filter(|chunk| chunk.kind == relay_store::KIND_DELTA)
+                .map(|chunk| chunk.text.len())
+                .sum::<usize>();
+        }
+        assert_eq!((drained, queue.bytes, queue.chunks.len()), (kept, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_stream_ends_as_soon_as_its_session_is_revoked() {
+        use futures_util::StreamExt;
+        let revoked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let access = Access::for_test(revoked.clone());
+        let (sender, receiver) = mpsc::channel::<u8>(4);
+        let mut stream = Box::pin(guarded(receiver, access));
+        sender.send(1).await.unwrap();
+        assert_eq!(stream.next().await, Some(Ok(1)));
+        revoked.store(true, Ordering::Release);
+        sender.send(2).await.unwrap();
+        // The event queued after the revocation is never delivered.
+        let ended = tokio::time::timeout(Duration::from_secs(3), stream.next()).await;
+        assert_eq!(ended, Ok(None));
+        // Ending the stream drops the receiver, which stops whatever feeds it.
+        drop(stream);
+        assert!(sender.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_silent_stream_also_ends_when_its_session_is_revoked() {
+        use futures_util::StreamExt;
+        let revoked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (_sender, receiver) = mpsc::channel::<u8>(4);
+        let mut stream = Box::pin(guarded(receiver, Access::for_test(revoked.clone())));
+        let waiting = tokio::spawn(async move { stream.next().await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished());
+        let before = ops_guard::counted(Counter::StreamsRevoked);
+        revoked.store(true, Ordering::Release);
+        let ended = tokio::time::timeout(SESSION_POLL * 4, waiting).await;
+        assert_eq!(ended.unwrap().unwrap(), None);
+        assert!(ops_guard::counted(Counter::StreamsRevoked) > before);
     }
 }

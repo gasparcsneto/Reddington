@@ -82,8 +82,10 @@ def measure(args):
     return {
         "build": args.build, "runs": args.runs, "nodes": args.nodes,
         "concurrent_clients": args.concurrency, "server_bind_ready_ms": round(startup * 1000, 2),
-        "latency_ms": {"median": round(statistics.median(times), 2),
-                       "p95": round(statistics.quantiles(times, n=20, method="inclusive")[18], 2)},
+        "latency_ms": {"mean": round(statistics.fmean(times), 2),
+                       "median": round(statistics.median(times), 2),
+                       "p95": round(statistics.quantiles(times, n=20, method="inclusive")[18], 2),
+                       "p99": round(statistics.quantiles(times, n=100, method="inclusive")[98], 2)},
         "completed_runs_per_second": round(args.runs / elapsed, 2),
         "server_cpu_seconds": round((final_cpu - idle_cpu) / os.sysconf("SC_CLK_TCK"), 3),
         "server_rss_kib": {"before": idle_rss, "after": final_rss},

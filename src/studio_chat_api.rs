@@ -227,7 +227,9 @@ async fn post_message(
     operator(&access, &identity)?;
     // The same endpoint streams when the client asks for server-sent events.
     if crate::studio_live_api::wants_sse(&headers) {
-        return Ok(stream_message(store, id, draft).await?.into_response());
+        return Ok(stream_message(store, id, draft, access)
+            .await?
+            .into_response());
     }
     let (session, user, content, attachments) =
         admit_user_message(store.clone(), &id, draft).await?;
@@ -447,6 +449,16 @@ fn forward(sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
     let _ = sender.try_send(token_streams::event(name, payload));
 }
 
+/// Forwards a workflow run's live text to the chat: its tokens, the start of
+/// a retried attempt, and a notice when part of the preview was dropped.
+fn forward_token(sender: &mpsc::Sender<SseEvent>, token: Option<RunToken>) {
+    if let Some(token) = token
+        && !matches!(token, RunToken::NodeDone { .. })
+    {
+        let _ = sender.try_send(token_streams::token_event(token));
+    }
+}
+
 async fn stream_model_turn(
     store: Store,
     session: &ChatSession,
@@ -534,9 +546,7 @@ async fn stream_workflow_turn(
             _ = handle.cancelled(), if !cancelled => true,
             _ = sender.closed(), if !cancelled => true,
             token = tokens.recv() => {
-                if let Ok(RunToken::Delta { node_id, delta }) = token {
-                    forward(sender, "token", json!({"node_id": node_id, "delta": delta}));
-                }
+                forward_token(sender, token.ok());
                 continue;
             }
             _ = tokio::time::sleep(Duration::from_millis(40)) => false,
@@ -554,11 +564,9 @@ async fn stream_workflow_turn(
         }
     };
     // Text still on its way, including from a separate worker process, is forwarded before the reply.
-    token_streams::settle_relay(store.clone()).await;
+    token_streams::settle_relay(store.clone(), run_id).await;
     while let Ok(token) = tokens.try_recv() {
-        if let RunToken::Delta { node_id, delta } = token {
-            forward(sender, "token", json!({"node_id": node_id, "delta": delta}));
-        }
+        forward_token(sender, Some(token));
     }
     drop(tokens);
     token_streams::release_run(run_id);
@@ -590,13 +598,14 @@ async fn post_message_stream(
     Json(draft): Json<ChatMessageDraft>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     operator(&access, &identity)?;
-    stream_message(store, id, draft).await
+    stream_message(store, id, draft, access).await
 }
 
 async fn stream_message(
     store: Store,
     id: String,
     draft: ChatMessageDraft,
+    access: Access,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     let (session, user, content, attachments) =
         admit_user_message(store.clone(), &id, draft).await?;
@@ -667,7 +676,7 @@ async fn stream_message(
         };
         let _ = sender.send(last).await;
     });
-    Ok(token_streams::sse(receiver))
+    Ok(token_streams::sse(receiver, access))
 }
 
 async fn fork_session(

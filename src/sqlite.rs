@@ -114,6 +114,9 @@ pub struct SqliteStore {
     pub(crate) connection: Connection,
     pub(crate) files_root: PathBuf,
     pub(crate) audit_actor: Option<(String, String)>,
+    /// Set in a `reddington worker` process: each claim of a node that
+    /// streams model text also stores that attempt's relay `begin`.
+    pub(crate) announces_streams: bool,
 }
 
 impl From<rusqlite::Error> for Error {
@@ -360,6 +363,7 @@ impl SqliteStore {
             connection,
             files_root,
             audit_actor: None,
+            announces_streams: false,
         })
     }
 
@@ -939,6 +943,7 @@ impl ExecutionQueue for SqliteStore {
         tx.commit()?;
         let _ = self.capture_open_failures(now);
         self.resume_subworkflows(now)?;
+        let announces_streams = self.announces_streams;
         let tx = self.write()?;
         let row = tx
             .query_row(
@@ -1065,6 +1070,9 @@ impl ExecutionQueue for SqliteStore {
         )?;
         crate::workflow_resilience::mark_started(&tx, run_id, &node_id, now)?;
         crate::queue_workers::record_claim(&tx, worker, now)?;
+        if announces_streams && crate::run_token_relay::streams(node.kind) {
+            crate::run_token_relay::announce(&tx, run_id, &node_id, epoch + 1, now)?;
+        }
         tx.commit()?;
         self.refresh_delegation_traces(run_id, now)?;
         Ok(Some(Claim {

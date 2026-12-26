@@ -1639,43 +1639,37 @@ async fn work(store: Store, id: String) {
         };
         // Cancelling the run drops the step future, which kills any model,
         // HTTP or sandbox helper process the step still has in flight.
-        // Nodes that call models through their own logic stream each call's text
-        // to the canvas, as `llm` nodes do.
+        // Every node that calls a model streams its text to the canvas. `llm`
+        // publishes its one call itself; the others stream each call their own
+        // logic makes. Either way the attempt is opened here, so that it is
+        // always closed: finished when the step settles, abandoned if the
+        // step is dropped first.
         let live_node = match &claimed {
-            Ok(Some(claim))
-                if matches!(
-                    claim.node.kind,
-                    NodeKind::Agent
-                        | NodeKind::Crew
-                        | NodeKind::Router
-                        | NodeKind::Compare
-                        | NodeKind::Loop
-                ) =>
-            {
-                Some(claim.node.id.clone())
-            }
+            Ok(Some(claim)) if reddington::run_token_relay::streams(claim.node.kind) => Some((
+                claim.node.id.clone(),
+                claim.epoch,
+                claim.node.kind == NodeKind::Llm,
+            )),
             _ => None,
         };
         // The step future is large: it lives on the heap so wrapping it stays cheap.
         let settle = Box::pin(settle_claim(store.clone(), claimed));
         let step = async move {
-            let Some(node_id) = live_node else {
+            let Some((node_id, epoch, publishes_itself)) = live_node else {
                 return settle.await;
             };
-            token_streams::begin_run_node(run_id, &node_id);
-            let target = node_id.clone();
-            reddington::workflow_model::with_live_tokens(
-                move |delta| token_streams::publish_run(run_id, &target, delta),
-                settle,
-            )
-            .await;
-            token_streams::finish_run_node(run_id, &node_id);
+            let attempt = token_streams::LiveAttempt::open(run_id, &node_id, epoch);
+            if publishes_itself {
+                settle.await;
+            } else {
+                reddington::workflow_model::with_live_tokens(attempt.publisher(), settle).await;
+            }
+            attempt.finish();
         };
+        // Dropping the step on a cancel also abandons its live text, for that attempt only.
         tokio::select! {
             _ = step => {}
-            _ = token_streams::run_cancelled(store.clone(), run_id) => {
-                token_streams::abandon_run(run_id);
-            }
+            _ = token_streams::run_cancelled(store.clone(), run_id) => {}
             _ = heartbeat(store.clone(), id.clone()) => {}
         }
         last_beat = now_ms();
@@ -2531,14 +2525,13 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             let outcome = match prepared {
                 Ok(request) => {
                     let (run_id, node_id) = (claim.run_id, claim.node.id.clone());
-                    token_streams::begin_run_node(run_id, &node_id);
+                    let epoch = claim.epoch;
                     let streamed = reddington::workflow_model::dispatch_stream(
                         &request,
-                        |delta| token_streams::publish_run(run_id, &node_id, delta),
+                        |delta| token_streams::publish_run(run_id, &node_id, epoch, delta),
                         token_streams::run_cancelled(store.clone(), run_id),
                     )
                     .await;
-                    token_streams::finish_run_node(run_id, &node_id);
                     match streamed {
                         Ok(reddington::workflow_model::StreamEnd::Completed(text)) => {
                             let repaired =
@@ -3230,15 +3223,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if worker_only {
         let store = Arc::new(Mutex::new(database));
         // The server is another process: hand it this worker's model text through the store.
+        reddington::ops_guard::configure()?;
+        // Each claim of a streaming node announces its attempt to the server, in the claim itself.
+        store.lock().unwrap().announce_streams();
         let _relay = token_streams::start_relay(store.clone());
         println!("Reddington worker {worker_id}");
         tokio::select! {
             _ = work(store.clone(), worker_id.clone()) => {}
             _ = shutdown_signal() => {}
         }
+        // Stopping dropped the step in hand; hand over what it had streamed and its end marker.
+        token_streams::drain_relay(&store, Duration::from_secs(2)).await;
         let _ = db(store, move |s| s.worker_stopped(&worker_id, now_ms())).await;
         return Ok(());
     }
+    reddington::ops_guard::configure()?;
     let identity = identity::Identity::load()?;
     let routine_profiles = profile_routines_supervisor::load(identity.as_deref())?;
     let workflow_scheduling = workflow_schedule_supervisor::load(identity.is_some())?;
@@ -3312,6 +3311,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let channel_worker = tokio::spawn(channel_gateways_api::supervise(store.clone()));
     // Model text from separate `reddington worker` processes reaches canvas and chat through this.
     let token_bridge = tokio::spawn(token_streams::bridge(store.clone()));
+    // Runs on a timer whether or not anything else happens: retention must not wait for activity.
+    let token_janitor = tokio::spawn(token_streams::janitor(store.clone()));
     let trigger_scheduler = studio_triggers_api::scheduler_enabled()
         .then(|| tokio::spawn(studio_triggers_api::run_scheduler(store.clone())));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
@@ -3361,6 +3362,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = workspace_routine_worker.await;
     channel_worker.abort();
     token_bridge.abort();
+    token_janitor.abort();
     if let Some(schedule_worker) = schedule_worker {
         schedule_worker.abort();
         let _ = schedule_worker.await;

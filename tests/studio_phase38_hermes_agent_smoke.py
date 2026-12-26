@@ -261,7 +261,7 @@ def main():
                      "workflow": agent_flow("p38-bad", "spin", ["fs_list"], max_tool_iterations=99)})
 
             version = sqlite3.connect(Path(tmp) / "phase38.sqlite").execute("PRAGMA user_version").fetchone()[0]
-            assert version == 59, version
+            assert version == 60, version
     finally:
         mock.shutdown()
     print(json.dumps({"studio_phase38_hermes_agent": "passed"}))

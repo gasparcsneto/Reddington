@@ -20,7 +20,8 @@ class Phase43ContractTests(unittest.TestCase):
         self.assertIn("failed.length || problems.length ? 1 : 0", audit)
 
     def test_changelog_and_readiness_match_the_code(self):
-        version = re.search(r"SCHEMA_VERSION: i64 = (\d+)", (ROOT / "src" / "studio_packages.rs").read_text()).group(1)
+        # The last migration in the chain sets the version the changelog must name.
+        version = re.search(r"SCHEMA_VERSION: i64 = (\d+)", (ROOT / "src" / "run_token_relay.rs").read_text()).group(1)
         changelog = (ROOT / "CHANGELOG.md").read_text()
         self.assertIn(f"`user_version` is {version}", changelog)
         self.assertIn("## Unreleased", changelog)

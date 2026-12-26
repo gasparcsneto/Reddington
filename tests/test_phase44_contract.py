@@ -19,11 +19,17 @@ class Phase44ContractTests(unittest.TestCase):
     def test_the_worker_scopes_every_model_node_and_keeps_the_step_on_the_heap(self):
         main = (ROOT / "src" / "main.rs").read_text()
         scope = main[main.index("let live_node = match &claimed"):main.index("last_beat = now_ms();", main.index("let live_node"))]
-        for kind in ("Agent", "Crew", "Router", "Compare", "Loop"):
-            self.assertRegex(scope, rf"NodeKind::{kind}\b")
+        # Which kinds stream is decided in one place, shared with the claim that announces the attempt.
+        relay = (ROOT / "src" / "run_token_relay.rs").read_text()
+        streams = relay[relay.index("pub fn streams("):]
+        streams = streams[:streams.index("\n}\n")]
+        for kind in ("Llm", "Agent", "Crew", "Router", "Compare", "Loop"):
+            self.assertRegex(streams, rf"\b{kind}\b")
+        self.assertIn("run_token_relay::streams(claim.node.kind)", scope)
         self.assertIn("Box::pin(settle_claim(", scope)
         self.assertIn("with_live_tokens(", scope)
-        self.assertLess(scope.index("begin_run_node"), scope.index("finish_run_node"))
+        # The attempt is opened before the step runs and closed after it; dropping it abandons it.
+        self.assertLess(scope.index("LiveAttempt::open("), scope.index("attempt.finish()"))
         # Cancelling still drops the whole step, which kills the provider call.
         self.assertRegex(scope, r"_ = token_streams::run_cancelled\(")
 

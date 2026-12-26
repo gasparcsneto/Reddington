@@ -88,6 +88,14 @@ steps overlap across four workers.
 
 To repeat: `REDDINGTON_WORKERS=4 python3 tests/runtime_benchmark.py --build release --runs 200 --concurrency 8 --nodes 20`.
 
+## Operational protection
+
+A security audit of member management, worker streaming and data retention,
+with its fixes, adversarial tests and before/after measurements, is in
+`docs/OPERATIONAL_PROTECTION.md`. Its section 7 lists what is still open and
+needs the owner: encryption at rest, retention of run and chat history, and
+per-user limits.
+
 ## Before a release
 
 Done on this branch:
@@ -95,7 +103,7 @@ Done on this branch:
 - [x] All phase smokes and the browser audit green in CI
 - [x] `CHANGELOG.md` with what changed and the known limits
 - [x] Secret hygiene checked by the smokes: no key, token or password in API responses, exports, packages or the SQLite file
-- [x] Migrations bring a fresh database to 58; upgrades from `user_version` 1, 9–14 and 27 are covered by Rust tests. Upgrades from versions 28–57 are not tested one by one
+- [x] Migrations bring a fresh database to 60; upgrades from `user_version` 1, 9–14, 27 and 59 are covered by Rust tests. Upgrades from versions 28–58 are not tested one by one
 
 Needs the owner:
 

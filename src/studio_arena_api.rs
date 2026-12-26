@@ -197,7 +197,7 @@ async fn run_arena_stream(
         };
         let _ = sender.send(last).await;
     });
-    Ok(token_streams::sse(receiver))
+    Ok(token_streams::sse(receiver, access))
 }
 
 async fn list_runs(

@@ -727,7 +727,7 @@ Rules:
 
 ## Phase 49 token streaming from a separate worker process
 
-SQLite `user_version` becomes 59 (one new table, `run_token_chunks`); workflows stay on schema-26.
+SQLite `user_version` became 59 with this phase (one new table, `run_token_chunks`); workflows stay on schema-26. Phase 50 below hardened this relay: read it for fencing, limits and retention.
 
 With `REDDINGTON_WORKER=external` the server executes nothing itself and one or more `reddington worker` processes do the work, sharing only the SQLite file. Until now the canvas and chat showed such a run's model text only when the step finished. Now the text streams as it does with local workers, through the same `GET /api/runs/{id}/tokens/stream` and chat streams; no client changes.
 
@@ -735,13 +735,30 @@ How it travels:
 
 1. The worker gathers the text of each model call for about 120 ms and appends it to `run_token_chunks` as one row, so a fast model costs a few small writes a second, not one per token.
 2. The server reads new rows about five times a second while runs are active (once a second when idle) and republishes them to its subscribers.
-3. When a run ends, its stream waits a moment (about 200 ms, at most 2 s) for the last relayed text before sending `end`.
+3. When a run ends, its stream waits for that run's relayed text before sending `end`: until the worker's end marker for each attempt has been read, at most 2 s.
 
 Things to know:
 
 - Expect text to appear roughly 0.2–0.4 s later than with local workers.
-- Rows are a short-lived relay, not a record. They are deleted five minutes after they are written (on the next relay write), and the step's final output is stored as before. They hold model output only, never a credential.
+- Rows are a short-lived relay, not a record. A janitor deletes them on a timer (two minutes after they are written, by default), and the step's final output is stored as before. They hold model output only; Reddington never writes a credential there, but it cannot know what a model chose to say.
 - A server that runs its own workers writes nothing to this table, and its streams end without the extra wait.
 - Cancelling a run already reached a worker process (it watches the run's state in the store) and still stops the model call in flight.
-- If a worker process dies in the middle of a model call, the partial text stays on screen until the run is retried or ends.
-- In a mixed setup (local workers plus separate worker processes), the very first run a separate worker executes after the server starts may end its stream without its last fraction of a second of text; the stored output is complete.
+- If a worker process dies in the middle of a model call, the partial text stays on screen until the step is retried (the stream then says a new attempt began and the old text is cleared) or the run ends.
+
+## Phase 50 operational protection
+
+SQLite `user_version` becomes 60 (the relay table gains the attempt's fencing token); workflows stay on schema-26. The audit behind this phase, its tests, its measurements and what is still open are in `docs/OPERATIONAL_PROTECTION.md`.
+
+What an operator notices:
+
+- **Member changes.** A removed, demoted or re-tokened member is signed out at once, and any run, chat or Arena stream they had open ends within half a second. A change is refused, and nothing is touched, if its audit entry cannot be written. Refused attempts appear in the audit log with who tried and why. `reddington auth-entry --write` and the Studio can be used at the same time without losing entries; both take a lock file next to the sign-in file (`<file>.lock`).
+- **Retried nodes.** When a step is retried, the token stream sends `node_begin` with the new attempt and the canvas clears the old attempt's text.
+- **Incomplete preview.** If live text is dropped under load, the stream sends `gap` and the canvas preview says so in its tooltip. The node's stored output is complete.
+- **Workers that stop or die.** A worker asked to stop hands over its last text first. If a worker dies, its step is taken over after the usual 15 s, and nothing the dead or frozen worker sends afterwards is accepted.
+- **Retention.** Relayed text is deleted two minutes after it is written (one hour for a run that never finished), and expired cache entries are deleted, on a timer that does not depend on activity. Backups carry no relayed text.
+- **Limits.** `REDDINGTON_STREAM_*` and `REDDINGTON_JANITOR_SECS` (listed in `.env.example`) tune the bounds. A value outside its range stops the server or worker from starting.
+- **Health.** `GET /api/system/health` has a `protection` section with the limits in force and counters of what was refused, dropped or purged.
+
+Token stream events are now `snapshot`, `node_begin`, `token`, `gap`, `node_done` and `end`. Clients that ignore unknown events keep working.
+
+Not done here, and why, is listed in section 7 of `docs/OPERATIONAL_PROTECTION.md`: encryption at rest, retention of runs and chat history, per-user quotas.

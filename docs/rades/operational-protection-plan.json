@@ -1,0 +1,168 @@
+{
+  "objective": "Auditar e proteger a comunicação entre workers, o uso de memória e a retenção de dados sensíveis, como camada permanente de proteção operacional, sem alterar os planos e gates anteriores.",
+  "tasks": [
+    {
+      "id": "OP-INSPECT",
+      "title": "Inspecionar o repositório, os PRs empilhados e as orientações de supervisão",
+      "acceptance": "Riscos classificados como reproduzidos, confirmados por leitura ou refutados, com a evidência de cada um",
+      "role": "Security",
+      "priority": 1,
+      "after": []
+    },
+    {
+      "id": "OP-BASELINE",
+      "title": "Medir o estado anterior",
+      "acceptance": "Benchmarks de fila e de streaming no binário base, com média, p95 e p99",
+      "role": "Engineer",
+      "priority": 2,
+      "after": [
+        "OP-INSPECT"
+      ]
+    },
+    {
+      "id": "OP-IDENTITY-RACE",
+      "title": "Unir emissão de sessão e alteração de membros no mesmo domínio de sincronização",
+      "acceptance": "Login concorrente com remoção, troca de papel e rotação de token não deixa sessão viva; teste falha no código anterior",
+      "role": "Security",
+      "priority": 3,
+      "after": [
+        "OP-INSPECT"
+      ]
+    },
+    {
+      "id": "OP-IDENTITY-ATOMIC",
+      "title": "Tornar atômica a edição de membros entre CLI e HTTP e revalidar o autor sob o lock",
+      "acceptance": "Oito escritas paralelas preservam oito entradas; owner rebaixado não conclui alteração",
+      "role": "Security",
+      "priority": 4,
+      "after": [
+        "OP-IDENTITY-RACE"
+      ]
+    },
+    {
+      "id": "OP-AUDIT-TRAIL",
+      "title": "Registrar auditoria antes do efeito e registrar tentativas recusadas",
+      "acceptance": "Falha de auditoria ou de escrita não altera arquivo, membros nem sessões; ator e resultado em cada evento; nenhum token no log",
+      "role": "Security",
+      "priority": 5,
+      "after": [
+        "OP-IDENTITY-ATOMIC"
+      ]
+    },
+    {
+      "id": "OP-STREAM-REVOCATION",
+      "title": "Encerrar streams de tokens quando a sessão é revogada",
+      "acceptance": "Stream do membro removido termina em menos de 2 s e o do owner continua",
+      "role": "Security",
+      "priority": 6,
+      "after": [
+        "OP-IDENTITY-RACE"
+      ]
+    },
+    {
+      "id": "OP-RELAY-FENCING",
+      "title": "Fencing por tentativa no relay de tokens",
+      "acceptance": "Linhas de worker ultrapassado, com lease expirado, cancelado ou em retry são recusadas na mesma transação; worker congelado e reativado não contamina a nova tentativa",
+      "role": "Security",
+      "priority": 7,
+      "after": [
+        "OP-INSPECT"
+      ]
+    },
+    {
+      "id": "OP-RELAY-BOUNDS",
+      "title": "Limitar fila, lote e memória do streaming e sinalizar preview incompleto",
+      "acceptance": "Fila inundada permanece dentro dos limites; evento gap com bytes descartados; saída durável completa",
+      "role": "Engineer",
+      "priority": 8,
+      "after": [
+        "OP-RELAY-FENCING"
+      ]
+    },
+    {
+      "id": "OP-RELAY-COMPLETION",
+      "title": "Substituir a espera heurística por marcador de conclusão por tentativa",
+      "acceptance": "Fim de stream lido do store; worker morto não prende o stream além do limite; setup misto entrega o texto inteiro",
+      "role": "Engineer",
+      "priority": 9,
+      "after": [
+        "OP-RELAY-FENCING"
+      ]
+    },
+    {
+      "id": "OP-RETENTION",
+      "title": "Retenção por temporizador, independente de atividade",
+      "acceptance": "Linhas removidas após restart e com o sistema ocioso; backup sem relay; cache expirado removido; teste do que resta nos arquivos após a purga",
+      "role": "Security",
+      "priority": 10,
+      "after": [
+        "OP-RELAY-FENCING"
+      ]
+    },
+    {
+      "id": "OP-GUARD",
+      "title": "Centralizar limites e contadores de proteção",
+      "acceptance": "Limites validados na partida, valor inválido recusado, seção protection em /api/system/health",
+      "role": "Engineer",
+      "priority": 11,
+      "after": [
+        "OP-RELAY-BOUNDS",
+        "OP-RETENTION"
+      ]
+    },
+    {
+      "id": "OP-BENCH",
+      "title": "Medir depois e comparar",
+      "acceptance": "Mesmos scripts nos dois binários, várias rodadas, sem alegar ganho fora do ruído",
+      "role": "Engineer",
+      "priority": 12,
+      "after": [
+        "OP-BASELINE",
+        "OP-GUARD",
+        "OP-RELAY-COMPLETION"
+      ]
+    },
+    {
+      "id": "OP-REGRESSION",
+      "title": "Revalidar fases anteriores no resultado",
+      "acceptance": "Suíte Rust, testes Python, todos os smokes da CI e a auditoria de navegador do Canvas passam",
+      "role": "Engineer",
+      "priority": 13,
+      "after": [
+        "OP-BENCH",
+        "OP-AUDIT-TRAIL",
+        "OP-STREAM-REVOCATION"
+      ]
+    },
+    {
+      "id": "OP-ENCRYPTION-AT-REST",
+      "title": "Decidir criptografia em repouso e gestão de chave",
+      "acceptance": "Decisão do proprietário sobre dependência e chave; sem ela, descarte criptográfico não é oferecido",
+      "role": "Owner",
+      "priority": 20,
+      "after": [
+        "OP-REGRESSION"
+      ]
+    },
+    {
+      "id": "OP-RETENTION-POLICY",
+      "title": "Definir prazos de retenção para execuções, chat, traces, auditoria e histórico",
+      "acceptance": "Prazos escolhidos pelo proprietário e aplicados pelo janitor",
+      "role": "Owner",
+      "priority": 21,
+      "after": [
+        "OP-REGRESSION"
+      ]
+    },
+    {
+      "id": "OP-QUOTAS",
+      "title": "Decidir limites por usuário, agente e workflow",
+      "acceptance": "Modelo de cotas aprovado pelo proprietário",
+      "role": "Owner",
+      "priority": 22,
+      "after": [
+        "OP-REGRESSION"
+      ]
+    }
+  ]
+}

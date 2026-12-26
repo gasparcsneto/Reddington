@@ -111,6 +111,9 @@ pub struct SystemHealth {
     pub runtime: RuntimeHealth,
     /// Execution queue and worker concurrency numbers.
     pub queue: serde_json::Value,
+    /// Operational protection: the limits in force, what the guards refused
+    /// or dropped since this process started, and the state of the token relay.
+    pub protection: serde_json::Value,
     pub env: Vec<EnvStatus>,
 }
 
@@ -166,6 +169,11 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
                 .map(|elapsed| elapsed.as_millis() as i64)
                 .unwrap_or(0),
         )?,
+        protection: {
+            let mut protection = crate::ops_guard::snapshot();
+            protection["relay"] = store.run_token_relay_health()?;
+            protection
+        },
         env: env_status(),
     };
     reject_leaked_secrets(&report)?;
