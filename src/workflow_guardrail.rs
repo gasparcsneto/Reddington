@@ -704,7 +704,10 @@ fn redact_prefixed(text: &str, prefix: &str, hits: &mut Vec<String>) -> String {
     let lower_chars: Vec<char> = lower.chars().collect();
     let needle_chars: Vec<char> = needle.chars().collect();
     while index < chars.len() {
-        if index + needle_chars.len() <= chars.len()
+        // A prefix inside a word (`risk-assessment`, `network-policy`) starts no credential.
+        let inside_a_word = index > 0 && chars[index - 1].is_ascii_alphanumeric();
+        if !inside_a_word
+            && index + needle_chars.len() <= chars.len()
             && lower_chars[index..index + needle_chars.len()] == needle_chars
         {
             let mut end = index + needle_chars.len();
@@ -1127,6 +1130,19 @@ pub fn pii_safe_template() -> crate::workflow_resilience::WorkflowTemplate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_that_contain_a_key_prefix_are_left_alone() {
+        let binding = GuardrailBinding::default();
+        let key = format!("sk-{}", "x1Y2".repeat(6));
+        let plain =
+            "a risk-assessment of the network-policy and a task-management framework-agnostic";
+        let mut input = Payload::new();
+        input.insert("prompt".into(), json!(format!("{plain} with {key}")));
+        let output = apply_guardrail(&binding, &input, false).unwrap();
+        let prompt = output["prompt"].as_str().unwrap();
+        assert_eq!(prompt, format!("{plain} with [REDACTED_SECRET]"));
+    }
 
     #[test]
     fn redacts_email_cpf_card_and_secret() {

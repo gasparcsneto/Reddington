@@ -1012,3 +1012,19 @@ Limits:
 - A step carries one payload of at most 64 KiB. These operations work on a list inside it; they do not page through thousands of rows. For larger data use a `data_table` node and query it.
 - A document that uses a list operation with `schema_version` 26 or lower is refused, with the version it needs. Documents of schema 1–26 stay valid and run as before.
 - There is no node for date and time, hashing, or comparing two datasets yet.
+
+## Phase 58 words that contain a key prefix
+
+Reddington refuses or redacts text that looks like a credential before storing it: chat messages and titles, transform and template output, knowledge documents, eval output, run event previews, and what the guardrail node passes on. Until this phase the rule for API keys was "contains `sk-`", which is also true of `task-1`, `risk-free`, `disk-usage`, `Flask-Login` and `mask-image`.
+
+The rule is now: `sk-` counts where a key could start — at the start of the text or after a character that is not a letter or a digit — and only when a letter or digit follows. The guardrail node applies the same boundary to its prefixes (`sk-`, `rk-`, `ghp_`, `xoxb-`, `xoxp-`, `AKIA`), so `risk-assessment` and `framework-agnostic` pass through whole (they used to come out as `ri[REDACTED_SECRET]` and `framewo[REDACTED_SECRET]`).
+
+What still stops or is replaced, as before: `sk-…` after a space, a quote, `=` or `:`; `api_key=`; `authorization:`; `Bearer ` followed by anything.
+
+What this check never covered, and still does not:
+
+- A workflow document is not scanned as a whole. A literal key typed into a `set` field or an `llm` prompt is saved as typed.
+- A run keeps the input it was started with, whatever it contains.
+- The words `Bearer ` and `authorization:` are matched anywhere, so a sentence about "Bearer tokens" can still be refused.
+
+Keep keys out of documents: name an environment variable in a credential profile and let the node resolve it at run time.

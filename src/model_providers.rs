@@ -823,11 +823,26 @@ impl SqliteStore {
     }
 }
 
+/// Whether `text` holds `prefix` where a credential could start: at the start
+/// of the text or after a character that is not an ASCII letter or digit, and
+/// followed by one. A word that merely contains the prefix (`task-1`,
+/// `risk-free`, `Flask-Login`, `network-policy` for `rk-`) is not a credential,
+/// and neither is the prefix on its own in a sentence about keys.
+pub fn starts_credential(text: &str, prefix: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(prefix).any(|(at, _)| {
+        let before = at.checked_sub(1).map(|index| bytes[index]);
+        let after = bytes.get(at + prefix.len());
+        !before.is_some_and(|byte| byte.is_ascii_alphanumeric())
+            && after.is_some_and(u8::is_ascii_alphanumeric)
+    })
+}
+
 pub fn contains_secret_material(value: &str) -> bool {
     let lowered = value.to_ascii_lowercase();
     lowered.contains("api_key=")
         || lowered.contains("authorization:")
-        || value.contains("sk-")
+        || starts_credential(value, "sk-")
         || value.contains("Bearer ")
 }
 
@@ -835,6 +850,41 @@ pub fn contains_secret_material(value: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_word_that_contains_the_prefix_is_not_a_secret() {
+        for plain in [
+            "a risk-free task-list",
+            "Flask-Login questions",
+            "mask-image is a CSS property",
+            "disk-usage, desk-side, kiosk-mode, ask-me",
+            "keys of that provider start with \"sk-\".",
+            "sk-",
+            "{\"label\":\"task-1\"}",
+        ] {
+            assert!(!contains_secret_material(plain), "{plain}");
+        }
+        let key = format!("sk-{}", "x1Y2".repeat(6));
+        for secret in [
+            key.clone(),
+            format!("the key is {key}."),
+            format!("{{\"token\":\"{key}\"}}"),
+            format!("key={key}"),
+            format!("task-1 then\n{key}"),
+            "sk-test".to_owned(),
+            "token sk-secret".to_owned(),
+            "api_key=abc".to_owned(),
+            "Authorization: Basic abc".to_owned(),
+            "Bearer abc".to_owned(),
+        ] {
+            assert!(contains_secret_material(&secret), "{secret}");
+        }
+        assert!(!starts_credential(
+            "network-policy and framework-agnostic",
+            "rk-"
+        ));
+        assert!(starts_credential("use rk-live12345678", "rk-"));
+    }
 
     fn draft() -> ProviderDraft {
         serde_json::from_value(json!({
