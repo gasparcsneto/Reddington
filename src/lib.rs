@@ -11,6 +11,7 @@ pub mod delegation;
 pub mod effects;
 pub mod eval_suites;
 pub mod hermes;
+pub mod history_retention;
 pub mod integrations_hub;
 pub mod mcp_approval;
 pub mod mcp_connectors;

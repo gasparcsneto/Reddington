@@ -762,3 +762,21 @@ What an operator notices:
 Token stream events are now `snapshot`, `node_begin`, `token`, `gap`, `node_done` and `end`. Clients that ignore unknown events keep working.
 
 Not done here, and why, is listed in section 7 of `docs/OPERATIONAL_PROTECTION.md`: encryption at rest, retention of runs and chat history, per-user quotas.
+
+## Phase 51 history retention
+
+No schema change (`user_version` stays 60). Details and tests: section 8 of `docs/OPERATIONAL_PROTECTION.md`.
+
+By default the Studio keeps all history. An operator can set keep times, in days:
+
+- `REDDINGTON_RETAIN_CHAT_DAYS`: chat threads that are not pinned, after their last activity.
+- `REDDINGTON_RETAIN_TRACE_DAYS`: agent step traces, trigger history, notifications, channel messages, closed dead-letter entries, and Arena, eval and workflow test runs.
+- `REDDINGTON_RETAIN_AUDIT_DAYS`: audit events.
+
+What to know:
+
+- To keep a chat thread whatever its age, pin it. Open dead-letter entries are never removed. Runs and their step outputs have no keep time.
+- Removal happens on the janitor's timer (`REDDINGTON_JANITOR_SECS`, 30 s by default), also on an idle server, at most 2,000 rows per table per pass.
+- Each pass that removes something adds one "History retention" entry per workspace to the audit log, with counts only.
+- System Health shows the keep times in force under "History retention"; `GET /api/system/health` has them in `protection.retention` (`null` means kept for ever).
+- A value that is not a whole number from 1 to 3650 stops the server from starting.

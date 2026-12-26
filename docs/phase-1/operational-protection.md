@@ -33,6 +33,14 @@ prova: cada item abaixo aponta o teste que reproduz o problema ou sustenta a cor
 | OP-BENCH | Seção 5: fila sem diferença fora do ruído; streaming por worker externo com fim de stream cerca de 0,25 s mais cedo e primeiro token 30 a 60 ms mais cedo em média com modelo de início variável e 16 a 29 ms mais tarde com modelo de início fixo; cerca de 2 MiB a mais de memória por processo; nenhum ganho de tokens alegado. |
 | OP-REGRESSION | Suíte Rust, testes Python, todos os smokes de `phase-0.yml` e a auditoria de navegador de 16 passos (`tests/studio_release_e2e.py`) no resultado. |
 
+## Retenção de histórico (Fase 51)
+
+O mecanismo de prazos para chat, traces e auditoria existe e fica desligado por
+padrão (`src/history_retention.rs`, `tests/durable/phase51.rs`,
+`tests/studio_phase51_history_retention_smoke.py`). A escolha dos prazos
+continua sendo do proprietário, por isso `OP-RETENTION-POLICY` permanece
+aberta. Execuções e saídas de steps ainda não têm prazo.
+
 ## O que fica aberto
 
 As três tarefas com papel `Owner` no plano dependem de decisão do

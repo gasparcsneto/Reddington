@@ -10,6 +10,10 @@ Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 60.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### History retention (Phase 51)
+- Optional keep times for chat threads (`REDDINGTON_RETAIN_CHAT_DAYS`), traces of what ran (`REDDINGTON_RETAIN_TRACE_DAYS`) and the audit log (`REDDINGTON_RETAIN_AUDIT_DAYS`). Off by default: with none set, nothing expires. Pinned threads, open dead-letter entries and runs are never removed. Every pass that removes something is audited with counts.
+- Audit event ids no longer depend on the number of rows in the log.
+
 ### Operational protection (Phase 50)
 - Security audit of member management, worker streaming and retention, with fixes. Findings, tests, measurements and what is still open: `docs/OPERATIONAL_PROTECTION.md`.
 - A sign-in can no longer race a member's removal, role change or token rotation into a live session. Member changes are serialized across the server and `auth-entry --write`, re-check the acting owner under the lock, and are not made unless their audit entry is written. Refused attempts are audited.

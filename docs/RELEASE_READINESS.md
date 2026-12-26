@@ -93,8 +93,9 @@ To repeat: `REDDINGTON_WORKERS=4 python3 tests/runtime_benchmark.py --build rele
 A security audit of member management, worker streaming and data retention,
 with its fixes, adversarial tests and before/after measurements, is in
 `docs/OPERATIONAL_PROTECTION.md`. Its section 7 lists what is still open and
-needs the owner: encryption at rest, retention of run and chat history, and
-per-user limits.
+needs the owner: encryption at rest, which keep times to run with (the
+mechanism for chat, traces and the audit log is there, off by default),
+retention of runs, and per-user limits.
 
 ## Before a release
 

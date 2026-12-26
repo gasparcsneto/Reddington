@@ -418,7 +418,7 @@ fn pending_relay_is_exact_per_attempt() {
     drop(path);
 }
 
-fn files_contain(path: &Database, needle: &str) -> bool {
+pub(super) fn files_contain(path: &Database, needle: &str) -> bool {
     std::fs::read_dir(&path.0).unwrap().any(|entry| {
         let bytes = std::fs::read(entry.unwrap().path()).unwrap_or_default();
         bytes

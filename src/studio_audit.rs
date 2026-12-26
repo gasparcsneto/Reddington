@@ -237,8 +237,13 @@ impl SqliteStore {
             "aud-{}-{}",
             now,
             self.connection
-                .query_row("SELECT COUNT(*) FROM audit_events", [], |row| row
-                    .get::<_, i64>(0))
+                // Not a row count: with a keep time on the audit log, old rows
+                // leave and a count could repeat an id within one millisecond.
+                .query_row(
+                    "SELECT COALESCE(MAX(rowid), 0) FROM audit_events",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
                 .unwrap_or(0)
                 + 1
         );
