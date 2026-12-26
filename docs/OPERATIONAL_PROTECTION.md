@@ -184,7 +184,8 @@ Relayed rows hold model output. Reddington never writes a credential there, but 
 | Item | Why it is open |
 | --- | --- |
 | Encryption at rest | Needs a new dependency (SQLCipher or equivalent) and a key-management decision. Owner decision. Until then, protect the data directory with file-system permissions and disk encryption. |
-| Retention of runs, step outputs, chat, agent traces, audit log, trigger history, dead-letter entries | These have no automatic expiry today; they are deleted only on request, where a delete exists. Choosing keep times changes what the product remembers. Owner decision; the janitor is the place to add them. |
+| Keep times for chat, traces and the audit log | The mechanism exists since Phase 51 (section 8) and is off by default: nothing expires unless a keep time is set. Which keep times to run with is the owner's decision. |
+| Retention of runs and step outputs | No keep time yet. Replay, run diff, dead-letter replay and chat traces read them, and more than twenty tables refer to a run; removing or blanking them needs its own design. |
 | Limits per user, per agent or per workflow | Limits are global and per run. Budgets (Phase 23) are per provider and workspace. |
 | CPU and memory limits of helper processes | Model, sandbox and MCP helpers have time limits and output caps, not cgroup limits. |
 | Anomaly detection | Counters are exposed; nothing alerts on them. |
@@ -192,3 +193,29 @@ Relayed rows hold model output. Reddington never writes a credential there, but 
 | PostgreSQL | The optional PostgreSQL work lives on its own line of pull requests and is untouched. The relay and the janitor are SQLite code; they need a port when that line is merged. The pending multi-host gate is not affected or advanced by this change. |
 | Hermes isolation gate | Untouched. Nothing here relaxes it. |
 | Discord inbound, plugin signing, WASM plugins | As listed in `docs/RELEASE_READINESS.md`. |
+
+## 8. History retention (Phase 51)
+
+Phase 50 left history that never expires. Phase 51 adds keep times for the parts that can be removed without touching the run ledger. They are **off by default**: with no keep time set the janitor reads nothing and removes nothing, and the Studio remembers everything, as before.
+
+| Variable | Range | What it removes once set |
+| --- | --- | --- |
+| `REDDINGTON_RETAIN_CHAT_DAYS` | 1–3650 | Chat threads that are not pinned, with their messages, that many days after their last activity |
+| `REDDINGTON_RETAIN_TRACE_DAYS` | 1–3650 | Agent step traces, trigger history, notifications, channel messages, closed dead-letter entries, and Arena, eval and workflow test runs |
+| `REDDINGTON_RETAIN_AUDIT_DAYS` | 1–3650 | Audit events |
+
+Rules, all deterministic and in `src/history_retention.rs`:
+
+- **Never removed, whatever their age**: pinned chat threads; dead-letter entries still open; runs and their step outputs.
+- **Goes with its age, like the rest**: unread notifications, and the last result of a workflow test suite (its PASS/FAIL badge goes with the run that produced it). A fork of a removed chat thread stays, without its parent.
+- **Bounded passes**: at most 2,000 rows per table per janitor pass, oldest first. A large backlog is cleared over several passes.
+- **All or nothing, and audited**: the deletes of a pass and its audit entries are one transaction. Each workspace that lost rows gets one entry (`History retention`, actor `system`) with the number of rows per table and the policy in force. If the entry cannot be written, nothing is removed. The entry holds numbers only.
+- **Same deletion as in section 6**: freed pages are overwritten and the write-ahead log is emptied; the same limits on what that proves apply.
+- **Visible**: `protection.retention` in `/api/system/health` shows the days in force (`null` means kept for ever), with counters `history_rows_purged` and `janitor_failures`. The System Health panel shows a "History retention" line.
+- A keep time that is not a whole number of days from 1 to 3650 stops the server from starting.
+
+An audit log with a keep time is no longer a complete record. Operators who must keep an audit trail should leave `REDDINGTON_RETAIN_AUDIT_DAYS` unset or export the log (`/api/audit?format=csv`) before it expires.
+
+Tests: `tests/durable/phase51.rs` (7 tests: nothing removed without a keep time; each keep time removes only its own old rows; pinned threads and open dead-letter entries stay; bounded passes; audit entry per workspace with numbers only; a pass that cannot be recorded removes nothing; removed text is no longer in the live database files) and `tests/studio_phase51_history_retention_smoke.py` (a real server: three janitor passes without a keep time change nothing; with keep times set, old rows leave while the server is idle, within the first janitor pass; the Studio's lists and audit log agree; bad values stop the start).
+
+Cost: with no keep time set, none. With one set, each janitor pass runs one indexed-or-scanned read per covered table; this was not benchmarked on large tables. `chat_sessions`, `arena_runs`, `eval_runs`, `workflow_test_runs`, `channel_messages` and `dlq_entries` have no index on their age column, so on very large tables a pass scans them.

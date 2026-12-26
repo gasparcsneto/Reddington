@@ -33,6 +33,12 @@ pub struct Limits {
     pub stream_idle_ms: i64,
     /// How often the janitor runs, whether or not anything else is happening.
     pub janitor_interval_ms: u64,
+    /// Days unpinned chat threads are kept after their last activity. `None`: for ever.
+    pub retain_chat_days: Option<u64>,
+    /// Days traces of what ran are kept. `None`: for ever.
+    pub retain_trace_days: Option<u64>,
+    /// Days audit events are kept. `None`: for ever.
+    pub retain_audit_days: Option<u64>,
 }
 
 impl Default for Limits {
@@ -48,6 +54,9 @@ impl Default for Limits {
             stream_bytes: 8 * 1024 * 1024,
             stream_idle_ms: 600_000,
             janitor_interval_ms: 30_000,
+            retain_chat_days: None,
+            retain_trace_days: None,
+            retain_audit_days: None,
         }
     }
 }
@@ -64,7 +73,15 @@ pub const VARIABLES: &[(&str, u64, u64)] = &[
     ("REDDINGTON_STREAM_BYTES", 65_536, 1024 * 1024 * 1024),
     ("REDDINGTON_STREAM_IDLE_SECS", 5, 86_400),
     ("REDDINGTON_JANITOR_SECS", 1, 3_600),
+    // History keep times. Unset keeps that history for ever, which is the default.
+    ("REDDINGTON_RETAIN_CHAT_DAYS", 1, 3_650),
+    ("REDDINGTON_RETAIN_TRACE_DAYS", 1, 3_650),
+    ("REDDINGTON_RETAIN_AUDIT_DAYS", 1, 3_650),
 ];
+
+/// Rows of one history table the janitor removes per pass. The rest wait for
+/// the next pass, so a first clean-up of a large backlog never holds the store long.
+pub const HISTORY_BATCH_ROWS: usize = 2_000;
 
 impl Limits {
     /// Reads the limits through `read`, refusing a value that is not a whole
@@ -94,12 +111,26 @@ impl Limits {
                 "REDDINGTON_STREAM_BYTES" => limits.stream_bytes = value as usize,
                 "REDDINGTON_STREAM_IDLE_SECS" => limits.stream_idle_ms = value as i64 * 1_000,
                 "REDDINGTON_JANITOR_SECS" => limits.janitor_interval_ms = value * 1_000,
+                "REDDINGTON_RETAIN_CHAT_DAYS" => limits.retain_chat_days = Some(value),
+                "REDDINGTON_RETAIN_TRACE_DAYS" => limits.retain_trace_days = Some(value),
+                "REDDINGTON_RETAIN_AUDIT_DAYS" => limits.retain_audit_days = Some(value),
                 _ => unreachable!("every variable is handled"),
             }
         }
         // Text of a run that never ended is never dropped sooner than text of one that did.
         limits.stream_open_retain_ms = limits.stream_open_retain_ms.max(limits.stream_retain_ms);
         Ok(limits)
+    }
+}
+
+impl Limits {
+    /// The keep times for history, as the janitor applies them.
+    pub fn history_policy(&self) -> crate::history_retention::Policy {
+        crate::history_retention::Policy::from_days(
+            self.retain_chat_days,
+            self.retain_trace_days,
+            self.retain_audit_days,
+        )
     }
 }
 
@@ -139,9 +170,13 @@ pub enum Counter {
     CacheRowsPurged,
     /// Janitor passes completed.
     JanitorPasses,
+    /// History rows removed because they were past their keep time.
+    HistoryRowsPurged,
+    /// Janitor passes in which a clean-up step failed and was left for the next pass.
+    JanitorFailures,
 }
 
-const COUNTERS: usize = 10;
+const COUNTERS: usize = 12;
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 const NAMES: [&str; COUNTERS] = [
     "stale_relay_refused",
@@ -154,6 +189,8 @@ const NAMES: [&str; COUNTERS] = [
     "streams_revoked",
     "cache_rows_purged",
     "janitor_passes",
+    "history_rows_purged",
+    "janitor_failures",
 ];
 
 pub fn count(counter: Counter, amount: u64) {
@@ -190,6 +227,8 @@ pub fn snapshot() -> Value {
             "stream_idle_secs": limits.stream_idle_ms / 1_000,
             "janitor_secs": limits.janitor_interval_ms / 1_000,
         },
+        // Days each kind of history is kept; `null` means it is kept for ever.
+        "retention": limits.history_policy().days(),
         "counters": counters,
     })
 }
@@ -240,13 +279,44 @@ mod tests {
     }
 
     #[test]
+    fn history_is_kept_for_ever_unless_a_keep_time_is_set() {
+        let limits = Limits::from_lookup(|_| None).unwrap();
+        assert!(limits.history_policy().is_off());
+        let limits = Limits::from_lookup(|name| match name {
+            "REDDINGTON_RETAIN_CHAT_DAYS" => Some("30".into()),
+            "REDDINGTON_RETAIN_AUDIT_DAYS" => Some("365".into()),
+            _ => None,
+        })
+        .unwrap();
+        let policy = limits.history_policy();
+        assert_eq!(policy.chat_ms, Some(30 * 86_400_000));
+        assert_eq!(policy.trace_ms, None);
+        assert_eq!(policy.audit_ms, Some(365 * 86_400_000));
+        assert_eq!(
+            policy.days(),
+            json!({"chat_days": 30, "trace_days": null, "audit_days": 365})
+        );
+        for bad in ["0", "3651", "ever", ""] {
+            assert!(
+                Limits::from_lookup(
+                    |name| (name == "REDDINGTON_RETAIN_TRACE_DAYS").then(|| bad.to_owned())
+                )
+                .is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
     fn every_variable_and_counter_has_a_name_in_the_snapshot() {
-        assert_eq!(VARIABLES.len(), 10);
+        assert_eq!(VARIABLES.len(), 13);
         assert_eq!(NAMES.len(), COUNTERS);
         count(Counter::JanitorPasses, 2);
         let snapshot = snapshot();
+        // Every variable shows in the snapshot: resource limits, then the three keep times.
         assert_eq!(
-            snapshot["limits"].as_object().unwrap().len(),
+            snapshot["limits"].as_object().unwrap().len()
+                + snapshot["retention"].as_object().unwrap().len(),
             VARIABLES.len()
         );
         assert_eq!(snapshot["counters"].as_object().unwrap().len(), COUNTERS);

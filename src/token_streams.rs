@@ -427,6 +427,18 @@ pub(crate) async fn janitor(store: Store) {
         .await
         .unwrap_or(0);
         ops_guard::count(Counter::CacheRowsPurged, expired as u64);
+        // History past its keep time, if the operator set one. Off by default.
+        let policy = limits.history_policy();
+        if !policy.is_off() {
+            match db(store.clone(), move |s| {
+                s.purge_history(now_ms(), &policy, ops_guard::HISTORY_BATCH_ROWS)
+            })
+            .await
+            {
+                Ok(purged) => ops_guard::count(Counter::HistoryRowsPurged, purged.total() as u64),
+                Err(_) => ops_guard::count(Counter::JanitorFailures, 1),
+            }
+        }
         sweep(std::time::Instant::now());
         ops_guard::count(Counter::JanitorPasses, 1);
         tokio::time::sleep(Duration::from_millis(limits.janitor_interval_ms)).await;

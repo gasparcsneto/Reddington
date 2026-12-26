@@ -31,6 +31,13 @@ export function systemHealth({ request, message }) {
     pill.append(dot, document.createTextNode(` ${healthy ? 'Healthy' : 'Degraded'} • ${count} Nodes`))
   }
 
+  // Days each kind of history is kept; an unset keep time means "kept for ever".
+  function retentionLine(retention) {
+    if (!retention) return 'unknown'
+    const part = (label, days) => `${label} ${Number.isInteger(days) ? `${days} d` : 'kept'}`
+    return [part('chat', retention.chat_days), part('traces', retention.trace_days), part('audit', retention.audit_days)].join(' · ')
+  }
+
   function renderSummary(report) {
     if (!summary) return
     summary.replaceChildren()
@@ -48,6 +55,7 @@ export function systemHealth({ request, message }) {
       ['Rust binary', report.runtime?.rust_binary_present ? 'present' : 'missing'],
       ['Scheduler', report.runtime?.scheduler_active ? 'active' : 'off'],
       ['Queue workers', report.queue ? `${report.queue.workers_alive}/${report.queue.workers_configured} alive · ${report.queue.workers_busy} busy · peak ${report.queue.peak_concurrency} in parallel` : 'unknown'],
+      ['History retention', retentionLine(report.protection?.retention)],
       ['Queue steps', report.queue ? `${report.queue.ready_steps} ready · ${report.queue.leased_steps} running · ${report.queue.sleeping_steps} waiting · ${report.queue.lease_recoveries} recovered leases` : 'unknown'],
     ]
     for (const [label, value] of rows) {
