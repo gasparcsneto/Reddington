@@ -1075,6 +1075,7 @@ function draw() {
     if (node.kind === 'transform') {
       const transformBadge = document.createElement('span')
       transformBadge.className = 'node-badge'
+      transformBadge.dataset.badge = 'transform-operation'
       transformBadge.textContent = node.transform?.operation ?? 'pick'
       badges.append(transformBadge)
     }
@@ -1940,6 +1941,29 @@ function storeHttp() {
   markDirty()
 }
 
+// List operations arrived with workflow schema 27; the older ones need 14.
+const LIST_OPERATIONS = new Set(['sort', 'limit', 'dedupe', 'summarize', 'split_out'])
+
+// Only the fields the chosen operation reads are shown.
+function showTransformFields(operation) {
+  for (const label of document.querySelectorAll('#transform-fields [data-transform-ops]')) {
+    label.hidden = !label.dataset.transformOps.split(' ').includes(operation)
+  }
+  byId('transform-keys-label').textContent = operation === 'dedupe' ? 'Compare by fields JSON (empty: whole item)' : 'Pick keys JSON'
+  byId('transform-field-label').textContent = { sort: 'Sort by field (empty: the item itself)', split_out: 'List field to split' }[operation] ?? 'Filter field'
+}
+
+// The inspector is stored on save and on selection, so the fields follow the choice here.
+byId('transform-operation')?.addEventListener('change', event => {
+  const operation = event.target.value
+  // A list goes back where it came from unless a name is given: drop the older default name.
+  if (LIST_OPERATIONS.has(operation) && byId('transform-output').value.trim() === 'transformed') byId('transform-output').value = ''
+  showTransformFields(operation)
+  // The canvas is not redrawn while the node editor is open; keep the node's badge true.
+  const badge = document.querySelector('#nodes .graph-node[aria-pressed="true"] [data-badge="transform-operation"]')
+  if (badge) badge.textContent = operation
+})
+
 function fillTransformInspector(node) {
   const binding = node.transform ?? {}
   byId('transform-operation').value = binding.operation ?? 'pick'
@@ -1951,7 +1975,13 @@ function fillTransformInspector(node) {
   byId('transform-matcher').value = binding.matcher ?? 'equals'
   byId('transform-value').value = binding.value === undefined ? '' : JSON.stringify(binding.value)
   byId('transform-defaults').value = binding.defaults ? JSON.stringify(binding.defaults, null, 2) : ''
-  byId('transform-output').value = binding.output_field ?? 'transformed'
+  byId('transform-output').value = binding.output_field ?? (LIST_OPERATIONS.has(binding.operation) ? '' : 'transformed')
+  byId('transform-order').value = binding.order ?? 'asc'
+  byId('transform-count').value = binding.count ?? 10
+  byId('transform-from').value = binding.from ?? 'first'
+  byId('transform-group-by').value = binding.group_by ?? ''
+  byId('transform-aggregations').value = binding.aggregations ? JSON.stringify(binding.aggregations, null, 2) : ''
+  showTransformFields(binding.operation ?? 'pick')
 }
 
 function storeKnowledge() {
@@ -2104,11 +2134,34 @@ function storeTransform() {
     if (value) next.value = JSON.parse(value)
   }
   if (operation === 'merge') next.defaults = readJsonField('transform-defaults', {})
+  if (LIST_OPERATIONS.has(operation)) {
+    next.array_path = readJsonField('transform-array-path', ['items'])
+    const field = byId('transform-field').value.trim()
+    if (operation === 'sort') {
+      if (field) next.field = field
+      next.order = byId('transform-order').value
+    }
+    if (operation === 'limit') {
+      next.count = Number(byId('transform-count').value) || 1
+      next.from = byId('transform-from').value
+    }
+    if (operation === 'dedupe') {
+      const keys = readJsonField('transform-keys', null)
+      if (Array.isArray(keys) && keys.length) next.keys = keys
+    }
+    if (operation === 'summarize') {
+      const group = byId('transform-group-by').value.trim()
+      if (group) next.group_by = group
+      next.aggregations = readJsonField('transform-aggregations', [{ function: 'count', as: 'count' }])
+    }
+    if (operation === 'split_out') next.field = field
+  }
   const output = byId('transform-output').value.trim()
   if (output) next.output_field = output
+  showTransformFields(operation)
   if (JSON.stringify(node.transform) !== JSON.stringify(next)) ergonomics?.record()
   node.transform = next
-  bumpSchema(14)
+  bumpSchema(LIST_OPERATIONS.has(operation) ? 27 : 14)
   markDirty()
 }
 

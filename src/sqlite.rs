@@ -782,7 +782,7 @@ impl SqliteStore {
 
 pub(crate) fn check_admission(selected: &Revision, fixture: Option<&str>) -> Result<()> {
     match (selected.workflow.schema_version, fixture) {
-        (1 | 3..=26, _) => Ok(()),
+        (1 | 3..=crate::model::MAX_SCHEMA, _) => Ok(()),
         (2, Some(fixture)) => selected.workflow.validate_with_fixture(Some(fixture)),
         _ => Err(Error::Forbidden),
     }

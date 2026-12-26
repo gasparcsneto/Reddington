@@ -143,7 +143,7 @@ pub fn provider_prompt(user_prompt: &str, providers: &[ModelProvider]) -> String
     format!(
         "You generate Reddington schema-18, schema-19, or schema-20 N8N-style workflow graphs as JSON only.\n\
          Return a single JSON object with keys schema_version, id, name, permission_mode, nodes, edges.\n\
-         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, 22 when a media node is present, 23 when a notify node is present, 24 when a cache node is present, 25 when a web_extract node is present, or 26 when a data_table node or canvas groups are present. Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, notify, cache, web_extract, data_table, memory, checkpoint, set.\n
+         schema_version must be 18, 19 when a code node or sticky annotations are present, 20 when a loop node or output_schema is present, 21 when a guardrail node is present, 22 when a media node is present, 23 when a notify node is present, 24 when a cache node is present, 25 when a web_extract node is present, 26 when a data_table node or canvas groups are present, or 27 when a transform node uses a list operation (sort, limit, dedupe, summarize, split_out). Node kinds: trigger, knowledge, http, transform, switch, condition, llm, agent, compare, crew, router, human_input, code, loop, guardrail, media, notify, cache, web_extract, data_table, memory, checkpoint, set.\n
          Every node needs a unique id, kind, and position {{x,y}}. Edges need from, from_port, to, to_port.\n\
          Bind llm/compare nodes to registered providers when present: {catalog}.\n\
          Never include secrets, API keys, or Authorization headers.\n\
@@ -1363,7 +1363,13 @@ fn node_label(node: &crate::model::Node) -> String {
 }
 
 fn generated_schema(workflow: &Workflow) -> u32 {
-    if workflow
+    if workflow.nodes.iter().any(|node| {
+        node.transform.as_ref().is_some_and(|binding| {
+            binding.operation.min_schema() == crate::workflow_transform::LIST_VERSION
+        })
+    }) {
+        crate::workflow_transform::LIST_VERSION
+    } else if workflow
         .nodes
         .iter()
         .any(|node| node.kind == crate::model::NodeKind::DataTable || node.data_table.is_some())

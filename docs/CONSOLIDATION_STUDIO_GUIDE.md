@@ -110,7 +110,7 @@ Workflows stay backward compatible. Saving a newer node bumps `schema_version`; 
 | `memory` | Workspace notes | note or matches |
 | `cache` | SQLite TTL cache | hit/miss/stored value |
 | `set` | Write JSON fields | updated payload |
-| `transform` | Pick, rename, filter, merge | transformed object |
+| `transform` | Pick, rename, filter, merge; sort, limit, dedupe, summarize, split out (schema 27) | transformed object |
 | `code` | Sandboxed Python | `result`, stdout |
 | `condition` | True / false branch | chosen port |
 | `switch` | Named branch routing | chosen branch |
@@ -975,3 +975,40 @@ A harness is a coding agent shipped as a command-line program that speaks the Ag
 - Attachments reach the harness as extracted text. Images are not sent.
 - Chat turns are not metered: the run ceilings of Phase 52 apply to workflow runs, not to a harness's own model calls, which are billed by its provider to the key you gave it.
 - Other places that take a model provider (arena, eval suites, compare, crew, router, the workflow model node) still refuse an ACP provider.
+
+## Phase 57 list operations on the transform node
+
+The `transform` node works on lists as well as on objects. Open the node (double-click), choose an **Operation** under **Lists**, and the editor shows only the fields that operation reads. Choosing one raises the workflow to schema 27; a workflow that uses none stays on the schema it had.
+
+Every list operation reads the list at **Array path** (for example `["orders"]`, or `["body_json_or_text", "items"]` after an `http` node) and writes its result back to the same place, or to **Output field** when you name one, so the original list stays for a later node.
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `sort` | Sort by field (empty: the item itself), Order | the list, ordered |
+| `limit` | Keep how many (1–10,000), Keep from the start or the end | the first or last N |
+| `dedupe` | Compare by fields (empty: the whole item) | the first of each |
+| `summarize` | Group by field (optional), Aggregations | one object, or one row per group |
+| `split_out` | List field to split | one row per element, the other fields repeated |
+
+An aggregation is `{"function": ..., "field": ..., "as": ...}`. The functions are `count` (rows; with a field, rows where it has a value), `count_unique`, `sum`, `avg`, `min`, `max` and `collect` (the values as a list). Every function but `count` needs a field.
+
+```json
+{"id": "by_city", "kind": "transform", "transform": {
+  "operation": "summarize", "array_path": ["orders"], "group_by": "city", "output_field": "by_city",
+  "aggregations": [{"function": "count", "as": "orders"}, {"function": "sum", "field": "total", "as": "revenue"}]}}
+```
+
+What to expect:
+
+- Sorting is stable. Numbers come before text, text before booleans, those before lists and objects. An item whose field is missing or null goes last, ascending or descending.
+- Groups come out in the order their first row appeared. A row without the group field is in the group `null`.
+- `sum` and `avg` count numbers only; text that looks like a number is not a number. `avg` of nothing is `null`.
+- `split_out` gives no row for an empty list, and leaves a row alone when the field is not a list.
+- Each step's output carries `transform_count`, `{"in": 6, "out": 2}`: what went in and what came out.
+- A value at the array path that is not a list fails the step (the run goes to the dead-letter queue as any failed step does). An empty list succeeds with an empty result.
+
+Limits:
+
+- A step carries one payload of at most 64 KiB. These operations work on a list inside it; they do not page through thousands of rows. For larger data use a `data_table` node and query it.
+- A document that uses a list operation with `schema_version` 26 or lower is refused, with the version it needs. Documents of schema 1–26 stay valid and run as before.
+- There is no node for date and time, hashing, or comparing two datasets yet.

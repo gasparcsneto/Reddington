@@ -731,3 +731,4 @@ body[data-role="viewer"] #run { opacity: .45; pointer-events: none; }
 .audit-member-admin > summary { cursor: pointer; }
 .audit-member-row { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; margin: 4px 0; }
 .audit-member-row select, .audit-member-row button { width: auto; }
+#transform-fields label[hidden] { display: none !important; }
