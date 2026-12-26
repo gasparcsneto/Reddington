@@ -326,7 +326,7 @@ def main():
                 assert all(item["id"] != failing["id"] for item in remaining_tests["tests"]), remaining_tests
 
                 health = call(base, "/api/system/health")
-                assert health["schema_version"] == 26, health
+                assert health["schema_version"] == 27, health
                 assert health["studio_phase"] == 35, health
 
                 version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]

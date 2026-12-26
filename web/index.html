@@ -945,7 +945,7 @@
           <button id="add-subworkflow-node" type="button" data-kind="subworkflow" data-category="flow" title="Invoke another saved workflow. Output: child run result.">＋ Subworkflow<span class="node-palette-hint">Invoke another saved workflow</span></button>
           <button id="add-compare-node" type="button" data-kind="compare" data-category="ai" title="Fan a prompt across candidates. Output: arena cards and winner.">＋ Compare / Arena<span class="node-palette-hint">Fan a prompt across candidates</span></button>
           <button id="add-http-node" type="button" data-kind="http" data-category="io" title="Call an HTTP endpoint with env-only auth. Output: status and body.">＋ HTTP request<span class="node-palette-hint">HTTP call with env-only auth</span></button>
-          <button id="add-transform-node" type="button" data-kind="transform" data-category="data" title="Pick, rename, template, filter, or merge JSON. Output: transformed object.">＋ Transform<span class="node-palette-hint">Pick, rename, filter, or merge JSON</span></button>
+          <button id="add-transform-node" type="button" data-kind="transform" data-category="data" title="Pick, rename, template, filter or merge JSON; sort, limit, dedupe, summarize or split a list. Output: transformed object.">＋ Transform<span class="node-palette-hint">Pick, rename, filter, or merge JSON</span></button>
           <button id="add-knowledge-node" type="button" data-kind="knowledge" data-category="data" title="Search or ingest workspace documents. Output: hits or doc id.">＋ Knowledge<span class="node-palette-hint">Search or ingest documents</span></button>
           <button id="add-crew-node" type="button" data-kind="crew" data-category="ai" title="Orchestrate a sequential, parallel, or debate team. Output: crew replies.">＋ Crew<span class="node-palette-hint">Sequential, parallel, or debate team</span></button>
           <button id="add-router-node" type="button" data-kind="router" data-category="ai" title="Route across standard, abliterated, local, and cloud models. Output: reply.">＋ Router<span class="node-palette-hint">Route standard / abliterated / local / cloud</span></button>
@@ -1800,37 +1800,66 @@
             <option value="template">template</option>
             <option value="filter_array">filter_array</option>
             <option value="merge">merge</option>
+            <optgroup label="Lists">
+              <option value="sort">sort</option>
+              <option value="limit">limit</option>
+              <option value="dedupe">dedupe (remove duplicates)</option>
+              <option value="summarize">summarize (aggregate)</option>
+              <option value="split_out">split_out</option>
+            </optgroup>
           </select>
         </label>
-        <label for="transform-keys">Pick keys JSON
+        <label for="transform-keys" data-transform-ops="pick dedupe"><span id="transform-keys-label">Pick keys JSON</span>
           <input id="transform-keys" spellcheck="false" placeholder='["status","body_json_or_text"]'>
         </label>
-        <label for="transform-mapping">Rename mapping JSON
+        <label for="transform-mapping" data-transform-ops="rename">Rename mapping JSON
           <textarea id="transform-mapping" rows="2" spellcheck="false" placeholder='{"status":"code"}'></textarea>
         </label>
-        <label for="transform-template">Template
+        <label for="transform-template" data-transform-ops="template">Template
           <textarea id="transform-template" rows="3" maxlength="8192" spellcheck="false" placeholder='{"ok":"{{input.ok}}","base":"{{vars.API_BASE}}"}'></textarea>
         </label>
-        <label for="transform-array-path">Array path JSON
+        <label for="transform-array-path" data-transform-ops="filter_array sort limit dedupe summarize split_out">Array path JSON
           <input id="transform-array-path" spellcheck="false" placeholder='["items"]'>
         </label>
-        <label for="transform-field">Filter field
+        <label for="transform-field" data-transform-ops="filter_array sort split_out"><span id="transform-field-label">Filter field</span>
           <input id="transform-field" maxlength="64" spellcheck="false">
         </label>
-        <label for="transform-matcher">Filter matcher
+        <label for="transform-order" data-transform-ops="sort">Order
+          <select id="transform-order">
+            <option value="asc">ascending</option>
+            <option value="desc">descending</option>
+          </select>
+        </label>
+        <label for="transform-count" data-transform-ops="limit">Keep how many
+          <input id="transform-count" type="number" min="1" max="10000" step="1" value="10">
+        </label>
+        <label for="transform-from" data-transform-ops="limit">Keep from
+          <select id="transform-from">
+            <option value="first">the start</option>
+            <option value="last">the end</option>
+          </select>
+        </label>
+        <label for="transform-group-by" data-transform-ops="summarize">Group by field (optional)
+          <input id="transform-group-by" maxlength="64" spellcheck="false" placeholder="city">
+        </label>
+        <label for="transform-aggregations" data-transform-ops="summarize">Aggregations JSON
+          <textarea id="transform-aggregations" rows="3" spellcheck="false" placeholder='[{"function":"count","as":"orders"},{"function":"sum","field":"total","as":"revenue"}]'></textarea>
+          <small>Functions: count, count_unique, sum, avg, min, max, collect.</small>
+        </label>
+        <label for="transform-matcher" data-transform-ops="filter_array">Filter matcher
           <select id="transform-matcher">
             <option value="equals">equals</option>
             <option value="contains">contains</option>
             <option value="exists">exists</option>
           </select>
         </label>
-        <label for="transform-value">Filter value JSON
+        <label for="transform-value" data-transform-ops="filter_array">Filter value JSON
           <input id="transform-value" spellcheck="false" placeholder='"ok"'>
         </label>
-        <label for="transform-defaults">Merge defaults JSON
+        <label for="transform-defaults" data-transform-ops="merge">Merge defaults JSON
           <textarea id="transform-defaults" rows="2" spellcheck="false" placeholder='{"source":"studio"}'></textarea>
         </label>
-        <label for="transform-output">Output field
+        <label for="transform-output" data-transform-ops="template filter_array sort limit dedupe summarize split_out">Output field
           <input id="transform-output" maxlength="64" spellcheck="false" value="transformed">
         </label>
         <pre id="transform-node-trace" aria-label="Selected transform trace">Select a run to inspect this transform node.</pre>

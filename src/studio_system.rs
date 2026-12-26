@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Instant;
 
 pub const STUDIO_PHASE: u32 = 35;
-pub const WORKFLOW_SCHEMA: u32 = 26;
+pub const WORKFLOW_SCHEMA: u32 = crate::model::MAX_SCHEMA;
 
 pub const STUDIO_NODE_KINDS: &[&str] = &[
     "agent",

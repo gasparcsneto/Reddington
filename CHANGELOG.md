@@ -6,9 +6,20 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 65.
+Workflows use schema-27 (28 Studio node kinds); documents written for an
+earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### List operations on the transform node (Phase 57)
+- The `transform` node gains five operations on a list found at `array_path`: `sort` (by a field or by the items themselves, ascending or descending), `limit` (the first or last N), `dedupe` (by the whole item or by chosen fields; the first of each is kept), `summarize` (count, count_unique, sum, avg, min, max, collect; over the whole list or per `group_by` value) and `split_out` (one row per element of a list field, the other fields repeated).
+- The result replaces the list where it was, or goes to `output_field` when one is given. Every list operation adds `transform_count: {"in", "out"}` to the step's output.
+- Rules that are fixed: sorting is stable and orders numbers, then text, then booleans, then lists and objects; a missing or null value sorts last in both directions. Groups keep the order of first appearance. Sums and averages count numbers only. A value at `array_path` that is not a list fails the step; an empty list is a list.
+- Limits: a workflow step carries one payload of at most 64 KiB, so these work on lists inside that payload, not on streams of items. `limit` keeps at most 10,000; `summarize` takes at most 16 aggregations.
+- Workflow schema 27. A document that uses a list operation must declare `schema_version` 27 and is refused otherwise with the version it needs; the older five operations still need 14. The node editor raises the version when a list operation is chosen, and shows only the fields the chosen operation reads. No SQLite migration.
+- Fixed: a transform result written under a field named like a node of the same workflow (`output_field: "top"` on a node `top`, or any node id) was dropped from that workflow's second run on, because the expression scope adds each node's last output under its id and was then stripped by name. A key is now stripped only while it still holds what the scope put there.
+- Changed: `GET /api/system/health` reports `schema_version` 27, and the workflow generator may write schema 27.
+- Not included: date and time, crypto, merge modes, stop-and-error and respond-to-webhook nodes; expression functions.
 
 ### Harness sessions in chat (Phase 56)
 - A chat thread can talk to a coding harness: a program that speaks the Agent Client Protocol (ACP) on its standard streams. Its text streams into the thread, its tool calls show as pills, and **Stop** ends the turn and keeps what was written.

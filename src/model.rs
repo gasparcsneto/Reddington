@@ -216,6 +216,9 @@ pub fn valid_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+/// The newest workflow schema this runtime reads. Older documents stay valid.
+pub const MAX_SCHEMA: u32 = 27;
+
 pub fn validate_payload(payload: &Payload) -> Result<()> {
     let encoded = serde_json::to_vec(payload).map_err(|_| Error::Invalid("invalid JSON".into()))?;
     if encoded.len() > MAX_PAYLOAD_BYTES {
@@ -249,7 +252,7 @@ impl Workflow {
 
     pub(crate) fn validate_manual(&self) -> Result<()> {
         let expected_version = match self.schema_version {
-            3..=26 => self.schema_version,
+            3..=MAX_SCHEMA => self.schema_version,
             _ => 1,
         };
         self.validate_version(expected_version, None)
@@ -550,12 +553,17 @@ impl Workflow {
                         .validate()?;
                 }
                 (NodeKind::Transform, None, None, None, None, None) if expected_version >= 14 => {
-                    node.transform
-                        .as_ref()
-                        .ok_or_else(|| {
-                            Error::Invalid("transform nodes require a transform binding".into())
-                        })?
-                        .validate()?;
+                    let binding = node.transform.as_ref().ok_or_else(|| {
+                        Error::Invalid("transform nodes require a transform binding".into())
+                    })?;
+                    binding.validate()?;
+                    let needed = binding.operation.min_schema();
+                    if expected_version < needed {
+                        return Err(Error::Invalid(format!(
+                            "transform operation {} requires workflow schema_version {needed}",
+                            binding.operation.as_str()
+                        )));
+                    }
                 }
                 (NodeKind::Knowledge, None, None, None, None, None) if expected_version >= 15 => {
                     node.knowledge
@@ -673,9 +681,9 @@ impl Workflow {
                 return Err(Error::Invalid("invalid edge to self or to the root".into()));
             }
             let valid_port = match (expected_version, from.kind, edge.from_port.as_ref()) {
-                (3..=26, NodeKind::Condition, Some(Port::True | Port::False)) => true,
+                (3..=MAX_SCHEMA, NodeKind::Condition, Some(Port::True | Port::False)) => true,
                 (
-                    3..=26,
+                    3..=MAX_SCHEMA,
                     NodeKind::Manual
                     | NodeKind::Set
                     | NodeKind::Llm
@@ -702,10 +710,10 @@ impl Workflow {
                     | NodeKind::DataTable,
                     Some(Port::Main),
                 ) => true,
-                (4..=26, NodeKind::Wait, Some(Port::Main))
-                | (5..=26, NodeKind::Join, Some(Port::Main))
-                | (6..=26, NodeKind::Batch, Some(Port::Main)) => true,
-                (11..=26, NodeKind::Switch, Some(port)) => {
+                (4..=MAX_SCHEMA, NodeKind::Wait, Some(Port::Main))
+                | (5..=MAX_SCHEMA, NodeKind::Join, Some(Port::Main))
+                | (6..=MAX_SCHEMA, NodeKind::Batch, Some(Port::Main)) => true,
+                (11..=MAX_SCHEMA, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
                             .branches()
@@ -713,7 +721,7 @@ impl Workflow {
                             .any(|branch| branch == port.as_str())
                     })
                 }
-                (12..=26, _, Some(port))
+                (12..=MAX_SCHEMA, _, Some(port))
                     if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
                 {
                     true
@@ -727,10 +735,12 @@ impl Workflow {
                 ));
             }
             let port = match (expected_version, edge.to_port.as_deref(), &to.inputs) {
-                (5..=26, Some(port), Some(inputs)) if inputs.iter().any(|input| input == port) => {
+                (5..=MAX_SCHEMA, Some(port), Some(inputs))
+                    if inputs.iter().any(|input| input == port) =>
+                {
                     port
                 }
-                (5..=26, Some("main"), None) | (1..=4, None, _) => "main",
+                (5..=MAX_SCHEMA, Some("main"), None) | (1..=4, None, _) => "main",
                 _ => {
                     return Err(Error::Invalid(
                         "invalid destination port for workflow version and node".into(),

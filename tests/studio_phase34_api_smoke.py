@@ -302,7 +302,7 @@ def main():
                 assert VAR_VALUE not in (row[1] or "")
 
             health = call(base, "/api/system/health")
-            assert health["schema_version"] == 26, health
+            assert health["schema_version"] == 27, health
             assert health["studio_phase"] == 35, health
             version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]
             assert version == 65, version
