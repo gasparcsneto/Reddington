@@ -56,7 +56,7 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-fn bump(tx: &Transaction<'_>, key: &str, by: i64) -> Result<()> {
+pub(crate) fn bump(tx: &Transaction<'_>, key: &str, by: i64) -> Result<()> {
     tx.execute(
         "INSERT INTO queue_metrics(key,value) VALUES(?1,?2)
          ON CONFLICT(key) DO UPDATE SET value=value+excluded.value",

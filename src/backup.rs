@@ -129,6 +129,8 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
                 i64::try_from(nonce / 1_000_000).unwrap_or(i64::MAX),
             )?;
         }
+        // Live model text in transit is not part of a backup.
+        compact |= crate::run_token_relay::sanitize_backup(&snapshot)?;
         if compact {
             snapshot.execute_batch("VACUUM;")?;
         }

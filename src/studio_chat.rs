@@ -652,28 +652,40 @@ impl SqliteStore {
         if view.state != "succeeded" {
             return format!("Workflow run {} {}.", view.id, view.state);
         }
-        for step in view.steps.iter().rev() {
-            let Some(output) = step.output.as_ref() else {
-                continue;
-            };
-            if let Some(text) = reply_text(output) {
-                return text;
-            }
+        // A step that produced an answer wins over one that only carries the
+        // user's own prompt along (every step's output includes the run input).
+        // Steps are listed by node id, so without this the reply depended on
+        // how the nodes happened to be named.
+        let outputs = || {
+            view.steps
+                .iter()
+                .rev()
+                .filter_map(|step| step.output.as_ref())
+        };
+        if let Some(text) = outputs().find_map(|output| reply_text(output, &ANSWER_KEYS)) {
+            return text;
+        }
+        if let Some(text) = outputs().find_map(|output| reply_text(output, &["prompt"])) {
+            return text;
+        }
+        if let Some(text) = outputs().find_map(|output| serde_json::to_string(output).ok()) {
+            return text;
         }
         format!("Workflow {} completed.", view.workflow_id)
     }
 }
 
-fn reply_text(output: &Payload) -> Option<String> {
-    for key in [
-        "reply",
-        "text",
-        "markdown",
-        "transformed",
-        "message",
-        "body_json_or_text",
-        "prompt",
-    ] {
+const ANSWER_KEYS: [&str; 6] = [
+    "reply",
+    "text",
+    "markdown",
+    "transformed",
+    "message",
+    "body_json_or_text",
+];
+
+fn reply_text(output: &Payload, keys: &[&str]) -> Option<String> {
+    for key in keys.iter().copied() {
         match output.get(key) {
             Some(Value::String(text)) if !text.trim().is_empty() => return Some(text.clone()),
             Some(other) if !other.is_null() && key == "body_json_or_text" => {
@@ -682,7 +694,7 @@ fn reply_text(output: &Payload) -> Option<String> {
             _ => {}
         }
     }
-    serde_json::to_string(output).ok()
+    None
 }
 
 pub fn chat_now_ms() -> i64 {

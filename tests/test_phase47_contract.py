@@ -11,11 +11,16 @@ class Phase47ContractTests(unittest.TestCase):
         api = (ROOT / "src" / "access_api.rs").read_text()
         for route in ("/api/access/members/reload", "/api/access/members/{id}"):
             self.assertIn(f'"{route}"', api)
-        owner = api[api.index("fn owner("):api.index("fn refused(")]
-        self.assertIn("StudioRole::Owner", owner)
-        for handler in ("async fn reload(", "async fn change_role(", "async fn remove("):
-            body = api[api.index(handler):]
-            self.assertIn("owner(&identity, &access)?", body[:700], handler)
+        # The owner check lives with the change itself, under its lock, so the two cannot drift apart.
+        identity = (ROOT / "src" / "identity.rs").read_text()
+        live_owner = identity[identity.index("    fn live_owner("):identity.index("    pub fn reload_members")]
+        self.assertIn("session.principal.role != Role::Operator || !session.active(", live_owner)
+        for function in ("    pub fn reload_members(", "    pub fn edit_member("):
+            body = identity[identity.index(function):]
+            self.assertLess(body.index(".editing"), body.index("self.live_owner(access)?"), function)
+            self.assertLess(body.index("self.live_owner(access)?"), body.index("auth_file"), function)
+        self.assertIn("members.reload_members(&access,", api)
+        self.assertIn("identity.edit_member(&access,", api)
         # No handler mints or returns a sign-in token.
         self.assertNotIn("new_member_entry", api)
         self.assertNotIn("write_member_entry", api)
@@ -25,10 +30,10 @@ class Phase47ContractTests(unittest.TestCase):
 
     def test_edits_are_checked_before_the_file_or_memory_changes(self):
         identity = (ROOT / "src" / "identity.rs").read_text()
-        adopt = identity[identity.index("    fn adopt("):identity.index("    pub fn reload_members")]
-        self.assertLess(adopt.index("Self::from_accounts(configs)?"), adopt.index("commit()?"))
-        self.assertLess(adopt.index("you must remain an owner"), adopt.index("commit()?"))
-        self.assertLess(adopt.index("commit()?"), adopt.index("*current = next_accounts"))
+        adopt = identity[identity.index("    fn adopt("):identity.index("    fn live_owner(")]
+        self.assertLess(adopt.index("Self::from_accounts(configs)?"), adopt.index("commit(&change)"))
+        self.assertLess(adopt.index("you must remain an owner"), adopt.index("commit(&change)"))
+        self.assertLess(adopt.index("commit(&change)"), adopt.index("*current = next_accounts"))
         self.assertIn("session.revoked.store(true", adopt)
         edit = identity[identity.index("    pub fn edit_member("):]
         self.assertIn("if id == actor", edit[:500])

@@ -476,6 +476,17 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Deletes every expired cache entry, in every workspace. Entries used to
+    /// leave only when their workspace's cache was next used; the janitor
+    /// calls this on a timer, so an idle system honours the TTL as well.
+    pub fn purge_expired_cache_everywhere(&mut self, now: i64) -> Result<usize> {
+        Ok(self.connection.execute(
+            "DELETE FROM workspace_cache
+             WHERE ttl_seconds != 0 AND expires_at IS NOT NULL AND expires_at <= ?1",
+            [now],
+        )?)
+    }
+
     fn purge_expired_cache(&mut self, workspace_id: &str, now: i64) -> Result<()> {
         self.connection.execute(
             "DELETE FROM workspace_cache

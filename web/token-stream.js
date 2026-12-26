@@ -67,7 +67,7 @@ export function tokenStreams({ apiFetch, request }) {
   function clearPreviews() {
     document.querySelectorAll('.node-live-tokens').forEach(item => item.remove())
   }
-  function preview(nodeId, text) {
+  function preview(nodeId, text, incomplete = false) {
     const node = document.querySelector(`.graph-node[data-node="${CSS.escape(nodeId)}"]`)
     if (!node) return
     let bubble = node.querySelector('.node-live-tokens')
@@ -78,6 +78,9 @@ export function tokenStreams({ apiFetch, request }) {
       node.append(bubble)
     }
     bubble.textContent = text.length > 140 ? `…${text.slice(-140)}` : text
+    // The server dropped part of the live text under load; the node's stored output is unaffected.
+    bubble.title = incomplete ? 'Live preview is incomplete. The stored output is complete.' : ''
+    bubble.dataset.incomplete = String(incomplete)
   }
   function stopRun() {
     watching?.controller.abort()
@@ -86,7 +89,7 @@ export function tokenStreams({ apiFetch, request }) {
   }
   function watchRun(runId) {
     stopRun()
-    const current = { controller: new AbortController(), text: new Map() }
+    const current = { controller: new AbortController(), text: new Map(), gaps: new Set() }
     watching = current
     events(`/api/runs/${runId}/tokens/stream`, {
       signal: current.controller.signal,
@@ -94,7 +97,20 @@ export function tokenStreams({ apiFetch, request }) {
         if (watching !== current) return
         if (name === 'snapshot') current.text.set(data.node_id, data.text)
         if (name === 'token') current.text.set(data.node_id, (current.text.get(data.node_id) ?? '') + data.delta)
-        if (name === 'snapshot' || name === 'token') preview(data.node_id, current.text.get(data.node_id))
+        // A new attempt of the node (a retry): text shown for the earlier attempt is void.
+        if (name === 'node_begin') {
+          current.text.delete(data.node_id)
+          current.gaps.delete(data.node_id)
+          document.querySelector(`.graph-node[data-node="${CSS.escape(data.node_id)}"] .node-live-tokens`)?.remove()
+        }
+        if (name === 'gap') {
+          const nodes = data.node_id ? [data.node_id] : [...current.text.keys()]
+          nodes.forEach(id => {
+            current.gaps.add(id)
+            if (current.text.has(id)) preview(id, current.text.get(id), true)
+          })
+        }
+        if (name === 'snapshot' || name === 'token') preview(data.node_id, current.text.get(data.node_id), current.gaps.has(data.node_id))
         if (name === 'node_done') {
           document.querySelector(`.graph-node[data-node="${CSS.escape(data.node_id)}"] .node-live-tokens`)?.remove()
         }

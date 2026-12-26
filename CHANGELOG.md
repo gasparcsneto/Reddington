@@ -6,9 +6,21 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 58.
+Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 60.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Operational protection (Phase 50)
+- Security audit of member management, worker streaming and retention, with fixes. Findings, tests, measurements and what is still open: `docs/OPERATIONAL_PROTECTION.md`.
+- A sign-in can no longer race a member's removal, role change or token rotation into a live session. Member changes are serialized across the server and `auth-entry --write`, re-check the acting owner under the lock, and are not made unless their audit entry is written. Refused attempts are audited.
+- Token streams (run, chat, Arena) end when their session is revoked.
+- Live text from worker processes is fenced by attempt: a worker that lost its lease cannot write into the attempt that replaced it. The relay queue, its batches and the server's live text are bounded; a cut-short preview is flagged with a `gap` event and a retried node with `node_begin`. The stored output is never affected.
+- Relayed text and expired cache entries are deleted on a timer, also on an idle system and after a restart. Backups carry no relayed text.
+- New limits (`REDDINGTON_STREAM_*`, `REDDINGTON_JANITOR_SECS`) and a `protection` section in `/api/system/health`. SQLite `user_version` 60.
+- Measured: streams through worker processes end about 0.25 s sooner; first text arrives 30–60 ms sooner or 16–29 ms later depending on the model's timing; the queue runtime shows no difference outside noise; each process uses about 2 MiB more memory.
+
+### Fixed
+- Workflow-mode chat could answer with the user's own prompt when the model node's id sorted before the trigger's. It answers with the node's reply.
 
 ### Release readiness (Phase 43)
 - Browser audit of the Studio's critical flows (`tests/studio_release_e2e.py`), run in CI.

@@ -8,15 +8,16 @@ ROOT = Path(__file__).resolve().parents[1]
 class Phase49ContractTests(unittest.TestCase):
     def test_relay_table_is_a_clean_migration(self):
         relay = (ROOT / "src" / "run_token_relay.rs").read_text()
-        self.assertIn("SCHEMA_VERSION: i64 = 59", relay)
-        self.assertIn("PRAGMA user_version=59;", relay)
+        # Phase 50 rebuilt the table with the attempt's fencing token (version 60).
+        self.assertIn("SCHEMA_VERSION: i64 = 60", relay)
+        self.assertIn("PRAGMA user_version=60;", relay)
         self.assertIn("CREATE TABLE IF NOT EXISTS run_token_chunks", relay)
-        self.assertIn("DELETE FROM run_token_chunks WHERE created_ms < ?1", relay)
+        self.assertIn("pub fn purge_run_token_chunks(", relay)
         sqlite = (ROOT / "src" / "sqlite.rs").read_text()
         self.assertIn("SCHEMA_VERSION: i64 = crate::run_token_relay::SCHEMA_VERSION", sqlite)
         self.assertLess(sqlite.index("crate::studio_packages::migrate(&tx)?"), sqlite.index("crate::run_token_relay::migrate(&tx)?"))
         durable = (ROOT / "tests" / "durable.rs").read_text()
-        self.assertIn("const CURRENT_SCHEMA_VERSION: i64 = 59;", durable)
+        self.assertIn("const CURRENT_SCHEMA_VERSION: i64 = 60;", durable)
 
     def test_only_a_worker_process_writes_and_the_server_republishes(self):
         main = (ROOT / "src" / "main.rs").read_text()
@@ -25,14 +26,14 @@ class Phase49ContractTests(unittest.TestCase):
         self.assertEqual(main.count("token_streams::start_relay("), 1)
         self.assertIn("tokio::spawn(token_streams::bridge(store.clone()))", main)
         streams = (ROOT / "src" / "token_streams.rs").read_text()
-        for function in ("begin_run_node", "publish_run", "finish_run_node", "abandon_run"):
+        for function in ("begin_run_node", "publish_run", "finish_run_node", "abandon_run_node"):
             body = streams[streams.index(f"pub(crate) fn {function}("):]
             self.assertIn("relay(run_id,", body[:260], function)
         # Streams wait for relayed text before they end, on the canvas and in chat.
         watch = streams[streams.index("async fn watch_run_tokens("):]
-        self.assertLess(watch.index("settle_relay(store.clone()).await"), watch.index('event("end"'))
+        self.assertLess(watch.index("settle_relay(store.clone(), id).await"), watch.index('event("end"'))
         chat = (ROOT / "src" / "studio_chat_api.rs").read_text()
-        self.assertIn("token_streams::settle_relay(store.clone()).await", chat)
+        self.assertIn("token_streams::settle_relay(store.clone(), run_id).await", chat)
 
     def test_ci_and_docs(self):
         workflow = (ROOT / ".github" / "workflows" / "phase-0.yml").read_text()

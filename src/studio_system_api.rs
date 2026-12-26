@@ -35,12 +35,13 @@ async fn system_health(
 ) -> ApiResult<Json<SystemHealth>> {
     operator(&access, &identity)?;
     let scheduler_active = studio_triggers_api::scheduler_enabled();
-    Ok(Json(
-        db(store, move |store| {
-            reddington::studio_system::health(store, scheduler_active)
-        })
-        .await?,
-    ))
+    let mut report = db(store, move |store| {
+        reddington::studio_system::health(store, scheduler_active)
+    })
+    .await?;
+    // Live text this process holds in memory for canvas and chat readers.
+    report.protection["streams"] = crate::token_streams::stats();
+    Ok(Json(report))
 }
 
 async fn system_self_check(

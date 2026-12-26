@@ -1,0 +1,27 @@
+{
+  "branch": "claude/phase-50-operational-protection",
+  "predecessor": "docs/rades/studio-workflow-batch-state.json",
+  "baseline": "66d39610a61f8175f11a7b503d65c1a47029d1b7",
+  "authority": "https://github.com/gasparcsneto/Reddington/pull/218#issuecomment-8080139000",
+  "supervision": [
+    "https://github.com/gasparcsneto/Reddington/pull/216#issuecomment-8079032540",
+    "https://github.com/gasparcsneto/Reddington/pull/218#issuecomment-8080139000"
+  ],
+  "scope_note": "Registro separado. Não altera o progresso nem os gates de nenhum outro plano em docs/rades, nem as linhas Hermes e PostgreSQL multi-host.",
+  "plan_digest": "6624e4d6247196e87f80d8867b3872491581b1765d1475a2d62e5f5970698f19",
+  "completed": {
+    "OP-INSPECT": "docs/phase-1/operational-protection.md",
+    "OP-BASELINE": "docs/phase-1/operational-protection.md",
+    "OP-IDENTITY-RACE": "docs/phase-1/operational-protection.md",
+    "OP-IDENTITY-ATOMIC": "docs/phase-1/operational-protection.md",
+    "OP-AUDIT-TRAIL": "docs/phase-1/operational-protection.md",
+    "OP-STREAM-REVOCATION": "docs/phase-1/operational-protection.md",
+    "OP-RELAY-FENCING": "docs/phase-1/operational-protection.md",
+    "OP-RELAY-BOUNDS": "docs/phase-1/operational-protection.md",
+    "OP-RELAY-COMPLETION": "docs/phase-1/operational-protection.md",
+    "OP-RETENTION": "docs/phase-1/operational-protection.md",
+    "OP-GUARD": "docs/phase-1/operational-protection.md",
+    "OP-BENCH": "docs/phase-1/operational-protection.md",
+    "OP-REGRESSION": "docs/phase-1/operational-protection.md"
+  }
+}

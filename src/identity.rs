@@ -142,6 +142,21 @@ impl Access {
             .as_ref()
             .is_none_or(|session| session.active(Instant::now()))
     }
+
+    /// A signed-in owner whose session the test revokes by setting `revoked`.
+    #[cfg(test)]
+    pub fn for_test(revoked: Arc<AtomicBool>) -> Self {
+        Self(Some(Session {
+            principal: Principal {
+                id: "test-owner".into(),
+                role: Role::Operator,
+                profile: None,
+            },
+            approval_scope: [0; 32],
+            expires: Instant::now() + Duration::from_secs(3_600),
+            revoked,
+        }))
+    }
 }
 
 pub struct Identity {
@@ -153,13 +168,39 @@ pub struct Identity {
     sessions: Mutex<HashMap<DigestBytes, Session>>,
     /// Serialises edits of the sign-in file.
     editing: Mutex<()>,
+    /// The sign-in file this identity was loaded from, when there is one.
+    auth_file: Option<PathBuf>,
 }
 
 /// Why a change to the members was not made.
 #[derive(Debug, PartialEq, Eq)]
 pub enum MemberError {
     Missing,
+    /// The caller is no longer a signed-in owner.
+    Forbidden,
     Refused(String),
+    /// The change was valid but could not be recorded or written; nothing changed.
+    Failed(String),
+}
+
+/// One change to the members, as it is recorded in the audit log before it is applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberChange {
+    pub actor: String,
+    /// `reload`, `role` or `remove`.
+    pub action: &'static str,
+    pub member: Option<String>,
+    pub from_role: Option<String>,
+    pub to_role: Option<String>,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<String>,
+}
+
+impl MemberChange {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+    }
 }
 
 impl From<&str> for MemberError {
@@ -235,6 +276,27 @@ fn write_auth_file(path: &FilePath, entries: &[serde_json::Value]) -> Result<(),
         let _ = std::fs::remove_file(&temp);
     }
     written.map_err(|error| format!("the sign-in file could not be written: {error}"))
+}
+
+/// Holds an exclusive lock on the sign-in file's sidecar for one
+/// read-modify-write, so the server and `auth-entry --write` in another
+/// process never overwrite each other's change. Released when dropped.
+fn lock_auth_file(path: &FilePath) -> Result<File, String> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options
+        .open(path.with_file_name(name))
+        .map_err(|error| format!("the sign-in file could not be locked: {error}"))?;
+    lock.lock()
+        .map_err(|error| format!("the sign-in file could not be locked: {error}"))?;
+    Ok(lock)
 }
 
 fn parse_entries(entries: &[serde_json::Value]) -> Result<Vec<AccountConfig>, String> {
@@ -463,10 +525,13 @@ impl Identity {
         if std::env::var_os("REDDINGTON_AUTH_FILE").is_none() {
             return Ok(None);
         }
-        let data = read_auth_file(&auth_path()?)?;
+        let path = auth_path()?;
+        let data = read_auth_file(&path)?;
         let configs: Vec<AccountConfig> =
             serde_json::from_slice(&data).map_err(|_| "invalid operator configuration JSON")?;
-        Ok(Some(Arc::new(Self::from_accounts(configs)?)))
+        let mut identity = Self::from_accounts(configs)?;
+        identity.auth_file = Some(path);
+        Ok(Some(Arc::new(identity)))
     }
 
     fn from_accounts(configs: Vec<AccountConfig>) -> Result<Self, &'static str> {
@@ -537,6 +602,7 @@ impl Identity {
             memory_members,
             sessions: Mutex::default(),
             editing: Mutex::default(),
+            auth_file: None,
         })
     }
 
@@ -624,9 +690,18 @@ pub fn new_member_entry(id: &str, role: &str) -> Result<serde_json::Value, Strin
 /// the first owner). Returns the one-time token and the file path; a running
 /// server takes the member in when an owner reloads the members.
 pub fn write_member_entry(id: &str, role: &str) -> Result<serde_json::Value, String> {
-    let path = auth_path()?;
+    write_member_entry_at(&auth_path()?, id, role)
+}
+
+fn write_member_entry_at(
+    path: &FilePath,
+    id: &str,
+    role: &str,
+) -> Result<serde_json::Value, String> {
+    // Another process may be editing the same file: read, check and write under its lock.
+    let _lock = lock_auth_file(path)?;
     let mut entries: Vec<serde_json::Value> = if path.exists() {
-        serde_json::from_slice(&read_auth_file(&path)?)
+        serde_json::from_slice(&read_auth_file(path)?)
             .map_err(|_| "invalid operator configuration JSON".to_owned())?
     } else {
         Vec::new()
@@ -638,7 +713,7 @@ pub fn write_member_entry(id: &str, role: &str) -> Result<serde_json::Value, Str
         "configure at least one operator" => "the first member must be an owner".to_owned(),
         other => other.to_owned(),
     })?;
-    write_auth_file(&path, &entries)?;
+    write_auth_file(path, &entries)?;
     Ok(json!({ "token": made["token"], "id": id, "role": role, "file": path }))
 }
 
@@ -687,15 +762,38 @@ impl Identity {
 }
 
 impl Identity {
-    /// Swaps in the Studio members `configs` describes. `commit` runs after
-    /// every check has passed and before anything changes in memory. Sessions
-    /// of members that were removed or whose role or token changed are ended.
+    /// Verifies a sign-in and issues its session as one step with respect to
+    /// member changes: a member removed, demoted or given a new token either
+    /// signs in before that change (and the change ends the session) or is
+    /// judged by the new members. Returns the token, the principal and
+    /// whether memory sharing applies.
+    fn sign_in(&self, id: &str, token: &str) -> Result<(String, Principal, bool), StatusCode> {
+        let proof = token_digest(token).ok_or(StatusCode::UNAUTHORIZED)?;
+        // Held until the session exists: `adopt` takes this lock for writing
+        // and ends sessions before it lets go.
+        let accounts = self
+            .accounts
+            .read()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let account = accounts.get(id).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !bool::from(proof.ct_eq(&account.verifier)) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let token = self.issue(&account.principal)?;
+        let sharing = self.memory_member(&account.principal).is_some();
+        Ok((token, account.principal.clone(), sharing))
+    }
+
+    /// Swaps in the Studio members `configs` describes. Every check runs
+    /// first; then `commit` records and persists the change; only then does
+    /// anything change in memory. Sessions of members that were removed or
+    /// whose role or token changed are ended before sign-ins can proceed.
     fn adopt(
         &self,
         configs: Vec<AccountConfig>,
-        actor: &str,
-        commit: impl FnOnce() -> Result<(), String>,
-    ) -> Result<serde_json::Value, MemberError> {
+        mut change: MemberChange,
+        commit: impl FnOnce(&MemberChange) -> Result<(), String>,
+    ) -> Result<MemberChange, MemberError> {
         let next = Self::from_accounts(configs)?;
         let next_accounts = next
             .accounts
@@ -730,6 +828,13 @@ impl Identity {
             .accounts
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The caller is judged by the members as they are now, under the lock.
+        if !current
+            .get(&change.actor)
+            .is_some_and(|account| account.principal.role == Role::Operator)
+        {
+            return Err(MemberError::Forbidden);
+        }
         if profile_view(&current) != profile_view(&next_accounts)
             || sharing(&self.memory_members) != sharing(&next.memory_members)
         {
@@ -738,81 +843,126 @@ impl Identity {
             );
         }
         if !next_accounts
-            .get(actor)
+            .get(&change.actor)
             .is_some_and(|account| account.principal.role == Role::Operator)
         {
             return Err("you must remain an owner".into());
         }
-        let (mut added, mut removed, mut changed) = (Vec::new(), Vec::new(), Vec::new());
         for (id, account) in current.iter() {
             match next_accounts.get(id) {
-                None => removed.push(id.clone()),
+                None => change.removed.push(id.clone()),
                 Some(next)
                     if next.principal.role != account.principal.role
                         || next.verifier != account.verifier =>
                 {
-                    changed.push(id.clone());
+                    change.changed.push(id.clone());
                 }
                 Some(_) => {}
             }
         }
-        added.extend(
+        change.added.extend(
             next_accounts
                 .keys()
                 .filter(|id| !current.contains_key(*id))
                 .cloned(),
         );
-        commit()?;
+        change.added.sort();
+        change.removed.sort();
+        change.changed.sort();
+        commit(&change).map_err(MemberError::Failed)?;
         *current = next_accounts;
+        // Still holding the members for writing: no sign-in can slip between
+        // the new members taking effect and the old sessions ending.
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        sessions.retain(|_, session| {
+            let stale = change.removed.contains(&session.principal.id)
+                || change.changed.contains(&session.principal.id);
+            if stale {
+                session.revoked.store(true, Ordering::Release);
+            }
+            !stale
+        });
+        drop(sessions);
         drop(current);
-        if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.retain(|_, session| {
-                let stale = removed.contains(&session.principal.id)
-                    || changed.contains(&session.principal.id);
-                if stale {
-                    session.revoked.store(true, Ordering::Release);
-                }
-                !stale
-            });
-        }
-        added.sort();
-        removed.sort();
-        changed.sort();
-        Ok(json!({ "added": added, "removed": removed, "changed": changed }))
+        Ok(change)
     }
 
-    /// Re-reads the sign-in file, so members added or edited there take effect without a restart.
-    pub fn reload_members(&self, actor: &str) -> Result<serde_json::Value, MemberError> {
+    /// The caller must still hold a live owner session. Checked under the edit lock.
+    fn live_owner(&self, access: &Access) -> Result<String, MemberError> {
+        let session = access.0.as_ref().ok_or(MemberError::Forbidden)?;
+        if session.principal.role != Role::Operator || !session.active(Instant::now()) {
+            return Err(MemberError::Forbidden);
+        }
+        Ok(session.principal.id.clone())
+    }
+
+    fn auth_file(&self) -> Result<&FilePath, MemberError> {
+        self.auth_file
+            .as_deref()
+            .ok_or_else(|| MemberError::Refused("this server has no sign-in file to edit".into()))
+    }
+
+    /// Re-reads the sign-in file, so members added or edited there take effect
+    /// without a restart. `record` writes the audit entry; if it fails, nothing changes.
+    pub fn reload_members(
+        &self,
+        access: &Access,
+        record: impl FnOnce(&MemberChange) -> Result<(), String>,
+    ) -> Result<MemberChange, MemberError> {
         let _editing = self
             .editing
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let data = read_auth_file(&auth_path()?)?;
-        let configs = serde_json::from_slice(&data)
+        let actor = self.live_owner(access)?;
+        let path = self.auth_file()?;
+        let _lock = lock_auth_file(path)?;
+        let configs = serde_json::from_slice(&read_auth_file(path)?)
             .map_err(|_| "invalid operator configuration JSON".to_owned())?;
-        self.adopt(configs, actor, || Ok(()))
+        let change = MemberChange {
+            actor,
+            action: "reload",
+            member: None,
+            from_role: None,
+            to_role: None,
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        };
+        self.adopt(configs, change, |change| {
+            if change.is_empty() {
+                Ok(())
+            } else {
+                record(change)
+            }
+        })
     }
 
     /// Changes a member's role (`Some`) or removes the member (`None`), in the
     /// sign-in file and in the running server. Nobody edits their own entry,
-    /// which also keeps at least one owner.
+    /// which also keeps at least one owner. `record` writes the audit entry
+    /// before the file is touched; if either fails, nothing changes.
     pub fn edit_member(
         &self,
-        actor: &str,
+        access: &Access,
         id: &str,
         role: Option<&str>,
-    ) -> Result<serde_json::Value, MemberError> {
-        if id == actor {
-            return Err("you cannot change or remove your own membership".into());
-        }
+        record: impl FnOnce(&MemberChange) -> Result<(), String>,
+    ) -> Result<MemberChange, MemberError> {
         let _editing = self
             .editing
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let path = auth_path()?;
-        let mut entries: Vec<serde_json::Value> =
-            serde_json::from_slice(&read_auth_file(&path)?)
-                .map_err(|_| "invalid operator configuration JSON".to_owned())?;
+        let actor = self.live_owner(access)?;
+        if id == actor {
+            return Err("you cannot change or remove your own membership".into());
+        }
+        let path = self.auth_file()?;
+        let _lock = lock_auth_file(path)?;
+        let mut entries: Vec<serde_json::Value> = serde_json::from_slice(&read_auth_file(path)?)
+            .map_err(|_| "invalid operator configuration JSON".to_owned())?;
         let index = entries
             .iter()
             .position(|entry| entry["id"] == json!(id))
@@ -820,14 +970,34 @@ impl Identity {
         if entries[index]["role"] == json!("profile") {
             return Err("profile principals change only when the server restarts".into());
         }
-        match role {
-            Some(role) => entries[index]["role"] = json!(stored_role(role)?),
+        let shown = |role: &serde_json::Value| match role.as_str() {
+            Some("operator") => "owner".to_owned(),
+            other => other.unwrap_or("unknown").to_owned(),
+        };
+        let from_role = shown(&entries[index]["role"]);
+        let to_role = match role {
+            Some(role) => {
+                entries[index]["role"] = json!(stored_role(role)?);
+                Some(shown(&entries[index]["role"]))
+            }
             None => {
                 entries.remove(index);
+                None
             }
-        }
-        self.adopt(parse_entries(&entries)?, actor, || {
-            write_auth_file(&path, &entries)
+        };
+        let change = MemberChange {
+            actor,
+            action: if to_role.is_some() { "role" } else { "remove" },
+            member: Some(id.to_owned()),
+            from_role: Some(from_role),
+            to_role,
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        };
+        self.adopt(parse_entries(&entries)?, change, |change| {
+            record(change)?;
+            write_auth_file(path, &entries)
         })
     }
 }
@@ -857,24 +1027,16 @@ pub async fn login(Extension(config): Extension<Config>, Json(login): Json<Login
     let Some(config) = config else {
         return failure(StatusCode::FORBIDDEN, "Local sign-in is disabled");
     };
-    let account = config
-        .accounts
-        .read()
-        .ok()
-        .and_then(|accounts| accounts.get(&login.id).cloned());
-    let (Some(proof), Some(account)) = (token_digest(&login.token), account) else {
-        return failure(StatusCode::UNAUTHORIZED, "Invalid operator credentials");
-    };
-    if !bool::from(proof.ct_eq(&account.verifier)) {
-        return failure(StatusCode::UNAUTHORIZED, "Invalid operator credentials");
-    }
-    match config.issue(&account.principal) {
-        Ok(token) => Json(json!({
-            "token":token,"principal":account.principal,"expires_in":TTL.as_secs(),
-            "studio_role":studio_role(account.principal.role).map(StudioRole::as_str),
-            "memory_sharing":config.memory_member(&account.principal).is_some()
+    match config.sign_in(&login.id, &login.token) {
+        Ok((token, principal, memory_sharing)) => Json(json!({
+            "token":token,"expires_in":TTL.as_secs(),
+            "studio_role":studio_role(principal.role).map(StudioRole::as_str),
+            "principal":principal,"memory_sharing":memory_sharing
         }))
         .into_response(),
+        Err(StatusCode::UNAUTHORIZED) => {
+            failure(StatusCode::UNAUTHORIZED, "Invalid operator credentials")
+        }
         Err(status) => failure(status, "Local session unavailable"),
     }
 }
@@ -1001,6 +1163,459 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
 mod tests {
     use super::*;
 
+    fn member(id: &str, role: Role, token: &str) -> AccountConfig {
+        let mut verifier = String::new();
+        for byte in Sha256::digest(token.as_bytes()) {
+            write!(verifier, "{byte:02x}").unwrap();
+        }
+        AccountConfig {
+            id: id.into(),
+            role,
+            profile: None,
+            token_sha256: verifier,
+            memory_affiliation: None,
+        }
+    }
+
+    fn token(seed: char) -> String {
+        std::iter::repeat_n(seed, 64).collect()
+    }
+
+    fn live_sessions(identity: &Identity, id: &str) -> usize {
+        let now = Instant::now();
+        identity
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|session| session.principal.id == id && session.active(now))
+            .count()
+    }
+
+    fn change(actor: &str) -> MemberChange {
+        MemberChange {
+            actor: actor.into(),
+            action: "reload",
+            member: None,
+            from_role: None,
+            to_role: None,
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        }
+    }
+
+    fn access_for(identity: &Identity, id: &str, secret: &str) -> Access {
+        let (session, _, _) = identity.sign_in(id, secret).unwrap();
+        Access(identity.session(token_digest(&session).unwrap()))
+    }
+
+    /// An identity backed by a real sign-in file in its own directory.
+    fn on_disk(name: &str, members: &[(&str, Role, char)]) -> (Arc<Identity>, PathBuf) {
+        let directory =
+            std::env::temp_dir().join(format!("reddington-id-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("members.json");
+        let entries: Vec<_> = members
+            .iter()
+            .map(|(id, role, seed)| {
+                let config = member(id, *role, &token(*seed));
+                json!({"id": config.id, "role": config.role, "profile": null,
+                       "token_sha256": config.token_sha256, "memory_affiliation": null})
+            })
+            .collect();
+        write_auth_file(&path, &entries).unwrap();
+        let configs = members
+            .iter()
+            .map(|(id, role, seed)| member(id, *role, &token(*seed)))
+            .collect();
+        let mut identity = Identity::from_accounts(configs).unwrap();
+        identity.auth_file = Some(path.clone());
+        (Arc::new(identity), path)
+    }
+
+    fn file_roles(path: &FilePath) -> Vec<(String, String)> {
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry["id"].as_str().unwrap().to_owned(),
+                    entry["role"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// Runs `after_change` 400 times while four threads keep signing `vera`
+    /// in with `secret`; returns how many times it reported a violation.
+    fn race_sign_ins(
+        identity: &Arc<Identity>,
+        secret: String,
+        mut round: impl FnMut(&Identity) -> usize,
+    ) -> usize {
+        let stop = Arc::new(AtomicBool::new(false));
+        let racers: Vec<_> = (0..4)
+            .map(|_| {
+                let (identity, stop, secret) = (identity.clone(), stop.clone(), secret.clone());
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = identity.sign_in("vera", &secret);
+                    }
+                })
+            })
+            .collect();
+        let mut violations = 0;
+        for _ in 0..400 {
+            violations += round(identity);
+        }
+        stop.store(true, Ordering::Relaxed);
+        for racer in racers {
+            racer.join().unwrap();
+        }
+        violations
+    }
+
+    /// Sign-ins race a removal: once the removal has returned, the removed
+    /// member holds no live session. No settling time is needed or given.
+    #[test]
+    fn a_removed_member_never_keeps_a_session_from_a_racing_sign_in() {
+        let with_vera = || {
+            vec![
+                member("olga", Role::Operator, &token('a')),
+                member("vera", Role::Viewer, &token('b')),
+            ]
+        };
+        let identity = Arc::new(Identity::from_accounts(with_vera()).unwrap());
+        let leaked = race_sign_ins(&identity, token('b'), |identity| {
+            identity
+                .adopt(
+                    vec![member("olga", Role::Operator, &token('a'))],
+                    change("olga"),
+                    |_| Ok(()),
+                )
+                .unwrap();
+            let leaked = live_sessions(identity, "vera");
+            std::thread::sleep(Duration::from_millis(1));
+            let late = live_sessions(identity, "vera");
+            identity
+                .adopt(with_vera(), change("olga"), |_| Ok(()))
+                .unwrap();
+            leaked + late
+        });
+        assert_eq!(leaked, 0, "a removed member kept {leaked} live session(s)");
+    }
+
+    /// Sign-ins race a role change: after it returns, every live session of
+    /// that member carries the new role.
+    #[test]
+    fn a_racing_sign_in_never_keeps_the_old_role() {
+        let members = |role| {
+            vec![
+                member("olga", Role::Operator, &token('a')),
+                member("vera", role, &token('b')),
+            ]
+        };
+        let identity = Arc::new(Identity::from_accounts(members(Role::Editor)).unwrap());
+        let stale = |identity: &Identity, role: Role| {
+            let now = Instant::now();
+            identity
+                .sessions
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|session| {
+                    session.principal.id == "vera"
+                        && session.active(now)
+                        && session.principal.role != role
+                })
+                .count()
+        };
+        let violations = race_sign_ins(&identity, token('b'), |identity| {
+            identity
+                .adopt(members(Role::Viewer), change("olga"), |_| Ok(()))
+                .unwrap();
+            let mut found = stale(identity, Role::Viewer);
+            std::thread::sleep(Duration::from_millis(1));
+            found += stale(identity, Role::Viewer);
+            identity
+                .adopt(members(Role::Editor), change("olga"), |_| Ok(()))
+                .unwrap();
+            found + stale(identity, Role::Editor)
+        });
+        assert_eq!(
+            violations, 0,
+            "{violations} session(s) kept a role that had been changed"
+        );
+    }
+
+    /// Sign-ins with the old token race a token rotation: after it returns,
+    /// the old token opens nothing and no session it opened is alive.
+    #[test]
+    fn a_rotated_token_never_leaves_a_session_behind() {
+        let members = |seed| {
+            vec![
+                member("olga", Role::Operator, &token('a')),
+                member("vera", Role::Viewer, &token(seed)),
+            ]
+        };
+        let identity = Arc::new(Identity::from_accounts(members('b')).unwrap());
+        let violations = race_sign_ins(&identity, token('b'), |identity| {
+            identity
+                .adopt(members('c'), change("olga"), |_| Ok(()))
+                .unwrap();
+            let mut found = live_sessions(identity, "vera");
+            found += usize::from(identity.sign_in("vera", &token('b')).is_ok());
+            std::thread::sleep(Duration::from_millis(1));
+            found += live_sessions(identity, "vera");
+            identity
+                .adopt(members('b'), change("olga"), |_| Ok(()))
+                .unwrap();
+            found
+        });
+        assert_eq!(
+            violations, 0,
+            "the old token still worked or kept {violations} session(s)"
+        );
+    }
+
+    /// Two owners act at the same instant: one demotes the other while the
+    /// other removes a member. Whatever the order, a demoted owner changes nothing.
+    #[test]
+    fn a_demoted_owner_cannot_finish_a_change_started_as_owner() {
+        for round in 0..60 {
+            let (identity, path) = on_disk(
+                &format!("owners-{round}"),
+                &[
+                    ("olga", Role::Operator, 'a'),
+                    ("otto", Role::Operator, 'b'),
+                    ("vera", Role::Viewer, 'c'),
+                ],
+            );
+            let olga = access_for(&identity, "olga", &token('a'));
+            let otto = access_for(&identity, "otto", &token('b'));
+            let order = Arc::new(Mutex::new(Vec::new()));
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let demote = {
+                let (identity, order, start) = (identity.clone(), order.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    identity.edit_member(&olga, "otto", Some("viewer"), |change| {
+                        order
+                            .lock()
+                            .unwrap()
+                            .push(format!("{}:{}", change.actor, change.action));
+                        Ok(())
+                    })
+                })
+            };
+            let remove = {
+                let (identity, order, start) = (identity.clone(), order.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    identity.edit_member(&otto, "vera", None, |change| {
+                        order
+                            .lock()
+                            .unwrap()
+                            .push(format!("{}:{}", change.actor, change.action));
+                        Ok(())
+                    })
+                })
+            };
+            let demoted = demote.join().unwrap();
+            let removed = remove.join().unwrap();
+            assert!(demoted.is_ok(), "{demoted:?}");
+            let order = order.lock().unwrap().clone();
+            let roles = file_roles(&path);
+            match removed {
+                // Otto acted first, while still an owner.
+                Ok(_) => {
+                    assert_eq!(order, ["otto:remove", "olga:role"]);
+                    assert_eq!(
+                        roles,
+                        [
+                            ("olga".into(), "operator".into()),
+                            ("otto".into(), "viewer".into())
+                        ]
+                    );
+                }
+                // Olga acted first: Otto's change is refused under the lock and leaves no trace.
+                Err(error) => {
+                    assert_eq!(error, MemberError::Forbidden);
+                    assert_eq!(order, ["olga:role"]);
+                    assert!(
+                        roles.contains(&("vera".into(), "viewer".into())),
+                        "{roles:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                live_sessions(&identity, "otto"),
+                0,
+                "the demoted owner kept a session"
+            );
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        }
+    }
+
+    /// A change that cannot be recorded, or cannot be written, is not made.
+    #[test]
+    fn a_change_that_cannot_be_recorded_or_written_changes_nothing() {
+        let (identity, path) = on_disk(
+            "audit",
+            &[("olga", Role::Operator, 'a'), ("vera", Role::Viewer, 'b')],
+        );
+        let olga = access_for(&identity, "olga", &token('a'));
+        let vera = access_for(&identity, "vera", &token('b'));
+        let before = std::fs::read(&path).unwrap();
+        let refused = identity.edit_member(&olga, "vera", Some("editor"), |_| {
+            Err("audit log is full".into())
+        });
+        assert_eq!(
+            refused,
+            Err(MemberError::Failed("audit log is full".into()))
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "the file changed without an audit entry"
+        );
+        assert!(
+            vera.active(),
+            "the member was signed out by a change that was not made"
+        );
+        assert_eq!(identity.members()[1]["role"], "viewer");
+
+        // The record succeeds but the file cannot be replaced: still nothing changes.
+        let mut recorded = Vec::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let directory = path.parent().unwrap();
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let blocked = identity.edit_member(&olga, "vera", None, |change| {
+                recorded.push(change.clone());
+                Ok(())
+            });
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+            // Root ignores directory permissions; the check only means something otherwise.
+            if blocked.is_err() {
+                assert!(
+                    matches!(
+                        blocked,
+                        Err(MemberError::Refused(_) | MemberError::Failed(_))
+                    ),
+                    "{blocked:?}"
+                );
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+                assert!(vera.active());
+                assert_eq!(identity.members().len(), 2);
+            }
+        }
+        // A change that is recorded and written takes effect and ends the member's session.
+        let applied = identity.edit_member(&olga, "vera", Some("editor"), |change| {
+            recorded.push(change.clone());
+            Ok(())
+        });
+        if identity.members().len() == 2 {
+            let applied = applied.unwrap();
+            assert_eq!((applied.actor.as_str(), applied.action), ("olga", "role"));
+            assert_eq!(
+                (applied.from_role.as_deref(), applied.to_role.as_deref()),
+                (Some("viewer"), Some("editor"))
+            );
+            assert_eq!(applied.changed, ["vera"]);
+            assert!(!vera.active());
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A session that stops being an owner's, or stops being live, cannot change members.
+    #[test]
+    fn only_a_live_owner_session_changes_members() {
+        let (identity, path) = on_disk(
+            "live",
+            &[
+                ("olga", Role::Operator, 'a'),
+                ("edu", Role::Editor, 'b'),
+                ("vera", Role::Viewer, 'c'),
+            ],
+        );
+        let edu = access_for(&identity, "edu", &token('b'));
+        assert_eq!(
+            identity.edit_member(&edu, "vera", None, |_| Ok(())),
+            Err(MemberError::Forbidden)
+        );
+        assert_eq!(
+            identity.reload_members(&edu, |_| Ok(())).unwrap_err(),
+            MemberError::Forbidden
+        );
+        let first = access_for(&identity, "olga", &token('a'));
+        // A newer sign-in replaces the session; the old one is no longer live.
+        let second = access_for(&identity, "olga", &token('a'));
+        assert_eq!(
+            identity.edit_member(&first, "vera", None, |_| Ok(())),
+            Err(MemberError::Forbidden)
+        );
+        assert!(
+            identity
+                .edit_member(&second, "vera", None, |_| Ok(()))
+                .is_ok()
+        );
+        assert_eq!(file_roles(&path).len(), 2);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Members added by other processes (`auth-entry --write`) while the server
+    /// edits the same file are never lost: every writer takes the file's lock.
+    #[test]
+    fn concurrent_writers_of_the_sign_in_file_lose_nothing() {
+        let (identity, path) = on_disk(
+            "writers",
+            &[("olga", Role::Operator, 'a'), ("vera", Role::Viewer, 'b')],
+        );
+        let olga = access_for(&identity, "olga", &token('a'));
+        let start = Arc::new(std::sync::Barrier::new(9));
+        let adders: Vec<_> = (0..8)
+            .map(|index| {
+                let (path, start) = (path.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    write_member_entry_at(&path, &format!("m{index}"), "editor").unwrap();
+                })
+            })
+            .collect();
+        start.wait();
+        for turn in 0..20 {
+            let role = if turn % 2 == 0 { "editor" } else { "viewer" };
+            identity
+                .edit_member(&olga, "vera", Some(role), |_| Ok(()))
+                .unwrap();
+        }
+        for adder in adders {
+            adder.join().unwrap();
+        }
+        let roles = file_roles(&path);
+        for index in 0..8 {
+            assert!(
+                roles.contains(&(format!("m{index}"), "editor".into())),
+                "m{index} was lost: {roles:?}"
+            );
+        }
+        assert!(
+            roles.contains(&("vera".into(), "viewer".into())),
+            "{roles:?}"
+        );
+        assert_eq!(roles.len(), 10);
+        // An edit takes in whatever the file held at that moment (and says so in
+        // its audit entry); a reload takes in the rest. Either way all are known.
+        identity.reload_members(&olga, |_| Ok(())).unwrap();
+        assert_eq!(identity.members().len(), 10);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[test]
     fn replacing_login_during_delegation_discards_the_result() {
         use crate::delegation_api::dispatch_one;
@@ -1017,6 +1632,7 @@ mod tests {
             accounts: RwLock::default(),
             profiles: Vec::new(),
             editing: Mutex::default(),
+            auth_file: None,
             memory_members: Vec::new(),
             sessions: Mutex::default(),
         };
@@ -1128,6 +1744,7 @@ mod tests {
             accounts: RwLock::default(),
             profiles: Vec::new(),
             editing: Mutex::default(),
+            auth_file: None,
             memory_members: Vec::new(),
             sessions: Mutex::default(),
         });
@@ -1172,6 +1789,7 @@ mod tests {
             accounts: RwLock::default(),
             profiles: Vec::new(),
             editing: Mutex::default(),
+            auth_file: None,
             memory_members: Vec::new(),
             sessions: Mutex::default(),
         });
@@ -1215,6 +1833,7 @@ mod tests {
             accounts: RwLock::default(),
             profiles: Vec::new(),
             editing: Mutex::default(),
+            auth_file: None,
             memory_members: vec![MemoryMember {
                 principal: "notes-user".into(),
                 profile: "notes".into(),
