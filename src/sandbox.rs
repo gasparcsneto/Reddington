@@ -61,7 +61,7 @@ impl Level {
         }
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         match text {
             "none" => Some(Level::None),
             "user" => Some(Level::User),
@@ -425,10 +425,11 @@ impl SqliteStore {
             .ok_or(Error::NotFound)
     }
 
-    /// Sessions nobody used since `before`, oldest first.
+    /// Sessions nobody used since `before`, oldest first. A chat thread's
+    /// sandbox lives as long as its thread (`crate::harness`), not by this rule.
     pub fn idle_sandboxes(&self, before: i64, limit: u32) -> Result<Vec<SandboxRow>> {
         let mut statement = self.connection.prepare(&format!(
-            "{ROW_SELECT} WHERE last_used_ms<?1 ORDER BY last_used_ms LIMIT ?2"
+            "{ROW_SELECT} WHERE last_used_ms<?1 AND session_key NOT LIKE 'chat-%' ORDER BY last_used_ms LIMIT ?2"
         ))?;
         let rows = statement
             .query_map(params![before, limit], row(settings().uid_base))?

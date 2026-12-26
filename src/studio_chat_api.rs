@@ -165,7 +165,16 @@ async fn delete_session(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     operator(&access, &identity)?;
-    db(store, move |store| store.delete_chat_session(&id)).await?;
+    if crate::harness_api::running(&id) {
+        return Err(Error::Conflict(
+            "a harness turn is running in this thread; stop it before deleting the thread".into(),
+        )
+        .into());
+    }
+    let thread = id.clone();
+    db(store.clone(), move |store| store.delete_chat_session(&id)).await?;
+    // The thread's sandbox, if a harness ever worked in it, goes with it.
+    crate::harness_api::forget(&store, &thread).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -180,6 +189,13 @@ async fn admit_user_message(
     let content = draft.content.trim().to_owned();
     if content.is_empty() {
         return Err(Error::Invalid("chat message content is required".into()).into());
+    }
+    // A harness works on one message at a time: the next waits for the turn to end.
+    if crate::harness_api::running(&id) {
+        return Err(Error::Conflict(
+            "a harness turn is already running in this thread; stop it or wait for it".into(),
+        )
+        .into());
     }
     let session = db(store.clone(), {
         let id = id.clone();
@@ -360,7 +376,7 @@ async fn prepare_model_turn(
     }
     if provider.kind == ProviderKind::Acp {
         return Ok(Err((
-            "ACP providers cannot run Cloudroom direct-model chat yet.".into(),
+            "This thread uses a harness: send the message over the streaming endpoint (Accept: text/event-stream).".into(),
             Some(provider_id),
             session.model_id.clone(),
         )));
@@ -443,6 +459,8 @@ struct StreamedTurn {
     provider_id: Option<String>,
     model_id: Option<String>,
     cancelled: bool,
+    /// A harness wrote the reply: it is scrubbed when stored, not refused.
+    harness: bool,
 }
 
 fn forward(sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
@@ -467,6 +485,41 @@ async fn stream_model_turn(
     sender: &mpsc::Sender<SseEvent>,
     handle: &mut token_streams::StreamHandle,
 ) -> ApiResult<StreamedTurn> {
+    // A harness keeps its own conversation and works in the thread's sandbox.
+    let harness = db(store.clone(), {
+        let provider_id = session.provider_id.clone();
+        move |store| {
+            Ok(provider_id
+                .and_then(|id| store.model_provider(&id).ok())
+                .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp))
+        }
+    })
+    .await?;
+    if let Some(provider) = harness {
+        let (extra, _images) = db(store.clone(), {
+            let mut input = reddington::model::Payload::new();
+            input.insert("attachments".into(), attachments.clone());
+            move |store| {
+                Ok(reddington::workflow_media::multimodal_context(
+                    store, &input,
+                ))
+            }
+        })
+        .await?;
+        let prompt = reddington::workflow_media::append_multimodal_text(content.to_owned(), &extra);
+        let finished =
+            crate::harness_api::stream_turn(store, session, &provider, prompt, sender, handle)
+                .await?;
+        return Ok(StreamedTurn {
+            reply: finished.reply,
+            run_id: None,
+            traces: finished.traces,
+            provider_id: Some(provider.id),
+            model_id: session.model_id.clone(),
+            cancelled: finished.cancelled,
+            harness: true,
+        });
+    }
     let (request, provider_id, model_id) =
         match prepare_model_turn(store, session, content, attachments).await? {
             Ok(prepared) => prepared,
@@ -479,6 +532,7 @@ async fn stream_model_turn(
                     provider_id,
                     model_id,
                     cancelled: false,
+                    harness: false,
                 });
             }
         };
@@ -508,6 +562,7 @@ async fn stream_model_turn(
         provider_id: Some(provider_id),
         model_id: Some(model_id),
         cancelled,
+        harness: false,
     })
 }
 
@@ -582,6 +637,7 @@ async fn stream_workflow_turn(
         provider_id: None,
         model_id: None,
         cancelled,
+        harness: false,
     })
 }
 
@@ -645,18 +701,20 @@ async fn stream_message(
                     let assistant = if turn.cancelled && turn.reply.is_empty() {
                         None
                     } else {
-                        Some(store.insert_chat_message(
-                            &id,
-                            ChatMessageInsert {
-                                role: "assistant".into(),
-                                content: turn.reply,
-                                provider_id: turn.provider_id,
-                                model_id: turn.model_id,
-                                run_id: turn.run_id,
-                                trace_nodes: turn.traces,
-                                attachments: json!([]),
-                            },
-                        )?)
+                        let insert = ChatMessageInsert {
+                            role: "assistant".into(),
+                            content: turn.reply,
+                            provider_id: turn.provider_id,
+                            model_id: turn.model_id,
+                            run_id: turn.run_id,
+                            trace_nodes: turn.traces,
+                            attachments: json!([]),
+                        };
+                        Some(if turn.harness {
+                            store.insert_harness_reply(&id, insert)?
+                        } else {
+                            store.insert_chat_message(&id, insert)?
+                        })
                     };
                     let detail = store.chat_session_detail(&id)?;
                     Ok(json!({

@@ -664,6 +664,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .cloudroom-messages { display: grid; gap: 8px; max-height: 42vh; overflow: auto; }
 .cloudroom-message { border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fff; }
 .cloudroom-message-assistant { background: #f7f3ea; }
+.cloudroom-permission { border-left: 3px solid #9a5b00; }
+.cloudroom-permission button { margin: 4px 6px 0 0; }
 .cloudroom-trace-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .cloudroom-trace-pill { font-size: .72rem; padding: 2px 7px; border-radius: 999px; background: #dcead8; color: #215c2e; }
 .credential-badge, .credential-inline-status { display: inline-block; width: fit-content; font-size: .7rem; padding: 1px 7px; border-radius: 999px; }

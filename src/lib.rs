@@ -12,6 +12,7 @@ pub mod credential_profiles;
 pub mod delegation;
 pub mod effects;
 pub mod eval_suites;
+pub mod harness;
 pub mod hermes;
 pub mod history_retention;
 pub mod integrations_hub;

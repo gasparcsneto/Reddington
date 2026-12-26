@@ -1,0 +1,527 @@
+//! Harness turns in chat threads: the turn itself inside the thread's
+//! sandbox, the requests a person answers while it runs, and the HTTP surface.
+use crate::identity::{self, Access};
+use crate::token_streams::{self, StreamHandle};
+use crate::{ApiResult, Store, db, now_ms};
+use axum::extract::{Path, State};
+use axum::response::sse::Event as SseEvent;
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use reddington::agent_tools;
+use reddington::harness::{self, Definition, Event, Mode, PermissionRequest, TurnInput};
+use reddington::model::Error;
+use reddington::model_providers::{ModelProvider, ProviderKind};
+use reddington::sandbox::{self, Session};
+use reddington::studio_chat::{ChatSession, TraceNode};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use tokio::sync::{mpsc, oneshot};
+
+pub fn routes() -> Router<Store> {
+    Router::new()
+        .route("/api/harnesses", get(list))
+        .route(
+            "/api/chat/sessions/{id}/harness",
+            get(state).patch(set_mode),
+        )
+        .route(
+            "/api/chat/sessions/{id}/harness/permissions/{request_id}",
+            post(answer),
+        )
+}
+
+fn operator(access: &Access, identity: &identity::Config) -> Result<String, Error> {
+    if identity.is_some() && !access.authenticated_operator() {
+        return Err(Error::Forbidden);
+    }
+    if !access.operator() {
+        return Err(Error::Forbidden);
+    }
+    let actor = access.actor();
+    if !reddington::model::valid_id(actor) {
+        return Err(Error::Forbidden);
+    }
+    Ok(actor.to_owned())
+}
+
+/// A request waiting for a person, and the way to answer it.
+struct Waiting {
+    card: Value,
+    answer: oneshot::Sender<bool>,
+}
+
+/// The turns in flight, by chat thread. One thread runs one turn at a time.
+fn turns() -> &'static Mutex<HashMap<String, HashMap<String, Waiting>>> {
+    static TURNS: OnceLock<Mutex<HashMap<String, HashMap<String, Waiting>>>> = OnceLock::new();
+    TURNS.get_or_init(Default::default)
+}
+
+/// Whether a harness turn is running in the thread (which is also the key of
+/// its sandbox).
+pub(crate) fn running(key: &str) -> bool {
+    turns().lock().unwrap().contains_key(key)
+}
+
+/// The claim on a thread for the length of a turn.
+struct Turn(String);
+
+impl Turn {
+    fn claim(thread: &str) -> Result<Turn, Error> {
+        let mut turns = turns().lock().unwrap();
+        if turns.contains_key(thread) {
+            return Err(Error::Conflict(
+                "a harness turn is already running in this thread; stop it or wait for it".into(),
+            ));
+        }
+        turns.insert(thread.to_owned(), HashMap::new());
+        Ok(Turn(thread.to_owned()))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // Requests nobody answered end with the turn.
+        turns().lock().unwrap().remove(&self.0);
+    }
+}
+
+fn card(request_id: &str, request: &PermissionRequest) -> Value {
+    json!({
+        "request_id": request_id,
+        "tool": request.tool,
+        "options": request.options.iter().map(|option| json!({ "name": option.name, "kind": option.kind })).collect::<Vec<_>>(),
+    })
+}
+
+/// The harness a provider names, if this server defines it.
+pub(crate) fn harness_of(provider: &ModelProvider) -> Result<&'static Definition, Error> {
+    let id = provider
+        .harness
+        .as_deref()
+        .ok_or_else(|| Error::Invalid("this ACP provider names no harness".into()))?;
+    harness::definition(id).ok_or_else(|| {
+        Error::Invalid(format!(
+            "harness `{id}` is not defined on this server; the operator lists harnesses in the file {} names",
+            harness::FILE_ENV
+        ))
+    })
+}
+
+const OVER_ALLOWANCE: &str = "this thread's sandbox is over its disk allowance; remove the sandbox in the Studio or raise REDDINGTON_SANDBOX_MAX_MB";
+
+/// The thread's sandbox, created on first use, with its lock held and nothing
+/// of an earlier turn still running in it.
+async fn place(
+    store: &Store,
+    workspace_id: &str,
+    key: &str,
+) -> Result<(Session, std::fs::File), Error> {
+    let workspace = agent_tools::workspace_root()?;
+    let level = sandbox::offered();
+    harness::admits(level)?;
+    let (root, locked) = (workspace.clone(), key.to_owned());
+    let guard = tokio::task::spawn_blocking(move || sandbox::lock(&root, &locked))
+        .await
+        .map_err(|_| Error::Invalid("sandbox task failed".into()))??;
+    let (stored_key, stored_workspace) = (key.to_owned(), workspace_id.to_owned());
+    let slot = db(store.clone(), move |store| {
+        store.open_sandbox(&stored_key, &stored_workspace, None, level, now_ms())
+    })
+    .await
+    .map_err(|error| error.0)?;
+    let key = key.to_owned();
+    let session = tokio::task::spawn_blocking(move || {
+        let session = sandbox::prepare(&workspace, &key, level, slot)?;
+        if !sandbox::stop_processes(&session) {
+            return Err(Error::Conflict(
+                "the sandbox is still running a command".into(),
+            ));
+        }
+        if sandbox::measure(&session).1 {
+            return Err(Error::Invalid(OVER_ALLOWANCE.into()));
+        }
+        Ok(session)
+    })
+    .await
+    .map_err(|_| Error::Invalid("sandbox task failed".into()))??;
+    Ok((session, guard))
+}
+
+/// What the thread shows of a finished turn.
+pub(crate) struct Finished {
+    pub reply: String,
+    pub traces: Vec<TraceNode>,
+    pub cancelled: bool,
+}
+
+fn forward(sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
+    let _ = sender.try_send(token_streams::event(name, payload));
+}
+
+/// The earlier messages of the thread, for a harness that starts a session
+/// without them.
+fn context(session: &ChatSession, history: &[reddington::studio_chat::ChatMessage]) -> String {
+    let mut text = String::new();
+    if let Some(persona) = &session.system_prompt {
+        text.push_str(persona);
+        text.push_str("\n\n");
+    }
+    // The last message is the one being sent now.
+    let earlier = &history[..history.len().saturating_sub(1)];
+    if !earlier.is_empty() {
+        let mut transcript = String::new();
+        for message in earlier {
+            transcript.push_str(&message.role);
+            transcript.push_str(": ");
+            transcript.push_str(&message.content);
+            transcript.push('\n');
+        }
+        if transcript.len() > 8_000 {
+            let mut start = transcript.len() - 8_000;
+            while !transcript.is_char_boundary(start) {
+                start += 1;
+            }
+            transcript = transcript[start..].to_owned();
+        }
+        text.push_str("Earlier in this conversation:\n");
+        text.push_str(&transcript);
+    }
+    text
+}
+
+/// Runs one turn of the thread's harness and streams what it does.
+pub(crate) async fn stream_turn(
+    store: Store,
+    session: &ChatSession,
+    provider: &ModelProvider,
+    prompt: String,
+    sender: &mpsc::Sender<SseEvent>,
+    handle: &mut StreamHandle,
+) -> ApiResult<Finished> {
+    let definition = harness_of(provider)?;
+    // Refused before anything is created for the turn.
+    if !definition.available() {
+        return Err(Error::Invalid(format!(
+            "harness `{}` is not installed on this server",
+            definition.id
+        ))
+        .into());
+    }
+    harness::admits(sandbox::offered())?;
+    if prompt.len() > harness::MAX_PROMPT {
+        return Err(Error::Invalid("the message is too large for a harness turn".into()).into());
+    }
+    let turn = Turn::claim(&session.id)?;
+    let thread = db(store.clone(), {
+        let (id, harness_id) = (session.id.clone(), definition.id.clone());
+        move |store| store.open_harness_thread(&id, &harness_id, now_ms())
+    })
+    .await?;
+    let history = db(store.clone(), {
+        let id = session.id.clone();
+        move |store| store.list_chat_messages(&id)
+    })
+    .await?;
+    let context = context(session, &history);
+    let mode = Mode::parse(&thread.permission_mode).unwrap_or(Mode::Manual);
+    let (sandboxed, guard) = place(&store, &session.workspace_id, &session.id).await?;
+    forward(
+        sender,
+        "harness",
+        json!({
+            "harness_id": definition.id,
+            "name": definition.name,
+            "isolation": sandboxed.level,
+            "permission_mode": mode,
+        }),
+    );
+    let thread_id = session.id.clone();
+    let ended = harness::turn(
+        TurnInput {
+            definition,
+            session: &sandboxed,
+            resume: thread.acp_session_id.as_deref(),
+            prompt: &prompt,
+            context: Some(&context),
+            mode,
+        },
+        |event| match event {
+            Event::Started { resumed } => forward(sender, "session", json!({ "resumed": resumed })),
+            Event::Text(delta) => forward(sender, "token", json!({ "delta": delta })),
+            Event::Thought(delta) => forward(sender, "thought", json!({ "delta": delta })),
+            Event::Tool(call) => forward(sender, "tool", json!(call)),
+            Event::Plan(entries) => forward(sender, "plan", json!({ "entries": entries })),
+            Event::Permission {
+                request_id,
+                request,
+            } => forward(sender, "permission", card(&request_id, &request)),
+            Event::PermissionResolved {
+                request_id,
+                tool_id,
+                allowed,
+                by,
+            } => {
+                if let Some(waiting) = turns().lock().unwrap().get_mut(&thread_id) {
+                    waiting.remove(&request_id);
+                }
+                forward(
+                    sender,
+                    "permission_resolved",
+                    json!({ "request_id": request_id, "tool_id": tool_id, "allowed": allowed, "by": by }),
+                );
+            }
+            Event::Notice(message) => forward(sender, "notice", json!({ "message": message })),
+        },
+        |request_id, request| {
+            // Nobody is watching a closed stream: the request is refused.
+            if sender.is_closed() {
+                return None;
+            }
+            let (answer, answered) = oneshot::channel();
+            let mut turns = turns().lock().unwrap();
+            turns.get_mut(&thread_id)?.insert(
+                request_id.to_owned(),
+                Waiting {
+                    card: card(request_id, request),
+                    answer,
+                },
+            );
+            Some(answered)
+        },
+        async {
+            tokio::select! {
+                _ = handle.cancelled() => {}
+                _ = sender.closed() => {}
+            }
+        },
+    )
+    .await;
+    // Whatever the turn left running dies before the sandbox's lock is released.
+    let key = sandboxed.key.clone();
+    let measured = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        sandbox::stop_processes(&sandboxed);
+        sandbox::measure(&sandboxed)
+    })
+    .await;
+    if let Ok((bytes, over)) = measured {
+        let _ = db(store.clone(), move |store| {
+            store.measure_sandbox(&key, bytes, over, now_ms())
+        })
+        .await;
+    }
+    drop(turn);
+    let ended = ended?;
+    let _ = db(store, {
+        let id = session.id.clone();
+        let (resumable, reason) = (ended.acp_session_id.clone(), ended.stop_reason.clone());
+        move |store| store.record_harness_turn(&id, resumable.as_deref(), &reason, now_ms())
+    })
+    .await;
+    let mut reply = ended.reply;
+    if let Some(failure) = &ended.failure {
+        let note = format!("[the harness stopped: {failure}]");
+        forward(sender, "notice", json!({ "message": note }));
+        if !reply.is_empty() {
+            reply.push_str("\n\n");
+        }
+        reply.push_str(&note);
+    } else if ended.stop_reason != "end_turn" && !ended.cancelled {
+        let note = format!("[the harness ended the turn: {}]", ended.stop_reason);
+        if !reply.is_empty() {
+            reply.push_str("\n\n");
+        }
+        reply.push_str(&note);
+    }
+    let traces = ended
+        .tools
+        .into_iter()
+        .take(64)
+        .map(|record| TraceNode {
+            label: record.call.title.unwrap_or_else(|| record.call.id.clone()),
+            node_id: record.call.id,
+            kind: "harness_tool".into(),
+            status: record.call.status.unwrap_or_else(|| "pending".into()),
+            duration_ms: record.duration_ms,
+        })
+        .collect();
+    Ok(Finished {
+        reply,
+        traces,
+        cancelled: ended.cancelled,
+    })
+}
+
+async fn list(
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    Ok(Json(harness::snapshot()))
+}
+
+/// The provider of a thread, when it is a harness.
+async fn thread_provider(
+    store: Store,
+    id: &str,
+) -> ApiResult<(ChatSession, Option<ModelProvider>)> {
+    let id = id.to_owned();
+    let found = db(store, move |store| {
+        let session = store.chat_session(&id)?;
+        let provider = match (session.mode.as_str(), &session.provider_id) {
+            ("direct_model", Some(provider_id)) => store
+                .model_provider(provider_id)
+                .ok()
+                .filter(|provider| provider.kind == ProviderKind::Acp),
+            _ => None,
+        };
+        Ok((session, provider))
+    })
+    .await?;
+    Ok(found)
+}
+
+async fn state(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let (session, provider) = thread_provider(store.clone(), &id).await?;
+    let definition = provider
+        .as_ref()
+        .and_then(|provider| harness_of(provider).ok());
+    let (thread, sandboxed) = db(store, {
+        let id = session.id.clone();
+        move |store| Ok((store.harness_thread(&id)?, store.sandbox(&id).ok()))
+    })
+    .await?;
+    let pending: Vec<Value> = turns()
+        .lock()
+        .unwrap()
+        .get(&session.id)
+        .map(|waiting| {
+            waiting
+                .values()
+                .map(|waiting| waiting.card.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Json(json!({
+        "harness": definition.map(|definition| json!({
+            "id": definition.id,
+            "name": definition.name,
+            "available": definition.available(),
+        })),
+        "permission_mode": thread.as_ref().map_or("manual", |thread| thread.permission_mode.as_str()),
+        "thread": thread,
+        "running": running(&session.id),
+        "pending": pending,
+        "sandbox": sandboxed.map(|row| json!({ "level": row.level, "bytes": row.bytes, "over_quota": row.over_quota })),
+        "isolation": { "offered": sandbox::offered(), "require": harness::required() },
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModeBody {
+    permission_mode: String,
+}
+
+async fn set_mode(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    Json(body): Json<ModeBody>,
+) -> ApiResult<Json<Value>> {
+    let actor = operator(&access, &identity)?;
+    let mode = Mode::parse(&body.permission_mode).ok_or_else(|| {
+        Error::Invalid("permission_mode must be plan, manual, auto or full_access".into())
+    })?;
+    let (session, provider) = thread_provider(store.clone(), &id).await?;
+    let provider =
+        provider.ok_or_else(|| Error::Invalid("this thread does not use a harness".into()))?;
+    let definition = harness_of(&provider)?;
+    if running(&session.id) {
+        return Err(Error::Conflict(
+            "a harness turn is running in this thread; the mode changes between turns".into(),
+        )
+        .into());
+    }
+    let thread = db(store, move |store| {
+        store.open_harness_thread(&session.id, &definition.id, now_ms())?;
+        store.set_harness_mode(&session.id, mode, now_ms())?;
+        // The audit table knows no chat entity: it is recorded on its workspace.
+        store.record_audit(
+            reddington::studio_audit::AuditDraft {
+                workspace_id: &session.workspace_id,
+                entity_type: "workspace",
+                entity_id: &session.id,
+                entity_name: &definition.name,
+                action: "update",
+                summary: &format!("Harness permission mode set to {}", mode.as_str()),
+                metadata: json!({ "kind": "harness_mode", "mode": mode, "actor": actor }),
+            },
+            now_ms(),
+        )?;
+        store.harness_thread(&session.id)
+    })
+    .await?;
+    Ok(Json(json!({ "thread": thread, "permission_mode": mode })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerBody {
+    allow: bool,
+}
+
+/// A person's answer to a request of the running turn.
+async fn answer(
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((id, request_id)): Path<(String, String)>,
+    Json(body): Json<AnswerBody>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let waiting = turns()
+        .lock()
+        .unwrap()
+        .get_mut(&id)
+        .and_then(|waiting| waiting.remove(&request_id))
+        .ok_or(Error::NotFound)?;
+    // A turn that ended meanwhile no longer listens: the answer changes nothing.
+    let delivered = waiting.answer.send(body.allow).is_ok();
+    Ok(Json(
+        json!({ "request_id": request_id, "allow": body.allow, "delivered": delivered }),
+    ))
+}
+
+/// Removes what a deleted thread leaves: its sandbox.
+pub(crate) async fn forget(store: &Store, thread: &str) {
+    let key = thread.to_owned();
+    if let Ok(row) = db(store.clone(), move |store| store.sandbox(&key)).await {
+        let _ = crate::sandbox_api::discard(store, row).await;
+    }
+}
+
+/// One janitor pass: sandboxes of threads that are gone or long unused.
+pub(crate) async fn sweep(store: &Store) -> usize {
+    let before = now_ms() - harness::settings().idle_ms;
+    let stale = db(store.clone(), move |store| {
+        store.stale_chat_sandboxes(before, 25)
+    })
+    .await
+    .unwrap_or_default();
+    let mut removed = 0;
+    for row in stale {
+        if !running(&row.session_key) && crate::sandbox_api::discard(store, row).await.is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}

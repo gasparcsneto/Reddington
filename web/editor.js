@@ -512,7 +512,8 @@ cloudroom = cloudroomChat({
   scoped,
   message,
   getWorkflowId: () => state.doc?.id,
-  getProviders: () => providers.providers().filter(item => item.enabled && item.kind !== 'acp'),
+  // Harness providers are offered to chat threads only; the chat keeps those this server defines.
+  getProviders: () => providers.providers().filter(item => item.enabled),
   onTraceNode: (nodeId) => focusTraceNode(nodeId),
   onOpenWorkflow: (id) => openWorkflow(id),
 })

@@ -6,9 +6,20 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 64.
+Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Harness sessions in chat (Phase 56)
+- A chat thread can talk to a coding harness: a program that speaks the Agent Client Protocol (ACP) on its standard streams. Its text streams into the thread, its tool calls show as pills, and **Stop** ends the turn and keeps what was written.
+- What can run is the operator's: a JSON file named by `REDDINGTON_HARNESSES` lists each harness (id, name, absolute command, NAMES of the variables it is given). No API accepts a command. A model provider of kind `acp` points at a harness by id; a harness the file does not define, or whose program is missing, is not offered and runs nothing.
+- Every thread has a sandbox of its own (Phase 53): its folder, and on a root server its Linux user and namespaces. `REDDINGTON_HARNESS_REQUIRE` (default `user`) names the lowest isolation accepted, so a server that is not root starts no harness unless the operator sets `none`.
+- Every thread has a permission mode for what the harness asks: `plan` refuses, `manual` (default) shows **Allow once / Refuse** in the thread, `auto` lets reading and editing through and asks about the rest, `full_access` allows. A standing grant is never given.
+- A harness reply is stripped of terminal codes, of credential-shaped strings and of the values of the variables it was given, and is cut to what a chat message holds.
+- API: `GET /api/harnesses`, `GET|PATCH /api/chat/sessions/{id}/harness`, `POST /api/chat/sessions/{id}/harness/permissions/{request_id}`. The stream of `POST /api/chat/sessions/{id}/messages/stream` gains the events `harness`, `session`, `thought`, `tool`, `plan`, `permission`, `permission_resolved` and `notice`.
+- Changed: ACP providers are available in direct chat when this server defines their harness (they stay refused in arena, eval suites, compare, crew, router and the workflow model node). A thread accepts one turn at a time for a harness (HTTP 409 otherwise). **+ New Thread** on a workflow that was never saved now opens a model thread instead of failing.
+- Not included: a real harness (only a stand-in was run; no Claude Code, Codex or other adapter was installed or tried), Git worktrees per thread, a prompt queue, turns that go on after the browser closes, `/swarm`, compaction, images sent to a harness, a memory limit. The pinned Hermes route and its isolation gate are unchanged. See ADR 0024 and section 13 of `docs/OPERATIONAL_PROTECTION.md`.
+- SQLite `user_version` is 65 (`chat_harness_sessions`); workflows stay on `schema-26`.
 
 ### GPU rental on the owner's provider account (Phase 55)
 - A machine rented by the hour: under Explorer > Integrations > GPU rental the owner describes a provider as three HTTP calls (create, status, destroy), the hourly price seen at the provider, and two ceilings, per session and per calendar month. The API key is the NAME of an environment variable.

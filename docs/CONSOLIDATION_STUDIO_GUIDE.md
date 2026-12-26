@@ -918,3 +918,60 @@ A key pasted anywhere in the description is refused. `allow_private_hosts` exist
 - The monthly ceiling counts calendar months in UTC and only what was rented through Reddington.
 - If the server stops while the provider is answering the create call, the instance's id is never learned. The rental is then marked `failed` with a note to look for its label in the provider's console.
 - While the server is down nothing is destroyed. It catches up at the next start; a session past its time is ended then.
+
+## Phase 56 harness sessions in chat
+
+SQLite `user_version` becomes 65 (one table, `chat_harness_sessions`); workflows stay on `schema-26`. Decision: `docs/decisions/0024-harness-sessions-in-chat.md`. Threat model, tests and limits: section 13 of `docs/OPERATIONAL_PROTECTION.md`.
+
+A harness is a coding agent shipped as a command-line program that speaks the Agent Client Protocol (ACP): JSON-RPC, one message per line, on its standard streams. Reddington starts it for a chat thread and shows what it does. It was built and tested against a stand-in harness (`tests/fake_acp_harness.py`); no real harness was installed or run.
+
+**For the operator: defining harnesses.** Write a file and name it in `REDDINGTON_HARNESSES`. It is read once, at start; a file that does not validate stops the start with the reason.
+
+```json
+{"harnesses": [
+  {"id": "coder", "name": "Coder", "command": ["/usr/local/bin/coder-acp", "--stdio"],
+   "env": ["CODER_API_KEY"], "turn_seconds": 600}
+]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | What a model provider refers to. `hermes_acp` is reserved for the pinned Hermes route. |
+| `command` | An absolute program path and its arguments. It must be executable by the sandbox's user, so not under a private home or `/tmp`. |
+| `env` | NAMES of variables of this server passed to the harness. Whatever the harness runs can read them. |
+| `turn_seconds` | The longest one turn may take (10–1800, default 600). |
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REDDINGTON_HARNESSES` | unset | The file above. Unset: no harness exists. |
+| `REDDINGTON_HARNESS_REQUIRE` | `user` | Lowest isolation a harness may run at: `none`, `user` or `namespaces`. `user` and above need the server to run as root. The stricter of this and `REDDINGTON_SANDBOX_REQUIRE` applies. |
+| `REDDINGTON_HARNESS_IDLE_DAYS` | 14 | A thread's sandbox is removed after this long without a turn (1–365). The thread and its messages stay. |
+
+`REDDINGTON_AGENT_WORKSPACE` must be set: thread sandboxes live under `.sessions/` in it. With `REDDINGTON_SANDBOX_NETWORK=off` a harness has no network either, so one that calls a hosted model will not work.
+
+**Using one.**
+
+1. Under Model providers, add a provider of kind ACP whose harness is an id from the file (owner).
+2. In Chat, open a thread, choose **Direct Model**, and pick the provider: it is listed as `name · harness`. Providers whose harness this server does not define, or whose program is missing, are not listed.
+3. The **Harness** field sets what the harness may do without asking: *refuse requests* (`plan`), *ask me* (`manual`, the default), *ask before running* (`auto`), *allow requests* (`full_access`).
+4. Send a message. Text streams in; each tool call is a pill (`•` running, `✓` done, `✕` failed). When the mode leaves a request to you, a card in the thread offers **Allow once** and **Refuse**; the turn waits for it. **Stop** ends the turn.
+
+**What a thread keeps.** Its sandbox holds the files the harness wrote; the System Health panel lists it with the other sandboxes. If the harness can reopen its own session it does, and the conversation continues there; if not, the thread's persona and the last 8,000 bytes of its text are sent as context each turn. A fork is a new thread with a new sandbox and a new harness session. Deleting the thread removes its sandbox.
+
+**API.**
+
+| Call | Role | What it does |
+| --- | --- | --- |
+| `GET /api/harnesses` | viewer | Harness ids and names, whether each program is there, variable names with `SET` or `MISSING ENV`, the isolation required and offered. Never a command or a value. |
+| `GET /api/chat/sessions/{id}/harness` | viewer | The thread's harness, mode, turns, whether a turn is running, and the request waiting for an answer. |
+| `PATCH /api/chat/sessions/{id}/harness` | editor | `{"permission_mode": "plan"\|"manual"\|"auto"\|"full_access"}`. Refused (409) while a turn runs. Audited. |
+| `POST /api/chat/sessions/{id}/harness/permissions/{request_id}` | editor | `{"allow": true\|false}`: answers a waiting request, once. |
+| `POST /api/chat/sessions/{id}/messages/stream` | editor | As before. For a harness thread the stream adds `harness`, `session`, `thought`, `tool`, `plan`, `permission`, `permission_resolved`, `notice`. Without a stream nobody can answer a request, so the non-streaming endpoint returns a fixed reply saying so. |
+
+**Limits to know.**
+- One turn per thread at a time; sending, deleting the thread, changing its mode or removing its sandbox while one runs answers 409.
+- A turn ends when the stream closes. Closing the tab stops the harness.
+- A reply longer than 16,384 bytes is cut and says so; at most 64 tool calls are stored with a message.
+- Attachments reach the harness as extracted text. Images are not sent.
+- Chat turns are not metered: the run ceilings of Phase 52 apply to workflow runs, not to a harness's own model calls, which are billed by its provider to the key you gave it.
+- Other places that take a model provider (arena, eval suites, compare, crew, router, the workflow model node) still refuse an ACP provider.
