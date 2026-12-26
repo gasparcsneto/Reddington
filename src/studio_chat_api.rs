@@ -553,6 +553,13 @@ async fn stream_workflow_turn(
             break view;
         }
     };
+    // Text still on its way, including from a separate worker process, is forwarded before the reply.
+    token_streams::settle_relay(store.clone()).await;
+    while let Ok(token) = tokens.try_recv() {
+        if let RunToken::Delta { node_id, delta } = token {
+            forward(sender, "token", json!({"node_id": node_id, "delta": delta}));
+        }
+    }
     drop(tokens);
     token_streams::release_run(run_id);
     let reply = db(store.clone(), move |store| {

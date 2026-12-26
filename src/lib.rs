@@ -37,6 +37,7 @@ pub mod run_compare;
 pub mod run_events;
 pub mod run_profile;
 pub mod run_timeline;
+pub mod run_token_relay;
 pub mod session_checkpoints;
 pub mod shared_model_turns;
 pub mod side_chat;

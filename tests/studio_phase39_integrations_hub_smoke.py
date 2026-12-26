@@ -399,7 +399,7 @@ def main():
                 assert secret.encode() not in blob, f"{secret[:12]}… was written to SQLite"
             with sqlite3.connect(database) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                assert version == 58, version
+                assert version == 59, version
                 row = connection.execute(
                     "SELECT client_id_env, client_secret_env FROM oauth_connections WHERE id='machine'").fetchone()
                 assert row == ("PHASE39_CLIENT_ID", "PHASE39_CLIENT_SECRET"), row

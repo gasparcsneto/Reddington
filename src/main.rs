@@ -3229,6 +3229,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if worker_only {
         let store = Arc::new(Mutex::new(database));
+        // The server is another process: hand it this worker's model text through the store.
+        let _relay = token_streams::start_relay(store.clone());
         println!("Reddington worker {worker_id}");
         tokio::select! {
             _ = work(store.clone(), worker_id.clone()) => {}
@@ -3308,6 +3310,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         workflow_scheduling.then(|| tokio::spawn(workflow_schedule_supervisor::run(store.clone())));
     let workspace_routine_worker = tokio::spawn(workspace_supervisor::run(store.clone()));
     let channel_worker = tokio::spawn(channel_gateways_api::supervise(store.clone()));
+    // Model text from separate `reddington worker` processes reaches canvas and chat through this.
+    let token_bridge = tokio::spawn(token_streams::bridge(store.clone()));
     let trigger_scheduler = studio_triggers_api::scheduler_enabled()
         .then(|| tokio::spawn(studio_triggers_api::run_scheduler(store.clone())));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
@@ -3356,6 +3360,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     workspace_routine_worker.abort();
     let _ = workspace_routine_worker.await;
     channel_worker.abort();
+    token_bridge.abort();
     if let Some(schedule_worker) = schedule_worker {
         schedule_worker.abort();
         let _ = schedule_worker.await;

@@ -22,6 +22,11 @@ pub fn set_configured(count: usize) {
     CONFIGURED.store(count, Ordering::Relaxed);
 }
 
+/// How many workers this process runs itself; 0 when a separate worker process does the work.
+pub fn configured() -> usize {
+    CONFIGURED.load(Ordering::Relaxed)
+}
+
 /// Parses `REDDINGTON_WORKERS`: unset means one worker, otherwise 1..=16.
 pub fn parse_worker_count(value: Option<&str>) -> std::result::Result<usize, String> {
     match value.map(str::trim) {
