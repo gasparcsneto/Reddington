@@ -303,6 +303,87 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
 
   // Packages: export chosen workflows as a .reddington.json file, and import one
   // with an assistant that maps its providers, credentials and connectors.
+  // Machines the owner already has, reached over SSH. A session is a window of
+  // time a person opens here; agents can ask for one and can never open it.
+  function computeSection(compute) {
+    const field = (placeholder, value = '') => element('input', { type: 'text', placeholder, value, spellcheck: 'false' })
+    const id = field('Host id (e.g. gpu-box)')
+    const address = field('Host name or IP address')
+    const port = field('SSH port', '22')
+    const user = field('Unix user on the host')
+    const keyEnv = field('Key path env var NAME (GPU_KEY_FILE)')
+    const workdir = field('Folder on the host (/srv/reddington)')
+    keyEnv.title = 'The NAME of a server environment variable that holds the path of the private key file. The key and its path are never stored.'
+    workdir.title = 'Each session works in a folder of its own under this one.'
+    const draftOf = host => ({
+      id: host.id, name: host.name, host: host.host, port: host.port, username: host.username,
+      identity_file_env: host.identity_file_env, workdir: host.workdir, max_minutes: host.max_minutes,
+      idle_minutes: host.idle_minutes, enabled: host.enabled, ...(host.host_key ? { host_key: host.host_key } : {}),
+    })
+    const add = button('Add host', async () => {
+      const made = await request(scoped('/api/compute/hosts'), {
+        id: id.value.trim(), name: id.value.trim(), host: address.value.trim(), port: Number(port.value) || 22,
+        username: user.value.trim(), identity_file_env: keyEnv.value.trim(), workdir: workdir.value.trim(),
+      })
+      message(`Host ${made.id} saved (key file: ${made.identity_status}). Scan and pin its host key next.`)
+      await refresh()
+    })
+    const list = element('ul', { class: 'hub-list' })
+    for (const host of compute.hosts) {
+      const open = compute.sessions.find(session => session.host_id === host.id && ['active', 'requested'].includes(session.status))
+      const machine = open?.info ? ` · ${open.info.system}, ${open.info.processors} CPU${open.info.gpus?.length ? `, ${open.info.gpus.join('; ')}` : ', no GPU found'}` : ''
+      const state = open?.status === 'active'
+        ? `session open until ${new Date(open.expires_ms).toLocaleTimeString()}${machine}`
+        : open ? `${open.requested_by} asks for ${open.minutes} min${open.reason ? `: ${open.reason}` : ''}` : 'no session'
+      const controls = []
+      if (open?.status === 'active') {
+        controls.push(button('Stop session', async () => {
+          const ended = await request(scoped(`/api/compute/sessions/${open.id}/stop`), {})
+          message(`Session ended. Jobs stopped on the host: ${ended.jobs_stopped ?? 'unknown'} (${ended.cleanup}).`)
+          await refresh()
+        }))
+      } else {
+        controls.push(button(open ? 'Grant' : 'Start session', async () => {
+          const minutes = Number(globalThis.prompt?.(`Minutes (1–${host.max_minutes})`, String(open?.minutes ?? host.max_minutes)))
+          if (!minutes) return
+          await request(scoped('/api/compute/sessions'), { host_id: host.id, minutes })
+          message(`Session open on ${host.id} for ${minutes} min. Agents with compute_run can now use it.`)
+          await refresh()
+        }))
+        if (open) {
+          controls.push(button('Deny', async () => {
+            await request(scoped(`/api/compute/sessions/${open.id}/deny`), {})
+            await refresh()
+          }))
+        }
+      }
+      controls.push(
+        button('Scan key', async () => {
+          const { keys } = await request(scoped(`/api/compute/hosts/${host.id}/scan`), {})
+          const key = keys.find(item => item.host_key.startsWith('ssh-ed25519 ')) ?? keys[0]
+          const agreed = globalThis.confirm?.(`The host offers ${key.fingerprint}.\n\nCompare it with the machine's own (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) and pin it only if they match.`)
+          if (!agreed) return
+          await request(scoped('/api/compute/hosts'), { ...draftOf(host), host_key: key.host_key })
+          message(`Host key pinned for ${host.id}.`)
+          await refresh()
+        }),
+        button('Test', async () => {
+          const { info } = await request(scoped(`/api/compute/hosts/${host.id}/test`), {})
+          message(`${host.id}: ${info.system}, ${info.processors} CPU${info.gpus.length ? `, ${info.gpus.join('; ')}` : ', no GPU found'}.`)
+        }),
+        button('Remove', async () => {
+          await request(scoped(`/api/compute/hosts/${host.id}`), undefined, 'DELETE')
+          await refresh()
+        }),
+      )
+      list.append(row(`${host.name} · ${host.username}@${host.host}:${host.port}`,
+        `key file ${host.identity_status} · host key ${host.host_key_fingerprint ?? 'not pinned'} · ${state}`, controls))
+    }
+    return section(`Compute hosts (${compute.hosts.length})`,
+      'Your own machines, reached over SSH. Only the NAME of the variable that holds the key path is stored. Nothing runs on a host outside a session you open here.',
+      [id, address, port, user, keyEnv, workdir, add, list])
+  }
+
   function packageSection(installed, available) {
     const field = (placeholder, value = '') => element('input', { type: 'text', placeholder, value, spellcheck: 'false' })
     // One checklist per kind of thing a package can carry; `picked()` returns the chosen keys.
@@ -401,13 +482,14 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
   }
 
   async function load(host) {
-    const [catalog, packages, templates, connections, plugins, channels, installed, workflows, prompts, skills, tables] = await Promise.all([
+    const [catalog, packages, templates, connections, plugins, channels, compute, installed, workflows, prompts, skills, tables] = await Promise.all([
       get('/api/integrations/mcp-catalog'),
       get('/api/integrations/packages'),
       get('/api/integrations/credential-templates'),
       get('/api/integrations/oauth'),
       get('/api/integrations/plugins'),
       get('/api/channels'),
+      get(scoped('/api/compute')),
       get(scoped('/api/packages')),
       get(scoped('/api/workflows')),
       get(scoped('/api/prompts')),
@@ -415,6 +497,8 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       get(scoped('/api/tables')),
     ])
     await loadActions()
+    // A section someone opened stays open across a reload: the result of an action shows in place.
+    const open = [...host.querySelectorAll('.hub-section')].map(node => node.open)
     host.replaceChildren(element('div', { class: 'integrations-hub' }, [
       actionsSection(),
       catalogSection(catalog),
@@ -422,9 +506,11 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       credentialSection(templates, connections),
       pluginSection(plugins),
       channelSection(channels),
+      computeSection(compute),
       packageSection(installed, { workflows, prompts, skills, tables: tables.tables }),
       n8nSection(),
     ]))
+    host.querySelectorAll('.hub-section').forEach((node, index) => { node.open = open[index] ?? false })
   }
 
   return { refresh, loadActions, actions: () => state.actions }

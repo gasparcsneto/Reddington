@@ -162,6 +162,10 @@ jobs:
           python3 tests/studio_phase51_history_retention_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
+          # Compute hosts are tested against a real SSH server on this runner.
+          command -v /usr/sbin/sshd > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends openssh-server; }
+          sudo mkdir -p /run/sshd
+          python3 tests/studio_phase54_ssh_compute_smoke.py
       - name: Attack an agent sandbox from inside, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase53_session_sandbox_smoke.py --require-root
       - name: Validate isolated workflow cancellation

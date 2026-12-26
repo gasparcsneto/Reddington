@@ -844,3 +844,36 @@ A value that is not understood stops the server, the worker and `reddington run`
 - The database file is now created, and reset at every start, with mode `0600`, and the file vault folder with `0700`.
 - A run paused longer than the idle time (a `human_input` step, for example) loses its sandbox's files.
 - What this does not do is listed in section 10 of `docs/OPERATIONAL_PROTECTION.md`. In short: no memory limit, no kernel-enforced disk quota, and files of the machine that any user may read stay readable at `user` level.
+
+## Phase 54 compute hosts over SSH
+
+SQLite `user_version` becomes 63 (two tables, `compute_hosts` and `compute_sessions`); workflows stay on `schema-26`. Threat model, tests and limits: section 11 of `docs/OPERATIONAL_PROTECTION.md`.
+
+A compute host is a machine you already have — a GPU box under a desk, a server — that agents may use for a while. Reddington reaches it with the system's `ssh` client; nothing is installed on the host.
+
+**Registering a host** (owner; Explorer > Integrations > Compute hosts):
+
+1. On the Reddington server, keep a private key file with mode `600` and put its path in an environment variable, for example `COMPUTE_GPU_KEY_FILE=/run/secrets/gpu_box_ed25519`. Add the matching public key to `~/.ssh/authorized_keys` of a dedicated user on the host.
+2. In the form, give an id, the host's name or address, the port, that user, the variable's **name**, and a folder on the host for session files. The key and its path are never stored or shown; the row says `SET`, `MISSING ENV` or `MISSING FILE`.
+3. **Scan key** asks the host for its public key and shows the fingerprint. Compare it with the machine's own (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and confirm: the key is then pinned. From then on a host that answers with another key is refused. **Test** connects and reports the system, the processor count and the GPUs `nvidia-smi` lists.
+
+**Sessions.** Nothing runs on a host outside a session, and only a person opens one: **Start session** (or **Grant**, when an agent asked) with a number of minutes up to the host's ceiling. A host has one session at a time. It ends when a person presses **Stop session**, when its time is up, or when nothing used it for the host's idle time (15 minutes unless set); the janitor does the last two on its timer, with the server idle. Ending a session stops, on the host, the jobs it started and a command that had not returned yet. If the host cannot be reached then, or the server goes down mid-way, the stop is retried for an hour.
+
+**Agent tools.** Add them to an agent node's allowed tools; the editor's hint lists them.
+
+| Tool | Effect | What it does |
+| --- | --- | --- |
+| `compute_hosts` | read | Hosts of the workspace and whether a session is open or asked for. |
+| `compute_request` | write | Leaves a request (reason, minutes) for a person. It never opens a session. |
+| `compute_run` | exec (`full_access`) | Runs a shell command in the session's folder on the host, up to 300 s, and returns the tail of its output. With `"detach": true` it starts a job and returns its id. |
+| `compute_logs` | read | The tail of a job's output and whether it still runs. |
+| `compute_push` / `compute_pull` | write | Copies one file (up to 64 MiB) between the agent's tool workspace, or its sandbox, and the session's folder. Paths are relative on both sides. |
+
+Each session works in `<folder>/s-<session id>` on the host, created with mode `700`. Its files stay there after the session ends: pull what you need, and clear the folder on the machine when it grows.
+
+**API.** `GET /api/compute` (hosts and recent sessions); `POST /api/compute/hosts`, `DELETE /api/compute/hosts/{id}`, `POST /api/compute/hosts/{id}/scan` and `/test` (owner); `POST /api/compute/sessions` (`host_id`, `minutes`), `POST /api/compute/sessions/{id}/deny`, `/stop` and `/run` (editor). All take `?workspace_id=`; a session is reachable only inside its workspace. Opening, denying and ending a session are written to the audit log.
+
+**For the operator.**
+- The server needs `ssh` and `ssh-keyscan` (`openssh-client`; the Docker image now has it). The host needs a POSIX `sh` and `timeout`, `setsid`, `nohup`, `tail`, `tr` and `grep` — any current Linux. macOS hosts were not tried and lack `timeout` and `setsid` by default.
+- A command runs as the registered user with everything that user may do on the host. Use a user made for this, without `sudo`.
+- One call opens one SSH connection: about 225 ms for an empty command to the same machine (median of 40, twice). A remote host adds its network round trips.

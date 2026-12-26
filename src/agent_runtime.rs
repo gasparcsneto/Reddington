@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::agent_profiles::AgentDispatch;
 use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
+use reddington::compute;
 use reddington::model::{Error, Node, Payload};
 use reddington::permission::PermissionMode;
 use reddington::sandbox::{self, Session};
@@ -235,6 +236,160 @@ fn text<'a>(arguments: &'a Map<String, Value>, name: &str) -> Result<&'a str, Er
         .ok_or_else(|| Error::Invalid(format!("missing string argument `{name}`")))
 }
 
+/// Reads (`write` is `None`) or writes a file of the agent's tool workspace,
+/// under the same rules as its file tools, for a transfer with a compute host.
+async fn local_file(
+    store: &Store,
+    context: &ToolContext,
+    relative: String,
+    write: Option<Vec<u8>>,
+) -> Result<Vec<u8>, Error> {
+    let (session, guard) = place(store, context).await?;
+    let sandboxed = guard.is_some();
+    joined(
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let path = agent_tools::resolve_path(&session.dir, &relative)?;
+            sandbox::owned(&session, &path)?;
+            let Some(bytes) = write else {
+                let meta = std::fs::metadata(&path)
+                    .map_err(|_| Error::Invalid("file does not exist".into()))?;
+                if !meta.is_file() || meta.len() > compute::MAX_TRANSFER as u64 {
+                    return Err(Error::Invalid("not a file, or larger than 64 MiB".into()));
+                }
+                return std::fs::read(&path).map_err(|error| Error::Storage(error.to_string()));
+            };
+            if sandboxed && sandbox::measure(&session).1 {
+                return Err(Error::Invalid(OVER_ALLOWANCE.into()));
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| Error::Storage(error.to_string()))?;
+            }
+            std::fs::write(&path, bytes).map_err(|error| Error::Storage(error.to_string()))?;
+            sandbox::hand_over(&session, &path)?;
+            Ok(Vec::new())
+        })
+        .await,
+    )
+}
+
+/// Runs a compute tool: work on a machine the owner registered, inside the
+/// session a person opened on it. No tool here opens a session.
+async fn compute_tool(
+    store: &Store,
+    context: &ToolContext,
+    tool: &str,
+    arguments: &Map<String, Value>,
+) -> Result<Value, Error> {
+    let workspace = context.workspace_id.clone();
+    if tool == "compute_hosts" {
+        let (hosts, sessions) = stored(store, move |store| {
+            Ok((
+                store.compute_hosts(&workspace)?,
+                store.compute_sessions(&workspace, 50)?,
+            ))
+        })
+        .await?;
+        let listed: Vec<Value> = hosts
+            .iter()
+            .map(|host| {
+                let open = sessions.iter().find(|session| {
+                    session.host_id == host.id
+                        && matches!(session.status.as_str(), "active" | "requested")
+                });
+                json!({
+                    "id": host.id,
+                    "name": host.name,
+                    "enabled": host.enabled,
+                    "session": open.map(|session| json!({
+                        "status": session.status,
+                        "expires_ms": session.expires_ms,
+                        "machine": session.info,
+                    })),
+                })
+            })
+            .collect();
+        return Ok(json!({ "hosts": listed }));
+    }
+    let host_id = text(arguments, "host")?.to_owned();
+    if tool == "compute_request" {
+        let reason = arguments
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let minutes = arguments
+            .get("minutes")
+            .and_then(Value::as_u64)
+            .map(|minutes| minutes.clamp(1, 1440) as u32);
+        let by = format!("agent:{}", context.agent_id);
+        let session = stored(store, move |store| {
+            store.request_compute_session(&workspace, &host_id, &by, &reason, minutes, now_ms())
+        })
+        .await?;
+        let note = if session.status == "active" {
+            "a session is open: use compute_run"
+        } else {
+            "waiting for a person to grant it in the Studio; no tool can grant it"
+        };
+        return Ok(json!({ "session": session.id, "status": session.status, "note": note }));
+    }
+    let (session, host) = stored(store, move |store| {
+        store.use_compute_session(&workspace, &host_id, now_ms())
+    })
+    .await?;
+    let target = compute::target(&host)?;
+    let outcome = match tool {
+        "compute_run" => {
+            let command = text(arguments, "command")?;
+            if arguments.get("detach").and_then(Value::as_bool) == Some(true) {
+                let job = format!("j{}", now_ms());
+                compute::start_job(&target, session.id, &job, command).await
+            } else {
+                let timeout = arguments
+                    .get("timeout_s")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(30);
+                compute::run(&target, session.id, command, timeout).await
+            }
+        }
+        "compute_logs" => {
+            let lines = arguments.get("lines").and_then(Value::as_u64).unwrap_or(40);
+            compute::job_logs(&target, session.id, text(arguments, "job")?, lines).await
+        }
+        "compute_push" => {
+            let local = text(arguments, "local")?.to_owned();
+            let remote = arguments
+                .get("remote")
+                .and_then(Value::as_str)
+                .unwrap_or(&local)
+                .to_owned();
+            let bytes = local_file(store, context, local, None).await?;
+            compute::push(&target, session.id, &remote, bytes).await
+        }
+        _ => {
+            let remote = text(arguments, "remote")?.to_owned();
+            let local = arguments
+                .get("local")
+                .and_then(Value::as_str)
+                .unwrap_or(&remote)
+                .to_owned();
+            let bytes = compute::pull(&target, session.id, &remote, compute::MAX_TRANSFER).await?;
+            let size = bytes.len();
+            local_file(store, context, local.clone(), Some(bytes)).await?;
+            Ok(json!({ "local": local, "bytes": size }))
+        }
+    };
+    // A command that ran for a while is use, not idleness.
+    let id = session.id;
+    let _ = stored(store, move |store| {
+        store.touch_compute_session(id, now_ms())
+    })
+    .await;
+    outcome
+}
+
 fn message(error: Error) -> String {
     match error {
         Error::Invalid(text) | Error::Conflict(text) => text,
@@ -331,6 +486,8 @@ async fn execute(
             file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
         "shell_run" => shell_tool(store, context, arguments).await,
+        "compute_hosts" | "compute_request" | "compute_run" | "compute_logs" | "compute_push"
+        | "compute_pull" => compute_tool(store, context, tool, arguments).await,
         "web_fetch" => web_fetch(arguments).await,
         "mcp_list" => mcp(store, arguments, false).await,
         "mcp_call" => mcp(store, arguments, true).await,

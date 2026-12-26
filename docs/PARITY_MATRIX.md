@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 91 | 19 | 55 | 14 | 3 | 0 |
-| Cloudroom | 59 | 5 | 28 | 22 | 4 | 0 |
+| Cloudroom | 59 | 5 | 30 | 20 | 4 | 0 |
 | Hermes Agent | 90 | 19 | 39 | 29 | 2 | 1 |
-| Total | 240 | 43 | 122 | 65 | 9 | 1 |
+| Total | 240 | 43 | 124 | 63 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -78,7 +78,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Data transformation nodes (21) | Partial | `src/workflow_transform.rs` | set, pick, rename, template, filter, merge; no aggregate, summarize, split out, sort, limit, dedupe, date, crypto, JWT, HTML, XML |
 | File nodes (convert, extract, disk, compression, image edit, FTP) | Partial | `src/workflow_media.rs`, `src/workspace_files.rs` | Text, table and vision extraction from vault files (10 MB); nothing else |
 | HTTP Request | Partial | `src/workflow_http.rs` | 5 methods, JSON or text body; no pagination, batching, multipart, cURL import, OAuth1 |
-| GraphQL, Send Email, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `smtp`, `ssh`, `ldap`; agents have a `shell_run` tool but there is no node |
+| GraphQL, Send Email, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `smtp`, `ldap`; agents have `shell_run` and, since Phase 54, `compute_run` over SSH, but there is no node for any of these |
 | Code node (JavaScript and Python, per-item mode) | Partial | `src/workflow_code.rs` | Python only, 7 allowed imports, 5 s cap |
 | Webhook and Schedule options | Partial | `src/studio_triggers_api.rs`, `src/workflow_schedule.rs` | Webhook: 5 methods, shared-secret or bearer; no test URL, JWT/Basic, response modes, CORS, IP list. Schedule: 5-field cron, no timezone |
 | Node versioning | Partial | `src/model.rs` | One `schema_version` (1–26) per workflow, not per node |
@@ -205,7 +205,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | --- | --- | --- | --- |
 | Desktop app (macOS, Linux, Windows, self-updating) | Missing | — | Browser Studio only (searched `electron`, `tauri`) |
 | Phone access (PWA through the Connect relay) | Missing | — | No relay, no PWA manifest |
-| Execution machines (enroll hosts, SSH machines, other Macs) | Missing | — | Extra workers must share one SQLite file |
+| Execution machines (enroll hosts, SSH machines, other Macs) | Partial | `src/compute.rs`, `src/compute_api.rs` | Phase 54: a machine is registered with a pinned host key and agents run commands, jobs and file transfers on it inside a session a person opens. It is not a worker: whole sessions or harnesses do not move there, and extra workers must still share one SQLite file |
 | Thread splits (up to 8 panes) | Partial | `web/studio-views.js` | Canvas, Split and Chat views |
 | Message editing (replace a message and later turns) | Missing | — | Fork is the nearest |
 | Automatic thread naming and purpose line | Partial | `src/studio_chat.rs` | Title is the first 48 characters of the first message; no model naming, no purpose |
@@ -226,7 +226,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | computer-use | Missing | — | |
 | File panes: monaco-editor, pdf-preview, editor-3d, video-review, inline-vis | Missing | — | Code node has a plain text editor |
 | github and repo-sync | Missing | — | Only an unverified GitHub MCP preset |
-| gpu | Missing | — | Approved by the owner on 2026-12-26 in this form: GPU sessions on the owner's own provider account (key by env name, approval card with price and spending limit, auto-stop) or on a machine they already have, over SSH. Billing in credits is not planned |
+| gpu | Partial | `src/compute.rs`, `tests/studio_phase54_ssh_compute_smoke.py` | Phase 54 covers a machine the owner already has, over SSH (time-boxed sessions a person opens, jobs stopped at the end). Not yet: GPU sessions rented on the owner's own provider account (key by env name, approval card with price and spending limit, auto-stop). Not checked against a real GPU. Billing in credits is not planned |
 | internet-watch, keep-awake, skill-cleanup | Missing | — | |
 | organization and shared-projects | Partial | `src/access_roles.rs`, `src/studio_workspaces.rs` | Shared instance with three roles; no per-project sharing or take-over |
 | provider-retry | Partial | `src/workflow_resilience.rs` | Up to 3 retries per node, short backoff; no wait for a limit reset |
@@ -403,7 +403,7 @@ Licences come first. n8n's source and assets must not be copied: its licence doe
 
 Sizes: S = days, M = one phase, L = several phases.
 
-**Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (started in Phase 53 for workflow runs: `src/sandbox.rs`; the Hermes isolation gate stays pending), GPU sessions on the owner's own provider account (M; needs a real account to verify, and each session costs money on that account) and GPU work on a machine the owner already has, over SSH (S). A hosted service for other people stays out.
+**Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (started in Phase 53 for workflow runs: `src/sandbox.rs`; the Hermes isolation gate stays pending), GPU work on a machine the owner already has, over SSH (done in Phase 54: `src/compute.rs`; not checked against a real GPU) and GPU sessions on the owner's own provider account (M; needs a real account to verify, and each session costs money on that account). A hosted service for other people stays out.
 
 1. Data and flow nodes: aggregate, sort, limit, dedupe, split out, date/time, crypto, merge modes, stop-and-error, respond-to-webhook (n8n) — M
 2. Expression functions and drag-to-map (n8n) — M

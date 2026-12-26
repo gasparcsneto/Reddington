@@ -295,3 +295,57 @@ CI runs the smoke twice: as the runner's user, and as root for the adversarial h
 - Removing a sandbox deletes its files in the ordinary way (`unlink`); nothing is overwritten.
 
 No benchmark was run for this phase: with the default scope nothing on the tool path changes, and a sandboxed call adds two short child processes and a walk of the sandbox's folder, which was not measured.
+
+## 11. Compute hosts over SSH (Phase 54)
+
+**Risk.** Letting agents use another machine means the server holds a key that runs commands there. What could go wrong: the key or its path leaking into the database, an answer or a log; an agent reaching the machine whenever it likes, or for as long as it likes; a machine in the middle answering in the host's place; a registered value being read by `ssh` or by the remote shell as an option or as more commands; work left running on the host after anyone stopped watching; and a shared temporary folder letting a local user swap the host key the server trusts.
+
+**What changed** (`src/compute.rs`, `src/compute_api.rs`, `src/agent_runtime.rs`, `src/agent_tools.rs`).
+
+- A host stores a name, an address, a port, a Unix user, a folder, the NAME of the variable holding the key file's path, and the host's public key. The path is read from the environment at each call; the key is read only by `ssh`. A draft with an unknown field, or a path or key where the name goes, is refused.
+- Host, user and folder are limited to plain characters; none may start with `-`; the host is passed to `ssh` after `--`. The agent's command travels as one quoted word to `sh -c` on the host, whatever the user's login shell is.
+- `ssh` runs with no configuration file (`-F /dev/null`), no agent, no password or keyboard prompt, no forwarding, an empty environment, `StrictHostKeyChecking=yes`, no global known-hosts file, and a known-hosts file that holds one line: the pinned key. That file is created with `O_EXCL` and mode `600` inside a folder created with mode `700` for that one call, and removed when the call ends, however it ends.
+- Scanning a host's key stores nothing. A person confirms the fingerprint; only then is the key saved. A session is refused on a host without a pinned key, and the host is reached with that key before the session opens.
+- A session is opened only through the API by a signed-in person (editor or owner); the agent tools can list, ask and use. One active session per host is enforced by a unique index, not only by code. Each use checks, in one transaction, that the session is active, inside its time and its idle allowance, and that the host is enabled.
+- A host's address, port, user, key or folder cannot change, and the host cannot be removed, while it has an active session.
+- Ending a session marks it ended first, then stops its jobs on the host by process group, and records the host's confirmation (`cleaned_ms`). Sessions ended without it are retried by the janitor for an hour — this is what covers a server that went down between the two steps. Before signalling, the host checks that the process id still carries the session's tag in its environment, where `/proc` shows it, so an id the system gave to another process since is left alone.
+- A failed connection is reported in fixed words chosen from what `ssh` printed; its own output, which can name the key file, is never repeated.
+- Routes: registering, scanning and testing a host need the owner; sessions need an editor; reading needs a viewer. A session is reachable only with its workspace.
+
+**Tests.** The smoke runs against a real `sshd` started on the runner, with keys made for the test.
+
+| Claim | Test |
+| --- | --- |
+| A key, a path, an option-like host, a user or folder with shell characters, or an unknown field are refused | `tests/studio_phase54_ssh_compute_smoke.py`; `compute::tests::a_host_is_plain_names_and_never_a_key` |
+| The scanned fingerprint is the one `ssh-keygen` prints for the host | smoke; `compute::tests::fingerprints_match_what_ssh_prints` |
+| Pinned to another key, the host gets no test and no session | smoke |
+| Without a session no command, push or pull reaches the host; a request is not a session | smoke (`nosession`); `tests/durable/phase54.rs` |
+| An agent's request is held to the host's ceiling, and only a person's grant opens it | smoke; `tests/durable/phase54.rs` |
+| Outside `full_access`, `compute_run` is refused before the host is reached | smoke (`careful`) |
+| Quotes and substitutions in a command reach the host's shell as written; the server's environment does not travel | smoke (`work`) |
+| Push and pull stay inside the session's folder and the agent's workspace | smoke (`work`) |
+| Stopping a session stops its detached job and a command that had not returned | smoke |
+| An idle session, and one past its time, end with the server idle, and their jobs stop | smoke |
+| A server stopped with a session open ends it at the next start and stops its job; an unconfirmed cleanup is retried | smoke; `tests/durable/phase54.rs` |
+| A session of another workspace is not found | smoke |
+| A key file others can read is reported without its path; `ssh` output is never repeated | smoke; `compute::tests::a_failed_connection_never_repeats_what_ssh_printed` |
+| The known-hosts file is private to the server and unique per call | `compute::tests::the_pinned_key_is_written_where_no_other_user_can_reach` |
+| The key, its path and the server's environment are in no API answer, audit entry or database file | smoke |
+| The owner registers hosts; editors open sessions | `access_roles::tests::the_owner_registers_compute_hosts_and_editors_open_sessions` |
+| A version 62 database is upgraded in place | `tests/durable/phase54.rs` |
+
+Locally the smoke passed as root and as an unprivileged user; CI runs it as the runner's user.
+
+**What it does not do.**
+
+- Nothing isolates the command on the remote machine: it runs as the registered user with all that user may do there, and it has the network that machine has. A dedicated user without `sudo` is the control.
+- A process that leaves its job's process group on purpose (a double fork with a new session) is not stopped when the session ends. Where the host has no `/proc`, a reused process id could be signalled.
+- If the host stays unreachable for an hour after a session ended, its jobs are left to a person; the session then shows no `cleaned_ms`.
+- Sessions end on the janitor's timer in the server process. While the server is down nothing ends; it catches up at the next start.
+- The session's folder on the host is not deleted when the session ends.
+- An agent with `shell_run` on the Reddington server itself, in the shared folder, runs as the server's user and can read the key file like the server can. Use agent sandboxes at `user` level or higher (section 10) when both are enabled.
+- The time limit is the only budget: this is the owner's machine, so there is no price and no spending ceiling here. Those belong to the next phase (a provider account).
+- The GPU listing was checked against sample `nvidia-smi` output, not against a machine with a GPU: none was available here.
+- No dedicated canvas node: a workflow reaches a host through an agent node's tools.
+
+**Measured.** One call opens one SSH connection. An empty command to the same machine through `POST /api/compute/sessions/{id}/run` took 224–228 ms (median of 40 calls, two rounds, release build, 4 vCPUs); the 95th percentile was 250 ms. No connection is kept open between calls; that was not tried. No model tokens are involved.

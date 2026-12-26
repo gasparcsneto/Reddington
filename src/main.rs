@@ -2,6 +2,7 @@ mod access_api;
 mod agent_profiles_api;
 mod agent_runtime;
 mod channel_gateways_api;
+mod compute_api;
 mod credential_profiles_api;
 mod delegation_api;
 mod eval_suites_api;
@@ -1485,6 +1486,7 @@ fn app(
         .merge(studio_budget_api::routes())
         .merge(run_limits_api::routes())
         .merge(sandbox_api::routes())
+        .merge(compute_api::routes())
         .merge(studio_triggers_api::management_routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())

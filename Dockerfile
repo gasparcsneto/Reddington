@@ -11,7 +11,7 @@ RUN cargo build --locked --release
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 ca-certificates \
+    && apt-get install -y --no-install-recommends python3 ca-certificates openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data /src
 WORKDIR /src

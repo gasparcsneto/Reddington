@@ -426,7 +426,7 @@ def main():
             with launch(binary, database) as base:
                 folders(base, mock_base, tmp, workspace, database)
                 version = sqlite3.connect(database).execute("PRAGMA user_version").fetchone()[0]
-                assert version == 62, version
+                assert version == 63, version
             idle_cleanup(binary, mock_base, tmp, workspace)
             bad_settings(binary, tmp)
             if ROOT:

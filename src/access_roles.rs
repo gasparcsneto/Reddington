@@ -76,6 +76,9 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/agent-tools", Viewer, Editor),
     ("/api/agent-memory", Viewer, Editor),
     ("/api/sandboxes", Viewer, Editor),
+    // Registering a machine is the owner's; opening a session on one is an editor's.
+    ("/api/compute", Viewer, Owner),
+    ("/api/compute/sessions", Viewer, Editor),
     ("/api/studio-skills", Viewer, Editor),
     ("/api/workspace-memory", Viewer, Editor),
     // Workspace data.
@@ -193,6 +196,26 @@ mod tests {
         );
         // A model call costs money even though it changes nothing.
         assert_eq!(required_role("GET", "/api/inference"), Editor);
+    }
+
+    #[test]
+    fn the_owner_registers_compute_hosts_and_editors_open_sessions() {
+        assert_eq!(required_role("GET", "/api/compute"), Viewer);
+        for route in [
+            "/api/compute/hosts",
+            "/api/compute/hosts/{id}/scan",
+            "/api/compute/hosts/{id}/test",
+        ] {
+            assert_eq!(required_role("POST", route), Owner, "{route}");
+        }
+        assert_eq!(required_role("DELETE", "/api/compute/hosts/{id}"), Owner);
+        for route in [
+            "/api/compute/sessions",
+            "/api/compute/sessions/{id}/stop",
+            "/api/compute/sessions/{id}/run",
+        ] {
+            assert_eq!(required_role("POST", route), Editor, "{route}");
+        }
     }
 
     #[test]

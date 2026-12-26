@@ -717,8 +717,9 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .hub-check { display: flex; align-items: center; gap: 6px; font-size: 12px; text-align: left; }
 .hub-check input[type="checkbox"] { flex: none; width: auto; min-width: 0; margin: 0; padding: 0; }
 .hub-check span { flex: 1; min-width: 0; }
-.hub-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
-.hub-row { display: grid; gap: 2px; border-top: 1px solid var(--edge); padding-top: 6px; }
+/* One column no wider than the drawer: a long unbroken value (a key fingerprint) wraps instead of pushing the row out of view. */
+.hub-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.hub-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; border-top: 1px solid var(--edge); padding-top: 6px; overflow-wrap: anywhere; }
 
 /* Phase 41: a viewer session is read-only; the server enforces it. */
 body[data-role="viewer"] #save,
