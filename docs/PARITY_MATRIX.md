@@ -226,7 +226,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | computer-use | Missing | — | |
 | File panes: monaco-editor, pdf-preview, editor-3d, video-review, inline-vis | Missing | — | Code node has a plain text editor |
 | github and repo-sync | Missing | — | Only an unverified GitHub MCP preset |
-| gpu | Partial | `src/compute.rs`, `tests/studio_phase54_ssh_compute_smoke.py` | Phase 54 covers a machine the owner already has, over SSH (time-boxed sessions a person opens, jobs stopped at the end). Not yet: GPU sessions rented on the owner's own provider account (key by env name, approval card with price and spending limit, auto-stop). Not checked against a real GPU. Billing in credits is not planned |
+| gpu | Partial | `src/compute.rs`, `src/compute_rental.rs`, `tests/studio_phase54_ssh_compute_smoke.py`, `tests/studio_phase55_gpu_rental_smoke.py` | Phase 54: a machine the owner already has, over SSH (time-boxed sessions a person opens, jobs stopped at the end). Phase 55: an instance rented on the owner's own provider account, described as three HTTP calls (key by env name, price card a person approves, per-session and monthly ceilings, destroyed when the session ends and retried until confirmed). Tested against a stand-in provider only: no real provider and no real GPU were used. No provider catalogue; billing in credits is not planned |
 | internet-watch, keep-awake, skill-cleanup | Missing | — | |
 | organization and shared-projects | Partial | `src/access_roles.rs`, `src/studio_workspaces.rs` | Shared instance with three roles; no per-project sharing or take-over |
 | provider-retry | Partial | `src/workflow_resilience.rs` | Up to 3 retries per node, short backoff; no wait for a limit reset |
@@ -403,7 +403,7 @@ Licences come first. n8n's source and assets must not be copied: its licence doe
 
 Sizes: S = days, M = one phase, L = several phases.
 
-**Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (started in Phase 53 for workflow runs: `src/sandbox.rs`; the Hermes isolation gate stays pending), GPU work on a machine the owner already has, over SSH (done in Phase 54: `src/compute.rs`; not checked against a real GPU) and GPU sessions on the owner's own provider account (M; needs a real account to verify, and each session costs money on that account). A hosted service for other people stays out.
+**Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (started in Phase 53 for workflow runs: `src/sandbox.rs`; the Hermes isolation gate stays pending), GPU work on a machine the owner already has, over SSH (done in Phase 54: `src/compute.rs`; not checked against a real GPU) and GPU sessions on the owner's own provider account (done in Phase 55: `src/compute_rental.rs`; tested against a stand-in provider only, so the first use with a real account needs the owner watching the provider's console). A hosted service for other people stays out, by the owner's decision, until the service is sold.
 
 1. Data and flow nodes: aggregate, sort, limit, dedupe, split out, date/time, crypto, merge modes, stop-and-error, respond-to-webhook (n8n) — M
 2. Expression functions and drag-to-map (n8n) — M

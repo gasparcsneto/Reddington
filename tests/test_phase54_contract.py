@@ -64,7 +64,8 @@ class Phase54ContractTests(unittest.TestCase):
         self.assertNotIn("grant_compute_session", tools)
         self.assertEqual(source("compute_api.rs").count("store.grant_compute_session("), 1)
         for name in sorted((ROOT / "src").glob("*.rs")):
-            if name.name not in ("compute.rs", "compute_api.rs"):
+            # A rental a person approved opens its session too (Phase 55 checks that path).
+            if name.name not in ("compute.rs", "compute_api.rs", "compute_rental.rs"):
                 self.assertNotIn("grant_compute_session", name.read_text(), name.name)
         # Every tool but the list and the request goes through the live-session check.
         tool = body(runtime, "async fn compute_tool(")
@@ -102,7 +103,7 @@ class Phase54ContractTests(unittest.TestCase):
 
     def test_the_studio_section_and_the_documents(self):
         hub = (ROOT / "web" / "integrations-hub.js").read_text()
-        self.assertIn("computeSection(compute)", hub)
+        self.assertIn("computeSection(compute, rented)", hub)
         self.assertIn("get(scoped('/api/compute'))", hub)
         # No field of the form takes a key: only the variable's name.
         section = hub[hub.index("function computeSection("):hub.index("function packageSection(")]

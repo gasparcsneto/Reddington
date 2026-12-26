@@ -79,6 +79,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     // Registering a machine is the owner's; opening a session on one is an editor's.
     ("/api/compute", Viewer, Owner),
     ("/api/compute/sessions", Viewer, Editor),
+    ("/api/compute/rentals", Viewer, Editor),
     ("/api/studio-skills", Viewer, Editor),
     ("/api/workspace-memory", Viewer, Editor),
     // Workspace data.
@@ -196,6 +197,24 @@ mod tests {
         );
         // A model call costs money even though it changes nothing.
         assert_eq!(required_role("GET", "/api/inference"), Editor);
+    }
+
+    #[test]
+    fn the_owner_describes_rental_providers_and_editors_approve() {
+        for path in [
+            "/api/compute/providers",
+            "/api/compute/providers/{id}/quote",
+        ] {
+            assert_eq!(required_role("GET", path), Viewer, "{path}");
+        }
+        assert_eq!(required_role("POST", "/api/compute/providers"), Owner);
+        assert_eq!(
+            required_role("DELETE", "/api/compute/providers/{id}"),
+            Owner
+        );
+        for path in ["/api/compute/rentals", "/api/compute/rentals/{id}/stop"] {
+            assert_eq!(required_role("POST", path), Editor, "{path}");
+        }
     }
 
     #[test]

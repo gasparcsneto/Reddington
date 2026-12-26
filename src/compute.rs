@@ -121,7 +121,7 @@ fn plain(text: &str, extra: &[u8]) -> bool {
         .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
 }
 
-fn valid_host(host: &str) -> bool {
+pub fn valid_host(host: &str) -> bool {
     (1..=253).contains(&host.len())
         && !host.starts_with('-')
         && !host.starts_with('.')

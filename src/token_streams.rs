@@ -443,6 +443,7 @@ pub(crate) async fn janitor(store: Store) {
         crate::sandbox_api::sweep_idle(&store).await;
         // Compute sessions past their time or idle allowance, and their jobs on the host.
         crate::compute_api::sweep(&store).await;
+        crate::compute_rental_api::sweep(&store).await;
         sweep(std::time::Instant::now());
         ops_guard::count(Counter::JanitorPasses, 1);
         tokio::time::sleep(Duration::from_millis(limits.janitor_interval_ms)).await;
