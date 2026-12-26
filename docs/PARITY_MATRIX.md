@@ -1,0 +1,449 @@
+# Parity matrix: Reddington against n8n, Cloudroom and Hermes Agent
+
+Date: 2026-12-26.
+
+This file lists, capability by capability, what Reddington has, has in part, or lacks compared with three other products. It is the checklist for choosing the next implementation phases. It is a reading of documentation and source code, not a test of the other products: nothing from them was run.
+
+**Sources**
+
+| Product | Source read | Licence |
+| --- | --- | --- |
+| Reddington | `consolidate/v0.1-editor` with Phase 52 (`src/run_limits.rs`, `src/release_gate.rs`), read on 2026-12-26. Docs first, then confirmed in `src/`, `web/`, `integrations/`, `studio/`. | Apache-2.0 |
+| n8n | Docs `n8n-io/n8n-docs` commit `10be55e99d76e03522f83ffc954157ffccc6e935` (2026-12-24); code `n8n-io/n8n` commit `9afb6e50e2a942f10a6cd2a9fb1f402a9c0e50fd` (2026-12-26, `nodes-base` and `nodes-langchain` 3.8.0), listings and manifests only. | Sustainable Use License plus n8n Enterprise License (not open source) |
+| Cloudroom | Shallow clone of `davidondrej/cloudroom`, commit `ee5d48a` (`ee5d48a48a3347e2b2286213b70b103feb4f4066` in its packed refs), 2026-12-25: `README.md`, `core/docs/`, `gui/docs/`, `skills/`, plugin descriptions in `gui/plugins/*/package.json`. | Apache-2.0 |
+| Hermes Agent | `NousResearch/hermes-agent` commit `ce8adb94fa40ae36516894217f7359e12476a193` (2026-12-26), package 1.0.6: README, `SECURITY.md`, English docs. | MIT |
+
+**Status legend**
+
+| Status | Meaning |
+| --- | --- |
+| Has | Reddington does this; the Evidence column names the file that shows it. |
+| Partial | Something real exists but covers less than the other product; the note says what is missing. |
+| Missing | Searched and found nothing. Search terms are given where the absence is not obvious. |
+| Not planned | Excluded by the owner or not reproducible in a self-hosted binary without recurring cost: a hosted cloud sold to others with credits and billing, automatic switch to another paid account, purely cosmetic items. |
+| Unverified | Not established either way; the note says what was looked at. |
+
+`[paid in n8n]` marks capabilities that n8n's docs tie to a paid plan or edition. Paths are relative to the repository root. A dash means there is no evidence to cite.
+
+## Summary
+
+| Product | Rows | Has | Partial | Missing | Not planned | Unverified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| n8n | 91 | 19 | 55 | 14 | 3 | 0 |
+| Cloudroom | 59 | 5 | 28 | 22 | 4 | 0 |
+| Hermes Agent | 90 | 19 | 39 | 29 | 2 | 1 |
+| Total | 240 | 43 | 122 | 65 | 9 | 1 |
+
+Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
+
+## n8n
+
+### 1. Editor and canvas
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Canvas editor, nodes panel, command bar and shortcuts | Has | `web/editor.js`, `web/node-palette.js`, `web/command-palette.js` | Auto-Layout stands in for "Tidy up" |
+| Node controls: run, pin, delete, rename, duplicate, copy, deactivate, select all | Partial | `web/n8n-shell.js` | Hover actions are run, pin, delete; no duplicate, copy/paste or deactivate (searched `duplicate`, `paste`, `deactivate` in `web/`) |
+| Per-node settings: Retry On Fail, On Error, Always Output Data, Execute Once, notes | Partial | `src/workflow_resilience.rs` | Retry (max 3, backoff up to 250 ms) and `on_error` fail/continue/route_error; the other three are absent |
+| Sticky notes and canvas groups | Partial | `web/canvas-annotations.js`, `web/canvas-groups.js` | Notes: 4 fixed colours, plain text. Groups: not collapsible, no description |
+| Auto-save drafts; publish and unpublish | Partial | `src/published_apps.rs`, `src/studio_triggers.rs` | Explicit save makes a revision; no auto-save (searched `autosave`), no draft/published split for triggers |
+| Named versions `[paid in n8n]` and workflow history | Has | `src/workflow_versions.rs`, `web/workflow-history.js` | List, diff, restore, note per revision; no "clone to new workflow" |
+| Workflow reviews before publish `[paid in n8n]` | Missing | — | The release gate checks tests, not a human review |
+| Expressions, helper methods (JavaScript, Luxon, JMESPath) and the data mapping UI | Partial | `src/studio_expressions.rs`, `web/expression-picker.js` | Path templates only (`{{input.x}}`, `{{vars.X}}`, `{{$node.id.field}}`), no functions; click-to-insert picker, no drag or table view |
+| Data pinning and mocking | Has | `src/workflow_pin.rs`, `web/node-pinning.js` | |
+| Manual, partial and production executions | Partial | `web/n8n-shell.js` | "Execute step" starts the whole workflow; no run-up-to-node, no dirty-node markers |
+| Executions lists with filters | Partial | `src/studio_triggers.rs` | Filters: workspace, status, trigger type; none by start time or custom data |
+| Retry a failed execution from saved state; debug it in the editor | Has | `src/studio_dlq.rs`, `src/run_timeline.rs` | Dead-letter replay from the failed node; replay scrubber with "Pin Step Output" |
+| Custom execution data, execution annotations, time saved | Missing | — | Searched `custom_data`, `time_saved` |
+| Workflow settings (error workflow, timezone, save options, timeout, order) | Partial | `src/model.rs`, `src/run_limits.rs` | Error workflow and run ceilings only |
+| Tags, folders, favorites; convert selection to sub-workflow; canvas-only mode | Missing | — | Searched `folder`, `favorite`; tags exist only on prompts, skills, knowledge |
+| Templates; JSON export/import; import from URL | Partial | `src/workflow_resilience_api.rs`, `web/workflow-templates.js` | Built-in gallery and file export/import; no custom library, no import from URL |
+| Packages for moving workflows between instances | Has | `src/studio_packages.rs` | `.reddington.json`, hash-checked, providers remapped on import |
+| AI Workflow Builder | Has | `src/workflow_generate.rs` | Replace or patch from a prompt; offline planner as fallback |
+| n8n Assistant (edits, tests, troubleshoots) and self-healing workflows | Partial | `src/workflow_generate.rs` | Generation only; nothing runs tests or proposes fixes for failed runs |
+| Ask n8n AI `[cloud]` | Not planned | — | Cloud-only and no longer developed |
+| Insights | Has | `src/studio_analytics.rs` | Runs, failures, durations, cost |
+
+### 2. Flow logic and core nodes
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Manual, Schedule and Webhook triggers; error workflow | Has | `src/studio_triggers.rs`, `src/studio_dlq.rs` | `error_workflow_id` with a recursion guard |
+| Form Trigger and n8n Form (hosted multi-step forms) | Partial | `src/published_apps.rs`, `src/workflow_human_input.rs` | Form app and in-run form (text, textarea, select, boolean); no multi-step, file, date or password fields |
+| Chat Trigger (hosted and embeddable chat) | Partial | `src/published_apps_api.rs` | Hosted `/app/{slug}` chat; no embeddable widget; the published endpoint does not stream |
+| Other triggers: IMAP, RSS, SSE, Local File, instance events | Missing | — | Searched `imap`, `rss` |
+| If, Switch, Loop Over Items, Execute Sub-workflow | Has | `src/workflow_conditions.rs`, `src/workflow_switch.rs`, `src/workflow_loop.rs`, `src/workflow_subworkflow.rs` | Loop capped at 100 items; child runs up to depth 8 |
+| Merge (append, combine, SQL) and Wait (time, webhook, form) | Partial | `src/workflow_join.rs`, `src/workflow_wait.rs` | Named fan-in only; timed wait up to 24 h; no webhook resume |
+| Compare Datasets, Stop And Error, Respond to Webhook | Missing | — | Searched `stop_and_error`, `respond` |
+| Data transformation nodes (21) | Partial | `src/workflow_transform.rs` | set, pick, rename, template, filter, merge; no aggregate, summarize, split out, sort, limit, dedupe, date, crypto, JWT, HTML, XML |
+| File nodes (convert, extract, disk, compression, image edit, FTP) | Partial | `src/workflow_media.rs`, `src/workspace_files.rs` | Text, table and vision extraction from vault files (10 MB); nothing else |
+| HTTP Request | Partial | `src/workflow_http.rs` | 5 methods, JSON or text body; no pagination, batching, multipart, cURL import, OAuth1 |
+| GraphQL, Send Email, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `smtp`, `ssh`, `ldap`; agents have a `shell_run` tool but there is no node |
+| Code node (JavaScript and Python, per-item mode) | Partial | `src/workflow_code.rs` | Python only, 7 allowed imports, 5 s cap |
+| Webhook and Schedule options | Partial | `src/studio_triggers_api.rs`, `src/workflow_schedule.rs` | Webhook: 5 methods, shared-secret or bearer; no test URL, JWT/Basic, response modes, CORS, IP list. Schedule: 5-field cron, no timezone |
+| Node versioning | Partial | `src/model.rs` | One `schema_version` (1–26) per workflow, not per node |
+| Custom API calls with a stored credential; risky nodes off by default | Has | `src/credential_profiles.rs`, `src/agent_tools.rs` | Shell and stdio MCP need explicit env flags |
+
+### 3. Triggers and execution model
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Polling and persistent-connection triggers; auto-unpublish after crashes; multi-main high availability and S3/Azure storage `[paid in n8n]` | Missing | — | |
+| Queue mode (Redis, workers, PostgreSQL) | Partial | `src/queue_workers.rs` | Worker pool and `reddington worker` processes over one SQLite file; one host |
+| Worker concurrency; durable scheduler | Has | `src/queue_workers.rs`, `src/workflow_schedule.rs` | `REDDINGTON_WORKERS` 1–16; misfire policy skip or coalesce |
+| Timeouts; choice of saved executions; pruning | Partial | `src/run_cli.rs`, `src/history_retention.rs` | Per-node timeouts and CLI `--timeout`, no workflow timeout; keep times for chat, traces, audit, but runs and step outputs never expire |
+| Streaming responses | Partial | `src/token_streams.rs` | SSE in Studio and chat; published API and webhooks reply once |
+| Task runners (isolated code execution) | Partial | `studio/code_sandbox.py` | AST-checked Python child with a timeout; not an OS sandbox |
+| Execution limits per period `[paid in n8n]` | Partial | `src/run_limits.rs`, `src/studio_budget.rs` | Per-run ceilings are enforced; the monthly workspace budget only reports status |
+| Redaction of execution data `[paid in n8n]` | Partial | `src/workflow_guardrail.rs` | Secret patterns are redacted; no switch that hides all input/output |
+
+### 4. AI features
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| AI Agent node; Model Selector | Has | `src/agent_runtime.rs`, `src/workflow_router.rs` | Tool loop, structured output, streaming; router with fallback chain |
+| Chains and task nodes (Q&A, summarize, extract, classify) | Partial | `src/workflow_model.rs`, `src/workflow_output_schema.rs` | Built from `llm` + `output_schema` + `knowledge`; no dedicated nodes |
+| Chat model providers (21 native) | Partial | `src/model_providers.rs` | llama.cpp, any OpenAI-compatible endpoint, ACP; no native Anthropic, Gemini, Bedrock, Vertex |
+| Vendor action nodes (image, audio, files) | Missing | — | |
+| Memory sub-nodes (window, Postgres, Redis, others) | Partial | `src/agent_memory.rs`, `src/studio_chat.rs` | SQLite only |
+| Vector stores, embeddings, retrievers, reranker | Partial | `src/workspace_knowledge.rs`, `src/memory_embeddings.rs` | Knowledge base is BM25 text search; one local embedding model serves private profile notes only |
+| Agent tool sub-nodes | Partial | `src/agent_tools.rs` | 16 native tools plus MCP; no workflow-as-tool, sub-agent, calculator or search tools |
+| Tool approval and send-and-wait through chat apps | Partial | `src/approvals_inbox.rs` | In-app Approvals Inbox per node; nothing over Slack, Telegram or e-mail |
+| Guardrails node | Partial | `src/workflow_guardrail.rs` | PII, secrets, keywords, custom regex; no jailbreak, NSFW or topical checks |
+| MCP client (node, agent tool, registry) | Partial | `src/workflow_mcp_tool.rs`, `src/mcp_connectors.rs` | stdio and streamable HTTP with bearer; no automatic OAuth client registration; presets not verified |
+| MCP server (per workflow, instance, custom bundles) | Missing | — | Searched `mcp-serve`, server-side `tools/list`; `src/mcp_catalog.rs` only serves a pinned snapshot |
+| Standalone agents with budgets, skills, collections, versions | Partial | `src/agent_profiles.rs`, `src/skill_registry.rs` | Profiles with routines, goals, memory, skills; no draft/published versions, no sub-agents, no per-agent budget |
+| Agent channels | Partial | `src/channel_gateways.rs` | Telegram, Slack, WhatsApp (Evolution), Discord relay; text only; never run against the real services |
+| Chat Hub | Has | `src/studio_chat.rs`, `web/cloudroom-chat.js` | Threads, direct-model and workflow modes; no chat-only role |
+| Apps built on workflows | Partial | `src/published_apps.rs` | Chat or form runner page; no dashboards or trackers |
+| Evaluations | Partial | `src/eval_suites.rs`, `src/workflow_tests.rs` | Rule assertions; no model-judged metrics, no datasets from tables |
+| Gateway credits `[cloud]` | Not planned | — | Paid hosted service |
+| LangSmith tracing | Missing | — | Searched `langsmith`, `langfuse` |
+| Self-hosted AI starter kit | Has | `docker-compose.yml` | Compose with an optional Ollama profile |
+
+### 5. Credentials and security
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Credential types (324 documented) | Partial | `src/integrations_hub.rs` | 36 header/base-URL templates, none verified against the vendor |
+| Encrypted credential store, secrets entered in the product | Partial | `src/credential_profiles.rs` | By design only env-var names are stored; no in-product entry; encryption at rest is open (`docs/OPERATIONAL_PROTECTION.md` §7) |
+| OAuth1 and OAuth2 | Partial | `src/oauth_connections.rs` | OAuth2 code+PKCE, client credentials, refresh; tokens in memory only; no OAuth1 |
+| User management (owner setup, e-mail invitations) | Partial | `src/identity.rs` | Members created with a CLI-issued token; no invitations |
+| Instance roles | Has | `src/access_roles.rs` | owner, editor, viewer; no custom roles |
+| Projects, project roles, sharing `[paid in n8n]` | Partial | `src/studio_workspaces.rs` | Workspaces isolate resources; roles are per instance, not per workspace or workflow |
+| 2FA, SSO (SAML, OIDC, LDAP), SCIM, secret vaults, end-user credentials, security and node policies, log streaming (mostly `[paid in n8n]`) | Missing | — | Searched `totp`, `saml`, `oidc`, `scim`, `syslog`; the audit log (`src/studio_audit.rs`) exports CSV/JSON only |
+| Security audit reports | Partial | `src/studio_system.rs`, `src/workflow_preflight.rs` | Self-check and preflight; no risk reports |
+| SSRF protection and hardening switches | Has | `src/workflow_http.rs`, `src/workflow_web_extract.rs` | Private hosts refused unless allowed |
+
+### 6. Data
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Item model with paired-item lineage | Partial | `src/model.rs` | One JSON payload per step; no item arrays or lineage |
+| Data tables | Has | `src/workspace_tables.rs`, `src/workflow_data_table.rs` | CSV export; no CSV import found |
+| Custom variables `[paid in n8n]` | Has | `src/workspace_vars.rs` | |
+| Workflow static data | Partial | `src/workflow_cache.rs` | `cache` and `data_table` nodes persist between runs; no in-code API |
+
+### 7. Integrations
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| App integration nodes (about 430 registered) | Partial | `src/integrations_hub.rs` | No native app nodes. Apps are reached through `http` + credential templates, about 18 MCP presets, OpenAPI/Swagger/Postman import and plugin manifests |
+| Database and queue nodes (Postgres, MySQL, MongoDB, Redis, Kafka, MQTT) | Partial | `src/integrations_hub.rs` | Unverified MCP presets for Postgres, MySQL, Supabase; no node, no queues |
+| App trigger nodes (105) | Partial | `src/channel_gateways.rs`, `src/studio_triggers.rs` | Generic webhook plus inbound Telegram, Slack, WhatsApp |
+| Community nodes, custom node SDK, private nodes | Partial | `src/integrations_hub.rs` | Declarative JSON plugins (HTTP, MCP, script); no registry, no code nodes, WASM refused |
+| Workflow SDK (workflows as code) | Missing | — | Workflow JSON only |
+
+### 8. Deployment and operations
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| n8n Cloud hosting and console `[cloud]` | Not planned | — | |
+| Self-host install options and cloud guides | Partial | `Dockerfile`, `docker-compose.yml` | cargo, Docker, Compose; no Helm chart, install script, Terraform |
+| Databases (SQLite, PostgreSQL); configuration (env vars, config file, `_FILE` secrets) | Partial | `src/sqlite.rs`, `.env.example` | SQLite only on this branch; environment variables only |
+| Server CLI | Partial | `src/run_cli.rs`, `src/main.rs` | `run`, `worker`, `backup`, `auth-entry`; no export/import, user reset or audit commands |
+| Public REST API with scoped keys, idempotency, playground; remote CLI | Partial | `src/main.rs`, `src/identity.rs` | REST API behind optional sessions; no API keys, no OpenAPI file, no remote CLI |
+| Backups | Has | `src/backup.rs` | `reddington backup <destination>` |
+| Environments and Git source control `[paid in n8n]` | Partial | `src/studio_packages.rs`, `src/workspace_bundle.rs` | File-based packages and bundles; no Git push/pull |
+| Embedding (OEM, iframe sign-in) | Missing | — | |
+| Monitoring, logging levels, OpenTelemetry | Partial | `src/studio_system.rs` | `/healthz` and `/api/system/health`; no Prometheus endpoint, log levels or tracing (searched `prometheus`, `otlp`) |
+| Released versions and update path | Missing | — | `CHANGELOG.md`: 0.1.0, nothing released; needs owner approval |
+
+## Cloudroom
+
+### 1. Core runtime and sessions
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Runs coding harnesses as their own CLIs (Claude Code, Codex, Pi, OpenCode, Cursor, others) | Partial | `integrations/acp_operator.py`, `src/hermes.rs` | Only an opt-in, operator-run Hermes ACP text turn; ACP providers are refused in direct chat |
+| Isolated sandbox per session (own Linux user, cgroup) | Partial | `src/agent_tools.rs`, `integrations/stdio.py` | Agent files confined to one folder; helpers have time and output limits; no per-session OS isolation |
+| Git branch and worktree per session; setup and teardown scripts | Missing | — | Searched `worktree` |
+| Recording of each harness's native session (journal, snapshots) | Partial | `src/run_events.rs`, `src/studio_chat.rs` | Reddington's own runs and threads in SQLite; no harness-native history |
+| Teleport of a running session between computer and cloud | Missing | — | Reddington's "teleport" (`src/session_checkpoints.rs`) restores a checkpoint onto another provider on the same instance; it is a different thing |
+| Live event stream that resumes by sequence | Has | `src/studio_live_api.rs` | SSE with `Last-Event-ID` |
+| Prompt queue while busy (edit, reorder, cancel) and steering a running turn | Missing | — | Searched `queue` in `src/studio_chat.rs`, `steer` |
+| Interrupt a turn | Has | `src/token_streams.rs` | Stream cancel and run cancel stop the model call |
+| Idle sleep, wake and crash recovery of agent processes | Partial | `src/queue_workers.rs` | Steps of dead workers are reclaimed; no long-lived agent process to resume |
+| Compact, rewind, fork | Partial | `src/studio_chat.rs` | Fork from a message; no compaction, no in-place rewind |
+| Child threads started by an agent, parent notified | Partial | `src/workflow_subworkflow.rs`, `src/workflow_crew.rs` | Child runs and crews are drawn on the canvas; an agent cannot spawn one |
+| Side chat on a copy of the conversation | Has | `src/side_chat.rs` | |
+| Attachments (files to 100 MiB, chunked) | Partial | `src/workspace_files.rs` | 10 MB per file, single upload |
+| Model, reasoning effort and speed tier per session | Partial | `src/studio_chat.rs` | Provider and model per thread; no effort or tier (searched `reasoning`) |
+| Harness sign-in on the server; several subscription accounts | Missing | — | Providers use API-key env names; no subscription logins |
+| Continue on another signed-in account at a plan limit | Not planned | — | Excluded by the owner |
+| Command Guard and disk safety | Missing | — | No command blocklist (searched `rm -rf`, `mkfs`) and no disk check (searched `statvfs`, `disk`) |
+| Localhost previews through a tunnel | Missing | — | |
+| Dashboard and diagnostics | Partial | `src/studio_system.rs`, `src/ops_guard.rs` | Queue, workers and guard counters; no CPU/memory sampling, no diagnostics file |
+| HTTP API for every feature, bearer token, request-ID idempotency | Partial | `src/main.rs`, `src/identity.rs` | REST with optional sign-in; idempotency keys only on webhooks and schedules |
+| Self-host installer, service unit, upgrade with rollback | Partial | `Dockerfile`, `docker-compose.yml` | Docker only |
+| Skills, settings and login sync between computer and cloud | Missing | — | |
+| Hosted cloud and Cloud Credits | Not planned | — | A hosted service for other people (accounts, credits, billing) is deferred by the owner until they decide to sell one. Per-session sandboxes on the owner's own server are the row "Isolated sandbox per session" above |
+
+### 2. Desktop app and devices
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Desktop app (macOS, Linux, Windows, self-updating) | Missing | — | Browser Studio only (searched `electron`, `tauri`) |
+| Phone access (PWA through the Connect relay) | Missing | — | No relay, no PWA manifest |
+| Execution machines (enroll hosts, SSH machines, other Macs) | Missing | — | Extra workers must share one SQLite file |
+| Thread splits (up to 8 panes) | Partial | `web/studio-views.js` | Canvas, Split and Chat views |
+| Message editing (replace a message and later turns) | Missing | — | Fork is the nearest |
+| Automatic thread naming and purpose line | Partial | `src/studio_chat.rs` | Title is the first 48 characters of the first message; no model naming, no purpose |
+| Custom keyboard shortcuts; themes and theme preview | Missing | — | Fixed shortcuts, one dark theme. Themes are cosmetic: the owner may reclassify |
+| Custom ACP agents and custom models | Partial | `src/model_providers.rs` | Any OpenAI-compatible model can be registered; ACP as above |
+| Agent instruction files (AGENTS.md); custom-instructions | Partial | `src/studio_chat.rs`, `src/agent_profiles.rs` | Persona per thread, prompt per agent profile; no instruction files |
+| Skills as SKILL.md folders (user, project, plugin tiers) | Partial | `src/skill_registry.rs` | Own skill records with versions; no SKILL.md (searched) |
+| Plugin system (about 50 plugins with app and server code) | Partial | `src/integrations_hub.rs` | Declarative JSON manifests only |
+| CLI (`room-cli`: threads, machines, previews, storage) | Partial | `src/run_cli.rs` | `reddington run`, `worker`, `backup`, `auth-entry` |
+
+### 3. Plugins
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| ask-user-question | Partial | `src/workflow_human_input.rs` | Form node on the canvas; an agent cannot ask mid-turn |
+| automations (Loops on a schedule or webhook, with review) and create-loop | Has | `src/workspace_routines.rs`, `src/studio_triggers.rs` | Runs workflows, not harness threads; the generator can set a schedule trigger from a prompt |
+| auto-compact, director, drafts, scheduled-send | Missing | — | |
+| computer-use | Missing | — | |
+| File panes: monaco-editor, pdf-preview, editor-3d, video-review, inline-vis | Missing | — | Code node has a plain text editor |
+| github and repo-sync | Missing | — | Only an unverified GitHub MCP preset |
+| gpu | Missing | — | Approved by the owner on 2026-12-26 in this form: GPU sessions on the owner's own provider account (key by env name, approval card with price and spending limit, auto-stop) or on a machine they already have, over SSH. Billing in credits is not planned |
+| internet-watch, keep-awake, skill-cleanup | Missing | — | |
+| organization and shared-projects | Partial | `src/access_roles.rs`, `src/studio_workspaces.rs` | Shared instance with three roles; no per-project sharing or take-over |
+| provider-retry | Partial | `src/workflow_resilience.rs` | Up to 3 retries per node, short backoff; no wait for a limit reset |
+| provider-usage | Partial | `src/studio_analytics.rs` | Token and cost analytics; no subscription plan usage |
+| provider-cloudroom-agent and provider-uncensored (paid with Cloud Credits) | Not planned | — | Reddington registers local or own-key models, including abliterated ones |
+| push-notifications | Partial | `src/workflow_notify.rs`, `web/notifications-feed.js` | In-app feed and Slack/Discord/Telegram/webhook alerts; no browser or OS notifications |
+| secrets (masked form, values written to a dotenv file) | Missing | — | By design no secret value is entered in the Studio |
+| sites and the hosting skill (published static sites) | Missing | — | |
+| storage skill (private files to 5 GB) | Partial | `src/workspace_files.rs` | Local File Vault, 10 MB per file |
+| snippets | Partial | `src/prompt_library.rs` | Prompt templates with variables; no inline expansion |
+| swarm | Partial | `src/workflow_crew.rs` | Fixed crew members; no dynamic split of a task |
+| tasks | Partial | `src/profile_kanban.rs` | Per-profile board with cards and dependencies, moved by hand; no delegation |
+| workflows (durable multi-agent workflows) | Has | `src/workflow_nodes.rs`, `src/sqlite.rs` | As a visual graph, not JavaScript |
+| streamer-mode, time-in-cloudroom, wallpaper | Not planned | — | Cosmetic |
+
+### 4. Bundled skills
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| browser-harness (drive a real browser) | Missing | — | Searched `browser`, `screenshot` |
+| deepapi (web search, research, scraping) | Partial | `src/workflow_web_extract.rs` | Page reader only; no search |
+| Prompt skills: adr-verbatim, decisions, file-tree, malware-scan, risky-changes, self-archive, setup-help | Missing | — | No bundled skill content |
+
+## Hermes Agent
+
+### 1. What it is and how it runs
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Interactive CLI and TUI | Missing | — | `reddington run` executes one workflow; there is no chat CLI |
+| Desktop app and mobile apps | Missing | — | |
+| Webapp with a sign-in gate | Has | `web/index.html`, `src/identity.rs` | |
+| Gateway: one process for channels, schedules and API | Has | `src/main.rs`, `src/channel_gateways.rs` | No service installer |
+| Install methods and platforms | Partial | `Dockerfile` | cargo and Docker; no install script, Nix, Windows or Termux packages |
+| Hermes Cloud | Not planned | — | |
+| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer; UI is English |
+
+### 2. Agent loop
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Tool-calling loop | Has | `src/agent_runtime.rs` | Plain-JSON tool protocol |
+| API modes (chat completions, Responses, Anthropic, Bedrock, Codex app server) | Partial | `src/model_providers.rs` | OpenAI-compatible chat completions only |
+| Iteration limit and wall-clock budget | Has | `src/agent_tools.rs`, `src/agent_runtime.rs` | 1–16 tool calls, step time budget, run ceilings |
+| Parallel tool calls, `execute_code`, subagent options and receipts | Missing | — | One tool call per model reply |
+| Planning (`todo_list`, `/plan`) | Partial | `src/permission.rs` | `plan` mode is a dry run; no todo tool |
+| Subagents (`delegate_task`) | Partial | `src/workflow_crew.rs`, `src/delegation.rs` | Crew and sub-workflow on the canvas; agent delegation covers two pure tools only |
+| Standing goals and `/loop` | Partial | `src/profile_goals.rs`, `src/workspace_routines.rs` | Goal records moved by hand, scheduled routines; no judge loop |
+| Kanban with a dispatcher that starts agents | Partial | `src/profile_kanban.rs` | Manual board; no dispatcher |
+| Mixture of Agents | Partial | `src/workflow_crew.rs` | `parallel_merge` and `debate` crews; not a provider |
+| Context compression, context engines, prompt caching | Missing | — | Searched `compress`, `compact`, `cache_control` |
+| Interruption and turn controls (steer, queue, `/stop`, `/btw`, `/retry`, `/undo`) | Partial | `src/token_streams.rs`, `src/side_chat.rs` | Stop, Side Chat, fork; no steer, queue or retry |
+| Retries, fallback chain, outage recovery | Partial | `src/workflow_resilience.rs`, `src/workflow_router.rs` | Node retry up to 3; fallback only inside a `router` node |
+| Tool-loop guardrails and verify-on-stop | Missing | — | Only the iteration cap |
+| Checkpoints and rollback of files | Partial | `src/session_checkpoints.rs` | Session snapshots; skill and workflow versions; no file snapshots |
+
+### 3. Tools and toolsets
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Toolsets and presets | Partial | `src/agent_tools.rs` | `allowed_tools` per node or profile; no named sets |
+| Terminal, background processes, remote backends | Partial | `src/agent_tools.rs` | `shell_run`: foreground, local, 1–60 s, off by default |
+| File tools and LSP diagnostics | Partial | `src/agent_tools.rs` | list, read, write; no patch, search or diagnostics |
+| Web extract | Has | `src/workflow_web_extract.rs` | Also the agent tool `web_fetch` |
+| Web search and its backends, `x_search`, browser tools, credential vault, computer use | Missing | — | Searched `web_search`, `browser`, `computer_use` |
+| Vision and video analysis | Partial | `src/workflow_media.rs` | Images reach multimodal models; no agent tool, no video |
+| Image and video generation, TTS, speech-to-text, voice mode | Missing | — | Searched `tts`, `image_gen`, `whisper` |
+| `clarify` | Partial | `src/workflow_human_input.rs` | Form node; not callable by an agent |
+| Memory and skills tools | Has | `src/agent_tools.rs`, `src/agent_memory.rs` | |
+| Other tools: cron, kanban, connections, catalog, desktop, phone, Discord admin, Home Assistant, A2A, tool search | Missing | — | |
+| MCP client | Partial | `src/mcp_connectors.rs`, `src/workflow_mcp_tool.rs` | stdio and HTTP; no sampling, elicitation, resources, mTLS or spend limits |
+| MCP server | Missing | — | |
+| Nous Tool Gateway | Not planned | — | Paid subscription service |
+| Outbound messaging | Has | `src/workflow_notify.rs`, `src/channel_gateways.rs` | |
+
+### 4. Memory
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Built-in memory with tool and prompt injection | Has | `src/agent_memory.rs` | 256 entries per agent; no separate user profile file |
+| Write approval and scanning of entries | Partial | `src/agent_tools.rs`, `src/agent_memory.rs` | Tools follow the node's permission mode, no staged review; secret material is refused, no injection or Unicode scan |
+| Background review; user modelling; external providers | Missing | — | |
+| Session search | Partial | `src/studio_chat.rs` | Thread search with `LIKE`; not an agent tool |
+| Learning journey | Partial | `src/agent_memory.rs` | List and delete memories, skill version list; no timeline |
+| Isolation per agent | Has | `src/profile_scope.rs`, `src/agent_memory.rs` | |
+
+### 5. Skills
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| SKILL.md format | Missing | — | Own JSON skill records |
+| Progressive disclosure and self-authoring | Has | `src/agent_tools.rs`, `src/agent_memory.rs` | `skill_list`, `skill_read`, create, update, rollback |
+| `/learn`, curator, project-local and per-channel skills | Missing | — | |
+| Bundled (43) and optional (142) skills | Missing | — | |
+| Skills Hub and trust levels | Partial | `src/studio_packages.rs` | Skills travel in hash-checked packages; no hub, no trust tiers |
+
+### 6. Messaging gateways
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Platforms (21 bundled, 8 catalog) | Partial | `src/channel_gateways.rs` | Telegram, Slack, WhatsApp (Evolution), Discord via relay; none run against the real service |
+| Media, voice, files, reactions, typing, streaming | Missing | — | Text only |
+| Allow-lists, DM pairing, admin tiers, group rules | Missing | — | Searched `pairing`, `allowed_users`; requests are verified per channel secret only |
+| Reliability (ledger, resume, circuit breaker) | Partial | `src/channel_gateways.rs` | Message log, duplicate-webhook guard, retried routine delivery |
+| In-chat commands and cross-surface handoff | Missing | — | |
+| Inbound webhooks (HMAC, templates, recipes) | Partial | `src/studio_triggers_api.rs` | Shared secret or bearer; HMAC only for Slack |
+| Several agents with separate bots | Has | `src/channel_gateways.rs` | One gateway per workflow or agent profile |
+
+### 7. Scheduling and automation
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Cron scheduler | Has | `src/workflow_schedule.rs`, `src/workflow_schedule_supervisor.rs` | |
+| Schedule formats and job features | Partial | `src/studio_triggers.rs` | `@every`, `interval:N`, 5-field cron; no one-shot, natural language, timezone or jitter |
+| Scheduling by the agent in natural language | Partial | `src/workflow_generate.rs` | Generator sets a schedule trigger from a prompt; no agent tool |
+| Script-only jobs and event-triggered jobs | Has | `src/studio_triggers.rs` | A workflow without model nodes; webhook triggers |
+| Delivery targets | Partial | `src/profile_routine_delivery.rs`, `src/channel_gateways.rs` | Local inbox and one chat per rule |
+| Failure handling | Partial | `src/studio_dlq.rs` | Dead-letter queue with manual replay, paused triggers; no automatic re-run, reminders or doctor command |
+
+### 8. Models and providers
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| OAuth and subscription providers; subscription proxy | Missing | — | |
+| API-key providers and cloud platforms | Partial | `src/model_providers.rs` | Any OpenAI-compatible base URL; no native Anthropic, Gemini, Bedrock, Vertex, Azure |
+| Local models, custom endpoints, model switching | Has | `src/model_discovery.rs`, `src/studio_chat.rs` | Ollama, llama.cpp, LM Studio, vLLM discovery |
+| Fallbacks | Partial | `src/workflow_router.rs` | Only inside a `router` node |
+| Credential pools, provider routing, auxiliary models | Missing | — | |
+| Credential storage | Has | `src/model_providers.rs` | `api_key_env` names |
+| External secret sources | Missing | — | |
+
+### 9. Safety and isolation
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Isolation postures | Partial | `Dockerfile` | Whole process in Docker; no per-tool sandbox backend |
+| Command approval and per-tool rules | Partial | `src/permission.rs`, `src/approvals_inbox.rs` | Approval per node; tools inside an agent loop are not approved one by one |
+| Approval scope and hardline blocklist | Missing | — | Searched `rm -rf`, `allowlist` |
+| YOLO mode | Has | `src/permission.rs` | `full_access` |
+| File-write safety, secrets kept from child processes, redaction, SSRF guard | Has | `src/agent_tools.rs`, `src/workflow_mcp_tool.rs`, `src/workflow_http.rs` | No website blocklist |
+| Docker hardening and egress proxy | Missing | — | `Dockerfile` sets no user, capability or resource limits |
+| Content and supply-chain scanning | Missing | — | |
+| Managed scope | Partial | `src/ops_guard.rs` | Instance ceilings a workflow cannot raise; nothing else is pinned |
+
+### 10. Configuration, profiles, sessions, research
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Configuration, setup wizard, doctor | Partial | `src/studio_system.rs` | Env vars and a self-check; no wizard |
+| Profiles | Has | `src/agent_profiles.rs` | |
+| Agent distributions and backup | Partial | `src/workspace_bundle.rs` | Bundles carry workflows, prompts, skills; not agent profiles |
+| Personality | Partial | `src/studio_chat.rs` | Persona per thread; no presets |
+| Context files and `@` references; skins, themes, pets | Missing | — | Appearance items are cosmetic: the owner may reclassify |
+| Session storage, resume, pinning; usage analytics | Has | `src/studio_chat.rs`, `src/studio_analytics.rs` | |
+| Session export | Partial | `src/studio_chat_api.rs` | Markdown and JSON |
+| Trajectory export and compression | Missing | — | |
+| Batch runs over a dataset | Partial | `src/eval_suites.rs` | Eval suites across providers; no resumable batch runner |
+
+### 11. Extensibility
+
+| Capability | Status | Evidence in Reddington | Gap or note |
+| --- | --- | --- | --- |
+| Plugin system | Partial | `src/integrations_hub.rs` | Declarative HTTP, MCP and script operations; no code plugins |
+| Plugin SDK, catalog, desktop plugin SDK | Missing | — | |
+| Hooks (lifecycle, shell, signed webhooks) | Missing | — | Searched `hook`: only webhooks |
+| API server | Partial | `src/published_apps_api.rs` | `/v1/chat/completions` and `/v1/models` for published workflows; no `/v1/responses`, no streaming |
+| ACP server, TUI protocol, Python library, A2A | Missing | — | Searched `a2a` |
+| Observability (OpenTelemetry, Langfuse) | Missing | — | |
+| Open WebUI as a front end; Buzz; Teams pipeline | Unverified | `src/published_apps_api.rs` | An OpenAI-compatible endpoint exists; not tried with Open WebUI; no Buzz or Teams code |
+
+## Largest gaps, in suggested order
+
+Licences come first. n8n's source and assets must not be copied: its licence does not allow it and `AGENTS.md` forbids it, so every n8n item below is an independent implementation from behaviour. Cloudroom is Apache-2.0 and Hermes Agent is MIT; reusing code from either needs attribution and a per-file licence and dependency review first.
+
+Sizes: S = days, M = one phase, L = several phases.
+
+**Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (L; it touches the pending Hermes isolation gate), GPU sessions on the owner's own provider account (M; needs a real account to verify, and each session costs money on that account) and GPU work on a machine the owner already has, over SSH (S). A hosted service for other people stays out.
+
+1. Data and flow nodes: aggregate, sort, limit, dedupe, split out, date/time, crypto, merge modes, stop-and-error, respond-to-webhook (n8n) — M
+2. Expression functions and drag-to-map (n8n) — M
+3. Webhook options (response modes, test URL, Basic/JWT, CORS) and schedule timezone, one-shot times (n8n, Hermes) — S
+4. Editor ergonomics: duplicate, copy/paste, run up to a node, deactivate, tags and folders, convert to sub-workflow (n8n) — M
+5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M
+6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M
+7. Agent tools: patch and search files, background processes, clarify, cron, session search, command blocklist (Hermes, Cloudroom) — M
+8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M
+9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M
+10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
+11. API surface: scoped keys with expiry, OpenAPI file, streaming on `/v1/chat/completions`, `/v1/responses` (n8n, Hermes) — M
+12. Housekeeping: run retention, workflow timeout, save options, custom execution data, Prometheus metrics, log levels (n8n) — M
+13. Git work: branch or worktree per agent session, repo sync (Cloudroom) — L
+14. Session teleport and enrolment of other machines (Cloudroom) — L
+15. Localhost previews and published static sites (Cloudroom) — L
+
+Items 16–25 each need a new dependency, a paid service, real third-party accounts or an owner decision; the flag says which.
+
+16. External coding harnesses as CLIs with recorded sessions, queue, sleep and wake (Cloudroom) — L — needs real Claude Code, Codex and Pi accounts to verify
+17. Native app nodes and triggers, GitHub issues and pull requests, and the four existing channel gateways checked against real services (n8n, Hermes, Cloudroom) — L — needs real third-party accounts
+18. Native provider APIs (Anthropic, Gemini, Bedrock, Vertex), subscription logins, credential pools (n8n, Hermes) — M — needs accounts; subscription logins need an owner decision
+19. Desktop app, phone access, browser notifications (Cloudroom, Hermes) — L — new dependency (app shell); phone access needs a relay service or the owner's own tunnel
+20. Web search, browser automation, computer use, image/video/voice (Hermes, Cloudroom) — L — new dependencies and paid APIs
+21. JavaScript code node and expressions; OS-level sandbox for code and shell (n8n, Hermes, Cloudroom) — L — new dependency
+22. Vector store and embeddings for the knowledge base, reranking (n8n) — M — new dependency or model
+23. Encrypted credential store, secret vaults, encryption at rest, 2FA, SSO, SCIM (n8n) — L — owner decision on keys; new dependencies
+24. PostgreSQL, multi-host queue, high availability (n8n) — L — separate line of pull requests; new dependency
+25. Any reuse of Hermes or Cloudroom code; a first tagged release (all) — owner decision: per-file licence review, release approval
+
+## Where Reddington already goes further
+
+Only items shown in Reddington's code and not shown in the three inventories.
+
+| Item | Evidence | What the inventories show instead |
+| --- | --- | --- |
+| Secrets are stored only as environment-variable names; values never reach SQLite, exports or traces | `src/credential_profiles.rs`, `src/model_providers.rs` | n8n keeps encrypted values; Hermes keeps keys in `.env` and `auth.json`. The cost: no secret can be entered in the Studio |
+| Ceilings per run on model tokens, estimated cost and steps, for any workflow and its sub-workflows, checked before a call is sent | `src/run_limits.rs` | Nearest: n8n agent cost caps (Preview) and periodic execution caps `[paid]`; Hermes turn and time budgets; Cloudroom per-workflow call caps |
+| Published endpoints serve only a revision whose whole test suite passed | `src/release_gate.rs` | n8n has human reviews `[paid]` and evaluations, not a test-gated endpoint |
+| Streamed text from worker processes is fenced by attempt, so a worker that lost its lease cannot write into the retry | `src/run_token_relay.rs` | Not described in any inventory |
+| Worker pool and separate worker processes on SQLite alone | `src/queue_workers.rs`, `Cargo.toml` | n8n's queue mode needs Redis and PostgreSQL. Not claimed against Cloudroom, whose core is also one Rust service. Reddington still needs `python3` for its helper scripts |
+| Providers classed `standard`/`abliterated` and `local`/`cloud`, with a router that falls back on refusal | `src/model_providers.rs`, `src/workflow_router.rs` | No refusal-based fallback in the inventories |
+| Model arena with pick-a-winner, run-to-run diff, execution profiler, preflight checker | `src/studio_arena.rs`, `src/run_compare.rs`, `src/run_profile.rs`, `src/workflow_preflight.rs` | Not listed for the other products |
