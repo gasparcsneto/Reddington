@@ -324,6 +324,7 @@ fn synthetic_agent(node: &Node, candidate: &CompareCandidate, prompt: &str) -> R
         allowed_skills: None,
         allowed_tools: None,
         max_tool_iterations: None,
+        sandbox: None,
     });
     Ok(agent)
 }

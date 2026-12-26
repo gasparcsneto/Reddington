@@ -12,6 +12,7 @@ export function systemHealth({ request, message }) {
   const summary = byId('system-health-summary')
   const checks = byId('system-health-checks')
   const envList = byId('system-health-env')
+  const sandboxList = byId('system-health-sandboxes')
 
   function setStatus(text, error = false) {
     if (!status) return
@@ -38,6 +39,55 @@ export function systemHealth({ request, message }) {
     return [part('chat', retention.chat_days), part('traces', retention.trace_days), part('audit', retention.audit_days)].join(' · ')
   }
 
+  // How agents' file and shell tools are kept apart on this server.
+  function sandboxLine(sandbox) {
+    if (!sandbox) return 'unknown'
+    const scope = sandbox.scope === 'run' ? 'one per run' : 'shared folder unless a node asks'
+    const need = sandbox.require === 'none' ? '' : ` · shell needs ${sandbox.require}`
+    return `${scope} · isolation ${sandbox.offered}${need} · network ${sandbox.network ? 'on' : 'off'} · ${sandbox.sessions ?? 0} open`
+  }
+
+  function size(bytes) {
+    return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
+  }
+
+  async function renderSandboxes() {
+    if (!sandboxList) return
+    let listed
+    try {
+      listed = await request('/api/sandboxes', undefined, 'GET')
+    } catch {
+      sandboxList.replaceChildren()
+      return
+    }
+    sandboxList.replaceChildren()
+    if (!listed.sandboxes.length) {
+      const none = document.createElement('li')
+      none.textContent = 'None open.'
+      sandboxList.append(none)
+    }
+    for (const sandbox of listed.sandboxes) {
+      const item = document.createElement('li')
+      const idle = Math.max(0, Math.round((Date.now() - sandbox.last_used_ms) / 60000))
+      item.textContent = `${sandbox.session_key} · ${sandbox.level} · ${size(sandbox.bytes)}${sandbox.over_quota ? ' · over its allowance' : ''} · used ${idle} min ago `
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = 'Remove'
+      remove.title = 'Stop what it runs and delete its folder'
+      remove.addEventListener('click', async () => {
+        try {
+          await request(`/api/sandboxes/${encodeURIComponent(sandbox.session_key)}`, undefined, 'DELETE')
+          await refresh()
+          setStatus(`Removed ${sandbox.session_key}.`)
+        } catch (error) {
+          setStatus(error.message, true)
+        }
+      })
+      item.append(remove)
+      sandboxList.append(item)
+    }
+  }
+
   function renderSummary(report) {
     if (!summary) return
     summary.replaceChildren()
@@ -56,6 +106,7 @@ export function systemHealth({ request, message }) {
       ['Scheduler', report.runtime?.scheduler_active ? 'active' : 'off'],
       ['Queue workers', report.queue ? `${report.queue.workers_alive}/${report.queue.workers_configured} alive · ${report.queue.workers_busy} busy · peak ${report.queue.peak_concurrency} in parallel` : 'unknown'],
       ['History retention', retentionLine(report.protection?.retention)],
+      ['Agent sandboxes', sandboxLine(report.protection?.sandbox)],
       ['Queue steps', report.queue ? `${report.queue.ready_steps} ready · ${report.queue.leased_steps} running · ${report.queue.sleeping_steps} waiting · ${report.queue.lease_recoveries} recovered leases` : 'unknown'],
     ]
     for (const [label, value] of rows) {
@@ -99,6 +150,7 @@ export function systemHealth({ request, message }) {
     if (secretLeak(report)) throw new Error('System health payload leaked secret material.')
     renderPill(report)
     renderSummary(report)
+    await renderSandboxes()
     return report
   }
 

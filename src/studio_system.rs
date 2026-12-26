@@ -172,6 +172,8 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
         protection: {
             let mut protection = crate::ops_guard::snapshot();
             protection["relay"] = store.run_token_relay_health()?;
+            protection["sandbox"] = crate::sandbox::snapshot();
+            protection["sandbox"]["sessions"] = serde_json::json!(store.sandboxes(None)?.len());
             protection
         },
         env: env_status(),

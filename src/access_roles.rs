@@ -75,6 +75,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/agent-profiles", Viewer, Editor),
     ("/api/agent-tools", Viewer, Editor),
     ("/api/agent-memory", Viewer, Editor),
+    ("/api/sandboxes", Viewer, Editor),
     ("/api/studio-skills", Viewer, Editor),
     ("/api/workspace-memory", Viewer, Editor),
     // Workspace data.

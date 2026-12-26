@@ -136,6 +136,10 @@ pub struct AgentBinding {
     /// Upper bound of tool calls in one agent step (1–16, default 6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tool_iterations: Option<u32>,
+    /// Where the file and shell tools work: `shared` (one folder for all
+    /// agents) or `run` (a sandbox of this run's own). Unset follows the instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
 }
 
 impl AgentBinding {
@@ -165,6 +169,15 @@ impl AgentBinding {
         {
             return Err(Error::Invalid(
                 "max_tool_iterations must be between 1 and 16".into(),
+            ));
+        }
+        if self
+            .sandbox
+            .as_deref()
+            .is_some_and(|scope| crate::sandbox::Scope::parse(scope).is_none())
+        {
+            return Err(Error::Invalid(
+                "agent sandbox must be `shared` or `run`".into(),
             ));
         }
         if let Some(text) = &self.system_instructions

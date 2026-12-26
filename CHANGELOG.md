@@ -10,6 +10,14 @@ Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 60.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Agent sandboxes per run (Phase 53)
+- An agent's file and shell tools can work in a sandbox of its run instead of the one shared folder: "Tool workspace" in the agent's editor (`"sandbox": "run"`), or `REDDINGTON_SANDBOX_SCOPE=run` for every agent.
+- Where the server runs as root, each sandbox has a Linux user of its own (`setpriv`, `no_new_privs`, no capabilities) and, where namespaces are available, its own `/tmp`, process list and optionally no network. `REDDINGTON_SANDBOX_REQUIRE` refuses `shell_run` below a level. Without root a sandbox is a separate folder only.
+- A disk allowance per sandbox, removal of idle sandboxes, a list with "Remove" in System Health, and `GET`/`DELETE /api/sandboxes`.
+- Changed: the SQLite file is created and reset to mode `0600` at every start, the file vault folder to `0700`; `shell_run` results carry `isolation`.
+- Not included: memory limits (no cgroup), kernel-enforced disk quotas, sandboxes for chat threads, the `code` node or MCP servers. See section 10 of `docs/OPERATIONAL_PROTECTION.md`.
+- SQLite `user_version` is 62 (`agent_sandboxes`); workflows stay on `schema-26`.
+
 ### Parity matrix
 - `docs/PARITY_MATRIX.md`: 240 rows comparing Reddington with n8n, Cloudroom and Hermes Agent (43 has, 122 partial, 65 missing, 9 not planned, 1 unverified), with evidence paths and the gaps in a suggested order. Documentation only.
 

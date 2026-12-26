@@ -722,6 +722,7 @@ impl SqliteStore {
         }
         let safe_relpath = format!("{workspace_id}/{id}");
         fs::create_dir_all(&self.files_root).map_err(|error| Error::Storage(error.to_string()))?;
+        crate::sandbox::private_dir(&self.files_root);
         let path = safe_join(&self.files_root, &safe_relpath)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| Error::Storage(error.to_string()))?;

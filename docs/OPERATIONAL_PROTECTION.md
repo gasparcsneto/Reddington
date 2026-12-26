@@ -249,3 +249,49 @@ Cost: with no keep time set, none. With one set, each janitor pass runs one inde
 **Not exercised end to end.** The cost ceiling against a paid provider: a cloud provider must use an https URL, so the smoke test cannot charge for a call. Cost is covered by the unit and store tests.
 
 **Cost of the feature.** With no ceiling set: one in-memory counter update per model call, and one row written per step that made a model call (in the transaction that already settles the step). With a ceiling set: one more read per step handed out. Not benchmarked separately; the runtime benchmark of section 5 uses nodes that make no model call and write no such row.
+
+## 10. Agent sandboxes per run (Phase 53)
+
+**Risk.** An agent with `shell_run` ran `sh -c` as the server's own user. With the server's permissions it could read the SQLite database (every workspace's runs, chats and credential names), read the server's environment through `/proc`, where the API keys named by `api_key_env` live, read or change another agent's files in the one shared folder, and leave processes running. The tool was off by default and needed `full_access`; nothing else stood between a prompt-injected agent and the rest of the instance.
+
+**What changed** (`src/sandbox.rs`, `src/agent_runtime.rs`, `src/agent_tools.rs`, `src/sandbox_api.rs`).
+
+- A sandbox is a row of `agent_sandboxes` (key, workspace, run, slot, level, bytes, last use). The slot is unique in the table and decides the Linux user id (`REDDINGTON_SANDBOX_UID_BASE` + slot), so two live sandboxes never share a user. With all 1000 slots taken, opening another is refused.
+- `shell_run` in a sandbox runs through `setpriv` as that user with its group, no supplementary groups, `no_new_privs`, and empty inheritable and bounding capability sets; where the server may, inside new mount, process and IPC namespaces (`unshare`) with private `/tmp`, `/var/tmp` and `/dev/shm`, its own `/proc`, and optionally an empty network. The command is passed as an argument, never spliced into the wrapper's shell text. The process ceiling (256) counts that user's processes only.
+- The server's own file tools still run as the server. For a sandbox they hold the sandbox's lock, run only when no process of the sandbox's user is alive, refuse symbolic links that leave the folder (as before), refuse a path the sandbox's user does not own and a file with a second name (a hard link to someone else's file), and hand what they write to the sandbox's user.
+- One file lock per sandbox, taken before its row is read, serialises its tool calls across worker processes. Removing a sandbox takes the same lock and keeps it until the row is gone, so a user id is never given to another sandbox while a tool call still uses it.
+- After every command, whatever the sandbox's user still runs is killed before the lock is released: a background or detached process does not outlive the call.
+- `REDDINGTON_SANDBOX_REQUIRE` refuses `shell_run` below a level; the level offered is found once at start by trying it, and is reported, not assumed.
+- The database file is created and reset to `0600` at every start, and the file vault folder to `0700`: Unix permissions are what keeps a sandbox's user out.
+- The janitor removes sandboxes idle past `REDDINGTON_SANDBOX_IDLE_HOURS`; it runs on its timer, with the server idle.
+
+**Tests.**
+
+| Claim | Test |
+| --- | --- |
+| A sandbox's command cannot read or write the database, read the server's environment, read or list another sandbox, signal the server, or keep privileges | `tests/studio_phase53_session_sandbox_smoke.py`, as root (`adversarial`) |
+| Nothing a command started is alive when the call returns, a fork loop included | same, `links` and `forks` |
+| The server's file tools do not follow a sandbox's links to the database, another sandbox or `/` | same, `links` |
+| They touch only what the sandbox's user owns, and no file with a second name | `sandbox::tests::the_servers_file_tools_touch_only_what_the_session_owns` |
+| Past its disk allowance a sandbox neither runs nor writes | smoke, `disk` |
+| With the network off a command reaches nothing; its `/tmp` and process list are its own | smoke, `netoff` (only where namespaces are offered) |
+| A sandbox under `/tmp` still sees its own folder | smoke, `neton` |
+| One slot per sandbox, reused after removal, never shared when all are taken | `tests/durable/phase53.rs` |
+| Without root, isolation is `none`, and requiring `user` refuses the shell | smoke, `required_level` |
+| An idle sandbox is removed with no request in flight | smoke, `idle_cleanup` |
+| A version 61 database is upgraded in place | `tests/durable/phase53.rs` |
+
+CI runs the smoke twice: as the runner's user, and as root for the adversarial half. Locally it passed as root with `namespaces`, as root with `unshare` made unavailable (`user`), and as an unprivileged user (`none`).
+
+**What it does not do.**
+
+- It is separation by Unix users and namespaces on one kernel, not a virtual machine: a kernel vulnerability reachable from an unprivileged process is outside it. The pending Hermes isolation gate is not closed by this phase.
+- At `user` level a command can still read whatever any user of the machine may read (world-readable files, other containers' bind mounts with open modes), write to world-writable places such as `/tmp`, and use the network. Keep `.env` files and keys at mode `0600`.
+- No memory limit and no CPU share: there is no cgroup. A command is bounded by CPU seconds, file size, process count and its 1–60 s timeout.
+- The disk allowance is checked between tool calls, not enforced by the kernel: one command can pass it by what it writes within its own limits, after which the sandbox is refused further work.
+- At `none` (server not root) a sandbox is a folder and nothing more.
+- Only the agent's file and shell tools use it. The `code` node, ACP harnesses and stdio MCP servers run as before.
+- A sandbox belongs to a run. Chat threads get one when harness sessions in chat exist.
+- Removing a sandbox deletes its files in the ordinary way (`unlink`); nothing is overwritten.
+
+No benchmark was run for this phase: with the default scope nothing on the tool path changes, and a sandboxed call adds two short child processes and a walk of the sandbox's folder, which was not measured.

@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 61;
+const CURRENT_SCHEMA_VERSION: i64 = 62;
 
 struct Database(PathBuf);
 
@@ -861,5 +861,7 @@ mod phase50;
 mod phase51;
 #[path = "durable/phase52.rs"]
 mod phase52;
+#[path = "durable/phase53.rs"]
+mod phase53;
 #[path = "durable/phase9.rs"]
 mod phase9;

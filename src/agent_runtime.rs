@@ -11,6 +11,7 @@ use reddington::agent_profiles::AgentDispatch;
 use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
 use reddington::model::{Error, Node, Payload};
 use reddington::permission::PermissionMode;
+use reddington::sandbox::{self, Session};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -24,6 +25,10 @@ pub struct ToolContext {
     pub tools: Vec<&'static ToolSpec>,
     pub max_iterations: u32,
     pub deadline: Instant,
+    /// The run this step belongs to: with the sandbox scope `run`, its file
+    /// and shell tools work in that run's own sandbox.
+    pub run_id: i64,
+    pub sandboxed: bool,
 }
 
 /// Resolves the tools an agent step may use and primes the dispatch with the
@@ -31,10 +36,15 @@ pub struct ToolContext {
 pub async fn prepare(
     store: Store,
     workflow_id: String,
+    run_id: i64,
     node: &Node,
     dispatch: &mut AgentDispatch,
 ) -> Option<ToolContext> {
     let binding = node.agent.clone()?;
+    // The instance can put every agent in a sandbox of its run; a node can ask
+    // for one, and cannot opt out of the instance's choice.
+    let sandboxed = sandbox::settings().scope == sandbox::Scope::Run
+        || binding.sandbox.as_deref() == Some("run");
     let profile_id = dispatch.route.agent_id.clone();
     let agent_id = profile_id.clone().unwrap_or_else(|| node.id.clone());
     let lookup = agent_id.clone();
@@ -79,7 +89,143 @@ pub async fn prepare(
         max_iterations,
         deadline: Instant::now()
             + Duration::from_millis(per_turn.saturating_mul(u64::from(max_iterations) + 1)),
+        run_id,
+        sandboxed,
     })
+}
+
+fn clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+fn joined<T>(result: Result<Result<T, Error>, tokio::task::JoinError>) -> Result<T, Error> {
+    result.map_err(|_| Error::Invalid("sandbox task failed".into()))?
+}
+
+/// The folder this step's file and shell tools work in: the shared one, or
+/// the sandbox of the step's run, created on first use.
+///
+/// A sandbox comes with its lock held, taken before its row is read: a
+/// session is never removed, nor its user id given to another, between the
+/// moment a tool call learns its user id and the moment it stops using it.
+async fn place(
+    store: &Store,
+    context: &ToolContext,
+) -> Result<(Session, Option<std::fs::File>), Error> {
+    let workspace = agent_tools::workspace_root()?;
+    if !context.sandboxed {
+        return Ok((Session::shared(&workspace), None));
+    }
+    let key = sandbox::run_key(context.run_id);
+    let level = sandbox::offered();
+    let (root, locked) = (workspace.clone(), key.clone());
+    let guard = joined(tokio::task::spawn_blocking(move || sandbox::lock(&root, &locked)).await)?;
+    let (workspace_id, run_id, stored_key) =
+        (context.workspace_id.clone(), context.run_id, key.clone());
+    let slot = stored(store, move |store| {
+        store.open_sandbox(&stored_key, &workspace_id, Some(run_id), level, clock_ms())
+    })
+    .await?;
+    let session = joined(
+        tokio::task::spawn_blocking(move || {
+            let session = sandbox::prepare(&workspace, &key, level, slot)?;
+            // Nothing of the session runs while a tool call holds its lock.
+            if !sandbox::stop_processes(&session) {
+                return Err(Error::Conflict(
+                    "the sandbox is still running a command".into(),
+                ));
+            }
+            Ok(session)
+        })
+        .await,
+    )?;
+    Ok((session, Some(guard)))
+}
+
+const OVER_ALLOWANCE: &str = "this run's sandbox is over its disk allowance; delete the sandbox in the Studio or raise REDDINGTON_SANDBOX_MAX_MB";
+
+/// Runs a file tool. In a sandbox it holds the session's lock, touches only
+/// what the session's user owns, and hands what it wrote to that user.
+async fn file_tool(
+    store: &Store,
+    context: &ToolContext,
+    tool: String,
+    arguments: Map<String, Value>,
+) -> Result<Value, Error> {
+    let (session, guard) = place(store, context).await?;
+    let sandboxed = guard.is_some();
+    let key = session.key.clone();
+    let (value, measured) = joined(
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let root = session.dir.as_path();
+            if let Some(relative) = arguments.get("path").and_then(Value::as_str)
+                && let Ok(target) = agent_tools::resolve_path(root, relative)
+            {
+                sandbox::owned(&session, &target)?;
+            }
+            let value = match tool.as_str() {
+                "fs_list" => agent_tools::fs_list(root, &arguments)?,
+                "fs_read" => agent_tools::fs_read(root, &arguments)?,
+                _ => {
+                    if sandboxed && sandbox::measure(&session).1 {
+                        return Err(Error::Invalid(OVER_ALLOWANCE.into()));
+                    }
+                    let written = agent_tools::fs_write(root, &arguments)?;
+                    if let Some(relative) = written.get("path").and_then(Value::as_str) {
+                        sandbox::hand_over(&session, &agent_tools::resolve_path(root, relative)?)?;
+                    }
+                    written
+                }
+            };
+            Ok((value, sandboxed.then(|| sandbox::measure(&session))))
+        })
+        .await,
+    )?;
+    if let Some((bytes, over)) = measured {
+        let _ = stored(store, move |store| {
+            store.measure_sandbox(&key, bytes, over, clock_ms())
+        })
+        .await;
+    }
+    Ok(value)
+}
+
+/// Runs `shell_run`. In a sandbox it holds the session's lock for the whole
+/// command, and leaves nothing of the session running when it returns.
+async fn shell_tool(
+    store: &Store,
+    context: &ToolContext,
+    arguments: &Map<String, Value>,
+) -> Result<Value, Error> {
+    let (session, guard) = place(store, context).await?;
+    let Some(guard) = guard else {
+        return agent_tools::shell_run(&session, arguments).await;
+    };
+    sandbox::admits(session.level)?;
+    let before = session.clone();
+    if joined(tokio::task::spawn_blocking(move || Ok(sandbox::measure(&before).1)).await)? {
+        return Err(Error::Invalid(OVER_ALLOWANCE.into()));
+    }
+    let outcome = agent_tools::shell_run(&session, arguments).await;
+    let after = session.clone();
+    let (bytes, over) = tokio::task::spawn_blocking(move || {
+        // Whatever the command left behind dies before the lock is released.
+        sandbox::stop_processes(&after);
+        let measured = sandbox::measure(&after);
+        drop(guard);
+        measured
+    })
+    .await
+    .map_err(|_| Error::Invalid("sandbox task failed".into()))?;
+    let key = session.key.clone();
+    let _ = stored(store, move |store| {
+        store.measure_sandbox(&key, bytes, over, clock_ms())
+    })
+    .await;
+    outcome
 }
 
 fn text<'a>(arguments: &'a Map<String, Value>, name: &str) -> Result<&'a str, Error> {
@@ -182,22 +328,9 @@ async fn execute(
     let arguments_owned = arguments.clone();
     match tool {
         "fs_list" | "fs_read" | "fs_write" => {
-            let tool = tool.to_owned();
-            tokio::task::spawn_blocking(move || {
-                let root = agent_tools::workspace_root()?;
-                match tool.as_str() {
-                    "fs_list" => agent_tools::fs_list(&root, &arguments_owned),
-                    "fs_read" => agent_tools::fs_read(&root, &arguments_owned),
-                    _ => agent_tools::fs_write(&root, &arguments_owned),
-                }
-            })
-            .await
-            .map_err(|_| Error::Invalid("file tool failed".into()))?
+            file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
-        "shell_run" => {
-            let root = agent_tools::workspace_root()?;
-            agent_tools::shell_run(&root, arguments).await
-        }
+        "shell_run" => shell_tool(store, context, arguments).await,
         "web_fetch" => web_fetch(arguments).await,
         "mcp_list" => mcp(store, arguments, false).await,
         "mcp_call" => mcp(store, arguments, true).await,
@@ -378,6 +511,7 @@ async fn catalog(
         "tools": agent_tools::NATIVE_TOOLS,
         "workspace_configured": agent_tools::workspace_root().is_ok(),
         "shell_enabled": agent_tools::shell_enabled(),
+        "sandbox": sandbox::snapshot(),
         "mcp_stdio_enabled": reddington::workflow_mcp_tool::stdio_enabled(),
         "default_iterations": agent_tools::DEFAULT_ITERATIONS,
         "max_iterations": agent_tools::MAX_ITERATIONS,

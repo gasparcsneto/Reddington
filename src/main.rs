@@ -32,6 +32,7 @@ mod run_compare_api;
 mod run_limits_api;
 mod run_profile_api;
 mod run_timeline_api;
+mod sandbox_api;
 mod session_api;
 mod skill_registry_api;
 mod skills_api;
@@ -1483,6 +1484,7 @@ fn app(
         .merge(studio_analytics_api::routes())
         .merge(studio_budget_api::routes())
         .merge(run_limits_api::routes())
+        .merge(sandbox_api::routes())
         .merge(studio_triggers_api::management_routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
@@ -1758,6 +1760,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                 agent_runtime::prepare(
                                     store.clone(),
                                     workflow_id,
+                                    run_id,
                                     &claim.node,
                                     &mut dispatch,
                                 )
@@ -3250,6 +3253,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         builder.create(parent)?;
     }
+    // Every mode runs under the operator's sandbox settings, the headless
+    // `run` included: a bad value stops the start in all of them.
+    reddington::sandbox::configure()?;
     let mut database = SqliteStore::open(path)?;
     let worker_id = format!("local-{}", std::process::id());
     if let Some(options) = headless {

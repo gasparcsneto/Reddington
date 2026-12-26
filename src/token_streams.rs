@@ -439,6 +439,8 @@ pub(crate) async fn janitor(store: Store) {
                 Err(_) => ops_guard::count(Counter::JanitorFailures, 1),
             }
         }
+        // Sandboxes of runs nobody touched for the idle time: folder, row and user id.
+        crate::sandbox_api::sweep_idle(&store).await;
         sweep(std::time::Instant::now());
         ops_guard::count(Counter::JanitorPasses, 1);
         tokio::time::sleep(Duration::from_millis(limits.janitor_interval_ms)).await;

@@ -161,6 +161,9 @@ jobs:
           python3 tests/studio_phase50_relay_protection_smoke.py
           python3 tests/studio_phase51_history_retention_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
+          python3 tests/studio_phase53_session_sandbox_smoke.py
+      - name: Attack an agent sandbox from inside, as root
+        run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase53_session_sandbox_smoke.py --require-root
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py
       - name: Install the pinned browser driver

@@ -691,7 +691,7 @@ fn a_version_60_database_is_upgraded_in_place() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 61);
+    assert_eq!(version, super::CURRENT_SCHEMA_VERSION);
     let apps = store.list_published_apps("default").unwrap();
     assert_eq!(apps.len(), 1);
     assert!(!apps[0].require_tests);

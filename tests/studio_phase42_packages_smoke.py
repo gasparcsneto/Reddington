@@ -240,7 +240,7 @@ def main():
                 assert value.encode() not in blob, "a secret value was written to SQLite"
             with sqlite3.connect(database) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                assert version == 61, version
+                assert version == 62, version
     finally:
         mock.shutdown()
     print(json.dumps({"studio_phase42_packages": "passed"}))

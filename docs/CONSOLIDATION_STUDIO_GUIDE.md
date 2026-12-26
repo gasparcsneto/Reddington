@@ -557,7 +557,7 @@ SQLite `user_version` is 54 (`agent_memories`, `studio_skill_versions`); workflo
 | Tool | Effect | Notes |
 | --- | --- | --- |
 | `fs_list`, `fs_read`, `fs_write` | read / write | Confined to `REDDINGTON_AGENT_WORKSPACE`; `..`, absolute paths, and symlinks that leave it are refused. Files up to 256 KiB; content that looks like a secret is not written. |
-| `shell_run` | exec | Off unless the server runs with `REDDINGTON_AGENT_SHELL=1` **and** the node's permission mode is `full_access`. Runs `sh -c` in the workspace with a cleared environment, CPU/file-size limits, and a 1–60 s timeout. It is not an OS sandbox. |
+| `shell_run` | exec | Off unless the server runs with `REDDINGTON_AGENT_SHELL=1` **and** the node's permission mode is `full_access`. Runs `sh -c` in the workspace with a cleared environment, CPU/file-size limits, and a 1–60 s timeout. In the shared folder it is not an OS sandbox; in a sandbox of the run (Phase 53) it runs as that sandbox's own Linux user where the server can give one. |
 | `web_fetch` | read | Uses the `web_extract` runtime and its SSRF policy. |
 | `mcp_list`, `mcp_call` | read / write | Bridge to registered MCP connectors (same transport rules as `mcp_tool`). |
 | `memory_read`, `memory_search`, `memory_write`, `memory_delete` | read / write | Per workspace and agent (the profile id, or the node id without a profile). |
@@ -806,3 +806,41 @@ SQLite `user_version` becomes 61 (a table for what each step spent on model call
 - Test runs of a workflow held to its tests are kept whatever `REDDINGTON_RETAIN_TRACE_DAYS` says.
 
 **Revisions.** Saving or executing a workflow that was not edited no longer creates a new revision (it did, since the error fallback selector was added). Without this, every run from the editor would have left a gated workflow one untested revision ahead of what callers get. To save a revision of an unchanged workflow on purpose, type a version note.
+
+## Phase 53 agent sandboxes per run
+
+SQLite `user_version` becomes 62 (one table, `agent_sandboxes`); workflows stay on `schema-26`. Details, threat model and tests: section 10 of `docs/OPERATIONAL_PROTECTION.md`.
+
+Until now every agent's `fs_list`, `fs_read`, `fs_write` and `shell_run` worked in one folder, `REDDINGTON_AGENT_WORKSPACE`, and `shell_run` ran as the server's own user. That is still the default. An agent can now work in a sandbox that belongs to its run:
+
+- **Per node.** In the agent's editor, **Tool workspace** offers *Instance default*, *Shared folder* and *Sandbox of this run*. It is stored as `"sandbox": "run"` in the node's `agent` object. The line under the field says what a sandbox means on this server.
+- **For the whole instance.** `REDDINGTON_SANDBOX_SCOPE=run` puts every agent in a sandbox of its run; a node cannot opt out.
+
+All agent steps of one run share one sandbox, `REDDINGTON_AGENT_WORKSPACE/.sessions/run-<run id>`. Another run, a sub-workflow's run included, has another. How far a sandbox is kept apart depends on what the server process can do, found by trying it at start:
+
+| Isolation | When | What a command in the sandbox cannot do |
+| --- | --- | --- |
+| `none` | the server does not run as root | Nothing beyond its own folder being the working directory: it runs as the server's user. |
+| `user` | the server runs as root and `setpriv` is installed | Read the database, the file vault, the server's environment or another sandbox; signal the server; gain privileges (`no_new_privs`, no capabilities); leave a process running after the call. |
+| `namespaces` | `user`, and the server may create namespaces (`unshare`) | The above, and: see other processes, share `/tmp`, `/var/tmp` or `/dev/shm` with anything, and with `REDDINGTON_SANDBOX_NETWORK=off` reach any network. |
+
+The official container image runs as root, so it gives `user`; `namespaces` there needs the container to be allowed to mount (`--cap-add SYS_ADMIN` or a VM). The level in force is in **System Health** ("Agent sandboxes") and in `GET /api/system/health` under `protection.sandbox`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REDDINGTON_SANDBOX_SCOPE` | `shared` | `run` gives every agent the sandbox of its run. |
+| `REDDINGTON_SANDBOX_REQUIRE` | `none` | Lowest isolation `shell_run` may run at (`none`, `user`, `namespaces`). Below it the tool is refused; the level is never lowered in silence. It also applies to the shared folder, which is `none`. |
+| `REDDINGTON_SANDBOX_NETWORK` | `on` | `off` gives each command an empty network. Needs `REDDINGTON_SANDBOX_REQUIRE=namespaces`. |
+| `REDDINGTON_SANDBOX_UID_BASE` | `61000` | First of the 1000 Linux user ids given to sandboxes. No account of the machine may use that range. |
+| `REDDINGTON_SANDBOX_MAX_MB` | `512` | Disk allowance of one sandbox. Past it, `shell_run` and `fs_write` are refused until the sandbox is removed. |
+| `REDDINGTON_SANDBOX_IDLE_HOURS` | `24` | A sandbox no tool used for this long is removed, with the server idle or not. |
+
+A value that is not understood stops the server, the worker and `reddington run` at start.
+
+**Seeing and removing sandboxes.** System Health lists the open sandboxes with their isolation, size and last use, and removes one on request. The API is `GET /api/sandboxes`, `GET /api/sandboxes/{key}?path=` (a folder's listing) and `DELETE /api/sandboxes/{key}` (stops what it runs, deletes the folder, frees its user id; recorded in the audit log). Viewers can read, editors can remove.
+
+**For the operator.**
+- The folders above `REDDINGTON_AGENT_WORKSPACE` must let other users pass (`chmod o+x`); the server says which one does not.
+- The database file is now created, and reset at every start, with mode `0600`, and the file vault folder with `0700`.
+- A run paused longer than the idle time (a `human_input` step, for example) loses its sandbox's files.
+- What this does not do is listed in section 10 of `docs/OPERATIONAL_PROTECTION.md`. In short: no memory limit, no kernel-enforced disk quota, and files of the machine that any user may read stay readable at `user` level.
