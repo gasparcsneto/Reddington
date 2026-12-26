@@ -118,7 +118,7 @@ def main():
             assert SECRET.encode() not in blob, "the provider key reached SQLite"
             with sqlite3.connect(database) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                assert version == 60, version
+                assert version == 61, version
 
             # A server that runs its own workers writes nothing to the relay.
             local = Path(tmp) / "local.sqlite"

@@ -10,6 +10,13 @@ Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 60.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Run ceilings and the release gate (Phase 52)
+- A workflow can set ceilings on what one run may spend: `limits.max_tokens`, `limits.max_cost_usd` and `limits.max_steps`, edited next to the error fallback workflow. The instance can set the same three for every run (`REDDINGTON_RUN_MAX_TOKENS`, `REDDINGTON_RUN_MAX_COST_CENTS`, `REDDINGTON_RUN_MAX_STEPS`); a workflow can lower them, never raise them. All are off by default.
+- Every model call a step makes is counted. A call that would pass the token ceiling, or that comes after the cost ceiling was reached, is not sent; the run stops with `run_limit_tokens`, `run_limit_cost` or `run_limit_steps`, is not retried and takes no on-error branch. What sub-workflow runs spend counts against the run that started them. `GET /api/runs/{id}/limits` shows ceilings and spend.
+- A published workflow can be held to its tests ("Serve only a revision that passed its tests"): its API, app page and OpenAI-compatible endpoint then run the newest revision whose whole test suite passed, not the newest revision saved. `GET /api/workflows/{id}/release-gate` shows which revision is served and why. Test runs now record the revision they ran.
+- Fixed: saving or executing a workflow that was not edited no longer creates a new revision. (The error fallback selector marked every workflow as edited.) A typed version note still saves one.
+- SQLite `user_version` is 61 (`run_model_spend`, `published_apps.require_tests`, `workflow_test_runs.revision`); workflows stay on `schema-26`.
+
 ### History retention (Phase 51)
 - Optional keep times for chat threads (`REDDINGTON_RETAIN_CHAT_DAYS`), traces of what ran (`REDDINGTON_RETAIN_TRACE_DAYS`) and the audit log (`REDDINGTON_RETAIN_AUDIT_DAYS`). Off by default: with none set, nothing expires. Pinned threads, open dead-letter entries and runs are never removed. Every pass that removes something is audited with counts.
 - Audit event ids no longer depend on the number of rows in the log.

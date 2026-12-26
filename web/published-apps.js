@@ -70,12 +70,42 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     return state.current
   }
 
+  // Says which revision a published call runs, and why a newer one is held back.
+  function gateLine(gate) {
+    if (!gate) return ''
+    const tests = gate.tests + (gate.tests === 1 ? ' test' : ' tests')
+    const tested = gate.tested_revision
+      ? 'revision ' + gate.tested_revision + ' passed them'
+      : 'no revision has passed them'
+    const served = gate.served_revision
+      ? 'calls run revision ' + gate.served_revision
+      : 'calls are refused until the tests pass'
+    const held = gate.require_tests && gate.reason ? ' (' + gate.reason + ')' : ''
+    const mode = gate.require_tests ? 'on' : 'off'
+    return tests + '; ' + tested + '. Newest revision: ' + gate.latest_revision +
+      '. With the gate ' + mode + ', ' + served + held + '.'
+  }
+
+  async function showGate() {
+    const line = document.getElementById('publish-gate-status')
+    const workflow = getWorkflow?.()
+    if (!line || !workflow?.id) return
+    try {
+      const path = '/api/workflows/' + encodeURIComponent(workflow.id) + '/release-gate'
+      line.textContent = gateLine(await request(scoped(path), undefined, 'GET'))
+    } catch {
+      line.textContent = ''
+    }
+  }
+
   function fillForm(workflow, app) {
     document.getElementById('publish-slug').value = app?.slug || slugFromTitle(workflow?.name || workflow?.id)
     document.getElementById('publish-title').value = app?.title || workflow?.name || workflow?.id || ''
     document.getElementById('publish-description').value = app?.description || ''
     document.getElementById('publish-mode').value = app?.mode || 'chat'
     document.getElementById('publish-auth-env').value = app?.auth_env_var || ''
+    const gate = document.getElementById('publish-require-tests')
+    if (gate) gate.checked = Boolean(app?.require_tests)
     document.getElementById('publish-schema').value = app?.input_schema && Object.keys(app.input_schema).length
       ? JSON.stringify(app.input_schema, null, 2)
       : ''
@@ -88,6 +118,7 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     if (saveWorkflow) await saveWorkflow()
     const current = await loadCurrent()
     fillForm(getWorkflow?.() ?? workflow, current)
+    await showGate()
     setStatus(current ? `Published as /app/${current.slug}` : 'Publish this saved workflow as a chat or form app.')
     dialog?.showModal()
   }
@@ -114,6 +145,7 @@ export function publishedApps({ request, scoped = path => path, message, getWork
       mode: document.getElementById('publish-mode').value,
       auth_env_var: authEnv || null,
       enabled: true,
+      require_tests: Boolean(document.getElementById('publish-require-tests')?.checked),
     }
     if (inputSchema) payload.input_schema = inputSchema
     const saved = await request(
@@ -123,6 +155,7 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     )
     state.current = saved
     fillExamples()
+    await showGate()
     setStatus(`Published ${saved.title} at /app/${saved.slug}`)
     message?.(`Published ${saved.title} as /app/${saved.slug}.`)
     await refresh()

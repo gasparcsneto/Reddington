@@ -39,6 +39,12 @@ pub struct Limits {
     pub retain_trace_days: Option<u64>,
     /// Days audit events are kept. `None`: for ever.
     pub retain_audit_days: Option<u64>,
+    /// Model tokens any one run may use. `None`: no instance ceiling.
+    pub run_max_tokens: Option<u64>,
+    /// Estimated model cost any one run may reach, in US cents. `None`: no instance ceiling.
+    pub run_max_cost_cents: Option<u64>,
+    /// Step executions any one run may make. `None`: no instance ceiling.
+    pub run_max_steps: Option<u64>,
 }
 
 impl Default for Limits {
@@ -57,6 +63,9 @@ impl Default for Limits {
             retain_chat_days: None,
             retain_trace_days: None,
             retain_audit_days: None,
+            run_max_tokens: None,
+            run_max_cost_cents: None,
+            run_max_steps: None,
         }
     }
 }
@@ -77,6 +86,10 @@ pub const VARIABLES: &[(&str, u64, u64)] = &[
     ("REDDINGTON_RETAIN_CHAT_DAYS", 1, 3_650),
     ("REDDINGTON_RETAIN_TRACE_DAYS", 1, 3_650),
     ("REDDINGTON_RETAIN_AUDIT_DAYS", 1, 3_650),
+    // Ceilings for every run. Unset is no instance ceiling, which is the default.
+    ("REDDINGTON_RUN_MAX_TOKENS", 1, 10_000_000_000),
+    ("REDDINGTON_RUN_MAX_COST_CENTS", 1, 100_000_000),
+    ("REDDINGTON_RUN_MAX_STEPS", 1, 100_000),
 ];
 
 /// Rows of one history table the janitor removes per pass. The rest wait for
@@ -114,6 +127,9 @@ impl Limits {
                 "REDDINGTON_RETAIN_CHAT_DAYS" => limits.retain_chat_days = Some(value),
                 "REDDINGTON_RETAIN_TRACE_DAYS" => limits.retain_trace_days = Some(value),
                 "REDDINGTON_RETAIN_AUDIT_DAYS" => limits.retain_audit_days = Some(value),
+                "REDDINGTON_RUN_MAX_TOKENS" => limits.run_max_tokens = Some(value),
+                "REDDINGTON_RUN_MAX_COST_CENTS" => limits.run_max_cost_cents = Some(value),
+                "REDDINGTON_RUN_MAX_STEPS" => limits.run_max_steps = Some(value),
                 _ => unreachable!("every variable is handled"),
             }
         }
@@ -131,6 +147,15 @@ impl Limits {
             self.retain_trace_days,
             self.retain_audit_days,
         )
+    }
+
+    /// The ceilings every run is under, whatever its workflow sets.
+    pub fn run_limits(&self) -> crate::run_limits::RunLimits {
+        crate::run_limits::RunLimits {
+            max_tokens: self.run_max_tokens,
+            max_cost_usd: self.run_max_cost_cents.map(|cents| cents as f64 / 100.0),
+            max_steps: self.run_max_steps.map(|steps| steps as u32),
+        }
     }
 }
 
@@ -174,9 +199,13 @@ pub enum Counter {
     HistoryRowsPurged,
     /// Janitor passes in which a clean-up step failed and was left for the next pass.
     JanitorFailures,
+    /// Model calls refused because their run was at a ceiling.
+    ModelCallsRefused,
+    /// Runs stopped because they reached a ceiling.
+    RunsStoppedByLimit,
 }
 
-const COUNTERS: usize = 12;
+const COUNTERS: usize = 14;
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 const NAMES: [&str; COUNTERS] = [
     "stale_relay_refused",
@@ -191,6 +220,8 @@ const NAMES: [&str; COUNTERS] = [
     "janitor_passes",
     "history_rows_purged",
     "janitor_failures",
+    "model_calls_refused",
+    "runs_stopped_by_limit",
 ];
 
 pub fn count(counter: Counter, amount: u64) {
@@ -229,6 +260,12 @@ pub fn snapshot() -> Value {
         },
         // Days each kind of history is kept; `null` means it is kept for ever.
         "retention": limits.history_policy().days(),
+        // Ceilings every run is under; `null` means the instance sets none.
+        "run_limits": {
+            "max_tokens": limits.run_max_tokens,
+            "max_cost_cents": limits.run_max_cost_cents,
+            "max_steps": limits.run_max_steps,
+        },
         "counters": counters,
     })
 }
@@ -308,15 +345,56 @@ mod tests {
     }
 
     #[test]
+    fn instance_ceilings_are_off_by_default_and_within_the_workflow_ranges() {
+        assert!(Limits::default().run_limits().is_empty());
+        let highest = |name: &str| VARIABLES.iter().find(|row| row.0 == name).unwrap().2;
+        assert_eq!(
+            highest("REDDINGTON_RUN_MAX_TOKENS"),
+            crate::run_limits::MAX_TOKENS
+        );
+        assert_eq!(
+            highest("REDDINGTON_RUN_MAX_STEPS"),
+            u64::from(crate::run_limits::MAX_STEPS)
+        );
+        assert_eq!(
+            highest("REDDINGTON_RUN_MAX_COST_CENTS") as f64 / 100.0,
+            crate::run_limits::MAX_COST_USD
+        );
+        let limits = Limits::from_lookup(|name| match name {
+            "REDDINGTON_RUN_MAX_TOKENS" => Some("5000".into()),
+            "REDDINGTON_RUN_MAX_COST_CENTS" => Some("250".into()),
+            "REDDINGTON_RUN_MAX_STEPS" => Some("40".into()),
+            _ => None,
+        })
+        .unwrap()
+        .run_limits();
+        assert_eq!(
+            (limits.max_tokens, limits.max_cost_usd, limits.max_steps),
+            (Some(5_000), Some(2.5), Some(40))
+        );
+        for bad in ["0", "-1", "1.5", "many"] {
+            assert!(
+                Limits::from_lookup(
+                    |name| (name == "REDDINGTON_RUN_MAX_STEPS").then(|| bad.to_owned())
+                )
+                .is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
     fn every_variable_and_counter_has_a_name_in_the_snapshot() {
-        assert_eq!(VARIABLES.len(), 13);
+        assert_eq!(VARIABLES.len(), 16);
         assert_eq!(NAMES.len(), COUNTERS);
         count(Counter::JanitorPasses, 2);
         let snapshot = snapshot();
-        // Every variable shows in the snapshot: resource limits, then the three keep times.
+        // Every variable shows in the snapshot: resource limits, the three keep
+        // times, then the three run ceilings.
         assert_eq!(
             snapshot["limits"].as_object().unwrap().len()
-                + snapshot["retention"].as_object().unwrap().len(),
+                + snapshot["retention"].as_object().unwrap().len()
+                + snapshot["run_limits"].as_object().unwrap().len(),
             VARIABLES.len()
         );
         assert_eq!(snapshot["counters"].as_object().unwrap().len(), COUNTERS);

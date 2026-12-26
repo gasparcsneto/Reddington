@@ -117,6 +117,10 @@ pub struct WorkflowTestRun {
     pub duration_ms: i64,
     pub results: Vec<WorkflowTestCaseResult>,
     pub created_at: i64,
+    /// The workflow revision every case of this run ran. Absent on runs
+    /// recorded before revisions were tracked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -404,11 +408,12 @@ fn read_run(row: &Row<'_>) -> rusqlite::Result<WorkflowTestRun> {
         duration_ms: row.get(6)?,
         results: decode(&row.get::<_, String>(7)?).map_err(to_sql)?,
         created_at: row.get(8)?,
+        revision: row.get(9)?,
     })
 }
 
 const TEST_SELECT: &str = "SELECT id, workspace_id, workflow_id, name, description, input_payload_json, assertions_json, created_at, updated_at FROM workflow_tests";
-const RUN_SELECT: &str = "SELECT id, workspace_id, workflow_id, total, passed, failed, duration_ms, results_json, created_at FROM workflow_test_runs";
+const RUN_SELECT: &str = "SELECT id, workspace_id, workflow_id, total, passed, failed, duration_ms, results_json, created_at, revision FROM workflow_test_runs";
 
 impl SqliteStore {
     fn require_workflow(&self, workflow_id: &str) -> Result<()> {
@@ -651,6 +656,7 @@ impl SqliteStore {
         workflow_id: &str,
         results: &[WorkflowTestCaseResult],
         duration_ms: i64,
+        revision: Option<i64>,
         now: i64,
     ) -> Result<WorkflowTestRun> {
         let total = results.len() as i64;
@@ -660,8 +666,8 @@ impl SqliteStore {
         let id = new_id(&tx, "wtrun")?;
         tx.execute(
             "INSERT INTO workflow_test_runs(
-                id, workspace_id, workflow_id, total, passed, failed, duration_ms, results_json, created_at
-             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                id, workspace_id, workflow_id, total, passed, failed, duration_ms, results_json, created_at, revision
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 id,
                 workspace_id,
@@ -671,7 +677,8 @@ impl SqliteStore {
                 failed,
                 duration_ms,
                 encode(&results)?,
-                now
+                now,
+                revision
             ],
         )?;
         tx.commit()?;

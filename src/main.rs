@@ -29,6 +29,7 @@ mod published_apps_api;
 mod run_agent_steps_api;
 mod run_cli;
 mod run_compare_api;
+mod run_limits_api;
 mod run_profile_api;
 mod run_timeline_api;
 mod session_api;
@@ -183,13 +184,18 @@ where
     F: FnOnce(&mut SqliteStore) -> model::Result<T> + Send + 'static,
 {
     let actor = REQUEST_ACTOR.try_with(Clone::clone).ok();
+    // Inside a workflow step: what the step has spent on model calls so far,
+    // so the call that settles the step stores it in the same transaction.
+    let spend = reddington::run_limits::current();
     tokio::task::spawn_blocking(move || {
         let mut connection = state
             .lock()
             .map_err(|_| Error::Storage("store lock unavailable".into()))?;
         connection.set_audit_actor(actor);
+        connection.set_step_spend(spend);
         let result = operation(&mut connection);
         connection.set_audit_actor(None);
+        connection.set_step_spend(None);
         result
     })
     .await
@@ -1339,6 +1345,15 @@ fn app(
             }),
         )
         .route(
+            "/run-limits.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/run-limits.js"),
+                )
+            }),
+        )
+        .route(
             "/dlq-studio.js",
             get(|| async {
                 (
@@ -1467,6 +1482,7 @@ fn app(
         .merge(model_discovery_api::routes())
         .merge(studio_analytics_api::routes())
         .merge(studio_budget_api::routes())
+        .merge(run_limits_api::routes())
         .merge(studio_triggers_api::management_routes())
         .merge(permission_api::routes())
         .merge(agent_profiles_api::routes())
@@ -1652,6 +1668,16 @@ async fn work(store: Store, id: String) {
             )),
             _ => None,
         };
+        // Every model call the step makes is counted against the run's ceilings.
+        let meter = match &claimed {
+            Ok(Some(claim)) => Some(reddington::run_limits::Meter::new(
+                claim.run_id,
+                &claim.node.id,
+                claim.epoch,
+                claim.budget,
+            )),
+            _ => None,
+        };
         // The step future is large: it lives on the heap so wrapping it stays cheap.
         let settle = Box::pin(settle_claim(store.clone(), claimed));
         let step = async move {
@@ -1666,11 +1692,25 @@ async fn work(store: Store, id: String) {
             }
             attempt.finish();
         };
+        let metered = async {
+            match meter.clone() {
+                Some(meter) => reddington::run_limits::with_meter(meter, step).await,
+                None => step.await,
+            }
+        };
         // Dropping the step on a cancel also abandons its live text, for that attempt only.
-        tokio::select! {
-            _ = step => {}
-            _ = token_streams::run_cancelled(store.clone(), run_id) => {}
-            _ = heartbeat(store.clone(), id.clone()) => {}
+        let settled = tokio::select! {
+            _ = metered => true,
+            _ = token_streams::run_cancelled(store.clone(), run_id) => false,
+            _ = heartbeat(store.clone(), id.clone()) => false,
+        };
+        // A step dropped before it settled still spent what its calls cost.
+        if !settled && let Some(meter) = meter {
+            let spend = meter.spend();
+            let _ = db(store.clone(), move |s| {
+                s.record_step_spend(&spend, now_ms())
+            })
+            .await;
         }
         last_beat = now_ms();
     }

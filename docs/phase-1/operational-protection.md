@@ -57,3 +57,15 @@ vivos do banco. Não se afirma eliminação irrecuperável: backups anteriores,
 snapshots de volume e blocos remapeados pelo dispositivo estão fora do
 controle do processo. Descarte criptográfico não existe sem criptografia em
 repouso.
+
+## Fase 52: tetos por execução e trava de publicação
+
+Registrada fora do plano `operational-protection` (as tarefas e o digest do
+plano não mudam). Cobre dois itens do pedido de auditoria que estavam só
+parcialmente atendidos: orçamento de tokens por execução e prevenção de loops
+descontrolados. Um workflow e a instância podem limitar tokens, custo e passos
+de uma execução; o corte é aritmético, em Rust, a cada chamada de modelo e a
+cada passo entregue pela fila. A tarefa `OP-QUOTAS` continua aberta: nada
+limita um usuário ou um agente ao longo de várias execuções. Evidências:
+`tests/durable/phase52.rs`, `tests/studio_phase52_run_ceilings_smoke.py` e a
+seção 9 de `docs/OPERATIONAL_PROTECTION.md`.

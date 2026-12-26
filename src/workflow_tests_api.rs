@@ -169,6 +169,15 @@ async fn run_tests(
         move |store| store.selected_workflow_tests(&workflow_id, &workspace_id, &test_ids)
     })
     .await?;
+    // Every case runs the revision that is current now, so the result says
+    // which revision passed even if the workflow is saved meanwhile.
+    let revision = db(store.clone(), {
+        let workflow_id = workflow_id.clone();
+        move |store| {
+            Ok(reddington::ports::WorkflowStore::revision(store, &workflow_id, None)?.revision)
+        }
+    })
+    .await?;
     let started = Instant::now();
     let mut results = Vec::new();
     for case in tests {
@@ -182,7 +191,7 @@ async fn run_tests(
                         workflow_id,
                         input,
                         idempotency_key: None,
-                        revision: None,
+                        revision: Some(revision),
                     },
                     now_ms(),
                 )
@@ -244,6 +253,7 @@ async fn run_tests(
                 &workflow_id,
                 &results,
                 duration_ms,
+                Some(revision),
                 now_ms(),
             )
         })

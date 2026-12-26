@@ -61,6 +61,9 @@ pub struct PublishDraft {
     pub auth_env_var: Option<String>,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Hold the published app to the workflow's tests. Omitted keeps the current setting.
+    #[serde(default)]
+    pub require_tests: Option<bool>,
 }
 
 fn default_mode() -> String {
@@ -85,6 +88,8 @@ pub struct PublishedApp {
     pub auth_env_var: Option<String>,
     pub auth_required: bool,
     pub enabled: bool,
+    /// Calls run the newest revision whose whole test suite passed.
+    pub require_tests: bool,
     pub invocation_count: i64,
     pub last_invoked_at: Option<i64>,
     pub created_at: i64,
@@ -128,7 +133,7 @@ pub struct ChatMessage {
     pub content: Value,
 }
 
-const APP_SELECT: &str = "SELECT id,workflow_id,workspace_id,slug,title,description,mode,input_schema_json,auth_env_var,enabled,invocation_count,last_invoked_at,created_at,updated_at FROM published_apps";
+const APP_SELECT: &str = "SELECT id,workflow_id,workspace_id,slug,title,description,mode,input_schema_json,auth_env_var,enabled,invocation_count,last_invoked_at,created_at,updated_at,require_tests FROM published_apps";
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
@@ -247,6 +252,7 @@ fn row_app(row: &Row<'_>) -> rusqlite::Result<PublishedApp> {
         last_invoked_at: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        require_tests: row.get::<_, i64>(14)? == 1,
     })
 }
 
@@ -355,9 +361,17 @@ impl SqliteStore {
             if taken.is_some() {
                 return Err(Error::Conflict("slug is already published".into()));
             }
+            let require_tests = draft.require_tests.unwrap_or(existing.require_tests);
+            require_passing_revision(
+                &tx,
+                &workspace_id,
+                workflow_id,
+                require_tests,
+                draft.enabled,
+            )?;
             tx.execute(
                 "UPDATE published_apps SET slug=?2, title=?3, description=?4, mode=?5,
-                 input_schema_json=?6, auth_env_var=?7, enabled=?8, updated_at=?9
+                 input_schema_json=?6, auth_env_var=?7, enabled=?8, updated_at=?9, require_tests=?10
                  WHERE workflow_id=?1",
                 params![
                     workflow_id,
@@ -368,7 +382,8 @@ impl SqliteStore {
                     schema,
                     auth,
                     i64::from(draft.enabled),
-                    now.max(existing.created_at)
+                    now.max(existing.created_at),
+                    i64::from(require_tests)
                 ],
             )?;
             tx.commit()?;
@@ -381,7 +396,11 @@ impl SqliteStore {
                     entity_name: &app.title,
                     action: "publish",
                     summary: "Updated published workflow app",
-                    metadata: serde_json::json!({ "slug": app.slug, "mode": app.mode }),
+                    metadata: serde_json::json!({
+                        "slug": app.slug,
+                        "mode": app.mode,
+                        "require_tests": app.require_tests,
+                    }),
                 },
                 now,
             );
@@ -405,6 +424,14 @@ impl SqliteStore {
         if taken.is_some() {
             return Err(Error::Conflict("slug is already published".into()));
         }
+        let require_tests = draft.require_tests.unwrap_or(false);
+        require_passing_revision(
+            &tx,
+            &workspace_id,
+            workflow_id,
+            require_tests,
+            draft.enabled,
+        )?;
         let id = format!("app-{slug}");
         let id = if valid_id(&id) {
             id
@@ -414,8 +441,8 @@ impl SqliteStore {
         tx.execute(
             "INSERT INTO published_apps(
                 id,workflow_id,workspace_id,slug,title,description,mode,input_schema_json,
-                auth_env_var,enabled,invocation_count,last_invoked_at,created_at,updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,NULL,?11,?11)",
+                auth_env_var,enabled,invocation_count,last_invoked_at,created_at,updated_at,require_tests
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,NULL,?11,?11,?12)",
             params![
                 id,
                 workflow_id,
@@ -427,7 +454,8 @@ impl SqliteStore {
                 schema,
                 auth,
                 i64::from(draft.enabled),
-                now
+                now,
+                i64::from(require_tests)
             ],
         )?;
         tx.commit()?;
@@ -440,7 +468,11 @@ impl SqliteStore {
                 entity_name: &app.title,
                 action: "publish",
                 summary: "Published workflow app",
-                metadata: serde_json::json!({ "slug": app.slug, "mode": app.mode }),
+                metadata: serde_json::json!({
+                    "slug": app.slug,
+                    "mode": app.mode,
+                    "require_tests": app.require_tests,
+                }),
             },
             now,
         );
@@ -498,12 +530,13 @@ impl SqliteStore {
         now: i64,
     ) -> Result<crate::model::Admission> {
         validate_payload(&input)?;
+        let revision = self.published_revision(app)?;
         let admission = self.submit(
             crate::model::StartRun {
                 workflow_id: app.workflow_id.clone(),
                 input,
                 idempotency_key: None,
-                revision: None,
+                revision,
             },
             now,
         )?;
@@ -519,17 +552,54 @@ impl SqliteStore {
         source: &str,
     ) -> Result<crate::model::Admission> {
         validate_payload(&input)?;
+        let revision = self.published_revision(app)?;
         let admission = self.submit(
             crate::model::StartRun {
                 workflow_id: app.workflow_id.clone(),
                 input,
                 idempotency_key: None,
-                revision: None,
+                revision,
             },
             now,
         )?;
         self.set_run_trigger_source(admission.run_id, source)?;
         Ok(admission)
+    }
+}
+
+/// Refuses to enable a published app held to its tests while no revision has passed them.
+fn require_passing_revision(
+    tx: &Transaction<'_>,
+    workspace_id: &str,
+    workflow_id: &str,
+    require_tests: bool,
+    enabled: bool,
+) -> Result<()> {
+    if !require_tests || !enabled {
+        return Ok(());
+    }
+    let status = crate::release_gate::status(tx, workspace_id, workflow_id, true)?;
+    if status.served_revision.is_none() {
+        return Err(crate::release_gate::refusal(&status));
+    }
+    Ok(())
+}
+
+impl SqliteStore {
+    /// The revision a call to `app` runs: `None` is the newest one. An app
+    /// held to its tests runs the newest revision that passed them, and is
+    /// refused while there is none.
+    pub fn published_revision(&mut self, app: &PublishedApp) -> Result<Option<i64>> {
+        if !app.require_tests {
+            return Ok(None);
+        }
+        let tx = self.write()?;
+        let status = crate::release_gate::status(&tx, &app.workspace_id, &app.workflow_id, true)?;
+        tx.commit()?;
+        match status.served_revision {
+            Some(revision) => Ok(Some(revision)),
+            None => Err(crate::release_gate::refusal(&status)),
+        }
     }
 }
 
@@ -845,6 +915,7 @@ mod tests {
             input_schema: None,
             auth_env_var: Some("sk-raw-secret-token".into()),
             enabled: true,
+            require_tests: None,
         };
         assert!(validate_draft(&draft).is_err());
         let env = PublishDraft {

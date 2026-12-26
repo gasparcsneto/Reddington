@@ -73,6 +73,7 @@ jobs:
           node --input-type=module --check < web/system-health.js
           node --input-type=module --check < web/expression-picker.js
           node --input-type=module --check < web/dlq-studio.js
+          node --input-type=module --check < web/run-limits.js
           node --input-type=module --check < web/cloudroom-chat.js
           node --input-type=module --check < web/credential-profiles.js
           node --input-type=module --check < web/model-arena.js
@@ -159,6 +160,7 @@ jobs:
           python3 tests/studio_phase50_identity_gate_smoke.py
           python3 tests/studio_phase50_relay_protection_smoke.py
           python3 tests/studio_phase51_history_retention_smoke.py
+          python3 tests/studio_phase52_run_ceilings_smoke.py
       - name: Validate isolated workflow cancellation
         run: python3 tests/mcp_workflow_cancel_smoke.py
       - name: Install the pinned browser driver

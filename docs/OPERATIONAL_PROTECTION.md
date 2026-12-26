@@ -186,7 +186,7 @@ Relayed rows hold model output. Reddington never writes a credential there, but 
 | Encryption at rest | Needs a new dependency (SQLCipher or equivalent) and a key-management decision. Owner decision. Until then, protect the data directory with file-system permissions and disk encryption. |
 | Keep times for chat, traces and the audit log | The mechanism exists since Phase 51 (section 8) and is off by default: nothing expires unless a keep time is set. Which keep times to run with is the owner's decision. |
 | Retention of runs and step outputs | No keep time yet. Replay, run diff, dead-letter replay and chat traces read them, and more than twenty tables refer to a run; removing or blanking them needs its own design. |
-| Limits per user, per agent or per workflow | Limits are global and per run. Budgets (Phase 23) are per provider and workspace. |
+| Limits per user or per agent | A workflow and the instance can cap what one run spends (section 9). Budgets (Phase 23) are per provider and workspace. Nothing caps a user or an agent across runs. |
 | CPU and memory limits of helper processes | Model, sandbox and MCP helpers have time limits and output caps, not cgroup limits. |
 | Anomaly detection | Counters are exposed; nothing alerts on them. |
 | Transport encryption | The server speaks plain HTTP and is meant to sit behind a TLS proxy. Unchanged. |
@@ -219,3 +219,33 @@ An audit log with a keep time is no longer a complete record. Operators who must
 Tests: `tests/durable/phase51.rs` (7 tests: nothing removed without a keep time; each keep time removes only its own old rows; pinned threads and open dead-letter entries stay; bounded passes; audit entry per workspace with numbers only; a pass that cannot be recorded removes nothing; removed text is no longer in the live database files) and `tests/studio_phase51_history_retention_smoke.py` (a real server: three janitor passes without a keep time change nothing; with keep times set, old rows leave while the server is idle, within the first janitor pass; the Studio's lists and audit log agree; bad values stop the start).
 
 Cost: with no keep time set, none. With one set, each janitor pass runs one indexed-or-scanned read per covered table; this was not benchmarked on large tables. `chat_sessions`, `arena_runs`, `eval_runs`, `workflow_test_runs`, `channel_messages` and `dlq_entries` have no index on their age column, so on very large tables a pass scans them.
+
+## 9. Run ceilings and the release gate (Phase 52)
+
+**The risk.** A workspace budget warns per month and per provider. Nothing stopped a single run: a node that calls models in a loop (an agent's tool loop, a `loop` over many items, a crew with rounds) could spend the whole budget in one execution, and retries multiplied it.
+
+**Ceilings.** A workflow may set `limits` (`max_tokens`, `max_cost_usd`, `max_steps`); the instance may set the same three for every run (`REDDINGTON_RUN_MAX_TOKENS`, `REDDINGTON_RUN_MAX_COST_CENTS`, `REDDINGTON_RUN_MAX_STEPS`). For each, the lower value applies, so a workflow can lower the instance's ceiling and never raise it. All are **off by default**: with none set, no run is stopped and the queue does no extra read.
+
+| Variable | Range | Ceiling for every run |
+| --- | --- | --- |
+| `REDDINGTON_RUN_MAX_TOKENS` | 1–10,000,000,000 | Model tokens, prompt plus completion |
+| `REDDINGTON_RUN_MAX_COST_CENTS` | 1–100,000,000 | Estimated model cost, in US cents |
+| `REDDINGTON_RUN_MAX_STEPS` | 1–100,000 | Step executions, retries included |
+
+**Where they are enforced** (`src/run_limits.rs`). Both checks are plain arithmetic in Rust; no model is asked anything.
+
+- *At the model call.* Every call goes through `workflow_model::dispatch` or `dispatch_stream`. Inside a workflow step these ask the step's meter first. A call whose prompt would pass the token ceiling, or that comes after the cost ceiling was reached, is refused with `Failure::LimitExceeded` and never reaches the provider. The meter starts from what the run, sub-workflows included, had spent when the step was handed out.
+- *At the queue.* A step that calls models is not handed out once its run is at the token or cost ceiling; no step is handed out at the step ceiling. A step in which a call was refused settles as a stopped run whatever the node returned: an agent that falls back to a local reply, or a router that tries its next provider, cannot turn a refusal into a success. A stopped run is dead-lettered with `run_limit_tokens`, `run_limit_cost` or `run_limit_steps`; it is not retried, even on a node that retries every failure, and takes no on-error branch.
+- *What is stored.* What an attempt spent is written in the transaction that settles the step, fenced by the same lease check as the step itself, so an attempt that lost its lease stores nothing. A step dropped because its run was cancelled stores its spend separately.
+
+**What the numbers are.** Tokens are the cost tracker's estimate (four characters a token) over the prompt sent and the text received, not the provider's own count. Cost uses the provider's configured rates and is zero for local providers. The ceilings are therefore exact against the estimate, not against the provider's bill.
+
+**How far a run can pass a ceiling.** A call is refused when its prompt would pass the token ceiling; the completion of the last admitted call is not known in advance, so a run can end above the ceiling by that completion. Calls that one step makes at the same time (crew members, compare candidates) are each admitted against the spend when they start. Steps of the same run on parallel branches each start from the spend recorded when they were handed out. Sub-workflow runs are separate runs with their own ceilings; what they spend counts against the parent when the parent's next step is handed out.
+
+**Release gate** (`src/release_gate.rs`). A published workflow ran its newest saved revision, tested or not. With `require_tests` on, its API, app page and OpenAI-compatible endpoint run the newest revision whose whole test suite passed. A test run counts when it recorded its revision, ran every test the workflow has now, ran after each was last edited, and failed none. With no such revision, publishing with the gate on and calls to the app are refused with the reason. Off by default. Test runs of a gated workflow are exempt from the trace keep time of section 8.
+
+**Tests.** `tests/durable/phase52.rs` (11 tests): a run at its token ceiling gets no further model step; a step with a refused call stops the run whatever the node returned; a ceiling is never retried or routed around, also on a node with retries and continue-on-error; steps that spend nothing finish after the ceiling; the step ceiling counts retries; spend is stored only for the attempt that settles, and a stale attempt stores none; sub-workflow spend counts against the parent, two levels deep; ceilings are validated and optional in the document; a gated app serves the newest revision that passed, through a failing run, a partial run, a run without a revision and an edited test; retention keeps a gated workflow's test runs; a version 60 database is upgraded in place. Unit tests in `src/run_limits.rs` cover the meter, cost for cloud and local providers and the lower-of-two rule. `tests/studio_phase52_run_ceilings_smoke.py` runs a real server against a stand-in provider: a `loop` of six model calls under a ceiling that fits three sends exactly three; an agent whose prompt does not fit sends none and the run stops although the agent produced a fallback reply; the instance ceiling overrides a higher workflow ceiling; a bad instance value stops the start; and the release gate holds callers on the tested revision over HTTP.
+
+**Not exercised end to end.** The cost ceiling against a paid provider: a cloud provider must use an https URL, so the smoke test cannot charge for a call. Cost is covered by the unit and store tests.
+
+**Cost of the feature.** With no ceiling set: one in-memory counter update per model call, and one row written per step that made a model call (in the transaction that already settles the step). With a ceiling set: one more read per step handed out. Not benchmarked separately; the runtime benchmark of section 5 uses nodes that make no model call and write no such row.

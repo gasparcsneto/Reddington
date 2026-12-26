@@ -65,6 +65,9 @@ pub struct Workflow {
     pub groups: Vec<crate::workflow_groups::CanvasGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_workflow_id: Option<String>,
+    /// Ceilings on what one run of this workflow may spend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<crate::run_limits::RunLimits>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,6 +274,9 @@ impl Workflow {
             .is_some_and(|id| !valid_id(id))
         {
             return Err(Error::Invalid("invalid error_workflow_id".into()));
+        }
+        if let Some(limits) = &self.limits {
+            limits.validate()?;
         }
         if self.nodes.is_empty() || self.nodes.len() > MAX_NODES || self.edges.len() >= MAX_NODES {
             return Err(Error::Invalid(
@@ -899,6 +905,8 @@ pub struct Claim {
     pub epoch: i64,
     pub attempt: u32,
     pub deadline_ms: i64,
+    /// The run's ceilings and what it had spent when this step was handed out.
+    pub budget: crate::run_limits::Budget,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

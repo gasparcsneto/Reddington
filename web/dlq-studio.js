@@ -67,6 +67,8 @@ export function dlqStudio({
     const select = byId('error-workflow-id')
     if (!workflow || !select) return
     const value = select.value.trim()
+    // Only a change is an edit: a save or a run of an untouched workflow makes no new revision.
+    if (value === (workflow.error_workflow_id ?? '')) return
     if (value) workflow.error_workflow_id = value
     else delete workflow.error_workflow_id
     markDirty?.()

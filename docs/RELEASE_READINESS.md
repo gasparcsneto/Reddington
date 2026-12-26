@@ -95,7 +95,9 @@ with its fixes, adversarial tests and before/after measurements, is in
 `docs/OPERATIONAL_PROTECTION.md`. Its section 7 lists what is still open and
 needs the owner: encryption at rest, which keep times to run with (the
 mechanism for chat, traces and the audit log is there, off by default),
-retention of runs, and per-user limits.
+retention of runs, and per-user limits. Section 9 covers run ceilings
+(tokens, cost and steps per run) and the release gate that holds a published
+workflow to its tests; both are off unless set.
 
 ## Before a release
 

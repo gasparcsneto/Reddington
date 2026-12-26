@@ -340,6 +340,7 @@ fn completion_is_fenced_and_releases_only_validated_output() {
         worker: "w".into(),
         epoch: 1,
         attempt: 1,
+        budget: Default::default(),
         deadline_ms: lease.deadline_ms(),
     };
     let output = serde_json::from_value(json!({"preview":"áβ💡","truncated":true})).unwrap();

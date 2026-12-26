@@ -228,7 +228,38 @@ pub async fn with_live_tokens<F: Future>(
     LIVE_TOKENS.scope(live, step).await
 }
 
+/// The text a call sends, for the run's meter. `None` outside a metered step.
+fn metered_prompt(request: &DispatchRequest) -> Option<String> {
+    crate::run_limits::current()?;
+    let mut sent = String::with_capacity(request.prompt.len());
+    for part in [
+        request.system_prompt.as_deref(),
+        request.skill_markdown.as_deref(),
+        Some(request.prompt.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        sent.push_str(part);
+    }
+    Some(sent)
+}
+
+/// Calls the model. Inside a workflow step the call is counted against the
+/// run's ceilings first, and refused with [`Failure::LimitExceeded`] past one.
 pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, Failure> {
+    let sent = metered_prompt(request);
+    if let Some(sent) = &sent {
+        crate::run_limits::admit(sent).map_err(Failure::LimitExceeded)?;
+    }
+    let reply = dispatch_unmetered(request).await?;
+    if let Some(sent) = &sent {
+        crate::run_limits::charge(&request.provider, sent, &reply);
+    }
+    Ok(reply)
+}
+
+async fn dispatch_unmetered(request: &DispatchRequest) -> std::result::Result<String, Failure> {
     if let Ok(live) = LIVE_TOKENS.try_with(std::sync::Arc::clone) {
         let earlier = live
             .calls
@@ -239,7 +270,7 @@ pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, 
             request.provider.name, request.model_id
         ));
         // A cancelled run drops this future, which kills the provider call.
-        return match dispatch_stream(request, |delta| (live.sink)(delta), std::future::pending())
+        return match stream_unmetered(request, |delta| (live.sink)(delta), std::future::pending())
             .await?
         {
             StreamEnd::Completed(text) => Ok(text),
@@ -293,6 +324,24 @@ pub enum StreamEnd {
 /// it arrives; when `cancelled` resolves the provider call is killed at once.
 /// Providers that ignore `stream` still work: their reply arrives as one delta.
 pub async fn dispatch_stream(
+    request: &DispatchRequest,
+    on_delta: impl FnMut(&str),
+    cancelled: impl Future<Output = ()>,
+) -> std::result::Result<StreamEnd, Failure> {
+    let sent = metered_prompt(request);
+    if let Some(sent) = &sent {
+        crate::run_limits::admit(sent).map_err(Failure::LimitExceeded)?;
+    }
+    let end = stream_unmetered(request, on_delta, cancelled).await?;
+    if let Some(sent) = &sent {
+        // Text received before a cancel was paid for too.
+        let (StreamEnd::Completed(text) | StreamEnd::Cancelled(text)) = &end;
+        crate::run_limits::charge(&request.provider, sent, text);
+    }
+    Ok(end)
+}
+
+async fn stream_unmetered(
     request: &DispatchRequest,
     mut on_delta: impl FnMut(&str),
     cancelled: impl Future<Output = ()>,
