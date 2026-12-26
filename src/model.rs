@@ -217,7 +217,7 @@ pub fn valid_id(value: &str) -> bool {
 }
 
 /// The newest workflow schema this runtime reads. Older documents stay valid.
-pub const MAX_SCHEMA: u32 = 28;
+pub const MAX_SCHEMA: u32 = 29;
 
 pub fn validate_payload(payload: &Payload) -> Result<()> {
     let encoded = serde_json::to_vec(payload).map_err(|_| Error::Invalid("invalid JSON".into()))?;
@@ -440,12 +440,18 @@ impl Workflow {
                 (NodeKind::Trigger, None, None, None, None, None)
                     if expected_version >= 9 && root.is_none() =>
                 {
-                    node.trigger
-                        .as_ref()
-                        .ok_or_else(|| {
-                            Error::Invalid("trigger nodes require a trigger binding".into())
-                        })?
-                        .validate()?;
+                    let binding = node.trigger.as_ref().ok_or_else(|| {
+                        Error::Invalid("trigger nodes require a trigger binding".into())
+                    })?;
+                    binding.validate()?;
+                    if binding.response_mode.is_some()
+                        && expected_version < crate::workflow_transform::FLOW_VERSION
+                    {
+                        return Err(Error::Invalid(format!(
+                            "trigger response_mode requires workflow schema_version {}",
+                            crate::workflow_transform::FLOW_VERSION
+                        )));
+                    }
                     root = Some(node.id.as_str())
                 }
                 (NodeKind::Set, Some(fields), None, None, None, None) => validate_payload(fields)?,

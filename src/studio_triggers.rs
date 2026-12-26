@@ -224,6 +224,10 @@ pub struct PreparedFire {
     pub workflow_id: String,
     pub input: Payload,
     pub preview: String,
+    /// When the caller of a webhook is answered.
+    pub response_mode: crate::webhook_response::ResponseMode,
+    /// The workflow's `respond` steps, in document order.
+    pub respond_nodes: Vec<String>,
 }
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
@@ -1048,11 +1052,14 @@ impl SqliteStore {
             body,
             None,
         )?;
+        let (response_mode, respond_nodes) = self.webhook_response_plan(&registration);
         Ok(PreparedFire {
             workflow_id: registration.workflow_id.clone(),
             preview: preview_payload(&input),
             registration,
             input,
+            response_mode,
+            respond_nodes,
         })
     }
 
@@ -1090,7 +1097,39 @@ impl SqliteStore {
             preview: preview_payload(&input),
             registration,
             input,
+            response_mode: Default::default(),
+            respond_nodes: Vec::new(),
         })
+    }
+
+    /// How the webhook of a registration answers, read from the workflow as it
+    /// is now. A workflow that cannot be read answers as webhooks always did.
+    fn webhook_response_plan(
+        &self,
+        registration: &TriggerRegistration,
+    ) -> (crate::webhook_response::ResponseMode, Vec<String>) {
+        let Ok(stored) =
+            crate::ports::WorkflowStore::revision(self, &registration.workflow_id, None)
+        else {
+            return Default::default();
+        };
+        let workflow = stored.workflow;
+        let mode = workflow
+            .node(&registration.node_id)
+            .and_then(|node| node.trigger.as_ref())
+            .and_then(|trigger| trigger.response_mode)
+            .unwrap_or_default();
+        let respond_nodes = workflow
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.transform.as_ref().is_some_and(|binding| {
+                    binding.operation == crate::workflow_transform::TransformOp::Respond
+                })
+            })
+            .map(|node| node.id.clone())
+            .collect();
+        (mode, respond_nodes)
     }
 
     pub fn due_schedule_triggers(&self, now: i64) -> Result<Vec<TriggerRegistration>> {

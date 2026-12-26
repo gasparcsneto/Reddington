@@ -34,7 +34,8 @@ class Phase52ContractTests(unittest.TestCase):
         self.assertLess(claim.index("run_limits::stops_claim("), claim.index("UPDATE steps SET state='leased'"))
         self.assertIn("if limits.is_empty()", claim)
         finish = store[store.index("    fn finish_with_clock("):store.index("    fn fail(")]
-        fail = store[store.index("    fn fail("):]
+        # `fail` and `fail_with_reason` both settle a step in `fail_as`.
+        fail = store[store.index("    fn fail_as("):]
         fail = fail[:fail.index("\n    }\n")]
         for body in (finish, fail):
             # Spend is stored after the lease check, in the transaction that settles the step.

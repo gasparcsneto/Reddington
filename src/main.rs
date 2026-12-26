@@ -236,17 +236,23 @@ async fn local_guard(request: Request, next: Next) -> Response {
             .into_response();
     }
     let dynamic = request.uri().path().starts_with("/api/");
+    // A webhook can answer with a page its workflow wrote: that page gets an
+    // origin of its own and runs nothing, so it cannot act as the Studio.
+    let webhook = request.uri().path().starts_with("/api/webhooks/");
     let mut response = next.run(request).await;
     if dynamic {
         response
             .headers_mut()
             .insert("cache-control", "no-store".parse().unwrap());
     }
-    response.headers_mut().insert(
-        "content-security-policy",
+    let policy = if webhook {
+        "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    } else {
         "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
-            .parse().unwrap(),
-    );
+    };
+    response
+        .headers_mut()
+        .insert("content-security-policy", policy.parse().unwrap());
     response
         .headers_mut()
         .insert("x-content-type-options", "nosniff".parse().unwrap());

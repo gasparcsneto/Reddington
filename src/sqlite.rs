@@ -1233,6 +1233,28 @@ impl ExecutionQueue for SqliteStore {
     }
 
     fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
+        self.fail_as(claim, cause, cause.code(), now)
+    }
+}
+
+impl SqliteStore {
+    /// Fails a step and keeps why: the step's failure reads `code: reason`.
+    /// The reason is clipped, and replaced when it looks like a credential.
+    pub fn fail_with_reason(
+        &mut self,
+        claim: &Claim,
+        cause: Failure,
+        reason: &str,
+        now: i64,
+    ) -> Result<()> {
+        let reason = crate::workflow_resilience::redact_summary(reason);
+        if reason.is_empty() {
+            return self.fail_as(claim, cause, cause.code(), now);
+        }
+        self.fail_as(claim, cause, &format!("{}: {reason}", cause.code()), now)
+    }
+
+    fn fail_as(&mut self, claim: &Claim, cause: Failure, failure: &str, now: i64) -> Result<()> {
         let spend = self.step_spend_for(claim);
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
@@ -1246,11 +1268,13 @@ impl ExecutionQueue for SqliteStore {
         };
         if let Some(kind) = refused {
             stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
-        } else if crate::workflow_resilience::should_retry(
-            &claim.node,
-            cause.retryable(),
-            claim.attempt,
-        ) {
+        } else if !matches!(cause, Failure::Stopped)
+            && crate::workflow_resilience::should_retry(
+                &claim.node,
+                cause.retryable(),
+                claim.attempt,
+            )
+        {
             let ready = now.saturating_add(crate::workflow_resilience::retry_backoff_ms(
                 &claim.node,
                 claim.attempt,
@@ -1258,7 +1282,7 @@ impl ExecutionQueue for SqliteStore {
             tx.execute(
                 "UPDATE steps SET state='ready',ready_ms=?3,failure=?4,worker=NULL,deadline_ms=NULL
                  WHERE run_id=?1 AND node_id=?2",
-                params![claim.run_id, claim.node.id, ready, cause.code()],
+                params![claim.run_id, claim.node.id, ready, failure],
             )?;
             event(
                 &tx,
@@ -1277,10 +1301,10 @@ impl ExecutionQueue for SqliteStore {
                 claim.run_id,
                 &claim.node,
                 &claim.input,
-                cause.code(),
+                failure,
                 now,
             )? {
-                terminal_failure(&tx, claim.run_id, &claim.node.id, cause.code(), now)?;
+                terminal_failure(&tx, claim.run_id, &claim.node.id, failure, now)?;
             }
             crate::workflow_resilience::refresh_run_telemetry(&tx, claim.run_id, now)?;
         }

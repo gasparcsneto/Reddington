@@ -6,10 +6,21 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-28 (28 Studio node kinds); documents written for an
+Workflows use schema-29 (28 Studio node kinds); documents written for an
 earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Stopping a run with an error, answering a webhook, and failure reasons (Phase 60)
+- `stop_error`, an operation of the `transform` node: the run stops there with the message you wrote (`order {{input.order.id}} has no total`). The step's failure reads `stopped: <message>`, the dead-letter queue shows it, and the workflow's error workflow fires as for any failed run. A stop is never retried, whatever the node's retry policy; the node's "on error: continue" and error branch still apply. In plan mode nothing stops and the plan shows the message.
+- `respond`, an operation of the `transform` node: writes the HTTP reply of a webhook — status 200–599, a body from the payload (JSON) or from a template (text, or an HTML page), and up to 16 headers whose values may use `{{input.…}}`. Several respond steps may sit on different branches; the one that runs answers.
+- Webhook triggers take **Answer the caller** (`response_mode`): when the run ends with a summary (as before, and the default), at once with `202` and the run's id, or when a respond step finishes with what it wrote. In the last mode the workflow goes on after it has answered, and the trigger's history records the fire when the run ends.
+- A transform step that fails now says why: `invalid_output: sort found no list at orders` where it said `invalid_output`. The reason is clipped to 240 characters, and text shaped like a credential never reaches it.
+- Safety of replies: `Set-Cookie`, `Content-Type`, `Content-Security-Policy`, `Cache-Control`, connection and proxy headers are refused when the workflow is saved; a header value filled from the payload must be printable ASCII on one line, and a `Location` must be an `http://` or `https://` address, or the step fails. Every response under `/api/webhooks/` is sent with `Content-Security-Policy: sandbox; default-src 'none'; …`, so a page a workflow answers with has an origin of its own and runs no script: it cannot read the Studio's session or call its API as the visitor.
+- What the caller sees when there is no answer: the run failed or stopped → `500` `{"code":"run_failed","run_id":…}` without the reason (the reason stays in the Studio); the run ended and no respond step ran → the summary; nothing answered within 20 seconds → `504` with the run's id.
+- Workflow schema 29. `stop_error`, `respond` and `response_mode` need `schema_version` 29 and are refused in an older document with the version they need; documents of schema 1–28 are unchanged. No SQLite migration.
+- Changed: every response under `/api/webhooks/` carries the sandbox policy above in place of the Studio's own; `GET /api/system/health` reports `schema_version` 29; the text of a failed transform step's `failure` now continues after the code (a client that compared it with `invalid_output` exactly should compare the part before the colon).
+- Limits: text, JSON and HTML only (no binary file, no JWT); HTML replies are static (no script, no form); no CORS preflight; a run paused on a human-input step answers `504`; the 20-second wait is fixed.
 
 ### Dates, hashes, encodings and two-list operations on the transform node (Phase 59)
 - Dates: `date_now`, `date_format`, `date_add` (a negative amount subtracts), `date_diff`, `date_extract` (year, quarter, month, ISO week, day, day of year, weekday, hour, minute, second, millisecond, timestamp) and `date_round` (down, up, nearest; to the second up to the year, weeks from Monday). A date is read from ISO 8601 text or from a number of seconds since 1970 (milliseconds when too large to be seconds) and written as ISO 8601 or with a pattern (`dd/MM/yyyy HH:mm`).

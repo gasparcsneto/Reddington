@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from server_harness import launch, test_binary
+from server_harness import launch, max_schema, test_binary
 
 WORKSPACE = "phase33-lab"
 
@@ -326,7 +326,7 @@ def main():
                 assert all(item["id"] != failing["id"] for item in remaining_tests["tests"]), remaining_tests
 
                 health = call(base, "/api/system/health")
-                assert health["schema_version"] == 28, health
+                assert health["schema_version"] == max_schema(), health
                 assert health["studio_phase"] == 35, health
 
                 version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]

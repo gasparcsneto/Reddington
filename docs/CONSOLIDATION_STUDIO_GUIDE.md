@@ -1096,3 +1096,62 @@ Format tokens: `yyyy yy`, `MMMM MMM MM M`, `dd d`, `EEEE EEE`, `HH H` (24 h), `h
 - This joins two lists inside one payload. Joining two *branches* of a workflow is still the `join` node; there is no SQL mode.
 
 What fails the step (the run goes to the dead-letter queue) rather than writing `null`: a value that is not a date, text that does not decode, nothing to hash, a path that holds no list. Results still pass the check for text that looks like a credential, as every transform output does.
+
+## Phase 60 stopping a run with an error and answering a webhook
+
+Two more operations of the `transform` node, under **Flow** in the **Operation** list, and one field on the webhook trigger. Using any of them raises the workflow to schema 29.
+
+**Stop with an error** (`stop_error`). Put it on the branch where the workflow must not go on — typically after a `condition` node. **Error message** is required and may use `{{input.field}}`.
+
+```json
+{"id": "no_total", "kind": "transform", "transform": {
+  "operation": "stop_error", "template": "order {{input.order.id}} has no total"}}
+```
+
+- The run ends as a failed run: the step reads `stopped: order A-17 has no total`, the steps after it are cancelled, the dead-letter queue lists the run with that message, and the error workflow (if the workflow names one) fires.
+- It is never retried, even when the node has a retry policy.
+- **On error** on the node still applies: with *continue* the run goes on and the next step receives `error_code: "stopped: …"`.
+- In plan mode nothing stops; the step's output shows `stop_error` with the message the run would stop with.
+- The message is clipped to 240 characters. A message that would contain something shaped like a credential is not stored.
+
+**Why a step failed.** A transform step that fails now shows its reason after the code, in the node's OUTPUT panel, in the run view and in the dead-letter queue: `invalid_output: date_format found no date at order.placed`.
+
+**Answer a webhook** (`respond`). On the trigger, set **Answer the caller**:
+
+| Answer the caller | The caller receives |
+| --- | --- |
+| when the run ends, with a summary of it | `200` and `{ok, run_id, status, outputs, …}` — what webhooks always did, and the default |
+| at once, before the run | `202` and `{ok, run_id, status: "queued"}`; the run goes on by itself |
+| when a respond step finishes | what the respond step wrote, as soon as it has run; the workflow may go on |
+
+A respond step is a transform node with the operation `respond`:
+
+| Field | Meaning |
+| --- | --- |
+| Status code | 200 to 599 (default 200). 204 and 304 are sent without a body |
+| Body from path | a value of the payload, sent as JSON |
+| Body text | a template, sent as plain text. Give a path or a text, not both; neither means no body |
+| Sent as | automatic, JSON, plain text, or HTML page |
+| Response headers | up to 16, as JSON; a value may use `{{input.field}}` |
+
+```json
+{"id": "created", "kind": "transform", "transform": {
+  "operation": "respond", "status_code": 201, "value_path": ["order"],
+  "headers": {"X-Order": "{{input.order.id}}"}}}
+```
+
+- Put a respond step on each branch that should answer; the one that runs answers. If two have finished at the same moment, the one earlier in the document answers.
+- A redirect is a status 301–308 with a `Location` header. The address must start with `http://` or `https://`.
+- The step's output carries `webhook_response` (status, type, headers, body), so the OUTPUT panel shows exactly what was sent. A manual run just records it.
+- If the run fails or stops before any respond step, the caller receives `500` and `{"code": "run_failed", "run_id": …}`. The reason is not sent; look the run up in the Studio. If the run ends without reaching a respond step, the caller receives the summary. If nothing has answered after 20 seconds, the caller receives `504` with the run's id and the run goes on.
+- The trigger's history records the fire when the run ends, which can be after the caller was answered. A run that outlives its answer by more than ten minutes is recorded as failed there, whatever it does afterwards.
+
+Safety:
+
+- `Set-Cookie`, `Content-Type`, `Content-Security-Policy`, `Cache-Control`, `WWW-Authenticate`, connection and proxy headers cannot be set; saving the workflow refuses them.
+- A header value filled from the payload must be printable ASCII on a single line; anything else fails the step, so a caller cannot add headers of their own to the reply.
+- Every reply under `/api/webhooks/` is sent with a sandbox policy. An HTML page is therefore shown in an origin of its own, with inline styles and images but **no scripts and no forms**: it cannot read the Studio's session or call the Studio's API. Serve interactive pages from somewhere else and redirect to them.
+- Replies are never cached (`Cache-Control: no-store`).
+
+Limits: no binary files and no JWT in replies; no CORS preflight (`OPTIONS`); the 20-second wait is fixed; a run that pauses on a `human_input` step answers `504`.
+

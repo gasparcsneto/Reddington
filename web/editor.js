@@ -1417,6 +1417,8 @@ function renderInspector() {
     byId('trigger-path').value = binding.path ?? ''
     byId('trigger-method').value = binding.method ?? 'POST'
     byId('trigger-secret').value = binding.secret_env ?? ''
+    byId('trigger-response-mode').value = binding.response_mode ?? ''
+    byId('trigger-response-label').hidden = binding.trigger_type !== 'webhook'
     fillRoutineSelect()
     triggerNode?.fillInspector(selected)
   }
@@ -1948,6 +1950,8 @@ const VALUE_OPERATIONS = new Set(['date_now', 'date_format', 'date_add', 'date_d
 const READS_VALUE = new Set(['date_format', 'date_add', 'date_diff', 'date_extract', 'date_round', 'hash', 'encode'])
 const WRITES_DATE = new Set(['date_now', 'date_format', 'date_add', 'date_round'])
 const TWO_LISTS = new Set(['merge_lists', 'compare_lists'])
+// Stopping a run with an error and answering a webhook arrived with schema 29.
+const FLOW_OPERATIONS = new Set(['stop_error', 'respond'])
 
 // Only the fields the chosen operation reads are shown.
 function showTransformFields(operation) {
@@ -1959,7 +1963,9 @@ function showTransformFields(operation) {
   byId('transform-array-path-label').textContent = TWO_LISTS.has(operation) ? 'First list path JSON' : 'Array path JSON'
   byId('transform-other-path-label').textContent = operation === 'date_diff' ? 'End date path JSON' : 'Second list path JSON'
   byId('transform-value-path-label').textContent = operation === 'date_diff' ? 'Start date path JSON'
-    : operation === 'hash' ? 'Path of what to hash, JSON' : operation === 'encode' ? 'Text path JSON' : 'Date path JSON'
+    : operation === 'hash' ? 'Path of what to hash, JSON' : operation === 'encode' ? 'Text path JSON'
+    : operation === 'respond' ? 'Body from path JSON (or write the body above)' : 'Date path JSON'
+  byId('transform-template-label').textContent = { stop_error: 'Error message', respond: 'Body text (or give a path below)' }[operation] ?? 'Template'
   byId('transform-field-label').textContent = { sort: 'Sort by field (empty: the item itself)', split_out: 'List field to split' }[operation] ?? 'Filter field'
 }
 
@@ -2004,6 +2010,9 @@ function fillTransformInspector(node) {
   byId('transform-encoding').value = binding.encoding ?? 'hex'
   byId('transform-key-env').value = binding.key_env ?? ''
   byId('transform-codec').value = binding.codec ?? 'base64_encode'
+  byId('transform-status-code').value = binding.status_code ?? 200
+  byId('transform-content-type').value = binding.content_type ?? ''
+  byId('transform-headers').value = binding.headers ? JSON.stringify(binding.headers, null, 2) : ''
   showTransformFields(binding.operation ?? 'pick')
 }
 
@@ -2202,12 +2211,29 @@ function storeTransform() {
     }
     if (operation === 'encode') next.codec = byId('transform-codec').value
   }
+  if (operation === 'stop_error') {
+    const message = byId('transform-template').value.trim()
+    if (!message) throw new Error('Write the error message the run stops with.')
+    next.template = message
+  }
+  if (operation === 'respond') {
+    const body = byId('transform-template').value
+    const path = byId('transform-value-path').value.trim()
+    if (body.trim() && path) throw new Error('Give the body as text or as a path, not both.')
+    if (body.trim()) next.template = body
+    if (path) next.value_path = readJsonField('transform-value-path', [])
+    const status = Math.trunc(Number(byId('transform-status-code').value) || 200)
+    if (status !== 200) next.status_code = status
+    if (byId('transform-content-type').value) next.content_type = byId('transform-content-type').value
+    const headers = readJsonField('transform-headers', null)
+    if (headers && typeof headers === 'object' && Object.keys(headers).length) next.headers = headers
+  }
   const output = byId('transform-output').value.trim()
-  if (output) next.output_field = output
+  if (output && !FLOW_OPERATIONS.has(operation)) next.output_field = output
   showTransformFields(operation)
   if (JSON.stringify(node.transform) !== JSON.stringify(next)) ergonomics?.record()
   node.transform = next
-  bumpSchema(VALUE_OPERATIONS.has(operation) ? 28 : LIST_OPERATIONS.has(operation) ? 27 : 14)
+  bumpSchema(FLOW_OPERATIONS.has(operation) ? 29 : VALUE_OPERATIONS.has(operation) ? 28 : LIST_OPERATIONS.has(operation) ? 27 : 14)
   markDirty()
 }
 
@@ -2373,6 +2399,7 @@ function storeTrigger() {
   const node = selectedNode()
   if (node?.kind !== 'trigger') return
   const triggerType = byId('trigger-type').value
+  byId('trigger-response-label').hidden = triggerType !== 'webhook'
   const trigger = { trigger_type: triggerType }
   if (triggerType === 'schedule') {
     const schedule = byId('trigger-schedule').value.trim()
@@ -2386,8 +2413,12 @@ function storeTrigger() {
     trigger.method = byId('trigger-method').value
     const secret = byId('trigger-secret').value.trim()
     if (secret) trigger.secret_env = secret
+    // Absent means what webhooks always did: answer when the run ends, with a summary.
+    const answer = byId('trigger-response-mode').value
+    if (answer) trigger.response_mode = answer
   }
   node.trigger = trigger
+  if (trigger.response_mode) bumpSchema(29)
   markDirty()
 }
 
@@ -4182,7 +4213,7 @@ for (const id of ['code-timeout', 'code-script']) {
     draw()
   }))
 }
-for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-method', 'trigger-secret']) {
+for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode']) {
   byId(id)?.addEventListener('change', action(() => {
     storeTrigger()
     triggerNode?.fillInspector(selectedNode())

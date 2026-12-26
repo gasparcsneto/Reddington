@@ -101,7 +101,7 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/system/health` | Read-only readiness: schema 28, node kinds, templates, providers, DB counts, runtime. Env **names** and `configured` only. |
+| `GET /api/system/health` | Read-only readiness: schema 29, node kinds, templates, providers, DB counts, runtime. Env **names** and `configured` only. |
 | `POST /api/expressions/preview` | Render `{{ ... }}` templates against upstream pins, run outputs, variables, and trigger/input |
 | `GET /api/dlq` | List dead-letter runs for inspect, replay, or dismiss |
 | `GET /api/chat/sessions` | Persistent Cloudroom chat threads, forks, and node traces |

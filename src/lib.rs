@@ -65,6 +65,7 @@ pub mod studio_system;
 pub mod studio_triggers;
 pub mod studio_workspaces;
 pub mod transform_codec;
+pub mod webhook_response;
 pub mod worker;
 pub mod workflow_annotations;
 mod workflow_batch;
