@@ -1011,7 +1011,7 @@ Limits:
 
 - A step carries one payload of at most 64 KiB. These operations work on a list inside it; they do not page through thousands of rows. For larger data use a `data_table` node and query it.
 - A document that uses a list operation with `schema_version` 26 or lower is refused, with the version it needs. Documents of schema 1–26 stay valid and run as before.
-- There is no node for date and time, hashing, or comparing two datasets yet.
+- Dates, hashing and operations on two lists arrived later, with schema 28 (Phase 59 below).
 
 ## Phase 58 words that contain a key prefix
 
@@ -1028,3 +1028,71 @@ What this check never covered, and still does not:
 - The words `Bearer ` and `authorization:` are matched anywhere, so a sentence about "Bearer tokens" can still be refused.
 
 Keep keys out of documents: name an environment variable in a credential profile and let the node resolve it at run time.
+
+## Phase 59 dates, hashes, encodings and two lists on the transform node
+
+Eleven more operations of the `transform` node, in three groups of the **Operation** list. The editor shows only the fields the chosen one reads, and choosing one raises the workflow to schema 28; a workflow that uses none of them is untouched. Each writes its result to **Output field** and leaves the rest of the payload as it was.
+
+**Dates.** A date is read from ISO 8601 text (`2026-01-31`, `2026-01-31T10:15:30-03:00`, `…Z`; without an offset it is UTC) or from a number: seconds since 1970, or milliseconds when the number is too large to be seconds. It is written as ISO 8601 in the offset it was read in, or in **UTC offset** when you give one, or with **Format**.
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `date_now` | Format, UTC offset | the server's clock when the step runs |
+| `date_format` | Date path, Format, UTC offset | the same instant, written another way |
+| `date_add` | Date path, Amount (negative subtracts), Unit | the moved date |
+| `date_diff` | Start date path, End date path, Unit | a number: end minus start |
+| `date_extract` | Date path, Part | a number: year, quarter, month, ISO week, day, day of year, weekday (1 Monday – 7 Sunday), hour, minute, second, millisecond, timestamp |
+| `date_round` | Date path, Unit, Round down, up or to the nearest | the start of the second … year |
+
+Format tokens: `yyyy yy`, `MMMM MMM MM M`, `dd d`, `EEEE EEE`, `HH H` (24 h), `hh h` with `a` (AM/PM), `mm m`, `ss s`, `SSS`, `ZZ` (`-03:00`), `ZZZ` (`-0300`), `X` (seconds since 1970), `x` (milliseconds). Letters are tokens: put words between single quotes, `dd/MM/yyyy 'às' HH:mm`.
+
+- Adding months or years keeps the time of day; a day the month does not have becomes its last day (31 January + 1 month is 28 February).
+- `date_diff` in months or years counts whole calendar steps; in shorter units it may return a fraction (36 hours is 1.5 days).
+- Weeks start on Monday, and week numbers are ISO 8601.
+- **There is no time zone database.** An offset is fixed, `-03:00`; a zone name such as `America/Recife` is refused, and daylight saving is not applied. Month and weekday names are English.
+- Years 1 to 9999. A result outside them fails the step.
+
+**Hash and encode.**
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `hash` | Path of what to hash, Algorithm (SHA-256, SHA-384, SHA-512), Written as hex or base64, HMAC key variable (optional) | the digest as text |
+| `encode` | Text path, Codec (base64, base64url, hex, URL; encode or decode) | the text, encoded or decoded |
+| `uuid` | — | a random version-4 id |
+
+- Text is hashed as its UTF-8 bytes. Anything else (a number, a list, an object) is hashed as its compact JSON with object keys in alphabetical order, so the same object always gives the same digest.
+- **HMAC key variable** holds the NAME of an environment variable on the server, for example `WEBHOOK_SIGNING_KEY`. The workflow never holds the key: a value typed there is refused when you save, and a variable that is not set fails the step instead of signing with an empty key. An editor who can save workflows can name any variable of the server, as with credential profiles.
+- `base64url` is written without padding. Decoding refuses malformed text and bytes that are not UTF-8 text.
+- There is no MD5 or SHA-1 and no signing with private keys (RSA, ECDSA, JWT).
+- `date_now` and `uuid` give a new value on every run, including a replay.
+
+**Two lists.** Both lists live in the step's payload: **First list path** and **Second list path** (for example the outputs of two earlier nodes, `["orders_api", "body_json_or_text"]` and `["customers", "rows"]`).
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `merge_lists` | How to join, Match rows on fields (not for append) | one list |
+| `compare_lists` | Match rows on fields | `{only_in_first, only_in_second, same, different}` |
+
+| How to join | Result |
+| --- | --- |
+| append | the first list, then the second |
+| combine | one merged row per pair that matches (an inner join) |
+| enrich | every row of the first list, merged with its matches when it has any (a left join) |
+| keep matches | the rows of the first list that have a match, unchanged |
+| keep non-matches | the rows of the first list that have none |
+
+```json
+{"id": "joined", "kind": "transform", "transform": {
+  "operation": "merge_lists", "array_path": ["orders"], "other_path": ["customers"],
+  "mode": "enrich", "keys": ["customer"], "output_field": "joined"}}
+```
+
+- Rows match when every key field (up to eight) is present, not null and equal. `1` and `"1"` are not equal. A row without a key field, or one that is not an object, matches nothing.
+- Where both rows have a field, the merged row keeps the second list's value.
+- A first row with several matches gives several rows; a join that would produce more than 10,000 rows fails the step.
+- `compare_lists` pairs each first row with the first second row that has its keys; `different` holds both, `{"first": …, "second": …}`.
+- `merge_lists` without an output field replaces the first list; `compare_lists` needs one.
+- `transform_count` reports the sizes: `{"in": 3, "other": 3, "out": 3}`, or the four counts of a comparison.
+- This joins two lists inside one payload. Joining two *branches* of a workflow is still the `join` node; there is no SQL mode.
+
+What fails the step (the run goes to the dead-letter queue) rather than writing `null`: a value that is not a date, text that does not decode, nothing to hash, a path that holds no list. Results still pass the check for text that looks like a credential, as every transform output does.

@@ -6,10 +6,22 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-27 (28 Studio node kinds); documents written for an
+Workflows use schema-28 (28 Studio node kinds); documents written for an
 earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Dates, hashes, encodings and two-list operations on the transform node (Phase 59)
+- Dates: `date_now`, `date_format`, `date_add` (a negative amount subtracts), `date_diff`, `date_extract` (year, quarter, month, ISO week, day, day of year, weekday, hour, minute, second, millisecond, timestamp) and `date_round` (down, up, nearest; to the second up to the year, weeks from Monday). A date is read from ISO 8601 text or from a number of seconds since 1970 (milliseconds when too large to be seconds) and written as ISO 8601 or with a pattern (`dd/MM/yyyy HH:mm`).
+- Hash and encode: `hash` (SHA-256, SHA-384, SHA-512, written as hex or base64; with `key_env` it is an HMAC), `encode` (base64, base64url, hex and URL, each way) and `uuid` (a random version-4 id).
+- Two lists: `merge_lists` (append, combine, enrich, keep matches, keep non-matches; rows match on up to eight fields) and `compare_lists` (only in the first, only in the second, the same, different).
+- Secrets: `key_env` is the NAME of an environment variable on the server. A value typed there is refused at save, a variable that is not set fails the step rather than signing with an empty key, and the key's value appears in no response, event, audit entry or database file.
+- Rules that are fixed: adding months or years keeps the time of day and turns a day the month does not have into its last day; `date_diff` counts whole calendar months and years and may return a fraction for shorter units; something that is not text is hashed as its compact JSON with keys in order; where both lists have a field, a merged row keeps the second list's value; a row without a key field, or with null in it, matches nothing.
+- What fails a step instead of writing null: a value that is not a date, a date outside the years 1 to 9999, text that does not decode (or decodes to bytes that are not text), a path that holds no list, and a join that would produce more than 10,000 rows.
+- Limits: no time zone database. An offset is fixed (`-03:00`); zone names and daylight saving are not understood, and month and weekday names are English. No MD5 or SHA-1 (the crate has no implementation of them and a new dependency is the owner's decision), no signing with private keys. Lists live inside one payload of at most 64 KiB.
+- Workflow schema 28. A document that uses one of these operations must declare `schema_version` 28 and is refused otherwise with the version it needs; documents of schema 1–27 are unchanged. The node editor groups the operations under **Two lists**, **Dates** and **Hash and encode**, shows only the fields the chosen one reads, and raises the document to schema 28. No SQLite migration.
+- Changed: `GET /api/system/health` reports `schema_version` 28, and the workflow generator may write schema 28.
+- Not included: stop-and-error and respond-to-webhook nodes, expression functions, SQL-style merge.
 
 ### Words that contain a key prefix are not secrets (Phase 58)
 - Fixed: the shared secret check treated any text containing `sk-` as an API key, so ordinary words did real damage: a transform step fed "a risk-free task-list" failed its run, a chat thread could not be titled "Flask-Login questions", a model reply mentioning `task-1` was not stored, and a knowledge document lost "mask-image" to `[redacted]`. `sk-` now counts only where a key could start: at the start of the text or after a character that is not a letter or digit, and followed by one.

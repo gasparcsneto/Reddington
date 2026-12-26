@@ -201,7 +201,7 @@ def main():
 
             health = call(base, "/api/system/health")
             assert health["status"] == "ok", health
-            assert health["schema_version"] == 27, health
+            assert health["schema_version"] == 28, health
             assert health["studio_phase"] == 35, health
             assert health["node_kinds"] == NODE_KINDS, health
             assert health["node_kind_count"] == 28, health
@@ -231,7 +231,7 @@ def main():
             assert all(item["ok"] for item in check["checks"]), check
             assert elapsed_ms < 500 or all(item["duration_ms"] < 500 for item in check["checks"]), check
             template_check = next(item for item in check["checks"] if item["name"] == "starter_templates")
-            assert "schema 27" in template_check["detail"], template_check
+            assert "schema 28" in template_check["detail"], template_check
             assert_no_secrets(check)
 
             workflow = consolidation_workflow()

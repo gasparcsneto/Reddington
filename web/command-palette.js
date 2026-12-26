@@ -5,7 +5,7 @@ const NODE_KINDS = [
   { kind: 'agent', title: 'Agent', hint: 'Delegate to an agent profile' },
   { kind: 'compare', title: 'Compare / Arena', hint: 'Fan a prompt across candidates' },
   { kind: 'http', title: 'HTTP request', hint: 'Call an HTTP endpoint with env-only auth' },
-  { kind: 'transform', title: 'Transform', hint: 'Pick, rename, template, filter or merge JSON; sort, limit, dedupe, summarize or split a list' },
+  { kind: 'transform', title: 'Transform', hint: 'Pick, rename, template, filter or merge JSON; sort, limit, dedupe, summarize, split, join or compare lists; dates; hash, HMAC, base64, uuid' },
   { kind: 'knowledge', title: 'Knowledge', hint: 'Search or ingest workspace documents' },
   { kind: 'crew', title: 'Crew', hint: 'Orchestrate a sequential, parallel, or debate agent team' },
   { kind: 'router', title: 'Router', hint: 'Route across standard, abliterated, local, and cloud models' },
