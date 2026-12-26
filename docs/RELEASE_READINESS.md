@@ -99,6 +99,13 @@ retention of runs, and per-user limits. Section 9 covers run ceilings
 (tokens, cost and steps per run) and the release gate that holds a published
 workflow to its tests; both are off unless set.
 
+## Parity with n8n, Cloudroom and Hermes Agent
+
+`docs/PARITY_MATRIX.md` lists, row by row, what Reddington has, has in part or
+lacks against those three products, with the file that shows each `Has`, and
+the gaps in a suggested order. It is a reading of their documentation and
+source, not a test of them. No parity is claimed beyond what its rows show.
+
 ## Before a release
 
 Done on this branch:

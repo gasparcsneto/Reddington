@@ -10,6 +10,9 @@ Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 60.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Parity matrix
+- `docs/PARITY_MATRIX.md`: 240 rows comparing Reddington with n8n, Cloudroom and Hermes Agent (43 has, 122 partial, 65 missing, 9 not planned, 1 unverified), with evidence paths and the gaps in a suggested order. Documentation only.
+
 ### Run ceilings and the release gate (Phase 52)
 - A workflow can set ceilings on what one run may spend: `limits.max_tokens`, `limits.max_cost_usd` and `limits.max_steps`, edited next to the error fallback workflow. The instance can set the same three for every run (`REDDINGTON_RUN_MAX_TOKENS`, `REDDINGTON_RUN_MAX_COST_CENTS`, `REDDINGTON_RUN_MAX_STEPS`); a workflow can lower them, never raise them. All are off by default.
 - Every model call a step makes is counted. A call that would pass the token ceiling, or that comes after the cost ceiling was reached, is not sent; the run stops with `run_limit_tokens`, `run_limit_cost` or `run_limit_steps`, is not retried and takes no on-error branch. What sub-workflow runs spend counts against the run that started them. `GET /api/runs/{id}/limits` shows ceilings and spend.
