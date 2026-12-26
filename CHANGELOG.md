@@ -11,6 +11,13 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Words that contain a key prefix are not secrets (Phase 58)
+- Fixed: the shared secret check treated any text containing `sk-` as an API key, so ordinary words did real damage: a transform step fed "a risk-free task-list" failed its run, a chat thread could not be titled "Flask-Login questions", a model reply mentioning `task-1` was not stored, and a knowledge document lost "mask-image" to `[redacted]`. `sk-` now counts only where a key could start: at the start of the text or after a character that is not a letter or digit, and followed by one.
+- Fixed: the guardrail node replaced the tail of words such as `risk-assessment` and `framework-agnostic` (its `sk-` and `rk-` prefixes matched inside a word when eight or more characters followed). The same boundary applies to every prefix it knows.
+- Unchanged: text with the shape of a key (`sk-…` after a space, quote, `=`, `:` or at the start) is refused or redacted wherever it was before, as are `api_key=`, `authorization:` and `Bearer `.
+- Not changed, and worth knowing: a workflow document is not scanned as a whole. A `set` field or an `llm` prompt that holds a literal key is saved as typed, and a run keeps the input it was started with. Keys belong in environment variables named by a credential profile.
+- No schema change: SQLite `user_version` stays 65 and workflows stay on schema-27.
+
 ### List operations on the transform node (Phase 57)
 - The `transform` node gains five operations on a list found at `array_path`: `sort` (by a field or by the items themselves, ascending or descending), `limit` (the first or last N), `dedupe` (by the whole item or by chosen fields; the first of each is kept), `summarize` (count, count_unique, sum, avg, min, max, collect; over the whole list or per `group_by` value) and `split_out` (one row per element of a list field, the other fields repeated).
 - The result replaces the list where it was, or goes to `output_field` when one is given. Every list operation adds `transform_count: {"in", "out"}` to the step's output.
