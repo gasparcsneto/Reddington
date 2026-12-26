@@ -1203,3 +1203,48 @@ The converter was written from the shape of exported files and checked against e
 
 Sunday is `0` or `7`. Month and weekday names are not read. Times are UTC. When both the day of the month and the weekday are given, both must match.
 
+## Phase 62 functions in templates
+
+A template token is a value and, after a `|`, functions that change it: `{{input.name | trim | upper}}`. Functions run left to right. Arguments go after a colon, separated by commas; texts in quotes.
+
+In the node editor, click **{x}** beside a field to open **Map Data**. Pick a field, then, with the cursor still in that `{{field}}`, pick a function from the **Functions** groups. The preview at the bottom shows the result and follows what you type.
+
+| Group | Function | Example | Result |
+| --- | --- | --- | --- |
+| Text | `upper`, `lower`, `capitalize`, `trim` | `{{input.name \| trim \| capitalize}}` | `Ana souza` |
+| Text | `replace: "from", "to"` | `{{input.sku \| replace: "-", "_"}}` | `a_1` |
+| Text | `truncate: n`, `slice: start, count` | `{{input.note \| truncate: 80}}` | first 80 characters |
+| Text | `split: ","` | `{{input.csv \| split: "," \| length}}` | number of parts |
+| Text | `url_encode` | `?q={{input.q \| url_encode}}` | `?q=a%26b%20c` |
+| Text | `length` | `{{input.items \| length}}` | characters, items or fields |
+| Text | `default: value` | `{{input.email \| default: "none"}}` | `none` when missing or empty |
+| Text | `json` | `{{input.customer \| json}}` | the value as JSON |
+| List | `first`, `last`, `reverse` | `{{input.items \| first \| json}}` | first item |
+| List | `join: ", "` | `{{input.tags \| join: " / "}}` | `vip / br` |
+| List | `pluck: "field"` | `{{input.items \| pluck: "sku" \| join}}` | `a-1, b-2` |
+| List | `sum`, `min`, `max` | `{{input.items \| pluck: "price" \| sum}}` | `25.5` |
+| List | `keys` | `{{input.customer \| keys \| join}}` | field names |
+| Number | `plus`, `minus`, `times`, `divided_by`, `modulo` | `{{input.total \| times: 1.2}}` | arithmetic |
+| Number | `round: places`, `floor`, `ceil`, `abs` | `{{input.total \| round: 2}}` | `30.6` |
+| Number | `number` | `{{input.text \| number \| plus: 1}}` | a text read as a number |
+| Date | `date: "format"` | `{{input.created \| date: "dd/MM/yyyy"}}` | `09/03/2026` |
+| Date | `date_add: amount, "unit"` | `{{$now \| date_add: 7, "day" \| date: "yyyy-MM-dd"}}` | a week from now |
+
+Also new:
+
+- `{{$now}}` is this instant in UTC (`2026-03-09T14:05:00Z`); `{{$today}}` is the day (`2026-03-09`).
+- `{{input.items.0.name}}` reads an item of a list by its position, counted from 0.
+
+Rules worth knowing:
+
+- A token that cannot be worked out is left in the text as it was written: an unknown function, a function given the wrong kind of value (`upper` on a list), a division by zero, a text that is not a date. The preview lists it under **Unresolved**.
+- A missing field takes its `default` and has `length` 0; most other functions leave the token as written.
+- Whole numbers stay whole (`7 | plus: 3` is `10`, `7 | divided_by: 2` is `3.5`). A text is not a number until `number` reads it.
+- The result of a template is text. `{{input.items | length}}` writes `2` as text into a transform's output field.
+- Up to 8 functions in a token; a result is at most 16 KiB of text or 1,000 items.
+- A value shaped like an API key is never passed through a function.
+- Date formats are the ones of the `date_format` operation (`yyyy MM dd HH mm ss`, `MMMM`, `EEEE`, …); units are second, minute, hour, day, week, month, year. Dates are read and written in UTC unless the text carries its own offset.
+- Condition and switch nodes compare fields, not templates: to compare a worked-out value, write it with a template step first.
+
+`GET /api/expressions/functions` returns the list the picker shows.
+

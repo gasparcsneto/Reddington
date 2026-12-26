@@ -638,7 +638,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #prompt-library-status[data-error="true"], #eval-suites-status[data-error="true"] { color: #8a2b1d; }
 .expression-field { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: start; }
 .expression-map-btn { min-width: 34px; height: 28px; padding: 0 6px; font-weight: 700; }
-.expression-picker { position: fixed; right: 24px; top: 88px; z-index: 40; width: min(420px, calc(100vw - 32px)); max-height: min(72vh, 640px); overflow: auto; background: #fffdfa; border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 32px #32201530; padding: 12px; display: grid; gap: 8px; }
+.expression-picker { position: fixed; right: 24px; top: 88px; z-index: 50; width: min(420px, calc(100vw - 32px)); max-height: min(72vh, 640px); overflow: auto; background: #fffdfa; border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 32px #32201530; padding: 12px; display: grid; gap: 8px; }
 .expression-picker[hidden] { display: none; }
 .expression-picker-groups { display: grid; gap: 8px; max-height: 280px; overflow: auto; }
 .expression-picker-group h3 { margin: 0 0 4px; font-size: .78rem; color: var(--muted); }

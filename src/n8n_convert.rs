@@ -4,6 +4,7 @@
 //! shares no code with n8n. Every node it writes is checked against the real
 //! workflow validation, and what it cannot convert is kept as a placeholder
 //! and listed in the report.
+use crate::expression_filters;
 use crate::integrations_hub::slug;
 use crate::model::{Error, MAX_SCHEMA, Result, Workflow, valid_id};
 use crate::model_providers::contains_secret_material;
@@ -25,6 +26,8 @@ const HMAC_KEY_ENV: &str = "N8N_HMAC_KEY";
 const ITEMS_NOTE: &str = "n8n ran this on the items flowing through the node; here a list lives in one field of the payload. `items` was written as its place: point List path at the field that holds your list";
 const ZONE_NOTE: &str =
     "n8n used the workflow's time zone; no time zone is applied here, check the offset";
+
+const CLOCK_NOTE: &str = "`$now` is written in UTC here; n8n wrote it in the workflow's time zone";
 
 /// What an n8n parameter holds.
 #[derive(Debug, PartialEq)]
@@ -63,10 +66,101 @@ fn placeholder(path: &[String]) -> String {
     format!("{{{{input.{}}}}}", path.join("."))
 }
 
-/// `$json.a.b`, `$json["a"].b`: the fields of the current item, nothing else.
-fn json_path(inner: &str) -> Option<Vec<String>> {
-    let mut rest = inner.trim().strip_prefix("$json")?;
-    let mut path = Vec::new();
+/// One `{{ … }}` of an n8n expression, as far as this converter reads it: a
+/// field of the current item or the clock, then functions the runtime has.
+#[derive(Debug, Default, PartialEq)]
+struct Token {
+    path: Vec<String>,
+    calls: Vec<String>,
+    clock: bool,
+    indexed: bool,
+}
+
+impl Token {
+    /// What goes between the braces here.
+    fn inner(&self) -> String {
+        let head = if self.clock {
+            "$now".to_owned()
+        } else {
+            format!("input.{}", self.path.join("."))
+        };
+        std::iter::once(head)
+            .chain(self.calls.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    /// The fields alone, when the token is nothing but a field of the item.
+    fn field(self) -> Option<Vec<String>> {
+        (!self.clock && !self.indexed && self.calls.is_empty()).then_some(self.path)
+    }
+}
+
+/// The quoted texts between a method's brackets: `', '` or `"a", "b"`.
+fn quoted_args(text: &str) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let quote = rest.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
+        let after = &rest[1..];
+        let end = after.find(quote)?;
+        let inner = &after[..end];
+        let plain = inner.len() <= 64
+            && !inner
+                .chars()
+                .any(|ch| matches!(ch, '"' | '\'' | '\\' | '{' | '}' | '|') || ch.is_control());
+        if !plain || args.len() == 2 {
+            return None;
+        }
+        args.push(inner.to_owned());
+        rest = after[end + 1..].trim_start();
+        match rest.strip_prefix(',') {
+            Some(more) if !more.trim().is_empty() => rest = more.trim_start(),
+            Some(_) => return None,
+            None if rest.is_empty() => {}
+            None => return None,
+        }
+    }
+    Some(args)
+}
+
+/// The function a JavaScript method becomes; `Some(None)` for one that changes
+/// nothing in a text (`toString`, `toISO`).
+fn method(name: &str, args: &[String], clock: bool) -> Option<Option<String>> {
+    let call = match (clock, name, args) {
+        (true, "toISO", []) | (false, "toString", []) => return Some(None),
+        (true, "toFormat", [pattern]) if known_date_format(pattern) => {
+            format!("date: \"{pattern}\"")
+        }
+        (true, ..) => return None,
+        (_, "toUpperCase", []) => "upper".into(),
+        (_, "toLowerCase", []) => "lower".into(),
+        (_, "trim", []) => "trim".into(),
+        (_, "first" | "last" | "sum" | "min" | "max", []) => name.into(),
+        // JavaScript joins with a comma when no separator is given.
+        (_, "join", []) => "join: \",\"".into(),
+        (_, "join", [separator]) => format!("join: \"{separator}\""),
+        (_, "split", [separator]) if !separator.is_empty() => format!("split: \"{separator}\""),
+        (_, "replaceAll", [from, to]) if !from.is_empty() => {
+            format!("replace: \"{from}\", \"{to}\"")
+        }
+        _ => return None,
+    };
+    Some(Some(call))
+}
+
+/// `$json.a.b`, `$json["a"].b`, `$json.items[0].name`, `$json.name.trim()`,
+/// `$json.items.length`, `$now`: the current item and the clock, nothing else.
+fn token(inner: &str) -> Option<Token> {
+    let inner = inner.trim();
+    let mut token = Token::default();
+    let mut rest = match inner.strip_prefix("$json") {
+        Some(rest) => rest,
+        None => {
+            token.clock = true;
+            inner.strip_prefix("$now")?
+        }
+    };
     while !rest.is_empty() {
         if let Some(after) = rest.strip_prefix('.') {
             let end = after
@@ -75,24 +169,64 @@ fn json_path(inner: &str) -> Option<Vec<String>> {
             if end == 0 {
                 return None;
             }
-            path.push(after[..end].to_owned());
+            let name = &after[..end];
             rest = &after[end..];
+            if let Some(after) = rest.strip_prefix('(') {
+                let close = after.find(')')?;
+                let args = quoted_args(&after[..close])?;
+                rest = &after[close + 1..];
+                if !token.clock && token.path.is_empty() {
+                    return None;
+                }
+                token.calls.extend(method(name, &args, token.clock)?);
+                continue;
+            }
+            // `.length` is a property of a list or a text when it ends the
+            // expression or a method follows it; anywhere else it is a field.
+            let property = name == "length"
+                && !token.path.is_empty()
+                && (rest.is_empty() || rest.contains('('))
+                && !rest.starts_with('[');
+            if property && !token.clock {
+                token.calls.push("length".into());
+            } else if token.clock || !token.calls.is_empty() {
+                return None;
+            } else {
+                token.path.push(name.to_owned());
+            }
         } else if let Some(after) = rest.strip_prefix('[') {
-            let quote = after.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
-            let after = &after[1..];
-            let end = after.find(quote)?;
-            if !valid_id(&after[..end]) {
+            if token.clock || !token.calls.is_empty() {
                 return None;
             }
-            path.push(after[..end].to_owned());
-            rest = after[end + 1..].strip_prefix(']')?;
+            let end = after.find(']')?;
+            let key = &after[..end];
+            if !key.is_empty() && key.len() <= 4 && key.bytes().all(|b| b.is_ascii_digit()) {
+                // A position in a list: read by templates, not by conditions.
+                if token.path.is_empty() {
+                    return None;
+                }
+                token.path.push(key.parse::<u16>().ok()?.to_string());
+                token.indexed = true;
+            } else {
+                let quote = key.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
+                let name = key[1..].strip_suffix(quote)?;
+                if !valid_id(name) {
+                    return None;
+                }
+                token.path.push(name.to_owned());
+            }
+            rest = &after[end + 1..];
         } else {
             return None;
         }
     }
-    // `.length` is a property of a list or a text, not a field.
-    let field = path.last().is_some_and(|last| last != "length");
-    (field && path.len() <= MAX_PATH).then_some(path)
+    let readable = (token.clock || !token.path.is_empty())
+        && token.path.len() <= MAX_PATH
+        && token.calls.len() <= expression_filters::MAX_CALLS
+        // What is written must read back as functions the runtime knows.
+        && (token.calls.is_empty()
+            || matches!(expression_filters::split(&token.inner()), Some(Ok(_))));
+    readable.then_some(token)
 }
 
 fn read_expression(value: &Value) -> Expr {
@@ -111,7 +245,13 @@ fn read_expression(value: &Value) -> Expr {
         .and_then(|rest| rest.strip_suffix("}}"))
         .filter(|inner| !inner.contains("{{") && !inner.contains("}}"));
     if let Some(inner) = whole {
-        return json_path(inner).map_or(Expr::Unknown, Expr::Path);
+        return match token(inner) {
+            Some(token) if token.clock || token.indexed || !token.calls.is_empty() => {
+                Expr::Template(format!("{{{{{}}}}}", token.inner()))
+            }
+            Some(token) => token.field().map_or(Expr::Unknown, Expr::Path),
+            None => Expr::Unknown,
+        };
     }
     let mut out = String::new();
     let mut rest = body;
@@ -121,10 +261,10 @@ fn read_expression(value: &Value) -> Expr {
         let Some(end) = after.find("}}") else {
             return Expr::Unknown;
         };
-        let Some(path) = json_path(&after[..end]) else {
+        let Some(token) = token(&after[..end]) else {
             return Expr::Unknown;
         };
-        out.push_str(&placeholder(&path));
+        out.push_str(&format!("{{{{{}}}}}", token.inner()));
         rest = &after[end + 2..];
     }
     out.push_str(rest);
@@ -1026,7 +1166,21 @@ fn respond(parameters: &Value, notes: &mut Notes) -> Value {
     binding
 }
 
+/// One n8n node as nodes here, with a note when what was written reads the clock.
 fn node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) -> Option<Piece> {
+    let piece = convert_node(kind, id, source, pending)?;
+    if piece
+        .nodes
+        .iter()
+        .any(|node| node.to_string().contains("{{$now"))
+    {
+        let name = source.get("name").and_then(Value::as_str).unwrap_or(id);
+        pending.push(json!({ "node": name, "type": kind, "reason": CLOCK_NOTE }));
+    }
+    Some(piece)
+}
+
+fn convert_node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) -> Option<Piece> {
     let empty = json!({});
     let parameters = source.get("parameters").unwrap_or(&empty);
     let name = source.get("name").and_then(Value::as_str).unwrap_or(id);
@@ -1429,11 +1583,78 @@ mod tests {
             read("=Order {{ $json.id }} for {{ $json.customer.name }}!"),
             Expr::Template("Order {{input.id}} for {{input.customer.name}}!".into())
         );
+        // Functions the runtime has, a position in a list, and the clock.
+        for (source, written) in [
+            ("={{ $json.name.toUpperCase() }}", "{{input.name | upper}}"),
+            (
+                "={{ $json.name.trim().toLowerCase() }}",
+                "{{input.name | trim | lower}}",
+            ),
+            ("={{ $json.items.length }}", "{{input.items | length}}"),
+            (
+                "={{ $json.tags.join(', ') }}",
+                "{{input.tags | join: \", \"}}",
+            ),
+            ("={{ $json.tags.join() }}", "{{input.tags | join: \",\"}}"),
+            (
+                "={{ $json.csv.split(\";\").length }}",
+                "{{input.csv | split: \";\" | length}}",
+            ),
+            (
+                "={{ $json.name.replaceAll('-', ' ') }}",
+                "{{input.name | replace: \"-\", \" \"}}",
+            ),
+            ("={{ $json.items[0].name }}", "{{input.items.0.name}}"),
+            (
+                "={{ $json.items.last().toString() }}",
+                "{{input.items | last}}",
+            ),
+            ("={{ $json.length.unit }}", "{{input.length.unit}}"),
+            ("={{ $json.length }}", "{{input.length}}"),
+            ("={{ $now }}", "{{$now}}"),
+            ("={{ $now.toISO() }}", "{{$now}}"),
+            (
+                "={{ $now.toFormat('yyyy-MM-dd') }}",
+                "{{$now | date: \"yyyy-MM-dd\"}}",
+            ),
+            (
+                "=Sent {{ $now }} to {{ $json.email.toLowerCase() }}",
+                "Sent {{$now}} to {{input.email | lower}}",
+            ),
+        ] {
+            let read = read(source);
+            if source.starts_with("={{ $json.length") {
+                // A field that happens to be called `length`.
+                assert_eq!(read.template().as_deref(), Some(written), "{source}");
+                assert!(read.path().is_some(), "{source}");
+            } else {
+                assert_eq!(read, Expr::Template(written.into()), "{source}");
+                assert_eq!(read.path(), None, "{source}");
+            }
+        }
         for unread in [
-            "={{ $json.name.toUpperCase() }}",
-            "={{ $json.items.length }}",
+            "={{ $json.name.toFixed(2) }}",
+            "={{ $json.name.replace('a', 'b') }}",
+            "={{ $json.name.split('') }}",
+            "={{ $json.name.join(sep) }}",
+            "={{ $json.name.join('a', 'b', 'c') }}",
+            "={{ $json.name.join('a',) }}",
+            "={{ $json.name.join('it\\'s') }}",
+            "={{ $json.name.split('|') }}",
+            "={{ $json.name.split('}') }}",
+            "={{ $json.name.trim().first }}",
+            "={{ $json.name.trim()[0] }}",
+            "={{ $json.items[-1] }}",
+            "={{ $json.items[12345] }}",
+            "={{ $json[0] }}",
+            "={{ $json.trim() }}",
+            "={{ $now.plus({days: 1}) }}",
+            "={{ $now.toFormat('DDD') }}",
+            "={{ $now.year }}",
+            "={{ $today }}",
+            "={{ $nowhere }}",
+            "={{ $json.a.b.c.d.e.f.g.h.i }}",
             "={{ $('Fetch').item.json.id }}",
-            "={{ $now }}",
             "={{ $json.a + $json.b }}",
             "={{ $json['two words'] }}",
             "={{ $json }}",
@@ -2177,7 +2398,7 @@ mod tests {
             "Fields",
             json!({"assignments": {"assignments": [
             {"name": "token", "value": key.clone()}, {"name": "note", "value": "kept"}, {"name": "n", "value": 3},
-            {"name": "bad name", "value": "x"}, {"name": "upper", "value": "={{ $json.name.toUpperCase() }}"}]}}),
+            {"name": "bad name", "value": "x"}, {"name": "upper", "value": "={{ $json.name.toFixed(2) }}"}]}}),
         );
         let converted = convert_n8n(&export(vec![request, fields], vec![])).unwrap();
         assert_eq!(

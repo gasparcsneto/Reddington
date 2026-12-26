@@ -1,0 +1,922 @@
+//! Functions for template tokens: `{{input.name | trim | upper}}`.
+//!
+//! A token is a value followed by functions, each after a `|`. A function
+//! takes the value on its left and, after a colon, fixed arguments:
+//! `{{input.total | times: 1.2 | round: 2}}`. Everything here is plain
+//! deterministic code over JSON values: no evaluation of user code, no access
+//! to anything but the value itself, and bounded work and output.
+//!
+//! A token whose function is unknown, gets the wrong kind of value or fails
+//! (a division by zero, a text that is not a date) is left in the text as it
+//! was written, the way an unknown token always was, so the mistake is seen.
+use crate::datetime;
+use crate::model_providers::contains_secret_material;
+use serde_json::{Map, Number, Value, json};
+
+/// Functions in one token.
+pub const MAX_CALLS: usize = 8;
+/// Arguments of one function.
+const MAX_ARGS: usize = 3;
+/// Bytes of a text a function may produce (the limit of a rendered template).
+const MAX_TEXT: usize = 16 * 1024;
+/// Items of a list a function may produce.
+const MAX_ITEMS: usize = 1_000;
+
+/// One function of a token, as written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub name: String,
+    pub args: Vec<Value>,
+}
+
+/// What the Studio lists for people to pick from.
+pub struct Described {
+    pub name: &'static str,
+    pub group: &'static str,
+    pub usage: &'static str,
+    pub about: &'static str,
+}
+
+pub const CATALOG: [Described; 33] = [
+    Described {
+        name: "upper",
+        group: "Text",
+        usage: "upper",
+        about: "UPPER CASE",
+    },
+    Described {
+        name: "lower",
+        group: "Text",
+        usage: "lower",
+        about: "lower case",
+    },
+    Described {
+        name: "capitalize",
+        group: "Text",
+        usage: "capitalize",
+        about: "First letter in upper case",
+    },
+    Described {
+        name: "trim",
+        group: "Text",
+        usage: "trim",
+        about: "Without spaces at both ends",
+    },
+    Described {
+        name: "replace",
+        group: "Text",
+        usage: "replace: \"from\", \"to\"",
+        about: "Every `from` becomes `to`",
+    },
+    Described {
+        name: "truncate",
+        group: "Text",
+        usage: "truncate: 80",
+        about: "At most that many characters",
+    },
+    Described {
+        name: "slice",
+        group: "Text",
+        usage: "slice: 0, 10",
+        about: "Part of a text or list: start, then how many (a negative start counts from the end)",
+    },
+    Described {
+        name: "split",
+        group: "Text",
+        usage: "split: \",\"",
+        about: "A text cut into a list",
+    },
+    Described {
+        name: "url_encode",
+        group: "Text",
+        usage: "url_encode",
+        about: "Safe to put in a URL",
+    },
+    Described {
+        name: "length",
+        group: "Text",
+        usage: "length",
+        about: "Characters of a text, items of a list, fields of an object",
+    },
+    Described {
+        name: "default",
+        group: "Text",
+        usage: "default: \"n/a\"",
+        about: "The given value when the field is missing or empty",
+    },
+    Described {
+        name: "json",
+        group: "Text",
+        usage: "json",
+        about: "The value written as JSON",
+    },
+    Described {
+        name: "first",
+        group: "List",
+        usage: "first",
+        about: "First item of a list",
+    },
+    Described {
+        name: "last",
+        group: "List",
+        usage: "last",
+        about: "Last item of a list",
+    },
+    Described {
+        name: "join",
+        group: "List",
+        usage: "join: \", \"",
+        about: "A list written as one text",
+    },
+    Described {
+        name: "reverse",
+        group: "List",
+        usage: "reverse",
+        about: "A list or text back to front",
+    },
+    Described {
+        name: "sum",
+        group: "List",
+        usage: "sum",
+        about: "The numbers of a list added up",
+    },
+    Described {
+        name: "min",
+        group: "List",
+        usage: "min",
+        about: "Smallest number of a list",
+    },
+    Described {
+        name: "max",
+        group: "List",
+        usage: "max",
+        about: "Largest number of a list",
+    },
+    Described {
+        name: "pluck",
+        group: "List",
+        usage: "pluck: \"name\"",
+        about: "One field of every item of a list",
+    },
+    Described {
+        name: "keys",
+        group: "List",
+        usage: "keys",
+        about: "The field names of an object",
+    },
+    Described {
+        name: "number",
+        group: "Number",
+        usage: "number",
+        about: "A text read as a number",
+    },
+    Described {
+        name: "plus",
+        group: "Number",
+        usage: "plus: 1",
+        about: "Addition",
+    },
+    Described {
+        name: "minus",
+        group: "Number",
+        usage: "minus: 1",
+        about: "Subtraction",
+    },
+    Described {
+        name: "times",
+        group: "Number",
+        usage: "times: 2",
+        about: "Multiplication",
+    },
+    Described {
+        name: "divided_by",
+        group: "Number",
+        usage: "divided_by: 2",
+        about: "Division",
+    },
+    Described {
+        name: "modulo",
+        group: "Number",
+        usage: "modulo: 2",
+        about: "Remainder of a division of whole numbers",
+    },
+    Described {
+        name: "round",
+        group: "Number",
+        usage: "round: 2",
+        about: "Rounded to that many decimal places (none: a whole number)",
+    },
+    Described {
+        name: "floor",
+        group: "Number",
+        usage: "floor",
+        about: "Rounded down",
+    },
+    Described {
+        name: "ceil",
+        group: "Number",
+        usage: "ceil",
+        about: "Rounded up",
+    },
+    Described {
+        name: "abs",
+        group: "Number",
+        usage: "abs",
+        about: "Without its sign",
+    },
+    Described {
+        name: "date",
+        group: "Date",
+        usage: "date: \"yyyy-MM-dd\"",
+        about: "A date written in that format (none: ISO 8601)",
+    },
+    Described {
+        name: "date_add",
+        group: "Date",
+        usage: "date_add: 7, \"day\"",
+        about: "A date moved by an amount of second, minute, hour, day, week, month or year",
+    },
+];
+
+/// Where the first `|` outside quotes is, if the token has functions at all.
+fn first_pipe(raw: &str) -> Option<usize> {
+    let mut quote = None;
+    for (index, character) in raw.char_indices() {
+        match (quote, character) {
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), close) if open == close => quote = None,
+            (None, '|') => return Some(index),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Cuts `text` at every `separator` that is outside quotes.
+fn cut(text: &str, separator: char) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let (mut quote, mut start) = (None, 0);
+    for (index, character) in text.char_indices() {
+        match (quote, character) {
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), close) if open == close => quote = None,
+            (None, found) if found == separator => {
+                parts.push(&text[start..index]);
+                start = index + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    // A quote left open is a mistake in the token.
+    quote.is_none().then(|| {
+        parts.push(&text[start..]);
+        parts
+    })
+}
+
+fn argument(text: &str) -> Option<Value> {
+    let text = text.trim();
+    for quote in ['"', '\''] {
+        if text.len() >= 2 && text.starts_with(quote) && text.ends_with(quote) {
+            let inner = &text[1..text.len() - 1];
+            return (!inner.contains(quote)).then(|| json!(inner));
+        }
+    }
+    match text {
+        "true" => return Some(json!(true)),
+        "false" => return Some(json!(false)),
+        "null" => return Some(Value::Null),
+        _ => {}
+    }
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let plain = !digits.is_empty()
+        && digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        && digits.bytes().filter(|byte| *byte == b'.').count() <= 1
+        && !digits.starts_with('.')
+        && !digits.ends_with('.');
+    if !plain {
+        return None;
+    }
+    if let Ok(whole) = text.parse::<i64>() {
+        return Some(json!(whole));
+    }
+    text.parse::<f64>().ok().and_then(number)
+}
+
+/// Splits a token into the value it starts with and its functions. `None`
+/// when the token has no function; `Some(Err(()))` when it has functions that
+/// cannot be read.
+#[allow(clippy::result_unit_err)]
+pub fn split(raw: &str) -> Option<Result<(&str, Vec<Call>), ()>> {
+    let pipe = first_pipe(raw)?;
+    let head = raw[..pipe].trim();
+    let read = || -> Option<Vec<Call>> {
+        let parts = cut(&raw[pipe + 1..], '|')?;
+        if head.is_empty() || parts.len() > MAX_CALLS {
+            return None;
+        }
+        parts
+            .into_iter()
+            .map(|part| {
+                let (name, rest) = match part.split_once(':') {
+                    Some((name, rest)) => (name.trim(), Some(rest)),
+                    None => (part.trim(), None),
+                };
+                let known = !name.is_empty()
+                    && name.len() <= 24
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+                if !known {
+                    return None;
+                }
+                let args = match rest {
+                    Some(rest) => cut(rest, ',')?
+                        .into_iter()
+                        .map(argument)
+                        .collect::<Option<Vec<_>>>()?,
+                    None => Vec::new(),
+                };
+                (args.len() <= MAX_ARGS).then(|| Call {
+                    name: name.to_owned(),
+                    args,
+                })
+            })
+            .collect()
+    };
+    Some(read().map(|calls| (head, calls)).ok_or(()))
+}
+
+/// A whole number stays a whole number; anything not finite is no number.
+fn number(value: f64) -> Option<Value> {
+    if !value.is_finite() {
+        return None;
+    }
+    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
+        return Some(json!(value as i64));
+    }
+    Number::from_f64(value).map(Value::Number)
+}
+
+fn text_of(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+fn float_of(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|number| number.is_finite())
+}
+
+fn whole_arg(args: &[Value], index: usize) -> Option<i64> {
+    args.get(index).and_then(Value::as_i64)
+}
+
+fn text_arg(args: &[Value], index: usize) -> Option<&str> {
+    args.get(index).and_then(Value::as_str)
+}
+
+fn bounded(text: String) -> Option<Value> {
+    (text.len() <= MAX_TEXT).then_some(Value::String(text))
+}
+
+fn arithmetic(value: &Value, args: &[Value], name: &str) -> Option<Value> {
+    if args.len() != 1 {
+        return None;
+    }
+    if let (Some(left), Some(right)) = (value.as_i64(), args[0].as_i64()) {
+        // Whole numbers stay whole, and a result too large for one is refused
+        // rather than rounded. Only a division with a remainder is a fraction.
+        let whole = match name {
+            "plus" => left.checked_add(right),
+            "minus" => left.checked_sub(right),
+            "times" => left.checked_mul(right),
+            "modulo" => left.checked_rem_euclid(right),
+            "divided_by" if right == 0 => None,
+            "divided_by" if left.checked_rem(right) == Some(0) => left.checked_div(right),
+            "divided_by" => return number(left as f64 / right as f64),
+            _ => None,
+        };
+        return whole.map(|whole| json!(whole));
+    }
+    let (left, right) = (float_of(value)?, float_of(&args[0])?);
+    number(match name {
+        "plus" => left + right,
+        "minus" => left - right,
+        "times" => left * right,
+        "divided_by" if right != 0.0 => left / right,
+        _ => return None,
+    })
+}
+
+fn rounded(value: &Value, args: &[Value], name: &str) -> Option<Value> {
+    let source = float_of(value)?;
+    let places = match (name, args) {
+        ("round", [places]) => places.as_i64().filter(|places| (0..=10).contains(places))?,
+        (_, []) => 0,
+        _ => return None,
+    };
+    let scale = 10f64.powi(places as i32);
+    let scaled = source * scale;
+    number(
+        match name {
+            "round" => scaled.round(),
+            "floor" => scaled.floor(),
+            "ceil" => scaled.ceil(),
+            _ => return None,
+        } / scale,
+    )
+}
+
+fn slice(value: &Value, args: &[Value]) -> Option<Value> {
+    let start = whole_arg(args, 0)?;
+    let count = match args.len() {
+        1 => None,
+        2 => Some(usize::try_from(whole_arg(args, 1)?).ok()?),
+        _ => return None,
+    };
+    let window = |len: usize| {
+        let from = if start < 0 {
+            len.saturating_sub(usize::try_from(start.unsigned_abs()).unwrap_or(usize::MAX))
+        } else {
+            usize::try_from(start).unwrap_or(usize::MAX).min(len)
+        };
+        (
+            from,
+            count.map_or(len, |count| from.saturating_add(count).min(len)),
+        )
+    };
+    match value {
+        Value::Array(items) => {
+            let (from, to) = window(items.len());
+            Some(Value::Array(items[from..to].to_vec()))
+        }
+        other => {
+            let characters: Vec<char> = text_of(other)?.chars().collect();
+            let (from, to) = window(characters.len());
+            Some(Value::String(characters[from..to].iter().collect()))
+        }
+    }
+}
+
+fn numbers(value: &Value) -> Option<Vec<f64>> {
+    value.as_array()?.iter().map(float_of).collect()
+}
+
+fn url_encode(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn date(value: &Value, args: &[Value], name: &str) -> Option<Value> {
+    let moment = datetime::parse(value)?;
+    match (name, args) {
+        ("date", []) => Some(json!(datetime::to_iso(moment))),
+        ("date", [Value::String(pattern)]) if !pattern.is_empty() && pattern.len() <= 64 => {
+            bounded(datetime::format(moment, pattern))
+        }
+        ("date_add", [amount, Value::String(unit)]) => {
+            let unit = serde_json::from_value(json!(unit)).ok()?;
+            let moved = datetime::add(moment, amount.as_i64()?, unit)?;
+            Some(json!(datetime::to_iso(moved)))
+        }
+        _ => None,
+    }
+}
+
+fn call(value: Value, call: &Call) -> Option<Value> {
+    let args = call.args.as_slice();
+    let none = args.is_empty();
+    match call.name.as_str() {
+        "default" if args.len() == 1 => Some(match &value {
+            Value::Null => args[0].clone(),
+            Value::String(text) if text.is_empty() => args[0].clone(),
+            _ => value,
+        }),
+        "upper" if none => bounded(text_of(&value)?.to_uppercase()),
+        "lower" if none => bounded(text_of(&value)?.to_lowercase()),
+        "trim" if none => Some(json!(text_of(&value)?.trim())),
+        "capitalize" if none => {
+            let text = text_of(&value)?;
+            let mut characters = text.chars();
+            bounded(match characters.next() {
+                Some(first) => first.to_uppercase().chain(characters).collect(),
+                None => String::new(),
+            })
+        }
+        "replace" if args.len() == 2 => {
+            let (from, to) = (text_arg(args, 0)?, text_arg(args, 1)?);
+            let text = text_of(&value)?;
+            if from.is_empty() || text.matches(from).count().saturating_mul(to.len()) > MAX_TEXT {
+                return None;
+            }
+            bounded(text.replace(from, to))
+        }
+        "truncate" if args.len() == 1 => {
+            let keep = usize::try_from(whole_arg(args, 0)?).ok()?;
+            Some(json!(
+                text_of(&value)?.chars().take(keep).collect::<String>()
+            ))
+        }
+        "slice" => slice(&value, args),
+        "split" if args.len() == 1 => {
+            let separator = text_arg(args, 0)?;
+            let text = text_of(&value)?;
+            if separator.is_empty() {
+                return None;
+            }
+            let parts: Vec<Value> = text.split(separator).map(|part| json!(part)).collect();
+            (parts.len() <= MAX_ITEMS).then_some(Value::Array(parts))
+        }
+        "url_encode" if none => bounded(url_encode(&text_of(&value)?)),
+        "length" if none => Some(json!(match &value {
+            Value::Array(items) => items.len(),
+            Value::Object(fields) => fields.len(),
+            Value::Null => 0,
+            other => text_of(other)?.chars().count(),
+        })),
+        "json" if none => bounded(value.to_string()),
+        "first" if none => Some(value.as_array()?.first().cloned().unwrap_or(Value::Null)),
+        "last" if none => Some(value.as_array()?.last().cloned().unwrap_or(Value::Null)),
+        "join" if args.len() <= 1 => {
+            let separator = if none { ", " } else { text_arg(args, 0)? };
+            let parts: Vec<String> = value
+                .as_array()?
+                .iter()
+                .map(|item| match item {
+                    Value::Null => Some(String::new()),
+                    Value::Array(_) | Value::Object(_) => Some(item.to_string()),
+                    other => text_of(other),
+                })
+                .collect::<Option<_>>()?;
+            let size: usize = parts.iter().map(String::len).sum::<usize>()
+                + separator.len().saturating_mul(parts.len());
+            (size <= MAX_TEXT).then(|| json!(parts.join(separator)))
+        }
+        "reverse" if none => Some(match &value {
+            Value::Array(items) => Value::Array(items.iter().rev().cloned().collect()),
+            other => json!(text_of(other)?.chars().rev().collect::<String>()),
+        }),
+        "sum" if none => number(numbers(&value)?.into_iter().sum()),
+        "min" if none => number(numbers(&value)?.into_iter().reduce(f64::min)?),
+        "max" if none => number(numbers(&value)?.into_iter().reduce(f64::max)?),
+        "pluck" if args.len() == 1 => {
+            let field = text_arg(args, 0)?;
+            Some(Value::Array(
+                value
+                    .as_array()?
+                    .iter()
+                    .map(|item| item.get(field).cloned().unwrap_or(Value::Null))
+                    .collect(),
+            ))
+        }
+        "keys" if none => Some(Value::Array(
+            value.as_object()?.keys().map(|key| json!(key)).collect(),
+        )),
+        "number" if none => match &value {
+            Value::Number(_) => Some(value),
+            Value::String(text) => argument(text).filter(Value::is_number),
+            _ => None,
+        },
+        "plus" | "minus" | "times" | "divided_by" | "modulo" => {
+            arithmetic(&value, args, &call.name)
+        }
+        "round" | "floor" | "ceil" => rounded(&value, args, &call.name),
+        "abs" if none => match value.as_i64() {
+            Some(whole) => whole.checked_abs().map(|whole| json!(whole)),
+            None => number(float_of(&value)?.abs()),
+        },
+        "date" | "date_add" => date(&value, args, &call.name),
+        _ => None,
+    }
+}
+
+fn holds_secret(value: &Value) -> bool {
+    match value {
+        Value::String(text) => contains_secret_material(text),
+        Value::Array(items) => items.iter().any(holds_secret),
+        Value::Object(fields) => fields.values().any(holds_secret),
+        _ => false,
+    }
+}
+
+/// Runs the functions over a value. `None` when one of them does not apply.
+///
+/// A value that holds something shaped like a key is refused: a function
+/// could cut or rewrite it into a text the checks on outputs no longer know.
+pub fn apply(value: Value, calls: &[Call]) -> Option<Value> {
+    if calls.len() > MAX_CALLS || holds_secret(&value) {
+        return None;
+    }
+    calls.iter().try_fold(value, call)
+}
+
+/// The catalog as the API gives it.
+pub fn catalog() -> Value {
+    Value::Array(
+        CATALOG
+            .iter()
+            .map(|item| {
+                let mut entry = Map::new();
+                entry.insert("name".into(), json!(item.name));
+                entry.insert("group".into(), json!(item.group));
+                entry.insert("usage".into(), json!(item.usage));
+                entry.insert("about".into(), json!(item.about));
+                Value::Object(entry)
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(value: Value, functions: &str) -> Option<Value> {
+        let token = format!("x | {functions}");
+        let (_, calls) = split(&token)?.ok()?;
+        apply(value, &calls)
+    }
+
+    #[test]
+    fn tokens_are_split_into_a_value_and_its_functions() {
+        assert!(split("input.name").is_none());
+        assert!(split("input.name.upper").is_none());
+        let (head, calls) = split(" input.name | trim | replace: \"a|b\", 'c, d' | slice: -3, 2 ")
+            .unwrap()
+            .unwrap();
+        assert_eq!(head, "input.name");
+        assert_eq!(calls.len(), 3);
+        assert_eq!(
+            calls[0],
+            Call {
+                name: "trim".into(),
+                args: vec![]
+            }
+        );
+        assert_eq!(calls[1].args, vec![json!("a|b"), json!("c, d")]);
+        assert_eq!(calls[2].args, vec![json!(-3), json!(2)]);
+        assert_eq!(
+            split("x | default: 1.5 | default: true | default: null")
+                .unwrap()
+                .unwrap()
+                .1[0]
+                .args,
+            vec![json!(1.5)]
+        );
+        for unreadable in [
+            "| upper",
+            "x |",
+            "x | Upper",
+            "x | up per",
+            "x | upper()",
+            "x | replace: \"a, \"b\"",
+            "x | default: name",
+            "x | default: 1e9",
+            "x | default: 1.",
+            "x | default: .5",
+            "x | default: 1.2.3",
+            "x | default: --1",
+            "x | default: \"it's \"quoted\"\"",
+            "x | slice: 1, 2, 3, 4",
+            "x | a | b | c | d | e | f | g | h | i",
+            "x | a-b",
+        ] {
+            assert_eq!(split(unreadable), Some(Err(())), "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn text_functions_work_on_characters_not_bytes() {
+        assert_eq!(
+            run(json!("  Olá Mundo "), "trim | upper"),
+            Some(json!("OLÁ MUNDO"))
+        );
+        assert_eq!(
+            run(json!("ÁGUA"), "lower | capitalize"),
+            Some(json!("Água"))
+        );
+        assert_eq!(run(json!("ação"), "length"), Some(json!(4)));
+        assert_eq!(
+            run(json!("ação e reação"), "truncate: 4"),
+            Some(json!("ação"))
+        );
+        assert_eq!(
+            run(json!("ação e reação"), "slice: -6"),
+            Some(json!("reação"))
+        );
+        assert_eq!(run(json!("ação"), "slice: 1, 2"), Some(json!("çã")));
+        assert_eq!(run(json!("ação"), "slice: 9, 2"), Some(json!("")));
+        assert_eq!(run(json!("ação"), "reverse"), Some(json!("oãça")));
+        assert_eq!(
+            run(json!("a-b-c"), "replace: \"-\", \" / \""),
+            Some(json!("a / b / c"))
+        );
+        assert_eq!(
+            run(json!("a,b,,c"), "split: \",\""),
+            Some(json!(["a", "b", "", "c"]))
+        );
+        assert_eq!(
+            run(json!("a b&c=d/é"), "url_encode"),
+            Some(json!("a%20b%26c%3Dd%2F%C3%A9"))
+        );
+        assert_eq!(run(json!(42), "upper"), Some(json!("42")));
+        assert_eq!(
+            run(json!({"a": [1, "x"]}), "json"),
+            Some(json!("{\"a\":[1,\"x\"]}"))
+        );
+        // What does not apply is refused, not guessed.
+        for refused in [
+            "upper: 1",
+            "replace: \"\", \"x\"",
+            "truncate: -1",
+            "split: \"\"",
+            "nothing",
+        ] {
+            assert_eq!(run(json!("text"), refused), None, "{refused}");
+        }
+        assert_eq!(run(json!(["a"]), "upper"), None);
+        assert_eq!(run(Value::Null, "upper"), None);
+    }
+
+    #[test]
+    fn a_missing_or_empty_value_takes_the_default() {
+        assert_eq!(run(Value::Null, "default: \"n/a\""), Some(json!("n/a")));
+        assert_eq!(run(json!(""), "default: 0"), Some(json!(0)));
+        assert_eq!(run(json!("x"), "default: \"n/a\""), Some(json!("x")));
+        assert_eq!(run(json!(0), "default: 5"), Some(json!(0)));
+        assert_eq!(run(json!(false), "default: true"), Some(json!(false)));
+        assert_eq!(
+            run(Value::Null, "default: \"a b\" | upper"),
+            Some(json!("A B"))
+        );
+        assert_eq!(run(Value::Null, "length"), Some(json!(0)));
+    }
+
+    #[test]
+    fn list_functions_read_lists() {
+        let orders = json!([{"sku": "a", "price": 5}, {"sku": "b", "price": 20.5}, {"sku": "c"}]);
+        assert_eq!(run(orders.clone(), "length"), Some(json!(3)));
+        assert_eq!(
+            run(orders.clone(), "first | json"),
+            Some(json!("{\"price\":5,\"sku\":\"a\"}"))
+        );
+        assert_eq!(
+            run(orders.clone(), "pluck: \"sku\" | join: \"+\""),
+            Some(json!("a+b+c"))
+        );
+        assert_eq!(
+            run(orders.clone(), "pluck: \"sku\" | reverse | join"),
+            Some(json!("c, b, a"))
+        );
+        assert_eq!(
+            run(orders.clone(), "pluck: \"price\" | slice: 0, 2 | sum"),
+            Some(json!(25.5))
+        );
+        assert_eq!(
+            run(orders.clone(), "pluck: \"price\" | sum"),
+            None,
+            "a missing price is no number"
+        );
+        assert_eq!(run(orders.clone(), "last | keys"), Some(json!(["sku"])));
+        assert_eq!(run(json!([3, 1, 2]), "max"), Some(json!(3)));
+        assert_eq!(run(json!([3, 1.5, 2]), "min"), Some(json!(1.5)));
+        assert_eq!(run(json!([]), "sum"), Some(json!(0)));
+        assert_eq!(run(json!([]), "min"), None);
+        assert_eq!(run(json!([]), "first"), Some(Value::Null));
+        assert_eq!(
+            run(json!([1, null, true, [2], {"a": 1}]), "join: \"|\""),
+            Some(json!("1||true|[2]|{\"a\":1}"))
+        );
+        assert_eq!(run(json!("text"), "first"), None);
+        assert_eq!(run(json!({"b": 1, "a": 2}), "length"), Some(json!(2)));
+    }
+
+    #[test]
+    fn numbers_stay_whole_when_they_can_and_never_overflow_silently() {
+        assert_eq!(run(json!(7), "plus: 3"), Some(json!(10)));
+        assert_eq!(run(json!(7), "minus: 10"), Some(json!(-3)));
+        assert_eq!(run(json!(7), "times: 3"), Some(json!(21)));
+        assert_eq!(run(json!(8), "divided_by: 2"), Some(json!(4)));
+        assert_eq!(run(json!(7), "divided_by: 2"), Some(json!(3.5)));
+        assert_eq!(run(json!(7), "modulo: 3"), Some(json!(1)));
+        assert_eq!(run(json!(-7), "modulo: 3"), Some(json!(2)));
+        assert_eq!(run(json!(19.99), "times: 3 | round: 2"), Some(json!(59.97)));
+        assert_eq!(run(json!(2.5), "plus: 0.5"), Some(json!(3)));
+        assert_eq!(run(json!(2.4), "round"), Some(json!(2)));
+        assert_eq!(run(json!(2.4), "ceil"), Some(json!(3)));
+        assert_eq!(run(json!(-2.4), "floor"), Some(json!(-3)));
+        assert_eq!(run(json!(-2.4), "abs"), Some(json!(2.4)));
+        assert_eq!(run(json!(-3), "abs"), Some(json!(3)));
+        assert_eq!(
+            run(json!(" 12.50 "), "trim | number | times: 2"),
+            Some(json!(25))
+        );
+        assert_eq!(
+            run(json!("12"), "plus: 1"),
+            None,
+            "a text is not added to; `number` reads it first"
+        );
+        assert_eq!(run(json!("1e9"), "number"), None);
+        assert_eq!(run(json!("abc"), "number"), None);
+        for refused in [
+            "divided_by: 0",
+            "modulo: 0",
+            "plus",
+            "plus: \"1\"",
+            "round: 11",
+            "round: -1",
+            "modulo: 1.5",
+        ] {
+            assert_eq!(run(json!(7), refused), None, "{refused}");
+        }
+        assert_eq!(run(json!(i64::MAX), "plus: 1"), None);
+        assert_eq!(run(json!(i64::MAX), "times: 2"), None);
+        assert_eq!(run(json!(i64::MIN), "abs"), None);
+        assert_eq!(run(json!(1e308), "times: 10"), None);
+    }
+
+    #[test]
+    fn dates_are_formatted_and_moved() {
+        assert_eq!(
+            run(json!("2026-03-09T14:05:00Z"), "date: \"dd/MM/yyyy HH:mm\""),
+            Some(json!("09/03/2026 14:05"))
+        );
+        assert_eq!(
+            run(json!(1_773_065_100), "date"),
+            Some(json!("2026-03-09T14:05:00Z"))
+        );
+        assert_eq!(
+            run(
+                json!("2026-01-31T00:00:00Z"),
+                "date_add: 1, \"month\" | date: \"yyyy-MM-dd\""
+            ),
+            Some(json!("2026-02-28"))
+        );
+        assert_eq!(
+            run(
+                json!("2026-03-09T14:05:00Z"),
+                "date_add: -7, \"day\" | date: \"EEEE\""
+            ),
+            Some(json!("Monday"))
+        );
+        assert_eq!(run(json!("next tuesday"), "date"), None);
+        assert_eq!(run(json!("2026-03-09"), "date: \"\""), None);
+        assert_eq!(run(json!("2026-03-09"), "date_add: 1, \"fortnight\""), None);
+        assert_eq!(run(json!("2026-03-09"), "date_add: 1.5, \"day\""), None);
+    }
+
+    #[test]
+    fn work_and_output_are_bounded_and_keys_are_not_rewritten() {
+        let long = "a".repeat(MAX_TEXT);
+        assert_eq!(run(json!(long), "replace: \"a\", \"bb\""), None);
+        assert!(run(json!(long), "upper").is_some());
+        assert_eq!(run(json!("ß".repeat(MAX_TEXT / 2 + 1)), "upper"), None);
+        assert_eq!(run(json!(",".repeat(MAX_ITEMS)), "split: \",\""), None);
+        assert_eq!(run(json!(vec!["a".repeat(100); 200]), "join"), None);
+        let key = format!("sk-{}", "aB3d".repeat(8));
+        for functions in [
+            "slice: 3",
+            "upper",
+            "replace: \"sk-\", \"\"",
+            "length",
+            "default: 1",
+        ] {
+            assert_eq!(run(json!(key), functions), None, "{functions}");
+            assert_eq!(run(json!({"nested": [key.clone()]}), "json"), None);
+        }
+        // The catalog names exactly the functions that exist.
+        for item in &CATALOG {
+            let (_, calls) = split(&format!("x | {}", item.usage)).unwrap().unwrap();
+            assert_eq!(calls[0].name, item.name);
+            let known = [
+                json!("2026-03-09"),
+                json!(7.5),
+                json!(7),
+                json!(["a", "b"]),
+                json!([1, 2]),
+                json!({"a": 1}),
+                json!("text"),
+            ]
+            .into_iter()
+            .any(|value| apply(value, &calls).is_some());
+            assert!(known, "{} applies to nothing", item.name);
+        }
+        let mut names: Vec<&str> = CATALOG.iter().map(|item| item.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), CATALOG.len());
+    }
+}

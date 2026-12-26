@@ -612,7 +612,8 @@ fn collect_vars(value: &Value, names: &mut BTreeSet<String>) {
             while let Some(start) = rest.find("{{") {
                 let after = &rest[start + 2..];
                 if let Some(end) = after.find("}}") {
-                    let raw = after[..end].trim();
+                    // The variable is what stands before the functions, if any.
+                    let raw = after[..end].split('|').next().unwrap_or("").trim();
                     if let Some(name) = raw.strip_prefix("vars.")
                         && !name.is_empty()
                     {

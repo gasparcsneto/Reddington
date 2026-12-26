@@ -49,7 +49,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Auto-save drafts; publish and unpublish | Partial | `src/published_apps.rs`, `src/studio_triggers.rs` | Explicit save makes a revision; no auto-save (searched `autosave`), no draft/published split for triggers |
 | Named versions `[paid in n8n]` and workflow history | Has | `src/workflow_versions.rs`, `web/workflow-history.js` | List, diff, restore, note per revision; no "clone to new workflow" |
 | Workflow reviews before publish `[paid in n8n]` | Missing | — | The release gate checks tests, not a human review |
-| Expressions, helper methods (JavaScript, Luxon, JMESPath) and the data mapping UI | Partial | `src/studio_expressions.rs`, `web/expression-picker.js` | Path templates only (`{{input.x}}`, `{{vars.X}}`, `{{$node.id.field}}`), no functions; click-to-insert picker, no drag or table view |
+| Expressions, helper methods (JavaScript, Luxon, JMESPath) and the data mapping UI | Partial | `src/studio_expressions.rs`, `web/expression-picker.js` | Path templates (`{{input.x}}`, `{{vars.X}}`, `{{$node.id.field}}`, list positions, `{{$now}}`) with 33 fixed functions after a `\|` (Phase 62: text, list, number, date); no JavaScript, no arithmetic between two fields, no conditionals, no JMESPath; click-to-insert picker, no drag or table view |
 | Data pinning and mocking | Has | `src/workflow_pin.rs`, `web/node-pinning.js` | |
 | Manual, partial and production executions | Partial | `web/n8n-shell.js` | "Execute step" starts the whole workflow; no run-up-to-node, no dirty-node markers |
 | Executions lists with filters | Partial | `src/studio_triggers.rs` | Filters: workspace, status, trigger type; none by start time or custom data |
@@ -406,7 +406,7 @@ Sizes: S = days, M = one phase, L = several phases.
 **Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (started in Phase 53 for workflow runs: `src/sandbox.rs`; the Hermes isolation gate stays pending), GPU work on a machine the owner already has, over SSH (done in Phase 54: `src/compute.rs`; not checked against a real GPU) and GPU sessions on the owner's own provider account (done in Phase 55: `src/compute_rental.rs`; tested against a stand-in provider only, so the first use with a real account needs the owner watching the provider's console). A hosted service for other people stays out, by the owner's decision, until the service is sold.
 
 1. Data and flow nodes (n8n) — done as `transform` operations: sort, limit, dedupe, summarize/aggregate, split out (Phase 57); date and time, hash/HMAC, encodings, merge and compare of two lists (Phase 59); stop-and-error and respond-to-webhook with webhook answer modes (Phase 60). Left: MD5/SHA-1, JWT and named time zones (each needs a dependency), binary responses, SQL-style merge.
-2. Expression functions and drag-to-map (n8n) — M
+2. Expression functions and drag-to-map (n8n) — M. Done: 33 functions on template tokens, list positions and `$now` (Phase 62). Left: arithmetic between two fields, conditionals, drag-to-map
 3. Webhook options (test URL, Basic/JWT, CORS preflight, IP list, raw body) and schedule timezone, one-shot times (n8n, Hermes) — S. Done: response modes (Phase 60), cron lists and ranges (Phase 61)
 4. Editor ergonomics: duplicate, copy/paste, run up to a node, deactivate, tags and folders, convert to sub-workflow (n8n) — M
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M

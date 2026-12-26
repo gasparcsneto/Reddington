@@ -42,11 +42,14 @@ class Phase61ContractTests(unittest.TestCase):
 
     def test_only_expressions_that_read_one_item_are_translated(self):
         converter = read("src/n8n_convert.rs")
-        path = body_of(converter, "fn json_path(inner: &str) -> Option<Vec<String>> {")
-        self.assertIn('strip_prefix("$json")?', path)
-        self.assertIn('last != "length"', path)
-        self.assertNotIn("$node", path)
-        self.assertNotIn("$(", path)
+        # Phase 62: the reader also writes functions, list positions and `$now`,
+        # and still starts only from the current item or the clock.
+        reader = body_of(converter, "fn token(inner: &str) -> Option<Token> {")
+        self.assertIn('inner.strip_prefix("$json")', reader)
+        self.assertIn('inner.strip_prefix("$now")?', reader)
+        self.assertNotIn("$node", reader)
+        self.assertNotIn("$(", reader)
+        self.assertIn("expression_filters::split(&token.inner())", reader)
 
     def test_the_converter_is_its_own_module_and_adds_no_dependency(self):
         self.assertIn("pub mod n8n_convert;", read("src/lib.rs"))

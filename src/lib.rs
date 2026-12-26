@@ -13,6 +13,7 @@ pub mod datetime;
 pub mod delegation;
 pub mod effects;
 pub mod eval_suites;
+pub mod expression_filters;
 pub mod harness;
 pub mod hermes;
 pub mod history_retention;
