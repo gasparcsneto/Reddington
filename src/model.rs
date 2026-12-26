@@ -217,7 +217,7 @@ pub fn valid_id(value: &str) -> bool {
 }
 
 /// The newest workflow schema this runtime reads. Older documents stay valid.
-pub const MAX_SCHEMA: u32 = 27;
+pub const MAX_SCHEMA: u32 = 28;
 
 pub fn validate_payload(payload: &Payload) -> Result<()> {
     let encoded = serde_json::to_vec(payload).map_err(|_| Error::Invalid("invalid JSON".into()))?;

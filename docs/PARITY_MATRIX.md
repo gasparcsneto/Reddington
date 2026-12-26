@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 91 | 19 | 55 | 14 | 3 | 0 |
+| n8n | 91 | 19 | 56 | 13 | 3 | 0 |
 | Cloudroom | 59 | 5 | 30 | 20 | 4 | 0 |
 | Hermes Agent | 90 | 19 | 39 | 29 | 2 | 1 |
-| Total | 240 | 43 | 124 | 63 | 9 | 1 |
+| Total | 240 | 43 | 125 | 62 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -73,9 +73,9 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Chat Trigger (hosted and embeddable chat) | Partial | `src/published_apps_api.rs` | Hosted `/app/{slug}` chat; no embeddable widget; the published endpoint does not stream |
 | Other triggers: IMAP, RSS, SSE, Local File, instance events | Missing | — | Searched `imap`, `rss` |
 | If, Switch, Loop Over Items, Execute Sub-workflow | Has | `src/workflow_conditions.rs`, `src/workflow_switch.rs`, `src/workflow_loop.rs`, `src/workflow_subworkflow.rs` | Loop capped at 100 items; child runs up to depth 8 |
-| Merge (append, combine, SQL) and Wait (time, webhook, form) | Partial | `src/workflow_join.rs`, `src/workflow_wait.rs` | Named fan-in only; timed wait up to 24 h; no webhook resume |
-| Compare Datasets, Stop And Error, Respond to Webhook | Missing | — | Searched `stop_and_error`, `respond` |
-| Data transformation nodes (21) | Partial | `src/workflow_transform.rs` | set, pick, rename, template, filter, merge; Phase 57 (schema 27): sort, limit, dedupe (remove duplicates), summarize (also covers aggregate) and split out, on a list inside the step's one payload (64 KiB), not on a stream of items; no date, crypto, JWT, HTML, XML, compare datasets |
+| Merge (append, combine, SQL) and Wait (time, webhook, form) | Partial | `src/workflow_join.rs`, `src/workflow_transform.rs`, `src/workflow_wait.rs` | Named fan-in of branches; Phase 59: `merge_lists` on two lists in one payload (append, combine, enrich, keep matches, keep non-matches), no SQL mode; timed wait up to 24 h; no webhook resume |
+| Compare Datasets, Stop And Error, Respond to Webhook | Partial | `src/workflow_transform.rs` | Phase 59: `compare_lists` (only in first, only in second, same, different). No Stop And Error and no Respond to Webhook: searched `stop_and_error`, `respond` |
+| Data transformation nodes (21) | Partial | `src/workflow_transform.rs` | set, pick, rename, template, filter, merge; Phase 57 (schema 27): sort, limit, dedupe (remove duplicates), summarize (also covers aggregate) and split out, on a list inside the step's one payload (64 KiB), not on a stream of items; Phase 59 (schema 28): date and time (fixed offsets only, no zone names), hash and HMAC with SHA-2 (no MD5/SHA-1), base64/hex/URL encodings, uuid; no JWT, HTML, XML, private-key signing |
 | File nodes (convert, extract, disk, compression, image edit, FTP) | Partial | `src/workflow_media.rs`, `src/workspace_files.rs` | Text, table and vision extraction from vault files (10 MB); nothing else |
 | HTTP Request | Partial | `src/workflow_http.rs` | 5 methods, JSON or text body; no pagination, batching, multipart, cURL import, OAuth1 |
 | GraphQL, Send Email, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `smtp`, `ldap`; agents have `shell_run` and, since Phase 54, `compute_run` over SSH, but there is no node for any of these |
@@ -405,7 +405,7 @@ Sizes: S = days, M = one phase, L = several phases.
 
 **Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (started in Phase 53 for workflow runs: `src/sandbox.rs`; the Hermes isolation gate stays pending), GPU work on a machine the owner already has, over SSH (done in Phase 54: `src/compute.rs`; not checked against a real GPU) and GPU sessions on the owner's own provider account (done in Phase 55: `src/compute_rental.rs`; tested against a stand-in provider only, so the first use with a real account needs the owner watching the provider's console). A hosted service for other people stays out, by the owner's decision, until the service is sold.
 
-1. Data and flow nodes: date/time, crypto, merge modes, stop-and-error, respond-to-webhook (n8n) — M. Done in Phase 57: sort, limit, dedupe, summarize/aggregate, split out, as `transform` operations.
+1. Data and flow nodes: stop-and-error, respond-to-webhook (n8n) — S. Done as `transform` operations: sort, limit, dedupe, summarize/aggregate, split out (Phase 57); date and time, hash/HMAC, encodings, merge and compare of two lists (Phase 59).
 2. Expression functions and drag-to-map (n8n) — M
 3. Webhook options (response modes, test URL, Basic/JWT, CORS) and schedule timezone, one-shot times (n8n, Hermes) — S
 4. Editor ergonomics: duplicate, copy/paste, run up to a node, deactivate, tags and folders, convert to sub-workflow (n8n) — M

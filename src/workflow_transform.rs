@@ -1,9 +1,12 @@
 //! Schema-14 deterministic JSON transform nodes; schema-27 adds list operations
-//! (sort, limit, dedupe, summarize, split out) on an array inside the payload.
+//! (sort, limit, dedupe, summarize, split out) on an array inside the payload;
+//! schema-28 adds dates, hashes, encodings and operations on two lists.
+use crate::datetime::{DatePart, DateUnit, Moment, Rounding};
 use crate::model::{Error, Node, NodeKind, Payload, Result, valid_id, valid_text};
 use crate::model_providers::contains_secret_material;
 use crate::ports::ExecutionQueue;
 use crate::sqlite::SqliteStore;
+use crate::transform_codec::{Codec, DigestEncoding, HashAlgorithm};
 use crate::workspace_vars::{interpolate, interpolate_value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -34,6 +37,10 @@ fn strip_expression_scope(output: &mut Payload, original: &Payload, scoped: &Pay
 pub const IR_VERSION: u32 = 14;
 /// The schema that introduced the list operations.
 pub const LIST_VERSION: u32 = 27;
+/// Dates, hashes, encodings and operations on two lists.
+pub const VALUE_VERSION: u32 = 28;
+const MAX_FORMAT: usize = 64;
+const MAX_MATCH_KEYS: usize = 8;
 const MAX_KEYS: usize = 64;
 const MAX_AGGREGATIONS: usize = 16;
 const MAX_LIMIT: u32 = 10_000;
@@ -53,6 +60,17 @@ pub enum TransformOp {
     Dedupe,
     Summarize,
     SplitOut,
+    DateNow,
+    DateFormat,
+    DateAdd,
+    DateDiff,
+    DateExtract,
+    DateRound,
+    Hash,
+    Encode,
+    Uuid,
+    MergeLists,
+    CompareLists,
 }
 
 impl TransformOp {
@@ -68,7 +86,46 @@ impl TransformOp {
             Self::Dedupe => "dedupe",
             Self::Summarize => "summarize",
             Self::SplitOut => "split_out",
+            Self::DateNow => "date_now",
+            Self::DateFormat => "date_format",
+            Self::DateAdd => "date_add",
+            Self::DateDiff => "date_diff",
+            Self::DateExtract => "date_extract",
+            Self::DateRound => "date_round",
+            Self::Hash => "hash",
+            Self::Encode => "encode",
+            Self::Uuid => "uuid",
+            Self::MergeLists => "merge_lists",
+            Self::CompareLists => "compare_lists",
         }
+    }
+
+    /// Whether the operation reads the list at `array_path`.
+    pub fn reads_list(self) -> bool {
+        matches!(
+            self,
+            Self::Sort
+                | Self::Limit
+                | Self::Dedupe
+                | Self::Summarize
+                | Self::SplitOut
+                | Self::MergeLists
+                | Self::CompareLists
+        )
+    }
+
+    /// Whether the operation reads one value at `value_path`.
+    fn reads_value(self) -> bool {
+        matches!(
+            self,
+            Self::DateFormat
+                | Self::DateAdd
+                | Self::DateDiff
+                | Self::DateExtract
+                | Self::DateRound
+                | Self::Hash
+                | Self::Encode
+        )
     }
 
     /// The oldest workflow schema a document using this operation may declare.
@@ -80,8 +137,25 @@ impl TransformOp {
             Self::Sort | Self::Limit | Self::Dedupe | Self::Summarize | Self::SplitOut => {
                 LIST_VERSION
             }
+            _ => VALUE_VERSION,
         }
     }
+}
+
+/// How `merge_lists` puts two lists together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeMode {
+    /// The first list, then the second.
+    Append,
+    /// One merged row per pair that matches on the keys.
+    Combine,
+    /// Every row of the first list, merged with its matches when it has any.
+    Enrich,
+    /// The rows of the first list that have a match in the second.
+    KeepMatches,
+    /// The rows of the first list that have none.
+    KeepNonMatches,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,11 +239,107 @@ pub struct TransformBinding {
     pub group_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aggregations: Option<Vec<Aggregation>>,
+    /// Where a date, a text to hash or a text to encode is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_path: Option<Vec<String>>,
+    /// The end date of `date_diff`, or the second list of a two-list operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_path: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// A fixed offset such as `-03:00`. Zone names are not understood.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<DateUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<DatePart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounding: Option<Rounding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<HashAlgorithm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<DigestEncoding>,
+    /// The NAME of the environment variable that holds an HMAC key. Never the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<Codec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<MergeMode>,
 }
 
 impl TransformBinding {
+    fn validate_value_operation(&self) -> Result<()> {
+        let name = self.operation.as_str();
+        let invalid = |what: &str| Err(Error::Invalid(format!("{name} {what}")));
+        let path_ok = |path: &Option<Vec<String>>| {
+            path.as_deref()
+                .is_some_and(crate::model::valid_payload_path)
+        };
+        if self.operation.reads_value() && !path_ok(&self.value_path) {
+            return invalid("requires a value_path of 1 to 16 keys");
+        }
+        // A list keeps its place by default; every other result needs a name.
+        let named = self.output_field.as_deref().is_some_and(valid_id);
+        if !named && (self.operation != TransformOp::MergeLists || self.output_field.is_some()) {
+            return invalid("requires a valid output_field");
+        }
+        if self
+            .format
+            .as_deref()
+            .is_some_and(|format| format.is_empty() || format.len() > MAX_FORMAT)
+        {
+            return invalid("format must be 1 to 64 characters");
+        }
+        if self
+            .utc_offset
+            .as_deref()
+            .is_some_and(|offset| crate::datetime::parse_offset(offset).is_none())
+        {
+            return invalid("utc_offset must look like +03:00 or -03:00, up to 18 hours");
+        }
+        let match_keys_ok = || {
+            self.keys.as_deref().is_some_and(|keys| {
+                (1..=MAX_MATCH_KEYS).contains(&keys.len()) && keys.iter().all(|key| valid_id(key))
+            })
+        };
+        match self.operation {
+            TransformOp::DateAdd if self.amount.is_none() || self.unit.is_none() => {
+                invalid("requires an amount and a unit")
+            }
+            TransformOp::DateDiff if !path_ok(&self.other_path) || self.unit.is_none() => {
+                invalid("requires an other_path of 1 to 16 keys and a unit")
+            }
+            TransformOp::DateExtract if self.part.is_none() => invalid("requires a part"),
+            TransformOp::DateRound if self.unit.is_none() => invalid("requires a unit"),
+            TransformOp::Hash
+                if self
+                    .key_env
+                    .as_deref()
+                    .is_some_and(|key| !crate::model_providers::valid_env_name(key)) =>
+            {
+                invalid("key_env must be the NAME of an environment variable")
+            }
+            TransformOp::Encode if self.codec.is_none() => invalid("requires a codec"),
+            TransformOp::MergeLists | TransformOp::CompareLists if !path_ok(&self.other_path) => {
+                invalid("requires an other_path of 1 to 16 keys")
+            }
+            TransformOp::MergeLists if self.mode.is_none() => invalid("requires a mode"),
+            TransformOp::MergeLists if self.mode != Some(MergeMode::Append) && !match_keys_ok() => {
+                invalid("requires 1 to 8 keys to match rows on")
+            }
+            TransformOp::CompareLists if !match_keys_ok() => {
+                invalid("requires 1 to 8 keys to match rows on")
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
-        if self.operation.min_schema() == LIST_VERSION
+        if self.operation.reads_list()
             && !self
                 .array_path
                 .as_deref()
@@ -179,6 +349,9 @@ impl TransformBinding {
                 "{} requires an array_path of 1 to 16 keys",
                 self.operation.as_str()
             )));
+        }
+        if self.operation.min_schema() == VALUE_VERSION {
+            self.validate_value_operation()?;
         }
         let optional_field = |what: &str| match self.field.as_deref() {
             Some(field) if !valid_id(field) => {
@@ -304,11 +477,8 @@ impl TransformBinding {
                     ));
                 }
             }
-            TransformOp::Sort
-            | TransformOp::Limit
-            | TransformOp::Dedupe
-            | TransformOp::Summarize
-            | TransformOp::SplitOut => {}
+            // The newer operations are checked above, by what they read.
+            _ => {}
         }
         if let Some(field) = &self.output_field
             && !valid_id(field)
@@ -425,6 +595,249 @@ fn aggregate(column: &Aggregation, items: &[&Value]) -> Value {
             .map_or(Value::Null, |value| (*value).clone()),
         AggregateFn::Collect => Value::Array(values.into_iter().cloned().collect()),
     }
+}
+
+/// The key a row is matched on: every key field, present and not null.
+fn match_key<'a>(row: &'a Value, keys: &[String]) -> Option<Vec<&'a Value>> {
+    keys.iter()
+        .map(|key| row.get(key).filter(|value| !value.is_null()))
+        .collect()
+}
+
+/// A row of the first list and a row of the second as one object; where both
+/// have a field, the second list's value is kept.
+fn merged_row(first: &Value, second: &Value) -> Value {
+    let mut row = first.as_object().cloned().unwrap_or_default();
+    if let Some(fields) = second.as_object() {
+        for (key, value) in fields {
+            row.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(row)
+}
+
+fn merge_lists(
+    binding: &TransformBinding,
+    first: &[Value],
+    second: &[Value],
+) -> Result<Vec<Value>> {
+    let mode = binding.mode.unwrap_or(MergeMode::Append);
+    let keys = binding.keys.as_deref().unwrap_or(&[]);
+    let mut out = Vec::new();
+    if mode == MergeMode::Append {
+        out.extend(first.iter().cloned());
+        out.extend(second.iter().cloned());
+    }
+    let second_keys: Vec<Option<Vec<&Value>>> =
+        second.iter().map(|row| match_key(row, keys)).collect();
+    for row in first {
+        if mode == MergeMode::Append {
+            break;
+        }
+        let key = match_key(row, keys);
+        let matches = second
+            .iter()
+            .zip(&second_keys)
+            .filter(|(_, other)| key.is_some() && **other == key)
+            .map(|(other, _)| other);
+        match mode {
+            MergeMode::Combine => out.extend(matches.map(|other| merged_row(row, other))),
+            MergeMode::Enrich => {
+                let before = out.len();
+                out.extend(matches.map(|other| merged_row(row, other)));
+                if out.len() == before {
+                    out.push(row.clone());
+                }
+            }
+            MergeMode::KeepMatches => {
+                if matches.count() > 0 {
+                    out.push(row.clone());
+                }
+            }
+            MergeMode::KeepNonMatches => {
+                if matches.count() == 0 {
+                    out.push(row.clone());
+                }
+            }
+            MergeMode::Append => {}
+        }
+        // Many-to-many matches multiply: stop before the result outgrows a step.
+        if out.len() > MAX_LIMIT as usize {
+            return Err(Error::Invalid(format!(
+                "merge_lists would produce more than {MAX_LIMIT} rows"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+/// Rows only in the first list, only in the second, the same in both, and
+/// different (matched on the keys, compared whole).
+fn compare_lists(binding: &TransformBinding, first: &[Value], second: &[Value]) -> Value {
+    let keys = binding.keys.as_deref().unwrap_or(&[]);
+    let first_keys: Vec<Option<Vec<&Value>>> =
+        first.iter().map(|row| match_key(row, keys)).collect();
+    let second_keys: Vec<Option<Vec<&Value>>> =
+        second.iter().map(|row| match_key(row, keys)).collect();
+    let (mut only_first, mut same, mut different) = (Vec::new(), Vec::new(), Vec::new());
+    for (row, key) in first.iter().zip(&first_keys) {
+        let partner = second
+            .iter()
+            .zip(&second_keys)
+            .find(|(_, other)| key.is_some() && *other == key)
+            .map(|(other, _)| other);
+        match partner {
+            None => only_first.push(row.clone()),
+            Some(other) if other == row => same.push(row.clone()),
+            Some(other) => different.push(json!({ "first": row, "second": other })),
+        }
+    }
+    let only_second: Vec<Value> = second
+        .iter()
+        .zip(&second_keys)
+        .filter(|(_, key)| key.is_none() || !first_keys.contains(key))
+        .map(|(row, _)| row.clone())
+        .collect();
+    json!({
+        "only_in_first": only_first,
+        "only_in_second": only_second,
+        "same": same,
+        "different": different,
+    })
+}
+
+fn list_at(binding: &TransformBinding, input: &Payload, path: &[String]) -> Result<Vec<Value>> {
+    // A list operation on something that is not a list is a mistake in the
+    // workflow, not an empty result.
+    match payload_at(input, path) {
+        Some(Value::Array(items)) => Ok(items.clone()),
+        _ => Err(Error::Invalid(format!(
+            "{} found no list at {}",
+            binding.operation.as_str(),
+            path.join(".")
+        ))),
+    }
+}
+
+fn date_at(binding: &TransformBinding, input: &Payload, path: &[String]) -> Result<Moment> {
+    let moment = payload_at(input, path)
+        .and_then(crate::datetime::parse)
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "{} found no date at {}",
+                binding.operation.as_str(),
+                path.join(".")
+            ))
+        })?;
+    Ok(
+        match binding
+            .utc_offset
+            .as_deref()
+            .and_then(crate::datetime::parse_offset)
+        {
+            Some(offset) => moment.with_offset(offset),
+            None => moment,
+        },
+    )
+}
+
+fn written(binding: &TransformBinding, moment: Moment) -> Value {
+    json!(match binding.format.as_deref() {
+        Some(pattern) => crate::datetime::format(moment, pattern),
+        None => crate::datetime::to_iso(moment),
+    })
+}
+
+/// The operations that read one value (or none) and write one result.
+fn apply_value(binding: &TransformBinding, input: &Payload) -> Result<Value> {
+    let name = binding.operation.as_str();
+    let path = binding.value_path.as_deref().unwrap_or(&[]);
+    let out_of_range = || Error::Invalid(format!("{name} left the years 1 to 9999"));
+    Ok(match binding.operation {
+        TransformOp::DateNow => {
+            let now = crate::datetime::now();
+            let offset = binding
+                .utc_offset
+                .as_deref()
+                .and_then(crate::datetime::parse_offset);
+            written(binding, now.with_offset(offset.unwrap_or(0)))
+        }
+        TransformOp::DateFormat => written(binding, date_at(binding, input, path)?),
+        TransformOp::DateAdd => {
+            let moment = date_at(binding, input, path)?;
+            let unit = binding.unit.unwrap_or(DateUnit::Day);
+            let moved = crate::datetime::add(moment, binding.amount.unwrap_or(0), unit)
+                .ok_or_else(out_of_range)?;
+            written(binding, moved)
+        }
+        TransformOp::DateDiff => {
+            let start = date_at(binding, input, path)?;
+            let end = date_at(binding, input, binding.other_path.as_deref().unwrap_or(&[]))?;
+            crate::datetime::diff(start, end, binding.unit.unwrap_or(DateUnit::Day))
+        }
+        TransformOp::DateExtract => crate::datetime::extract(
+            date_at(binding, input, path)?,
+            binding.part.unwrap_or(DatePart::Year),
+        ),
+        TransformOp::DateRound => {
+            let moment = date_at(binding, input, path)?;
+            let rounded = crate::datetime::round(
+                moment,
+                binding.unit.unwrap_or(DateUnit::Day),
+                binding.rounding.unwrap_or(Rounding::Down),
+            )
+            .ok_or_else(out_of_range)?;
+            written(binding, rounded)
+        }
+        TransformOp::Hash => {
+            // A text is hashed as its UTF-8 bytes; anything else as its compact JSON.
+            let message = match payload_at(input, path) {
+                Some(Value::String(text)) => text.clone().into_bytes(),
+                Some(Value::Null) | None => {
+                    return Err(Error::Invalid(format!(
+                        "hash found nothing at {}",
+                        path.join(".")
+                    )));
+                }
+                Some(other) => serde_json::to_vec(other).unwrap_or_default(),
+            };
+            let algorithm = binding.algorithm.unwrap_or(HashAlgorithm::Sha256);
+            let digest = match binding.key_env.as_deref() {
+                Some(name) => {
+                    let key = std::env::var(name).ok().filter(|key| !key.is_empty());
+                    let key = key.ok_or_else(|| {
+                        Error::Invalid(format!("hash key variable {name} is not set"))
+                    })?;
+                    algorithm.hmac(key.as_bytes(), &message)
+                }
+                None => algorithm.digest(&message),
+            };
+            json!(
+                binding
+                    .encoding
+                    .unwrap_or(DigestEncoding::Hex)
+                    .write(&digest)
+            )
+        }
+        TransformOp::Encode => {
+            let codec = binding.codec.unwrap_or(Codec::Base64Encode);
+            let text = payload_at(input, path)
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    Error::Invalid(format!("encode found no text at {}", path.join(".")))
+                })?;
+            json!(codec.apply(text).ok_or_else(|| {
+                Error::Invalid(format!(
+                    "encode could not read the text at {}",
+                    path.join(".")
+                ))
+            })?)
+        }
+        TransformOp::Uuid => json!(crate::transform_codec::uuid_v4().map_err(|_| {
+            Error::Invalid("uuid could not read the system's random source".into())
+        })?),
+        _ => Value::Null,
+    })
 }
 
 /// The list operations: each reads the array at `array_path` and returns the
@@ -610,18 +1023,7 @@ pub fn apply_transform(
         | TransformOp::Summarize
         | TransformOp::SplitOut => {
             let path = binding.array_path.as_deref().unwrap_or(&[]);
-            // A list operation on something that is not a list is a mistake in
-            // the workflow, not an empty result.
-            let items = match payload_at(input, path) {
-                Some(Value::Array(items)) => items.clone(),
-                _ => {
-                    return Err(Error::Invalid(format!(
-                        "{} found no list at {}",
-                        binding.operation.as_str(),
-                        path.join(".")
-                    )));
-                }
-            };
+            let items = list_at(binding, input, path)?;
             let before = items.len();
             let result = apply_list(binding, items);
             let after = result.as_array().map_or(1, Vec::len);
@@ -634,6 +1036,45 @@ pub fn apply_transform(
                 "transform_count".into(),
                 json!({ "in": before, "out": after }),
             );
+        }
+        TransformOp::MergeLists | TransformOp::CompareLists => {
+            let path = binding.array_path.as_deref().unwrap_or(&[]);
+            let first = list_at(binding, input, path)?;
+            let second = list_at(binding, input, binding.other_path.as_deref().unwrap_or(&[]))?;
+            let target = binding
+                .output_field
+                .clone()
+                .unwrap_or_else(|| path.last().cloned().unwrap_or_else(|| "items".into()));
+            let mut count = json!({ "in": first.len(), "other": second.len() });
+            let result = if binding.operation == TransformOp::MergeLists {
+                let rows = merge_lists(binding, &first, &second)?;
+                count["out"] = json!(rows.len());
+                Value::Array(rows)
+            } else {
+                let report = compare_lists(binding, &first, &second);
+                for part in ["only_in_first", "only_in_second", "same", "different"] {
+                    count[part] = json!(report[part].as_array().map_or(0, Vec::len));
+                }
+                report
+            };
+            output.insert(target, result);
+            output.insert("transform_count".into(), count);
+        }
+        TransformOp::DateNow
+        | TransformOp::DateFormat
+        | TransformOp::DateAdd
+        | TransformOp::DateDiff
+        | TransformOp::DateExtract
+        | TransformOp::DateRound
+        | TransformOp::Hash
+        | TransformOp::Encode
+        | TransformOp::Uuid => {
+            let result = apply_value(binding, input)?;
+            let target = binding
+                .output_field
+                .clone()
+                .unwrap_or_else(|| "transformed".into());
+            output.insert(target, result);
         }
     }
     output.insert("kind".into(), json!("transform"));
@@ -792,7 +1233,8 @@ mod tests {
         ] {
             assert_eq!(operation.min_schema(), schema, "{}", operation.as_str());
         }
-        assert_eq!(LIST_VERSION, crate::model::MAX_SCHEMA);
+        // The newest schema the runtime reads is the newest any operation needs.
+        assert_eq!(VALUE_VERSION, crate::model::MAX_SCHEMA);
     }
 
     #[test]
@@ -1052,5 +1494,411 @@ mod tests {
         };
         let filtered = apply_transform(&filter, &BTreeMap::new(), &input).unwrap();
         assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn dates_are_formatted_moved_measured_taken_apart_and_rounded() {
+        let input =
+            json!({"order": {"placed": "2026-01-31T10:15:30-03:00", "paid": 1_769_951_730}});
+        let date = |operation: &str, rest: Value| {
+            let mut rest = rest;
+            rest["value_path"] = json!(["order", "placed"]);
+            rest["output_field"] = json!("out");
+            run(operation, rest, input.clone()).map(|output| output["out"].clone())
+        };
+        assert_eq!(
+            date("date_format", json!({})).unwrap(),
+            json!("2026-01-31T10:15:30-03:00")
+        );
+        assert_eq!(
+            date("date_format", json!({"format": "dd/MM/yyyy HH:mm"})).unwrap(),
+            json!("31/01/2026 10:15")
+        );
+        // The same instant, read in another offset.
+        assert_eq!(
+            date(
+                "date_format",
+                json!({"format": "yyyy-MM-dd HH:mm ZZ", "utc_offset": "+09:00"})
+            )
+            .unwrap(),
+            json!("2026-01-31 22:15 +09:00")
+        );
+        assert_eq!(
+            date("date_add", json!({"amount": 1, "unit": "month"})).unwrap(),
+            json!("2026-02-28T10:15:30-03:00")
+        );
+        assert_eq!(
+            date(
+                "date_add",
+                json!({"amount": -36, "unit": "hours", "format": "yyyy-MM-dd"})
+            )
+            .unwrap(),
+            json!("2026-01-29")
+        );
+        // `paid` is seconds since 1970: one day after `placed`.
+        assert_eq!(
+            date(
+                "date_diff",
+                json!({"other_path": ["order", "paid"], "unit": "hour"})
+            )
+            .unwrap(),
+            json!(24)
+        );
+        assert_eq!(
+            date("date_extract", json!({"part": "weekday"})).unwrap(),
+            json!(6)
+        );
+        assert_eq!(
+            date("date_extract", json!({"part": "week"})).unwrap(),
+            json!(5)
+        );
+        assert_eq!(
+            date("date_round", json!({"unit": "day"})).unwrap(),
+            json!("2026-01-31T00:00:00-03:00")
+        );
+        assert_eq!(
+            date("date_round", json!({"unit": "hour", "rounding": "up"})).unwrap(),
+            json!("2026-01-31T11:00:00-03:00")
+        );
+        let now = run(
+            "date_now",
+            json!({"output_field": "now", "format": "yyyy"}),
+            json!({}),
+        )
+        .unwrap();
+        assert!(now["now"].as_str().unwrap().parse::<i64>().unwrap() >= 2026);
+        // What is not a date fails the step; it is not written as null.
+        for bad in [
+            json!({"order": {"placed": "soon"}}),
+            json!({"order": {}}),
+            json!({"order": {"placed": true}}),
+        ] {
+            let binding = json!({"value_path": ["order", "placed"], "output_field": "out"});
+            assert!(run("date_format", binding, bad).is_err());
+        }
+        assert!(date("date_add", json!({"amount": 9_000, "unit": "year"})).is_err());
+    }
+
+    #[test]
+    fn hashes_and_encodings_are_written_as_text() {
+        let input = json!({"body": "abc", "row": {"b": 1, "a": [true, null]}, "token": "Zm9vYmFy"});
+        let value = |operation: &str, path: Value, rest: Value| {
+            let mut rest = rest;
+            rest["value_path"] = path;
+            rest["output_field"] = json!("out");
+            run(operation, rest, input.clone()).map(|output| output["out"].clone())
+        };
+        assert_eq!(
+            value("hash", json!(["body"]), json!({})).unwrap(),
+            json!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        assert_eq!(
+            value(
+                "hash",
+                json!(["body"]),
+                json!({"algorithm": "sha256", "encoding": "base64"})
+            )
+            .unwrap(),
+            json!("ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=")
+        );
+        // Something that is not text is hashed as its compact JSON, keys in order.
+        let row = HashAlgorithm::Sha512.digest(br#"{"a":[true,null],"b":1}"#);
+        assert_eq!(
+            value("hash", json!(["row"]), json!({"algorithm": "sha512"})).unwrap(),
+            json!(crate::transform_codec::hex_encode(&row))
+        );
+        // A keyed hash names the variable that holds the key; PATH is set wherever tests run.
+        let key = std::env::var("PATH").unwrap();
+        let keyed = HashAlgorithm::Sha256.hmac(key.as_bytes(), b"abc");
+        assert_eq!(
+            value("hash", json!(["body"]), json!({"key_env": "PATH"})).unwrap(),
+            json!(crate::transform_codec::hex_encode(&keyed))
+        );
+        assert!(
+            value(
+                "hash",
+                json!(["body"]),
+                json!({"key_env": "REDDINGTON_NO_SUCH_KEY_59"})
+            )
+            .is_err()
+        );
+        assert!(value("hash", json!(["missing"]), json!({})).is_err());
+
+        assert_eq!(
+            value(
+                "encode",
+                json!(["token"]),
+                json!({"codec": "base64_decode"})
+            )
+            .unwrap(),
+            json!("foobar")
+        );
+        assert_eq!(
+            value("encode", json!(["body"]), json!({"codec": "hex_encode"})).unwrap(),
+            json!("616263")
+        );
+        // Text only, and only text that decodes.
+        assert!(value("encode", json!(["row"]), json!({"codec": "base64_encode"})).is_err());
+        assert!(value("encode", json!(["body"]), json!({"codec": "hex_decode"})).is_err());
+
+        let first = run("uuid", json!({"output_field": "id"}), json!({})).unwrap();
+        let second = run("uuid", json!({"output_field": "id"}), json!({})).unwrap();
+        assert_eq!(first["id"].as_str().unwrap().len(), 36);
+        assert_ne!(first["id"], second["id"]);
+    }
+
+    #[test]
+    fn two_lists_are_joined_by_their_keys() {
+        let input = json!({
+            "orders": [
+                {"id": 1, "customer": "ana", "total": 30},
+                {"id": 2, "customer": "bo", "total": 5},
+                {"id": 3, "customer": "cy", "total": 9},
+                {"id": 4, "total": 1},
+                "loose"
+            ],
+            "customers": [
+                {"customer": "ana", "city": "Recife", "total": "kept from the second"},
+                {"customer": "bo", "city": "Lisboa"},
+                {"customer": "bo", "city": "Porto"},
+                {"customer": "di", "city": "Faro"},
+                {"customer": null, "city": "nowhere"}
+            ]
+        });
+        let merge = |mode: &str| {
+            let rest = json!({"array_path": ["orders"], "other_path": ["customers"], "mode": mode,
+                              "keys": ["customer"], "output_field": "out"});
+            run("merge_lists", rest, input.clone()).unwrap()
+        };
+        let ids = |rows: &Value| -> Vec<Value> {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row.get("id").cloned().unwrap_or(Value::Null))
+                .collect()
+        };
+
+        let combined = merge("combine");
+        assert_eq!(ids(&combined["out"]), [json!(1), json!(2), json!(2)]);
+        // Where both have a field, the second list's value is kept.
+        assert_eq!(
+            combined["out"][0],
+            json!({"id": 1, "customer": "ana", "city": "Recife", "total": "kept from the second"})
+        );
+        assert_eq!(combined["out"][2]["city"], json!("Porto"));
+        assert_eq!(
+            combined["transform_count"],
+            json!({"in": 5, "other": 5, "out": 3})
+        );
+
+        let enriched = merge("enrich");
+        assert_eq!(
+            ids(&enriched["out"]),
+            [
+                json!(1),
+                json!(2),
+                json!(2),
+                json!(3),
+                json!(4),
+                Value::Null
+            ]
+        );
+        assert_eq!(
+            enriched["out"][3],
+            json!({"id": 3, "customer": "cy", "total": 9})
+        );
+        assert_eq!(enriched["out"][5], json!("loose"));
+
+        assert_eq!(ids(&merge("keep_matches")["out"]), [json!(1), json!(2)]);
+        // A row without the key, and a row that is not an object, match nothing.
+        assert_eq!(
+            ids(&merge("keep_non_matches")["out"]),
+            [json!(3), json!(4), Value::Null]
+        );
+        assert_eq!(
+            merge("keep_matches")["out"][0],
+            json!({"id": 1, "customer": "ana", "total": 30})
+        );
+
+        let appended = run(
+            "merge_lists",
+            json!({"array_path": ["orders"], "other_path": ["customers"], "mode": "append"}),
+            input.clone(),
+        )
+        .unwrap();
+        // Without an output field the result takes the first list's place.
+        assert_eq!(appended["orders"].as_array().unwrap().len(), 10);
+        assert_eq!(appended["transform_count"]["out"], json!(10));
+
+        // Not a list on either side fails the step.
+        for (first, second) in [("orders", "missing"), ("missing", "customers")] {
+            let rest = json!({"array_path": [first], "other_path": [second], "mode": "append"});
+            assert!(run("merge_lists", rest, input.clone()).is_err());
+        }
+        // Many-to-many matches stop before they outgrow a step.
+        let many: Vec<Value> = (0..150).map(|_| json!({"k": 1})).collect();
+        let rest = json!({"array_path": ["a"], "other_path": ["b"], "mode": "combine", "keys": ["k"], "output_field": "out"});
+        assert!(run("merge_lists", rest, json!({"a": many.clone(), "b": many})).is_err());
+    }
+
+    #[test]
+    fn two_lists_are_compared_row_by_row() {
+        let input = json!({
+            "before": [{"sku": "a", "price": 1}, {"sku": "b", "price": 2}, {"sku": "c", "price": 3}, {"note": "no sku"}],
+            "after": [{"sku": "b", "price": 2}, {"sku": "c", "price": 4}, {"sku": "d", "price": 5}, {"sku": null}]
+        });
+        let rest = json!({"array_path": ["before"], "other_path": ["after"], "keys": ["sku"], "output_field": "changes"});
+        let output = run("compare_lists", rest, input).unwrap();
+        assert_eq!(
+            output["changes"],
+            json!({
+                "only_in_first": [{"sku": "a", "price": 1}, {"note": "no sku"}],
+                "only_in_second": [{"sku": "d", "price": 5}, {"sku": null}],
+                "same": [{"sku": "b", "price": 2}],
+                "different": [{"first": {"sku": "c", "price": 3}, "second": {"sku": "c", "price": 4}}]
+            })
+        );
+        assert_eq!(
+            output["transform_count"],
+            json!({"in": 4, "other": 4, "only_in_first": 2, "only_in_second": 2, "same": 1, "different": 1})
+        );
+        // The lists themselves are left as they were.
+        assert_eq!(output["before"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn the_newer_operations_say_what_they_need() {
+        let refused = |operation: &str, rest: Value| {
+            let mut document = rest.as_object().cloned().unwrap_or_default();
+            document.insert("operation".into(), json!(operation));
+            match serde_json::from_value::<TransformBinding>(Value::Object(document)) {
+                Ok(binding) => binding.validate().is_err(),
+                Err(_) => true,
+            }
+        };
+        let value = json!({"value_path": ["at"], "output_field": "out"});
+        let with = |extra: Value| {
+            let mut merged = value.clone();
+            for (key, item) in extra.as_object().unwrap() {
+                merged[key] = item.clone();
+            }
+            merged
+        };
+        assert!(!refused("date_format", value.clone()));
+        assert!(refused("date_format", json!({"output_field": "out"})));
+        assert!(refused("date_format", json!({"value_path": ["at"]})));
+        assert!(refused("date_format", with(json!({"format": ""}))));
+        assert!(refused(
+            "date_format",
+            with(json!({"format": "y".repeat(65)}))
+        ));
+        assert!(refused(
+            "date_format",
+            with(json!({"utc_offset": "America/Recife"}))
+        ));
+        assert!(refused("date_add", value.clone()));
+        assert!(refused("date_add", with(json!({"amount": 1}))));
+        assert!(refused(
+            "date_add",
+            with(json!({"amount": 1.5, "unit": "day"}))
+        ));
+        assert!(refused(
+            "date_add",
+            with(json!({"amount": 1, "unit": "fortnight"}))
+        ));
+        assert!(!refused(
+            "date_add",
+            with(json!({"amount": 1, "unit": "days"}))
+        ));
+        assert!(refused("date_diff", with(json!({"unit": "day"}))));
+        assert!(refused("date_extract", value.clone()));
+        assert!(refused("date_extract", with(json!({"part": "era"}))));
+        assert!(refused("date_round", value.clone()));
+        assert!(refused(
+            "date_round",
+            with(json!({"unit": "day", "rounding": "sideways"}))
+        ));
+        assert!(!refused("date_now", json!({"output_field": "now"})));
+        assert!(refused("date_now", json!({})));
+        assert!(!refused("hash", value.clone()));
+        assert!(refused("hash", with(json!({"algorithm": "md5"}))));
+        assert!(refused("hash", with(json!({"key_env": "not a name"}))));
+        assert!(refused(
+            "hash",
+            with(json!({"key": "a literal key is not a field"}))
+        ));
+        assert!(refused("encode", value.clone()));
+        assert!(refused("encode", with(json!({"codec": "rot13"}))));
+        assert!(!refused("uuid", json!({"output_field": "id"})));
+        assert!(refused("uuid", json!({"output_field": "not a name"})));
+        let lists = json!({"array_path": ["a"], "other_path": ["b"]});
+        let lists_with = |extra: Value| {
+            let mut merged = lists.clone();
+            for (key, item) in extra.as_object().unwrap() {
+                merged[key] = item.clone();
+            }
+            merged
+        };
+        assert!(refused("merge_lists", lists.clone()));
+        assert!(!refused(
+            "merge_lists",
+            lists_with(json!({"mode": "append"}))
+        ));
+        assert!(refused(
+            "merge_lists",
+            lists_with(json!({"mode": "combine"}))
+        ));
+        assert!(refused(
+            "merge_lists",
+            lists_with(json!({"mode": "combine", "keys": []}))
+        ));
+        assert!(!refused(
+            "merge_lists",
+            lists_with(json!({"mode": "combine", "keys": ["id"]}))
+        ));
+        assert!(refused(
+            "merge_lists",
+            json!({"array_path": ["a"], "mode": "append"})
+        ));
+        assert!(refused(
+            "merge_lists",
+            lists_with(json!({"mode": "append", "output_field": "not a name"}))
+        ));
+        assert!(refused(
+            "compare_lists",
+            lists_with(json!({"keys": ["id"]}))
+        ));
+        assert!(!refused(
+            "compare_lists",
+            lists_with(json!({"keys": ["id"], "output_field": "changes"}))
+        ));
+        assert!(refused(
+            "compare_lists",
+            lists_with(json!({"output_field": "changes"}))
+        ));
+
+        for operation in [
+            "date_now",
+            "date_format",
+            "date_add",
+            "date_diff",
+            "date_extract",
+            "date_round",
+            "hash",
+            "encode",
+            "uuid",
+            "merge_lists",
+            "compare_lists",
+        ] {
+            let op: TransformOp = serde_json::from_value(json!(operation)).unwrap();
+            assert_eq!(op.min_schema(), VALUE_VERSION, "{operation}");
+            assert_eq!(op.as_str(), operation);
+        }
+        // The older operations keep the schema they had.
+        let sort: TransformOp = serde_json::from_value(json!("sort")).unwrap();
+        assert_eq!(
+            (sort.min_schema(), TransformOp::Pick.min_schema()),
+            (LIST_VERSION, IR_VERSION)
+        );
     }
 }

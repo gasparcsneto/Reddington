@@ -1943,13 +1943,23 @@ function storeHttp() {
 
 // List operations arrived with workflow schema 27; the older ones need 14.
 const LIST_OPERATIONS = new Set(['sort', 'limit', 'dedupe', 'summarize', 'split_out'])
+// Dates, hashes, encodings and two-list operations arrived with schema 28.
+const VALUE_OPERATIONS = new Set(['date_now', 'date_format', 'date_add', 'date_diff', 'date_extract', 'date_round', 'hash', 'encode', 'uuid', 'merge_lists', 'compare_lists'])
+const READS_VALUE = new Set(['date_format', 'date_add', 'date_diff', 'date_extract', 'date_round', 'hash', 'encode'])
+const WRITES_DATE = new Set(['date_now', 'date_format', 'date_add', 'date_round'])
+const TWO_LISTS = new Set(['merge_lists', 'compare_lists'])
 
 // Only the fields the chosen operation reads are shown.
 function showTransformFields(operation) {
   for (const label of document.querySelectorAll('#transform-fields [data-transform-ops]')) {
     label.hidden = !label.dataset.transformOps.split(' ').includes(operation)
   }
-  byId('transform-keys-label').textContent = operation === 'dedupe' ? 'Compare by fields JSON (empty: whole item)' : 'Pick keys JSON'
+  byId('transform-keys-label').textContent = operation === 'dedupe' ? 'Compare by fields JSON (empty: whole item)'
+    : TWO_LISTS.has(operation) ? 'Match rows on fields JSON' : 'Pick keys JSON'
+  byId('transform-array-path-label').textContent = TWO_LISTS.has(operation) ? 'First list path JSON' : 'Array path JSON'
+  byId('transform-other-path-label').textContent = operation === 'date_diff' ? 'End date path JSON' : 'Second list path JSON'
+  byId('transform-value-path-label').textContent = operation === 'date_diff' ? 'Start date path JSON'
+    : operation === 'hash' ? 'Path of what to hash, JSON' : operation === 'encode' ? 'Text path JSON' : 'Date path JSON'
   byId('transform-field-label').textContent = { sort: 'Sort by field (empty: the item itself)', split_out: 'List field to split' }[operation] ?? 'Filter field'
 }
 
@@ -1957,7 +1967,7 @@ function showTransformFields(operation) {
 byId('transform-operation')?.addEventListener('change', event => {
   const operation = event.target.value
   // A list goes back where it came from unless a name is given: drop the older default name.
-  if (LIST_OPERATIONS.has(operation) && byId('transform-output').value.trim() === 'transformed') byId('transform-output').value = ''
+  if ((LIST_OPERATIONS.has(operation) || operation === 'merge_lists') && byId('transform-output').value.trim() === 'transformed') byId('transform-output').value = ''
   showTransformFields(operation)
   // The canvas is not redrawn while the node editor is open; keep the node's badge true.
   const badge = document.querySelector('#nodes .graph-node[aria-pressed="true"] [data-badge="transform-operation"]')
@@ -1975,12 +1985,25 @@ function fillTransformInspector(node) {
   byId('transform-matcher').value = binding.matcher ?? 'equals'
   byId('transform-value').value = binding.value === undefined ? '' : JSON.stringify(binding.value)
   byId('transform-defaults').value = binding.defaults ? JSON.stringify(binding.defaults, null, 2) : ''
-  byId('transform-output').value = binding.output_field ?? (LIST_OPERATIONS.has(binding.operation) ? '' : 'transformed')
+  byId('transform-output').value = binding.output_field ?? (LIST_OPERATIONS.has(binding.operation) || binding.operation === 'merge_lists' ? '' : 'transformed')
   byId('transform-order').value = binding.order ?? 'asc'
   byId('transform-count').value = binding.count ?? 10
   byId('transform-from').value = binding.from ?? 'first'
   byId('transform-group-by').value = binding.group_by ?? ''
   byId('transform-aggregations').value = binding.aggregations ? JSON.stringify(binding.aggregations, null, 2) : ''
+  byId('transform-value-path').value = binding.value_path ? JSON.stringify(binding.value_path) : ''
+  byId('transform-other-path').value = binding.other_path ? JSON.stringify(binding.other_path) : ''
+  byId('transform-mode').value = binding.mode ?? 'append'
+  byId('transform-amount').value = binding.amount ?? 1
+  byId('transform-unit').value = { seconds: 'second', minutes: 'minute', hours: 'hour', days: 'day', weeks: 'week', months: 'month', years: 'year' }[binding.unit] ?? binding.unit ?? 'day'
+  byId('transform-part').value = binding.part ?? 'year'
+  byId('transform-rounding').value = binding.rounding ?? 'down'
+  byId('transform-format').value = binding.format ?? ''
+  byId('transform-utc-offset').value = binding.utc_offset ?? ''
+  byId('transform-algorithm').value = binding.algorithm ?? 'sha256'
+  byId('transform-encoding').value = binding.encoding ?? 'hex'
+  byId('transform-key-env').value = binding.key_env ?? ''
+  byId('transform-codec').value = binding.codec ?? 'base64_encode'
   showTransformFields(binding.operation ?? 'pick')
 }
 
@@ -2156,12 +2179,35 @@ function storeTransform() {
     }
     if (operation === 'split_out') next.field = field
   }
+  if (VALUE_OPERATIONS.has(operation)) {
+    const optional = (id) => byId(id).value.trim()
+    if (READS_VALUE.has(operation)) next.value_path = readJsonField('transform-value-path', [])
+    if (operation === 'date_diff' || TWO_LISTS.has(operation)) next.other_path = readJsonField('transform-other-path', [])
+    if (TWO_LISTS.has(operation)) {
+      next.array_path = readJsonField('transform-array-path', ['items'])
+      const keys = readJsonField('transform-keys', null)
+      if (Array.isArray(keys) && keys.length) next.keys = keys
+    }
+    if (operation === 'merge_lists') next.mode = byId('transform-mode').value
+    if (operation === 'date_add') next.amount = Math.trunc(Number(byId('transform-amount').value) || 0)
+    if (['date_add', 'date_diff', 'date_round'].includes(operation)) next.unit = byId('transform-unit').value
+    if (operation === 'date_extract') next.part = byId('transform-part').value
+    if (operation === 'date_round') next.rounding = byId('transform-rounding').value
+    if (WRITES_DATE.has(operation) && optional('transform-format')) next.format = optional('transform-format')
+    if ((WRITES_DATE.has(operation) || operation === 'date_extract') && optional('transform-utc-offset')) next.utc_offset = optional('transform-utc-offset')
+    if (operation === 'hash') {
+      next.algorithm = byId('transform-algorithm').value
+      next.encoding = byId('transform-encoding').value
+      if (optional('transform-key-env')) next.key_env = optional('transform-key-env')
+    }
+    if (operation === 'encode') next.codec = byId('transform-codec').value
+  }
   const output = byId('transform-output').value.trim()
   if (output) next.output_field = output
   showTransformFields(operation)
   if (JSON.stringify(node.transform) !== JSON.stringify(next)) ergonomics?.record()
   node.transform = next
-  bumpSchema(LIST_OPERATIONS.has(operation) ? 27 : 14)
+  bumpSchema(VALUE_OPERATIONS.has(operation) ? 28 : LIST_OPERATIONS.has(operation) ? 27 : 14)
   markDirty()
 }
 

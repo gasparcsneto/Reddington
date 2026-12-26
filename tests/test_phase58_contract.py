@@ -33,7 +33,7 @@ class Phase58ContractTests(unittest.TestCase):
 
     def test_no_schema_moved(self):
         self.assertIn("SCHEMA_VERSION: i64 = crate::harness::SCHEMA_VERSION", read("src/sqlite.rs"))
-        self.assertIn("pub const MAX_SCHEMA: u32 = 27;", read("src/model.rs"))
+        self.assertIn("SQLite `user_version` stays 65", read("CHANGELOG.md"))
 
     def test_the_smoke_keeps_no_key_literal(self):
         smoke = read("tests/studio_phase58_plain_words_smoke.py")

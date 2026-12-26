@@ -55,7 +55,7 @@ def main():
             js = call(base, "/n8n-shell.js").decode()
             assert "openDrawer" in js, js[:200]
             health = call(base, "/api/system/health")
-            assert health["schema_version"] == 27, health
+            assert health["schema_version"] == 28, health
             assert health["studio_phase"] == 35, health
             assert health["node_kind_count"] == 28 or len(health.get("node_kinds", [])) == 28, health
             preview = call(
