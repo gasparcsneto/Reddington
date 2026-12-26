@@ -14,11 +14,11 @@ class Phase49ContractTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS run_token_chunks", relay)
         self.assertIn("pub fn purge_run_token_chunks(", relay)
         sqlite = (ROOT / "src" / "sqlite.rs").read_text()
-        # Phase 53 added the newest migration; the relay keeps its own version.
-        self.assertIn("SCHEMA_VERSION: i64 = crate::sandbox::SCHEMA_VERSION", sqlite)
+        # Phase 54 added the newest migration; the relay keeps its own version.
+        self.assertIn("SCHEMA_VERSION: i64 = crate::compute::SCHEMA_VERSION", sqlite)
         self.assertLess(sqlite.index("crate::studio_packages::migrate(&tx)?"), sqlite.index("crate::run_token_relay::migrate(&tx)?"))
         durable = (ROOT / "tests" / "durable.rs").read_text()
-        self.assertIn("const CURRENT_SCHEMA_VERSION: i64 = 62;", durable)
+        self.assertIn("const CURRENT_SCHEMA_VERSION: i64 = 63;", durable)
 
     def test_only_a_worker_process_writes_and_the_server_republishes(self):
         main = (ROOT / "src" / "main.rs").read_text()

@@ -135,6 +135,42 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         arguments: r#"{"id": "skill-id", "version": 1}"#,
         effect: Effect::Write,
     },
+    ToolSpec {
+        id: "compute_hosts",
+        description: "List the compute hosts (remote machines, some with GPUs) and whether a session is open on each.",
+        arguments: r#"{}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "compute_request",
+        description: "Ask a person to open a session on a compute host. Only a person can grant it.",
+        arguments: r#"{"host": "host-id", "reason": "why", "minutes": 60}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "compute_run",
+        description: "Run a command on a compute host with an open session (full_access only). detach=true starts a long job.",
+        arguments: r#"{"host": "host-id", "command": "sh command", "timeout_s": 30, "detach": false}"#,
+        effect: Effect::Exec,
+    },
+    ToolSpec {
+        id: "compute_logs",
+        description: "Read the tail of a detached job's output and whether it still runs.",
+        arguments: r#"{"host": "host-id", "job": "job id from compute_run", "lines": 40}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "compute_push",
+        description: "Copy a file from the agent workspace to the session's folder on a compute host.",
+        arguments: r#"{"host": "host-id", "local": "relative file", "remote": "relative file"}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
+        id: "compute_pull",
+        description: "Copy a file from the session's folder on a compute host into the agent workspace.",
+        arguments: r#"{"host": "host-id", "remote": "relative file", "local": "relative file"}"#,
+        effect: Effect::Write,
+    },
 ];
 
 pub fn spec(id: &str) -> Option<&'static ToolSpec> {
@@ -154,9 +190,10 @@ pub fn permits(tool: &ToolSpec, mode: PermissionMode) -> Result<()> {
     match (tool.effect, mode) {
         (_, PermissionMode::Plan) => Err(Error::Invalid("plan mode does not run tools".into())),
         (Effect::Exec, PermissionMode::FullAccess) => Ok(()),
-        (Effect::Exec, _) => Err(Error::Invalid(
-            "shell_run requires the full_access permission mode".into(),
-        )),
+        (Effect::Exec, _) => Err(Error::Invalid(format!(
+            "{} requires the full_access permission mode",
+            tool.id
+        ))),
         _ => Ok(()),
     }
 }

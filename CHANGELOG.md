@@ -6,9 +6,18 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 60.
+Workflows use schema-26 (28 Studio node kinds). SQLite `user_version` is 63.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Compute hosts over SSH (Phase 54)
+- A machine the owner already has (a GPU box, a server) can be registered under Explorer > Integrations > Compute hosts: host, port, user, the NAME of the variable that holds the private key's path, and the host's public key, pinned after a person compares its fingerprint.
+- Nothing runs on a host outside a session: a window of time a person opens in the Studio. An agent can ask for one (`compute_request`) and cannot open it. A session ends by a person, by its time, or by idleness, and what it left running on the host is stopped; if the server was down then, the next start does it.
+- Six agent tools: `compute_hosts`, `compute_request`, `compute_run` (`full_access` only; `detach` for long jobs), `compute_logs`, `compute_push`, `compute_pull`. API under `/api/compute` (hosts: owner; sessions: editor).
+- Uses the system's `ssh` client, with no configuration file, agent, password or forwarding, and only the pinned host key. The Docker image now installs `openssh-client`.
+- Changed: sections of the Integrations hub stay open across a reload, and long values wrap inside its rows.
+- Not included: a provider account that rents GPUs by the hour (next phase), a dedicated canvas node (agents use the tools), isolation on the remote machine (commands run as the registered user). See section 11 of `docs/OPERATIONAL_PROTECTION.md`.
+- SQLite `user_version` is 63 (`compute_hosts`, `compute_sessions`); workflows stay on `schema-26`.
 
 ### Agent sandboxes per run (Phase 53)
 - An agent's file and shell tools can work in a sandbox of its run instead of the one shared folder: "Tool workspace" in the agent's editor (`"sandbox": "run"`), or `REDDINGTON_SANDBOX_SCOPE=run` for every agent.
@@ -38,7 +47,7 @@ Each phase landed as one pull request with its own smoke test in
 - Token streams (run, chat, Arena) end when their session is revoked.
 - Live text from worker processes is fenced by attempt: a worker that lost its lease cannot write into the attempt that replaced it. The relay queue, its batches and the server's live text are bounded; a cut-short preview is flagged with a `gap` event and a retried node with `node_begin`. The stored output is never affected.
 - Relayed text and expired cache entries are deleted on a timer, also on an idle system and after a restart. Backups carry no relayed text.
-- New limits (`REDDINGTON_STREAM_*`, `REDDINGTON_JANITOR_SECS`) and a `protection` section in `/api/system/health`. SQLite `user_version` 60.
+- New limits (`REDDINGTON_STREAM_*`, `REDDINGTON_JANITOR_SECS`) and a `protection` section in `/api/system/health`. SQLite `user_version` is 60.
 - Measured: streams through worker processes end about 0.25 s sooner; first text arrives 30–60 ms sooner or 16–29 ms later depending on the model's timing; the queue runtime shows no difference outside noise; each process uses about 2 MiB more memory.
 
 ### Fixed

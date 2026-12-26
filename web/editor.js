@@ -2407,7 +2407,9 @@ async function loadAgentToolCatalog() {
     agentToolCatalog.workspace_configured ? null : 'file tools need REDDINGTON_AGENT_WORKSPACE',
     agentToolCatalog.shell_enabled ? null : 'shell_run needs REDDINGTON_AGENT_SHELL=1',
   ].filter(Boolean)
-  hint.textContent = `Available: ${names}.${gates.length ? ` Off on this server: ${gates.join('; ')}.` : ''}`
+  const compute = agentToolCatalog.tools.some(tool => tool.id === 'compute_run')
+    ? ' The compute_* tools reach a remote machine only while a person keeps a session open on it (Explorer > Integrations > Compute hosts).' : ''
+  hint.textContent = `Available: ${names}.${gates.length ? ` Off on this server: ${gates.join('; ')}.` : ''}${compute}`
   // What a sandbox of the run means here: only as much as this server can give.
   const isolation = agentToolCatalog.sandbox
   if (!isolation) return
