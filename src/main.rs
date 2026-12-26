@@ -3146,6 +3146,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             headless = Some(run_cli::parse(rest).unwrap_or_else(|error| run_cli::abort(&error)));
             false
         }
+        [command, id, role, flag] if command == "auth-entry" && flag == "--write" => {
+            match identity::write_member_entry(id, role) {
+                Ok(written) => {
+                    println!("{}", serde_json::to_string_pretty(&written)?);
+                    eprintln!(
+                        "Give the token to {id}; it is not stored. A running server takes the member in when an owner reloads the members (Studio > Audit)."
+                    );
+                    return Ok(());
+                }
+                Err(message) => {
+                    eprintln!("reddington auth-entry <id> <owner|editor|viewer> --write: {message}");
+                    std::process::exit(64);
+                }
+            }
+        }
         [command, id, role] if command == "auth-entry" => {
             match identity::new_member_entry(id, role) {
                 Ok(entry) => {

@@ -624,7 +624,7 @@ The existing `profile` role (one agent profile's goals, routines and memory) is 
 
 **One policy, closed by default.** `src/access_roles.rs` holds a single table of route prefixes with the role needed to read and to write; the `authorize` middleware applies it to every protected route. A route that is not in the table needs the owner, so a new endpoint is closed to editors and viewers until it is listed. A refused request answers `403` with `Your role is <role>; this action needs the <role> role`. Limits to know about: an editor is a trusted role — a workflow can call models, HTTP endpoints and (when the server enables them) code and agent tools, and an editor can run any workflow. Viewers can read configuration screens, which show the **names** of environment variables and whether they are set, never their values.
 
-**Members.** Create an entry with `reddington auth-entry <id> <owner|editor|viewer>`: it prints a fresh sign-in token (shown once, hand it to that person) and the entry to append to the JSON list in the auth file, which stores only the token's SHA-256. The file must be private (`chmod 600`), holds up to 32 principals and needs at least one owner; the server reads it at start, so restart after editing. `GET /api/access` tells any member who they are and what they may do (`role`, `can.read|edit|admin`); `GET /api/access/members` lists members and whether each is signed in (owner only, no verifier or token).
+**Members.** Create an entry with `reddington auth-entry <id> <owner|editor|viewer>`: it prints a fresh sign-in token (shown once, hand it to that person) and the entry to append to the JSON list in the auth file, which stores only the token's SHA-256. The file must be private (`chmod 600`), holds up to 32 principals and needs at least one owner; the server reads it at start; after editing, restart or reload the members (see Phase 47). `GET /api/access` tells any member who they are and what they may do (`role`, `can.read|edit|admin`); `GET /api/access/members` lists members and whether each is signed in (owner only, no verifier or token).
 
 **Audit actor.** Every audit event now records who made the change: the member id and role, `local-operator` / `owner` when sign-in is off, or `system` for changes made by workers, schedules and inbound webhooks. Events written before this version are attributed to `local-operator`. `GET /api/audit` accepts `actor=<id>`, free-text search covers the actor, and the CSV export ends with `actor,actor_role`. In the Studio the sign-out button shows the member and role, a viewer's Save and Execute controls are inactive, and **Explorer > Audit** shows the actor on each event and, for the owner, the member list.
 
@@ -701,3 +701,26 @@ No schema change: SQLite `user_version` stays 58 and workflows stay on schema-26
 - A `media` node without a fixed `file_id` reads the attachments; a node with a `file_id` keeps using that file.
 - A missing or oversized file, or an `input.attachments` that is not a list, stops the command with exit code 64 before any run starts.
 - Every invocation stores the file again: the vault keeps one entry per attach, as it does for repeated Studio uploads.
+
+## Phase 47 manage members without a restart
+
+No schema change: SQLite `user_version` stays 58 and workflows stay on schema-26. This applies only when sign-in is on (`REDDINGTON_AUTH_FILE`).
+
+Until now a member or role change meant editing the sign-in file by hand and restarting the server. Now an owner does it while the server runs:
+
+| Action | How |
+| --- | --- |
+| Add a member | On the server's machine: `reddington auth-entry <id> <owner\|editor\|viewer> --write`. It appends the member to the sign-in file (creating it, private to its owner, for the first owner) and prints the one-time token. Then press **Reload members** |
+| Reload the file | Studio: Audit tab > Manage members > **Reload members**, or `POST /api/access/members/reload` |
+| Change a role | The role menu beside the member, or `PATCH /api/access/members/{id}` with `{"role": "editor"}` |
+| Remove a member | **Remove**, then **Confirm remove**, or `DELETE /api/access/members/{id}` |
+
+Rules:
+
+- **Tokens never travel over HTTP.** The API changes roles and removes members; it never creates or returns a token. A new token exists only in the terminal where `auth-entry` ran, and the file stores its SHA-256.
+- Only an owner can use these routes. Nobody can change or remove their own membership, so at least one owner always remains.
+- A member whose role or token changed, or who was removed, is signed out at once and must sign in again. Other sessions continue.
+- Role changes and removals rewrite the sign-in file in one step, keeping it private (`0600`). The server needs write access to that file's folder; if it has none, the change is refused and nothing changes.
+- A file that is not valid, is readable by other users, has no owner, or would drop the owner who is reloading it is refused, and the running members stay as they were.
+- Profile principals and memory-sharing settings still change only at restart.
+- Every change is recorded in the audit log with the owner who made it.

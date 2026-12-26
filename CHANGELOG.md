@@ -14,6 +14,9 @@ Each phase landed as one pull request with its own smoke test in
 - Browser audit of the Studio's critical flows (`tests/studio_release_e2e.py`), run in CI.
 - Measured runtime figures in `docs/RELEASE_READINESS.md`, with the checklist of what is left before a release.
 
+### Member management (Phase 47)
+- Owners change roles, remove members and reload the sign-in file from the Studio, with no restart. `reddington auth-entry <id> <role> --write` appends a new member to the file.
+
 ### Headless attachments (Phase 45)
 - `reddington run --attach FILE` stores local files in the File Vault and passes them to the run as `input.attachments`.
 
@@ -53,4 +56,4 @@ Each phase landed as one pull request with its own smoke test in
 - Discord has no native inbound; it needs a relay bot.
 - Packages are integrity-checked but not signed.
 - ACP providers are not available in direct chat.
-- Members and roles are edited in the auth file and need a restart.
+- New members are created with the CLI on the server's machine (no token travels over HTTP); roles are per instance, not per workspace.

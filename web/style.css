@@ -724,3 +724,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 body[data-role="viewer"] #save,
 body[data-role="viewer"] #run { opacity: .45; pointer-events: none; }
 .audit-members { margin: 6px 0; }
+.audit-member-admin { margin: 0 0 8px; font-size: .8rem; }
+.audit-member-admin > summary { cursor: pointer; }
+.audit-member-row { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; margin: 4px 0; }
+.audit-member-row select, .audit-member-row button { width: auto; }

@@ -18,8 +18,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs::File;
 use std::io::Read;
+use std::io::Write as _;
+use std::path::{Path as FilePath, PathBuf};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -48,6 +50,7 @@ struct Principal {
     profile: Option<String>,
 }
 
+#[derive(Clone)]
 struct Account {
     principal: Principal,
     verifier: DigestBytes,
@@ -142,9 +145,110 @@ impl Access {
 }
 
 pub struct Identity {
-    accounts: HashMap<String, Account>,
+    /// Studio members can change while the server runs; see `reload_members`.
+    accounts: RwLock<HashMap<String, Account>>,
+    /// Profile principals are wired into other services at start and never change after it.
+    profiles: Vec<String>,
     memory_members: Vec<MemoryMember>,
     sessions: Mutex<HashMap<DigestBytes, Session>>,
+    /// Serialises edits of the sign-in file.
+    editing: Mutex<()>,
+}
+
+/// Why a change to the members was not made.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MemberError {
+    Missing,
+    Refused(String),
+}
+
+impl From<&str> for MemberError {
+    fn from(message: &str) -> Self {
+        Self::Refused(message.to_owned())
+    }
+}
+
+impl From<String> for MemberError {
+    fn from(message: String) -> Self {
+        Self::Refused(message)
+    }
+}
+
+const MAX_AUTH_BYTES: u64 = 16_384;
+
+fn auth_path() -> Result<PathBuf, String> {
+    std::env::var_os("REDDINGTON_AUTH_FILE")
+        .map(PathBuf::from)
+        .ok_or_else(|| "sign-in is not configured (REDDINGTON_AUTH_FILE is unset)".to_owned())
+}
+
+/// Reads the sign-in file, refusing one that other users of the machine can read.
+fn read_auth_file(path: &FilePath) -> Result<Vec<u8>, String> {
+    let file =
+        File::open(path).map_err(|error| format!("cannot open the sign-in file: {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("cannot read the sign-in file: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err("operator configuration must have private file permissions".into());
+        }
+    }
+    if !metadata.is_file() || metadata.len() > MAX_AUTH_BYTES {
+        return Err("operator configuration must be a regular file of at most 16 KiB".into());
+    }
+    let mut data = Vec::new();
+    file.take(MAX_AUTH_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| format!("cannot read the sign-in file: {error}"))?;
+    if data.len() as u64 > MAX_AUTH_BYTES {
+        return Err("operator configuration exceeds 16 KiB".into());
+    }
+    Ok(data)
+}
+
+/// Replaces the sign-in file in one step, private to its owner.
+fn write_auth_file(path: &FilePath, entries: &[serde_json::Value]) -> Result<(), String> {
+    let mut data = serde_json::to_vec_pretty(entries).map_err(|error| error.to_string())?;
+    data.push(b'\n');
+    if data.len() as u64 > MAX_AUTH_BYTES {
+        return Err("the sign-in file would exceed 16 KiB".into());
+    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".tmp-{}", std::process::id()));
+    let temp = path.with_file_name(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options.open(&temp).and_then(|mut file| {
+        file.write_all(&data)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written.map_err(|error| format!("the sign-in file could not be written: {error}"))
+}
+
+fn parse_entries(entries: &[serde_json::Value]) -> Result<Vec<AccountConfig>, String> {
+    serde_json::from_value(serde_json::Value::Array(entries.to_vec()))
+        .map_err(|_| "invalid operator configuration JSON".to_owned())
+}
+
+fn stored_role(role: &str) -> Result<&'static str, String> {
+    match role {
+        "owner" | "operator" => Ok("operator"),
+        "editor" => Ok("editor"),
+        "viewer" => Ok("viewer"),
+        _ => Err("the role must be owner, editor or viewer".into()),
+    }
 }
 
 fn hex_digest(value: &str) -> Option<DigestBytes> {
@@ -352,33 +456,14 @@ impl Identity {
     }
 
     pub fn configured_profiles(&self) -> Vec<&str> {
-        self.accounts
-            .values()
-            .filter_map(|account| account.principal.profile.as_deref())
-            .collect()
+        self.profiles.iter().map(String::as_str).collect()
     }
 
     pub fn load() -> Result<Config, Box<dyn std::error::Error>> {
-        let Some(path) = std::env::var_os("REDDINGTON_AUTH_FILE") else {
+        if std::env::var_os("REDDINGTON_AUTH_FILE").is_none() {
             return Ok(None);
-        };
-        let file = File::open(path)?;
-        let metadata = file.metadata()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if metadata.permissions().mode() & 0o077 != 0 {
-                return Err("operator configuration must have private file permissions".into());
-            }
         }
-        if !metadata.is_file() || metadata.len() > 16_384 {
-            return Err("operator configuration must be a regular file of at most 16 KiB".into());
-        }
-        let mut data = Vec::new();
-        file.take(16_385).read_to_end(&mut data)?;
-        if data.len() > 16_384 {
-            return Err("operator configuration exceeds 16 KiB".into());
-        }
+        let data = read_auth_file(&auth_path()?)?;
         let configs: Vec<AccountConfig> =
             serde_json::from_slice(&data).map_err(|_| "invalid operator configuration JSON")?;
         Ok(Some(Arc::new(Self::from_accounts(configs)?)))
@@ -442,10 +527,16 @@ impl Identity {
         {
             return Err("configure at least one operator");
         }
+        let profiles = accounts
+            .values()
+            .filter_map(|account: &Account| account.principal.profile.clone())
+            .collect();
         Ok(Self {
-            accounts,
+            accounts: RwLock::new(accounts),
+            profiles,
             memory_members,
             sessions: Mutex::default(),
+            editing: Mutex::default(),
         })
     }
 
@@ -510,12 +601,7 @@ pub fn new_member_entry(id: &str, role: &str) -> Result<serde_json::Value, Strin
     if !valid_id(id) || matches!(id, "dispatcher" | "local-operator") {
         return Err("the member id must be 1-64 letters, digits, '-' or '_'".into());
     }
-    let role = match role {
-        "owner" | "operator" => "operator",
-        "editor" => "editor",
-        "viewer" => "viewer",
-        _ => return Err("the role must be owner, editor or viewer".into()),
-    };
+    let role = stored_role(role)?;
     let mut bytes = [0; 32];
     File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
@@ -532,6 +618,28 @@ pub fn new_member_entry(id: &str, role: &str) -> Result<serde_json::Value, Strin
         "token": token,
         "entry": {"id": id, "role": role, "profile": null, "token_sha256": verifier, "memory_affiliation": null},
     }))
+}
+
+/// Creates a member and appends it to the sign-in file (creating the file for
+/// the first owner). Returns the one-time token and the file path; a running
+/// server takes the member in when an owner reloads the members.
+pub fn write_member_entry(id: &str, role: &str) -> Result<serde_json::Value, String> {
+    let path = auth_path()?;
+    let mut entries: Vec<serde_json::Value> = if path.exists() {
+        serde_json::from_slice(&read_auth_file(&path)?)
+            .map_err(|_| "invalid operator configuration JSON".to_owned())?
+    } else {
+        Vec::new()
+    };
+    let mut made = new_member_entry(id, role)?;
+    entries.push(made["entry"].take());
+    Identity::from_accounts(parse_entries(&entries)?).map_err(|message| match message {
+        "invalid or repeated principal" => format!("a member called {id} already exists"),
+        "configure at least one operator" => "the first member must be an owner".to_owned(),
+        other => other.to_owned(),
+    })?;
+    write_auth_file(&path, &entries)?;
+    Ok(json!({ "token": made["token"], "id": id, "role": role, "file": path }))
 }
 
 fn studio_role(role: Role) -> Option<StudioRole> {
@@ -557,8 +665,11 @@ impl Identity {
                     .collect()
             },
         );
-        let mut members: Vec<_> = self
+        let accounts = self
             .accounts
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut members: Vec<_> = accounts
             .values()
             .map(|account| {
                 let principal = &account.principal;
@@ -572,6 +683,152 @@ impl Identity {
             .collect();
         members.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
         members
+    }
+}
+
+impl Identity {
+    /// Swaps in the Studio members `configs` describes. `commit` runs after
+    /// every check has passed and before anything changes in memory. Sessions
+    /// of members that were removed or whose role or token changed are ended.
+    fn adopt(
+        &self,
+        configs: Vec<AccountConfig>,
+        actor: &str,
+        commit: impl FnOnce() -> Result<(), String>,
+    ) -> Result<serde_json::Value, MemberError> {
+        let next = Self::from_accounts(configs)?;
+        let next_accounts = next
+            .accounts
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let profile_view = |accounts: &HashMap<String, Account>| {
+            accounts
+                .values()
+                .filter(|account| account.principal.role == Role::Profile)
+                .map(|account| {
+                    (
+                        account.principal.id.clone(),
+                        account.principal.profile.clone(),
+                        account.verifier,
+                    )
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        let sharing = |members: &[MemoryMember]| {
+            members
+                .iter()
+                .map(|member| {
+                    (
+                        member.principal.clone(),
+                        member.profile.clone(),
+                        member.affiliation.clone(),
+                    )
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        let mut current = self
+            .accounts
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if profile_view(&current) != profile_view(&next_accounts)
+            || sharing(&self.memory_members) != sharing(&next.memory_members)
+        {
+            return Err(
+                "profile principals and memory sharing change only when the server restarts".into(),
+            );
+        }
+        if !next_accounts
+            .get(actor)
+            .is_some_and(|account| account.principal.role == Role::Operator)
+        {
+            return Err("you must remain an owner".into());
+        }
+        let (mut added, mut removed, mut changed) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, account) in current.iter() {
+            match next_accounts.get(id) {
+                None => removed.push(id.clone()),
+                Some(next)
+                    if next.principal.role != account.principal.role
+                        || next.verifier != account.verifier =>
+                {
+                    changed.push(id.clone());
+                }
+                Some(_) => {}
+            }
+        }
+        added.extend(
+            next_accounts
+                .keys()
+                .filter(|id| !current.contains_key(*id))
+                .cloned(),
+        );
+        commit()?;
+        *current = next_accounts;
+        drop(current);
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.retain(|_, session| {
+                let stale = removed.contains(&session.principal.id)
+                    || changed.contains(&session.principal.id);
+                if stale {
+                    session.revoked.store(true, Ordering::Release);
+                }
+                !stale
+            });
+        }
+        added.sort();
+        removed.sort();
+        changed.sort();
+        Ok(json!({ "added": added, "removed": removed, "changed": changed }))
+    }
+
+    /// Re-reads the sign-in file, so members added or edited there take effect without a restart.
+    pub fn reload_members(&self, actor: &str) -> Result<serde_json::Value, MemberError> {
+        let _editing = self
+            .editing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let data = read_auth_file(&auth_path()?)?;
+        let configs = serde_json::from_slice(&data)
+            .map_err(|_| "invalid operator configuration JSON".to_owned())?;
+        self.adopt(configs, actor, || Ok(()))
+    }
+
+    /// Changes a member's role (`Some`) or removes the member (`None`), in the
+    /// sign-in file and in the running server. Nobody edits their own entry,
+    /// which also keeps at least one owner.
+    pub fn edit_member(
+        &self,
+        actor: &str,
+        id: &str,
+        role: Option<&str>,
+    ) -> Result<serde_json::Value, MemberError> {
+        if id == actor {
+            return Err("you cannot change or remove your own membership".into());
+        }
+        let _editing = self
+            .editing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let path = auth_path()?;
+        let mut entries: Vec<serde_json::Value> =
+            serde_json::from_slice(&read_auth_file(&path)?)
+                .map_err(|_| "invalid operator configuration JSON".to_owned())?;
+        let index = entries
+            .iter()
+            .position(|entry| entry["id"] == json!(id))
+            .ok_or(MemberError::Missing)?;
+        if entries[index]["role"] == json!("profile") {
+            return Err("profile principals change only when the server restarts".into());
+        }
+        match role {
+            Some(role) => entries[index]["role"] = json!(stored_role(role)?),
+            None => {
+                entries.remove(index);
+            }
+        }
+        self.adopt(parse_entries(&entries)?, actor, || {
+            write_auth_file(&path, &entries)
+        })
     }
 }
 
@@ -600,8 +857,12 @@ pub async fn login(Extension(config): Extension<Config>, Json(login): Json<Login
     let Some(config) = config else {
         return failure(StatusCode::FORBIDDEN, "Local sign-in is disabled");
     };
-    let (Some(proof), Some(account)) = (token_digest(&login.token), config.accounts.get(&login.id))
-    else {
+    let account = config
+        .accounts
+        .read()
+        .ok()
+        .and_then(|accounts| accounts.get(&login.id).cloned());
+    let (Some(proof), Some(account)) = (token_digest(&login.token), account) else {
         return failure(StatusCode::UNAUTHORIZED, "Invalid operator credentials");
     };
     if !bool::from(proof.ct_eq(&account.verifier)) {
@@ -753,7 +1014,9 @@ mod tests {
         use reddington::sqlite::SqliteStore;
 
         let identity = Identity {
-            accounts: HashMap::new(),
+            accounts: RwLock::default(),
+            profiles: Vec::new(),
+            editing: Mutex::default(),
             memory_members: Vec::new(),
             sessions: Mutex::default(),
         };
@@ -862,7 +1125,9 @@ mod tests {
     #[tokio::test]
     async fn captured_access_cannot_cross_a_login_replacement_or_logout() {
         let identity = Arc::new(Identity {
-            accounts: HashMap::new(),
+            accounts: RwLock::default(),
+            profiles: Vec::new(),
+            editing: Mutex::default(),
             memory_members: Vec::new(),
             sessions: Mutex::default(),
         });
@@ -904,7 +1169,9 @@ mod tests {
     #[tokio::test]
     async fn skill_reading_uses_the_live_profile_scope_after_middleware() {
         let identity = Arc::new(Identity {
-            accounts: HashMap::new(),
+            accounts: RwLock::default(),
+            profiles: Vec::new(),
+            editing: Mutex::default(),
             memory_members: Vec::new(),
             sessions: Mutex::default(),
         });
@@ -945,7 +1212,9 @@ mod tests {
     #[tokio::test]
     async fn memory_access_requires_a_current_login_with_profile_scope() {
         let identity = Arc::new(Identity {
-            accounts: HashMap::new(),
+            accounts: RwLock::default(),
+            profiles: Vec::new(),
+            editing: Mutex::default(),
             memory_members: vec![MemoryMember {
                 principal: "notes-user".into(),
                 profile: "notes".into(),

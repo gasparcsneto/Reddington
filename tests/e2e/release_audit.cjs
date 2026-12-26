@@ -174,6 +174,17 @@ async function audit(browser) {
       if (role === 'owner') {
         await explorerTab(signedIn, 'Audit')
         await signedIn.waitForSelector('.audit-members')
+        // The owner manages members here: reload, change a role, remove.
+        await signedIn.locator('.audit-member-admin > summary').click()
+        await signedIn.getByRole('button', { name: 'Reload members' }).click()
+        await signedIn.waitForFunction(() => /Reloaded — nothing changed/.test(document.querySelector('.audit-member-note')?.textContent ?? ''))
+        check(await signedIn.locator('select[aria-label="Role of olga"]').isDisabled(), 'an owner could edit their own role')
+        await signedIn.selectOption('select[aria-label="Role of vera"]', 'editor')
+        await signedIn.waitForFunction(() => /vera is now editor/.test(document.querySelector('.audit-member-note')?.textContent ?? ''))
+        const row = signedIn.locator('.audit-member-row', { hasText: 'vera' })
+        await row.getByRole('button', { name: 'Remove' }).click()
+        await row.getByRole('button', { name: 'Confirm remove' }).click()
+        await signedIn.waitForFunction(() => !/vera/.test(document.querySelector('.audit-members')?.textContent ?? 'vera'))
       }
       const label = await signedIn.locator('#sign-out').innerText()
       await signedIn.context().close()
