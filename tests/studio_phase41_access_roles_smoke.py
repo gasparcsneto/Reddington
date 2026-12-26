@@ -192,7 +192,7 @@ def main():
             os.environ.pop("REDDINGTON_AUTH_FILE", None)
         with sqlite3.connect(database) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            assert version == 60, version
+            assert version == 61, version
             columns = {row[1] for row in connection.execute("PRAGMA table_info(audit_events)")}
             assert {"actor", "actor_role"} <= columns, columns
     print(json.dumps({"studio_phase41_access_roles": "passed"}))

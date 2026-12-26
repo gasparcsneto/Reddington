@@ -780,3 +780,29 @@ What to know:
 - Each pass that removes something adds one "History retention" entry per workspace to the audit log, with counts only.
 - System Health shows the keep times in force under "History retention"; `GET /api/system/health` has them in `protection.retention` (`null` means kept for ever).
 - A value that is not a whole number from 1 to 3650 stops the server from starting.
+
+## Phase 52 run ceilings and the release gate
+
+SQLite `user_version` becomes 61 (a table for what each step spent on model calls, and two columns for the release gate); workflows stay on `schema-26`. Details and tests: section 9 of `docs/OPERATIONAL_PROTECTION.md`.
+
+**Run ceilings.** In the editor, next to "Error Fallback Workflow", three fields set what one run of the workflow may spend: **Max tokens / run**, **Max cost / run (USD)** and **Max steps / run**. Empty means no ceiling. They are saved in the workflow as `limits`:
+
+```json
+"limits": { "max_tokens": 200000, "max_cost_usd": 2.5, "max_steps": 200 }
+```
+
+- Tokens and cost count every model call the run makes, in any node (`llm`, `agent` and its tool loop, `crew`, `router`, `compare`, `loop`) and in its sub-workflows. Tokens are estimated at four characters each over the prompt sent and the text received, as in the cost tracker; cost uses the provider's rates and is zero for local providers.
+- A call whose prompt would pass the token ceiling is not sent. Neither is a call made after the cost ceiling was reached. The run then stops: the step fails with `run_limit_tokens`, `run_limit_cost` or `run_limit_steps`, is not retried, and takes no on-error branch. The run pill shows "stopped at token ceiling" with what was spent.
+- Reaching the token or cost ceiling does not fail steps that call no model: they still run.
+- An operator can set ceilings for every run with `REDDINGTON_RUN_MAX_TOKENS`, `REDDINGTON_RUN_MAX_COST_CENTS` and `REDDINGTON_RUN_MAX_STEPS`. For each ceiling the lower of the workflow's and the instance's value applies. A value that is not a valid ceiling stops the server from starting.
+- `GET /api/runs/{id}/limits` returns the ceilings in force, the workflow's and the instance's own, the spend (`tokens`, `cost_usd`, `model_calls`, `steps`) and `stopped_by`. `GET /api/system/health` shows the instance ceilings in `protection.run_limits`.
+
+**Release gate.** In the publish dialog, **Serve only a revision that passed its tests** holds the published API (`/api/run/{slug}`), the app page and the OpenAI-compatible endpoint to the workflow's test suite:
+
+- Calls run the newest revision whose whole suite passed. Saving a new revision does not change what callers get until the tests are run on it and pass.
+- A test run counts when it ran every test the workflow has now, after each of them was last edited, and failed none. Running only some tests, or editing a test afterwards, does not count.
+- With no revision that passed, publishing with the gate on is refused (409), and so are calls to an app already published.
+- The dialog shows which revision is served and why a newer one is held back; `GET /api/workflows/{id}/release-gate` returns the same.
+- Test runs of a workflow held to its tests are kept whatever `REDDINGTON_RETAIN_TRACE_DAYS` says.
+
+**Revisions.** Saving or executing a workflow that was not edited no longer creates a new revision (it did, since the error fallback selector was added). Without this, every run from the editor would have left a gated workflow one untested revision ahead of what callers get. To save a revision of an unchanged workflow on purpose, type a version note.

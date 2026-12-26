@@ -88,6 +88,15 @@
         <label class="toolbar-field" for="error-workflow-id">Error Fallback Workflow
           <select id="error-workflow-id" aria-label="Error fallback workflow"></select>
         </label>
+        <label class="toolbar-field" for="run-limit-tokens" title="Model tokens one run may use. Empty: no ceiling.">Max tokens / run
+          <input id="run-limit-tokens" type="number" min="1" step="1" inputmode="numeric" placeholder="No ceiling">
+        </label>
+        <label class="toolbar-field" for="run-limit-cost" title="Estimated model cost one run may reach, in US dollars. Empty: no ceiling.">Max cost / run (USD)
+          <input id="run-limit-cost" type="number" min="0" step="any" inputmode="decimal" placeholder="No ceiling">
+        </label>
+        <label class="toolbar-field" for="run-limit-steps" title="Step executions one run may make, retries included. Empty: no ceiling.">Max steps / run
+          <input id="run-limit-steps" type="number" min="1" step="1" inputmode="numeric" placeholder="No ceiling">
+        </label>
         <label class="toolbar-field" for="version-note">Note
           <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
         </label>
@@ -149,6 +158,11 @@
       <label for="publish-auth-env">Auth environment variable
         <input id="publish-auth-env" maxlength="64" spellcheck="false" placeholder="REDDINGTON_APP_TOKEN" autocomplete="off">
       </label>
+      <label for="publish-require-tests">
+        <input id="publish-require-tests" type="checkbox">
+        Serve only a revision that passed its tests
+      </label>
+      <p id="publish-gate-status" role="status"></p>
       <label for="publish-schema">Input schema JSON
         <textarea id="publish-schema" rows="3" maxlength="16384" spellcheck="false" placeholder='{"fields":[{"name":"prompt","label":"Prompt"}]}'></textarea>
       </label>

@@ -42,6 +42,8 @@ pub trait NodeExecutor {
 pub enum Failure {
     Transient,
     InvalidOutput,
+    /// A model call was refused because the run is at one of its ceilings.
+    LimitExceeded(crate::run_limits::LimitKind),
 }
 
 impl Failure {
@@ -49,6 +51,7 @@ impl Failure {
         match self {
             Self::Transient => "transient",
             Self::InvalidOutput => "invalid_output",
+            Self::LimitExceeded(kind) => kind.code(),
         }
     }
 

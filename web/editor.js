@@ -58,6 +58,7 @@ import { nodePalette } from './node-palette.js'
 import { systemHealth } from './system-health.js'
 import { expressionPicker } from './expression-picker.js'
 import { dlqStudio } from './dlq-studio.js'
+import { runLimits } from './run-limits.js'
 import { cloudroomChat } from './cloudroom-chat.js'
 import { credentialProfiles } from './credential-profiles.js'
 import { modelArena } from './model-arena.js'
@@ -131,6 +132,7 @@ let bundle
 let ergonomics
 let mapper
 let dlq
+let limits
 let credentials
 let cloudroom
 let arena
@@ -462,6 +464,7 @@ mapper = expressionPicker({
   message,
 })
 mapper.attach()
+limits = runLimits({ request, getWorkflow: () => state.doc, markDirty })
 dlq = dlqStudio({
   request,
   scoped,
@@ -1679,9 +1682,20 @@ function pinReplayOutput(nodeId, output) {
   message(`Pinned replay output for ${node.id}.`)
 }
 
+// A workflow document as text with its keys in order: tells an edit from a save that changes nothing.
+function documentText(doc) {
+  // The canvas keeps empty lists of groups and notes; the server leaves them out.
+  const { groups, annotations, ...rest } = doc
+  const whole = { ...rest, ...(groups?.length ? { groups } : {}), ...(annotations?.length ? { annotations } : {}) }
+  return JSON.stringify(whole, (_, value) => (value && typeof value === 'object' && !Array.isArray(value) && !JSON.isRawJSON?.(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+    : value))
+}
+
 function useDocument(doc, revision) {
   resetRun()
   state.doc = doc
+  state.saved = revision ? documentText(doc) : null
   replay?.close()
   resilience.clear(graph)
   state.revision = revision
@@ -1690,6 +1704,7 @@ function useDocument(doc, revision) {
   byId('workflow-name').value = doc.name
   byId('permission-mode').value = doc.permission_mode ?? 'auto'
   dlq?.fillErrorWorkflowSelect()
+  limits?.fill()
   syncRunLabel()
   showRevision()
   workflowTestLab?.refresh().catch(() => {})
@@ -2732,10 +2747,18 @@ async function save() {
   state.doc.name = byId('workflow-name').value.trim()
   state.doc.permission_mode = byId('permission-mode').value
   dlq?.storeErrorWorkflow()
-  if (!state.dirty && state.revision) return
+  limits?.store()
   const versionNote = byId('version-note')?.value.trim()
+  // Nothing changed: no new revision, unless a note was typed for one. Storing the
+  // inspector marks the document edited every time, so the document itself decides.
+  if (state.revision && !versionNote && (!state.dirty || documentText(state.doc) === state.saved)) {
+    state.dirty = false
+    showRevision()
+    return
+  }
   const saved = await request(scoped('/api/workflows'), { workflow: state.doc, expected_revision: state.revision, ...(versionNote ? { version_note: versionNote } : {}) })
   state.revision = saved.revision
+  state.saved = documentText(state.doc)
   state.dirty = false
   showRevision()
   await listWorkflows()
@@ -2755,6 +2778,7 @@ function drawRun(run) {
   byId('cancel-run').hidden = terminal.has(run.state)
   byId('replay-run').hidden = !terminal.has(run.state)
   pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
+  limits?.renderRun(run, pill)
   if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,

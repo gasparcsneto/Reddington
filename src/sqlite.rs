@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::run_token_relay::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::release_gate::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -117,6 +117,8 @@ pub struct SqliteStore {
     /// Set in a `reddington worker` process: each claim of a node that
     /// streams model text also stores that attempt's relay `begin`.
     pub(crate) announces_streams: bool,
+    /// What the step being settled spent on model calls, handed over by the worker.
+    pub(crate) step_spend: Option<crate::run_limits::StepSpend>,
 }
 
 impl From<rusqlite::Error> for Error {
@@ -354,6 +356,8 @@ impl SqliteStore {
         crate::access_roles::migrate(&tx)?;
         crate::studio_packages::migrate(&tx)?;
         crate::run_token_relay::migrate(&tx)?;
+        crate::run_limits::migrate(&tx)?;
+        crate::release_gate::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -364,6 +368,7 @@ impl SqliteStore {
             files_root,
             audit_actor: None,
             announces_streams: false,
+            step_spend: None,
         })
     }
 
@@ -975,6 +980,31 @@ impl ExecutionQueue for SqliteStore {
             .node(&node_id)
             .cloned()
             .ok_or_else(|| Error::Storage("node not in revision".into()))?;
+        // A run at one of its ceilings gets no further step. Tokens and cost
+        // stop only steps that call models; the step ceiling stops any step.
+        let limits = crate::run_limits::effective(&workflow);
+        let budget = if limits.is_empty() {
+            crate::run_limits::Budget::default()
+        } else {
+            let spent = crate::run_limits::spent(&tx, run_id)?;
+            if let Some(kind) = crate::run_limits::stops_claim(
+                &limits,
+                &spent,
+                crate::run_token_relay::streams(node.kind),
+            ) {
+                stop_at_limit(&tx, run_id, &node_id, kind, now)?;
+                tx.commit()?;
+                self.refresh_delegation_traces(run_id, now)?;
+                let _ = self.refresh_routine_history(now);
+                let _ = self.capture_run_failure(run_id, now);
+                return Ok(None);
+            }
+            crate::run_limits::Budget {
+                limits,
+                tokens: spent.tokens,
+                cost_usd: spent.cost_usd,
+            }
+        };
         let input: String = if node.kind == NodeKind::Join {
             "{}".into()
         } else if let Some(parent) = parent {
@@ -1083,6 +1113,7 @@ impl ExecutionQueue for SqliteStore {
             epoch: epoch + 1,
             attempt: attempt + 1,
             deadline_ms,
+            budget,
         }))
     }
 
@@ -1165,10 +1196,18 @@ impl ExecutionQueue for SqliteStore {
         crate::workflow_output_schema::attach(&claim.node, &mut validated)?;
         validate_payload(&validated)?;
         let output = &validated;
+        let spend = self.step_spend_for(claim);
         let tx = self.write()?;
         let now = clock();
         valid_lease(&tx, claim, now)?;
-        if !workflow_batch::advance_if_batch(&tx, claim, now)?
+        if let Some(spend) = &spend {
+            crate::run_limits::record(&tx, spend, now)?;
+        }
+        // A step in which a model call was refused did not do what it was
+        // asked, whatever output the node made of the refusal: the run stops.
+        if let Some(kind) = spend.as_ref().and_then(|spend| spend.refused) {
+            stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
+        } else if !workflow_batch::advance_if_batch(&tx, claim, now)?
             && !workflow_wait::arm_if_wait(&tx, claim, now)?
             && !crate::workflow_human_input::arm_if_human_input(&tx, claim, now)?
         {
@@ -1182,9 +1221,24 @@ impl ExecutionQueue for SqliteStore {
     }
 
     fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
+        let spend = self.step_spend_for(claim);
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
-        if crate::workflow_resilience::should_retry(&claim.node, cause.retryable(), claim.attempt) {
+        if let Some(spend) = &spend {
+            crate::run_limits::record(&tx, spend, now)?;
+        }
+        // A ceiling stops the run for good: no retry, no on-error branch.
+        let refused = match cause {
+            Failure::LimitExceeded(kind) => Some(kind),
+            _ => spend.as_ref().and_then(|spend| spend.refused),
+        };
+        if let Some(kind) = refused {
+            stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
+        } else if crate::workflow_resilience::should_retry(
+            &claim.node,
+            cause.retryable(),
+            claim.attempt,
+        ) {
             let ready = now.saturating_add(crate::workflow_resilience::retry_backoff_ms(
                 &claim.node,
                 claim.attempt,
@@ -1295,6 +1349,21 @@ impl SqliteStore {
             }
         }
     }
+}
+
+/// Ends a run at one of its ceilings: the step carries the ceiling's code
+/// and the run is dead-lettered, as for any failure that is not retried.
+fn stop_at_limit(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    kind: crate::run_limits::LimitKind,
+    now: i64,
+) -> Result<()> {
+    event(tx, run, Some(node), "run.limit_exceeded", now)?;
+    terminal_failure(tx, run, node, kind.code(), now)?;
+    crate::ops_guard::count(crate::ops_guard::Counter::RunsStoppedByLimit, 1);
+    Ok(())
 }
 
 pub(crate) fn finish_step(

@@ -10,9 +10,10 @@ class Phase44ContractTests(unittest.TestCase):
     def test_dispatch_streams_inside_a_live_scope_and_only_there(self):
         model = (ROOT / "src" / "workflow_model.rs").read_text()
         self.assertIn("pub async fn with_live_tokens", model)
-        dispatch = model[model.index("pub async fn dispatch("):model.index("pub enum StreamEnd")]
+        # Since Phase 52 `dispatch` meters the call and hands it to this body.
+        dispatch = model[model.index("async fn dispatch_unmetered("):model.index("pub enum StreamEnd")]
         self.assertRegex(dispatch, r"LIVE_TOKENS\s*\.try_with\(")
-        self.assertIn("dispatch_stream(", dispatch)
+        self.assertIn("stream_unmetered(", dispatch)
         # Outside a live scope the plain helper call is unchanged.
         self.assertIn("helper_command(request, false)", dispatch)
 

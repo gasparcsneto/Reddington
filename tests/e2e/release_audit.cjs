@@ -81,7 +81,10 @@ async function audit(browser) {
       return 'timeout'
     }, runId)
     check(state === 'succeeded', `run ${runId} ended ${state}`)
-    return `run ${runId} succeeded`
+    // Executing a workflow nobody edited runs the saved revision; it does not save a new one.
+    const revision = await page.evaluate(async id => (await (await fetch(`/api/workflows/${id}`)).json()).revision, config.workflow)
+    check(revision === 1, `executing an untouched workflow left it at revision ${revision}`)
+    return `run ${runId} succeeded on revision ${revision}`
   })
 
   await step('node editor: a double-click opens INPUT | Parameters | OUTPUT', async () => {

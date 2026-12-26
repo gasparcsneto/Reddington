@@ -145,7 +145,8 @@ const RULES: &[Rule] = &[
         class: Class::Trace,
         table: "workflow_test_runs",
         stamp: "created_at",
-        eligible: "1",
+        // The release gate reads these: they stay while the workflow is held to its tests.
+        eligible: "NOT EXISTS(SELECT 1 FROM published_apps AS app WHERE app.workflow_id=workflow_test_runs.workflow_id AND app.require_tests=1)",
         workspace: "workspace_id",
     },
     Rule {
