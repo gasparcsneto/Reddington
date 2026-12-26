@@ -408,9 +408,15 @@ fn tail(bytes: &[u8]) -> String {
     text.chars().skip(skip).collect()
 }
 
-/// Runs `sh -c` in the workspace with a cleared environment, CPU and file-size
-/// limits, and a hard timeout. Not an OS sandbox: the operator opts in.
-pub async fn shell_run(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+/// Runs `sh -c` in the session's folder with a cleared environment, CPU and
+/// file-size limits, and a hard timeout. What else keeps it apart depends on
+/// the session's level (`crate::sandbox`): at `none`, nothing does.
+pub async fn shell_run(
+    session: &crate::sandbox::Session,
+    arguments: &Map<String, Value>,
+) -> Result<Value> {
+    let root = session.dir.as_path();
+    crate::sandbox::admits(session.level)?;
     if !shell_enabled() {
         return Err(Error::Invalid(format!(
             "shell_run is disabled; the operator must start the server with {SHELL_ENV}=1"
@@ -425,15 +431,15 @@ pub async fn shell_run(root: &Path, arguments: &Map<String, Value>) -> Result<Va
         .and_then(Value::as_u64)
         .unwrap_or(10)
         .clamp(1, 60);
-    let script = format!("ulimit -t {timeout_s} -f 65536 2>/dev/null; {command}");
-    let mut child = tokio::process::Command::new("/bin/sh");
+    let (program, line) = crate::sandbox::command_line(session, command, timeout_s);
+    let mut child = tokio::process::Command::new(program);
     child
-        .arg("-c")
-        .arg(script)
+        .args(line)
         .current_dir(root)
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("HOME", root)
+        .env("TMPDIR", "/tmp")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -444,6 +450,7 @@ pub async fn shell_run(root: &Path, arguments: &Map<String, Value>) -> Result<Va
     match tokio::time::timeout(Duration::from_secs(timeout_s), running.wait_with_output()).await {
         Ok(Ok(output)) => Ok(json!({
             "exit_code": output.status.code(),
+            "isolation": session.level,
             "stdout": tail(&output.stdout),
             "stderr": tail(&output.stderr),
         })),
@@ -574,7 +581,8 @@ mod tests {
     async fn shell_is_refused_without_the_operator_opt_in() {
         if !shell_enabled() {
             let root = workspace();
-            let refused = shell_run(&root, &args(json!({"command": "echo hi"}))).await;
+            let shared = crate::sandbox::Session::shared(&root);
+            let refused = shell_run(&shared, &args(json!({"command": "echo hi"}))).await;
             assert!(refused.is_err());
             let _ = std::fs::remove_dir_all(&root);
         }

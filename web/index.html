@@ -216,6 +216,8 @@
     <h2 id="system-health-title">System Health &amp; Readiness</h2>
     <p>Live runtime, SQLite, provider, and node-registry stats. Secret values are never returned — only environment variable names and whether they are configured.</p>
     <div id="system-health-summary" class="system-health-summary" aria-label="System health stats"></div>
+    <h3>Agent sandboxes</h3>
+    <ul id="system-health-sandboxes" class="system-health-env" aria-label="Agent sandboxes"></ul>
     <h3>Environment names</h3>
     <ul id="system-health-env" class="system-health-env" aria-label="Tracked environment variable names"></ul>
     <h3>Self-check</h3>
@@ -2340,6 +2342,14 @@
         <label for="agent-node-tool-turns">Max tool calls per step
           <input id="agent-node-tool-turns" type="number" min="1" max="16" step="1" placeholder="6">
         </label>
+        <label for="agent-node-sandbox">Tool workspace
+          <select id="agent-node-sandbox">
+            <option value="">Instance default</option>
+            <option value="shared">Shared folder</option>
+            <option value="run">Sandbox of this run</option>
+          </select>
+        </label>
+        <small id="agent-node-sandbox-hint" class="field-hint"></small>
         <label for="agent-node-output">Output field
           <input id="agent-node-output" maxlength="64" spellcheck="false" value="reply">
         </label>

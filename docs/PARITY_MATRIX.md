@@ -176,7 +176,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Runs coding harnesses as their own CLIs (Claude Code, Codex, Pi, OpenCode, Cursor, others) | Partial | `integrations/acp_operator.py`, `src/hermes.rs` | Only an opt-in, operator-run Hermes ACP text turn; ACP providers are refused in direct chat |
-| Isolated sandbox per session (own Linux user, cgroup) | Partial | `src/agent_tools.rs`, `integrations/stdio.py` | Agent files confined to one folder; helpers have time and output limits; no per-session OS isolation |
+| Isolated sandbox per session (own Linux user, cgroup) | Partial | `src/sandbox.rs`, `src/agent_runtime.rs` | One sandbox per run for the agent's file and shell tools: own folder, own Linux user and namespaces where the server is root. No cgroup (memory, CPU share), and chat threads have none yet |
 | Git branch and worktree per session; setup and teardown scripts | Missing | — | Searched `worktree` |
 | Recording of each harness's native session (journal, snapshots) | Partial | `src/run_events.rs`, `src/studio_chat.rs` | Reddington's own runs and threads in SQLite; no harness-native history |
 | Teleport of a running session between computer and cloud | Missing | — | Reddington's "teleport" (`src/session_checkpoints.rs`) restores a checkpoint onto another provider on the same instance; it is a different thing |
@@ -403,7 +403,7 @@ Licences come first. n8n's source and assets must not be copied: its licence doe
 
 Sizes: S = days, M = one phase, L = several phases.
 
-**Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (L; it touches the pending Hermes isolation gate), GPU sessions on the owner's own provider account (M; needs a real account to verify, and each session costs money on that account) and GPU work on a machine the owner already has, over SSH (S). A hosted service for other people stays out.
+**Asked for by the owner on 2026-12-26, ahead of this order:** an isolated sandbox per agent session on the owner's own server (started in Phase 53 for workflow runs: `src/sandbox.rs`; the Hermes isolation gate stays pending), GPU sessions on the owner's own provider account (M; needs a real account to verify, and each session costs money on that account) and GPU work on a machine the owner already has, over SSH (S). A hosted service for other people stays out.
 
 1. Data and flow nodes: aggregate, sort, limit, dedupe, split out, date/time, crypto, merge modes, stop-and-error, respond-to-webhook (n8n) — M
 2. Expression functions and drag-to-map (n8n) — M

@@ -1402,6 +1402,7 @@ function renderInspector() {
     byId('agent-node-depth').value = binding.max_depth ?? ''
     byId('agent-node-tools').value = (binding.allowed_tools ?? []).join(', ')
     byId('agent-node-tool-turns').value = binding.max_tool_iterations ?? ''
+    byId('agent-node-sandbox').value = binding.sandbox ?? ''
     loadAgentToolCatalog()
     byId('agent-node-output').value = binding.output_field ?? 'reply'
     renderAgentTrace(selected.id, state.traces)
@@ -2242,6 +2243,7 @@ function storeAgent() {
   const agentTools = byId('agent-node-tools').value.split(',').map(item => item.trim()).filter(Boolean)
   if (agentTools.some(id => !/^[A-Za-z0-9_-]{1,64}$/.test(id))) throw new Error('Use tool IDs such as fs_read, web_fetch or memory_write.')
   const toolTurns = byId('agent-node-tool-turns').value.trim()
+  const sandbox = byId('agent-node-sandbox').value
   const prompt = byId('agent-node-prompt').value.trim()
   const instructions = byId('agent-node-instructions').value.trim()
   node.agent_id = profile || undefined
@@ -2258,6 +2260,7 @@ function storeAgent() {
     ...(depth ? { max_depth: Number(depth) } : {}),
     ...(agentTools.length ? { allowed_tools: agentTools } : {}),
     ...(toolTurns ? { max_tool_iterations: Number(toolTurns) } : {}),
+    ...(sandbox ? { sandbox } : {}),
     output_field: output,
   }
   if (!node.agent.profile_id && !node.agent.provider_id && !node.agent.harness) {
@@ -2405,6 +2408,16 @@ async function loadAgentToolCatalog() {
     agentToolCatalog.shell_enabled ? null : 'shell_run needs REDDINGTON_AGENT_SHELL=1',
   ].filter(Boolean)
   hint.textContent = `Available: ${names}.${gates.length ? ` Off on this server: ${gates.join('; ')}.` : ''}`
+  // What a sandbox of the run means here: only as much as this server can give.
+  const isolation = agentToolCatalog.sandbox
+  if (!isolation) return
+  const kept = {
+    none: 'a folder of its own; commands still run as the server\'s user',
+    user: 'a folder and a Linux user of its own',
+    namespaces: `a folder, a Linux user, /tmp and process list of its own${isolation.network ? '' : ', and no network'}`,
+  }[isolation.offered] ?? isolation.offered
+  const forced = isolation.scope === 'run' ? ' This server puts every agent in a sandbox of its run.' : ''
+  byId('agent-node-sandbox-hint').textContent = `A sandbox of the run gives the file and shell tools ${kept}.${forced}`
 }
 
 async function discoverMcpTools() {

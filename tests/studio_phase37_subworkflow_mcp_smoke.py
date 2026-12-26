@@ -285,7 +285,7 @@ def main():
             assert wait_run(base, start(base, "phase37-loop-a", {}))["state"] == "dead_letter"
 
             version = sqlite3.connect(Path(tmp) / "phase37.sqlite").execute("PRAGMA user_version").fetchone()[0]
-            assert version == 61, version
+            assert version == 62, version
     finally:
         mock.shutdown()
     print(json.dumps({"studio_phase37_subworkflow_mcp": "passed"}))

@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::release_gate::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::sandbox::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -169,6 +169,14 @@ impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let files_root = crate::workspace_files::files_root_for_db(path);
+        if path != Path::new(":memory:") {
+            // A sandboxed agent runs as another user: the database and the
+            // file vault are the owner's alone.
+            crate::sandbox::owner_only(path);
+            if files_root.is_dir() {
+                crate::sandbox::private_dir(&files_root);
+            }
+        }
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(3))?;
         connection.execute_batch(
@@ -358,6 +366,7 @@ impl SqliteStore {
         crate::run_token_relay::migrate(&tx)?;
         crate::run_limits::migrate(&tx)?;
         crate::release_gate::migrate(&tx)?;
+        crate::sandbox::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
