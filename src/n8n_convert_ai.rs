@@ -432,10 +432,7 @@ mod tests {
         let mut spoofed = tool.clone();
         spoofed["type"] = json!("other.toolCalculator");
         assert_eq!(converted(agent, spoofed, "ai_tool")["kind"], "llm");
-        assert_eq!(
-            converted(agent, tool.clone(), "ai_memory")["kind"],
-            "llm"
-        );
+        assert_eq!(converted(agent, tool.clone(), "ai_memory")["kind"], "llm");
         assert_eq!(
             converted("@n8n/n8n-nodes-langchain.chainLlm", tool, "ai_tool")["kind"],
             "llm"
