@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 67.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Reserve ACP turns before admitting messages (Phase 114)
+- A harness turn reserves its thread before the user row is inserted, with a snapshot of its ACP provider. Concurrent sends and mutations receive 409 while the turn is active; chat sandbox maintenance shares the reservation. The caller's audit context is preserved, and the turn releases after reply persistence rather than waiting for SSE delivery. No durable queue or background-turn semantics, workflow schema, SQLite or dependency change.
+
 ### Phase 113 — Independent Git projects for ACP threads
 
 - Optional operator-only local Git bundle and exact commit; an independent local repository per isolated ACP thread, with cancellation, no automatic overwrite, and reset invalidation of the ACP session. Git installed in Docker. Real local Git and a stand-in ACP peer are the test target; no remote repository, real harness, paid provider, or shared worktree. SQLite `user_version` 67; no workflow schema change.

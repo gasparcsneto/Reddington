@@ -81,7 +81,11 @@ async fn files(
     operator(&access, &identity)?;
     busy(&key)?;
     let lookup = key.clone();
-    let row = db(store, move |store| store.sandbox(&lookup)).await?;
+    let (row, _maintenance) = db(store, move |store| {
+        let maintenance = crate::harness_api::maintenance(&lookup)?;
+        Ok((store.sandbox(&lookup)?, maintenance))
+    })
+    .await?;
     let path = query_value(query.as_deref(), "path").unwrap_or_else(|| ".".into());
     let listing = tokio::task::spawn_blocking(move || {
         let workspace = agent_tools::workspace_root()?;
@@ -107,6 +111,24 @@ async fn files(
 /// user id. Used by the Studio and by the janitor for idle sessions.
 pub(crate) async fn discard(store: &Store, row: SandboxRow) -> Result<(), Error> {
     let key = row.session_key.clone();
+    // Chat maintenance and admission take the same reservation while under
+    // the store lock. A stale janitor observation must not delete a sandbox
+    // a subsequent turn has reopened or used.
+    let _maintenance = if key.starts_with(reddington::harness::CHAT_PREFIX) {
+        let expected = row.clone();
+        db(store.clone(), move |store| {
+            let maintenance = crate::harness_api::maintenance(&expected.session_key)?;
+            let current = store.sandbox(&expected.session_key)?;
+            if current != expected {
+                return Err(Error::Conflict("the chat sandbox changed before removal; retry if it is still idle".into()));
+            }
+            Ok(maintenance)
+        })
+        .await
+        .map_err(|error| error.0)?
+    } else {
+        None
+    };
     // The lock is held until the row is gone: a tool call that starts meanwhile
     // waits, then finds no row and opens a fresh session.
     let guard = tokio::task::spawn_blocking(move || {

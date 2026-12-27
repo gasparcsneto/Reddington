@@ -66,10 +66,10 @@ pub(crate) fn running(key: &str) -> bool {
 }
 
 /// The claim on a thread for the length of a turn.
-struct Turn(String);
+pub(crate) struct Turn(String);
 
 impl Turn {
-    fn claim(thread: &str) -> Result<Turn, Error> {
+    pub(crate) fn claim(thread: &str) -> Result<Turn, Error> {
         let mut turns = turns().lock().unwrap();
         if turns.contains_key(thread) {
             return Err(Error::Conflict(
@@ -78,6 +78,20 @@ impl Turn {
         }
         turns.insert(thread.to_owned(), HashMap::new());
         Ok(Turn(thread.to_owned()))
+    }
+
+    fn matches(&self, thread: &str) -> bool {
+        self.0 == thread
+    }
+}
+
+/// Manual sandbox maintenance shares the turn reservation for chat threads.
+/// Call this while holding the store lock, before any sandbox lock is taken.
+pub(crate) fn maintenance(key: &str) -> Result<Option<Turn>, Error> {
+    if key.starts_with(harness::CHAT_PREFIX) {
+        Ok(Some(Turn::claim(key)?))
+    } else {
+        Ok(None)
     }
 }
 
@@ -280,7 +294,11 @@ pub(crate) async fn stream_turn(
     prompt: String,
     sender: &mpsc::Sender<SseEvent>,
     handle: &mut StreamHandle,
+    reservation: &Turn,
 ) -> ApiResult<Finished> {
+    if !reservation.matches(&session.id) {
+        return Err(Error::Conflict("the harness turn was not reserved in this thread".into()).into());
+    }
     let definition = harness_of(provider)?;
     // Refused before anything is created for the turn.
     if !definition.available() {
@@ -294,7 +312,6 @@ pub(crate) async fn stream_turn(
     if prompt.len() > harness::MAX_PROMPT {
         return Err(Error::Invalid("the message is too large for a harness turn".into()).into());
     }
-    let turn = Turn::claim(&session.id)?;
     let (sandboxed, guard) = place(&store, &session.workspace_id, &session.id).await?;
     let project = prepare_project(&store, &sandboxed, definition, sender, handle).await?;
     let thread = db(store.clone(), {
@@ -403,7 +420,6 @@ pub(crate) async fn stream_turn(
     .await;
     // The resumable session is recorded before discard can take the lock.
     drop(guard);
-    drop(turn);
     let mut reply = ended.reply;
     if let Some(failure) = &ended.failure {
         let note = format!("[the harness stopped: {failure}]");
@@ -545,17 +561,21 @@ async fn set_mode(
     let mode = Mode::parse(&body.permission_mode).ok_or_else(|| {
         Error::Invalid("permission_mode must be plan, manual, auto or full_access".into())
     })?;
-    let (session, provider) = thread_provider(store.clone(), &id).await?;
-    let provider =
-        provider.ok_or_else(|| Error::Invalid("this thread does not use a harness".into()))?;
-    let definition = harness_of(&provider)?;
-    if running(&session.id) {
-        return Err(Error::Conflict(
-            "a harness turn is running in this thread; the mode changes between turns".into(),
-        )
-        .into());
-    }
     let thread = db(store, move |store| {
+        if running(&id) {
+            return Err(Error::Conflict(
+                "a harness turn is running in this thread; the mode changes between turns".into(),
+            ));
+        }
+        let session = store.chat_session(&id)?;
+        let provider = session
+            .provider_id
+            .as_ref()
+            .filter(|_| session.mode == "direct_model")
+            .and_then(|id| store.model_provider(id).ok())
+            .filter(|provider| provider.kind == ProviderKind::Acp)
+            .ok_or_else(|| Error::Invalid("this thread does not use a harness".into()))?;
+        let definition = harness_of(&provider)?;
         store.open_harness_thread(&session.id, &definition.id, now_ms())?;
         store.set_harness_mode(&session.id, mode, now_ms())?;
         // The audit table knows no chat entity: it is recorded on its workspace.
@@ -627,4 +647,28 @@ pub(crate) async fn sweep(store: &Store) -> usize {
         }
     }
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turns_and_chat_maintenance_share_one_reservation() {
+        let key = "chat-0000000000000114";
+        let first = Turn::claim(key).unwrap();
+        assert!(first.matches(key));
+        assert!(running(key));
+        assert!(Turn::claim(key).is_err());
+        assert!(maintenance(key).is_err());
+        drop(first);
+
+        let maintenance = maintenance(key).unwrap().unwrap();
+        assert!(running(key));
+        assert!(Turn::claim(key).is_err());
+        drop(maintenance);
+        assert!(!running(key));
+        assert!(super::maintenance("run-114").unwrap().is_none());
+        assert!(!running("run-114"));
+    }
 }

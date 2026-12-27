@@ -44,9 +44,13 @@ class Phase56Contract(unittest.TestCase):
         positions = [place.index(item) for item in order]
         self.assertEqual(positions, sorted(positions))
         stream = function(api, "pub(crate) async fn stream_turn")
-        self.assertLess(stream.index("harness::admits(sandbox::offered())?"), stream.index("Turn::claim("))
-        self.assertLess(stream.index("Turn::claim("), stream.index("place("))
+        self.assertLess(stream.index("reservation.matches("), stream.index("harness::admits(sandbox::offered())?"))
+        self.assertLess(stream.index("harness::admits(sandbox::offered())?"), stream.index("place("))
         self.assertIn("sandbox::stop_processes(", stream)
+        chat = source("studio_chat_api.rs")
+        admit = function(chat, "async fn admit_user_message")
+        self.assertLess(admit.index("db(store, move |store|"), admit.index("Turn::claim("))
+        self.assertLess(admit.index("Turn::claim("), admit.index("store.insert_chat_message("))
 
     def test_the_client_offers_the_harness_nothing_and_grants_one_call_at_a_time(self):
         harness = source("harness.rs")
