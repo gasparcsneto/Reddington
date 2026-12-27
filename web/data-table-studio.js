@@ -98,7 +98,7 @@ export function dataTableStudio({ request, scoped, message }) {
     card.replaceChildren()
     const heading = document.createElement('strong')
     heading.textContent = result.ok
-      ? `${result.table_name || 'table'} · ${result.operation || 'action'}`
+      ? `PREVIEW · ${result.table_name || 'table'} · ${result.operation || 'action'}`
       : 'Table action failed'
     const meta = document.createElement('p')
     meta.textContent = result.ok
@@ -114,14 +114,15 @@ export function dataTableStudio({ request, scoped, message }) {
     const binding = readInspector()
     state.testing = true
     const preview = byId('data-table-test-result')
-    if (preview) preview.textContent = 'Running table action…'
+    if (preview) preview.textContent = 'Previewing table action…'
     try {
       const result = await request(scoped('/api/nodes/data_table/test'), {
         ...binding,
+        apply: false,
         input: { title: 'Acme Robotics', url: 'https://example.com/acme', reply: 'standard lead' },
       })
       renderPreview(result)
-      if (result.ok) message('Data table preview ready.')
+      if (result.ok) message('Data table preview ready. No changes saved.')
       else message(result.error || 'Data table action failed.', true)
       await refreshTables()
       return result

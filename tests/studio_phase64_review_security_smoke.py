@@ -176,7 +176,7 @@ def workspace_in_the_address(base):
     # A cache entry in each workspace; clearing one leaves the other.
     for workspace in ("default", "p64-acme"):
         reply = call(base, f"/api/nodes/cache/test?workspace_id={workspace}", method="POST",
-                     payload={"mode": "set", "namespace": "p64", "key_template": "k", "ttl_seconds": 600,
+                     payload={"apply": True, "mode": "set", "namespace": "p64", "key_template": "k", "ttl_seconds": 600,
                               "input": {"reply": workspace}})
         assert reply.get("ok", True) is not False, reply
     cleared = call(base, "/api/cache/clear?workspace_id=p64-acme", method="POST", payload={})

@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Roll back cache and table inspector previews (Phase 92)
+- Cache and data-table node test routes now use a real SQL-only transaction, rolled back after computing the result (including on failure). No rows, cache invalidations, hit counts, expiry purges or auto-created tables persist from a preview. The response reports `test_mode: preview`; explicit `apply: true` retains the legacy live behavior. The inspector always asks for a preview. Workflows, CLI and direct table/cache operations remain unchanged. Media uploads are outside the SQL-only preview scope.
+
 ### Distinguish credential configuration checks from authentication (Phase 91)
 - The existing credential test route explicitly reports `check_scope: configuration_only` and `remote_verified: false`. Its legacy `ready` and `ok` flags still mean environment values are present. The Studio action is labelled Check configuration and displays a warning for blocked base URLs. No remote authentication request is made, and no secret value is returned.
 

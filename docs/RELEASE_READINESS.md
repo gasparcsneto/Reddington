@@ -105,6 +105,8 @@ are not the result of a call carry `simulated: true`. Still open:
 
 - **Credential checks (D-P4 clarified in Phase 91)**: the configuration check does not contact the vendor; the API and UI say so explicitly. A blocked URL is distinguished from a configured environment. Actual authentication against vendor endpoints remains unverified and requires authorized integration calls.
 
+- **Destructive node tests (D-P5 partially fixed in Phase 92)**: cache and data table previews execute and roll back SQL changes by default; intentional live calls require `apply: true`. Media inline test uploads still keep a file in the vault and require separate handling; other external node test effects are outside this change.
+
 ### Found by the review of the interface and not fixed
 
 - **Panels the node editor hides.** The redesign hides every panel of the older
