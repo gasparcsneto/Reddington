@@ -569,14 +569,8 @@ impl SqliteStore {
         insert: ChatMessageInsert,
         provider_id: &str,
     ) -> Result<ChatMessage> {
-        if insert.role != "user" || contains_secret_material(&insert.content) {
-            return Err(Error::Invalid("invalid harness user message".into()));
-        }
-        let content = insert.content.clone();
-        self.insert_chat_message_with(session_id, insert, |tx, id, now| {
-            crate::harness_turns::begin(tx, session_id, id, provider_id, now)?;
-            autotitle_in(tx, session_id, &content, now)
-        })
+        self.insert_budgeted_harness_user_message(session_id, insert, provider_id, None, None)
+            .map(|(user, _)| user)
     }
 
     /// Queue admission transfers a live draft into the transcript and receipt
@@ -589,15 +583,34 @@ impl SqliteStore {
         queue_id: &str,
         actor: &str,
     ) -> Result<ChatMessage> {
+        self.insert_budgeted_harness_user_message(session_id, insert, provider_id,
+            Some((queue_id, actor)), None).map(|(user, _)| user)
+    }
+
+    /// Studio's actual ACP admission: receipt, draft transfer and the
+    /// conservative protocol-time reservation are one transaction.
+    pub fn insert_budgeted_harness_user_message(
+        &mut self,
+        session_id: &str,
+        insert: ChatMessageInsert,
+        provider_id: &str,
+        queue: Option<(&str, &str)>,
+        budget: Option<crate::harness_time::Request>,
+    ) -> Result<(ChatMessage, Option<u64>)> {
         if insert.role != "user" || contains_secret_material(&insert.content) {
             return Err(Error::Invalid("invalid harness user message".into()));
         }
         let content = insert.content.clone();
-        self.insert_chat_message_with(session_id, insert, |tx, id, now| {
-            crate::harness_queue_drafts::consume(tx, session_id, queue_id, actor, &content)?;
+        let mut granted = None;
+        let user = self.insert_chat_message_with(session_id, insert, |tx, id, now| {
+            if let Some((queue_id, actor)) = queue {
+                crate::harness_queue_drafts::consume(tx, session_id, queue_id, actor, &content)?;
+            }
             crate::harness_turns::begin(tx, session_id, id, provider_id, now)?;
+            granted = budget.map(|request| crate::harness_time::reserve(tx, session_id, request)).transpose()?;
             autotitle_in(tx, session_id, &content, now)
-        })
+        })?;
+        Ok((user, granted))
     }
 
     /// Transaction hook for the ACP receipt. Only the existing message

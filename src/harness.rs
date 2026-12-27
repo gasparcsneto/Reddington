@@ -34,6 +34,7 @@ pub const SCHEMA_VERSION: i64 = 65;
 pub const FILE_ENV: &str = "REDDINGTON_HARNESSES";
 pub const REQUIRE_ENV: &str = "REDDINGTON_HARNESS_REQUIRE";
 pub const IDLE_DAYS_ENV: &str = "REDDINGTON_HARNESS_IDLE_DAYS";
+pub const THREAD_SECONDS_ENV: &str = "REDDINGTON_HARNESS_THREAD_SECONDS";
 /// Chat thread ids start with this, and a thread's sandbox is keyed by its id.
 pub const CHAT_PREFIX: &str = "chat-";
 /// The harness id of the pinned, operator-run Hermes route.
@@ -148,6 +149,8 @@ pub struct Settings {
     pub require: Level,
     /// How long a thread's sandbox outlives its last turn.
     pub idle_ms: i64,
+    /// Optional cumulative reserved ACP protocol-time allowance per thread.
+    pub thread_seconds: Option<u64>,
 }
 
 impl Default for Settings {
@@ -156,6 +159,7 @@ impl Default for Settings {
             harnesses: Vec::new(),
             require: Level::User,
             idle_ms: 14 * 86_400_000,
+            thread_seconds: None,
         }
     }
 }
@@ -211,6 +215,11 @@ impl Settings {
                 .ok_or_else(|| format!("{IDLE_DAYS_ENV} must be a whole number from 1 to 365"))?;
             settings.idle_ms = days * 86_400_000;
         }
+        if let Some(text) = lookup(THREAD_SECONDS_ENV) {
+            settings.thread_seconds = Some(text.trim().parse::<u64>().ok()
+                .filter(|value| (crate::harness_time::MIN_TURN..=crate::harness_time::MAX_THREAD).contains(value))
+                .ok_or_else(|| format!("{THREAD_SECONDS_ENV} must be a whole number from 10 to 604800"))?);
+        }
         if let Some(path) = lookup(FILE_ENV) {
             let path = path.trim();
             if !path.starts_with('/') {
@@ -240,6 +249,13 @@ pub fn settings() -> &'static Settings {
 
 pub fn definition(id: &str) -> Option<&'static Definition> {
     settings().harnesses.iter().find(|harness| harness.id == id)
+}
+
+pub fn time_request(definition: &Definition) -> crate::harness_time::Request {
+    crate::harness_time::Request {
+        turn_seconds: definition.turn_seconds,
+        thread_seconds: settings().thread_seconds,
+    }
 }
 
 /// The isolation a harness turn needs: the stronger of the two settings.
@@ -294,6 +310,7 @@ pub fn snapshot() -> Value {
         "offered": offered,
         "admitted": offered >= required(),
         "idle_days": settings().idle_ms / 86_400_000,
+        "thread_seconds": settings().thread_seconds,
     })
 }
 
@@ -1624,17 +1641,23 @@ mod tests {
         assert_eq!(defaults.require, Level::User);
         assert_eq!(defaults.idle_ms, 14 * 86_400_000);
         assert!(defaults.harnesses.is_empty());
+        assert_eq!(defaults.thread_seconds, None);
         let set = from(&[
             (REQUIRE_ENV, "none"),
             (IDLE_DAYS_ENV, "3"),
+            (THREAD_SECONDS_ENV, "35"),
             (FILE_ENV, "/etc/harnesses.json"),
         ])
         .unwrap();
         assert_eq!(set.require, Level::None);
         assert_eq!(set.idle_ms, 3 * 86_400_000);
+        assert_eq!(set.thread_seconds, Some(35));
         assert_eq!(set.harnesses[0].id, "a");
         assert!(from(&[(REQUIRE_ENV, "strong")]).is_err());
         assert!(from(&[(IDLE_DAYS_ENV, "0")]).is_err());
+        for bad in ["", "9", "604801", "soon"] {
+            assert!(from(&[(THREAD_SECONDS_ENV, bad)]).is_err());
+        }
         assert!(from(&[(FILE_ENV, "relative.json")]).is_err());
         assert!(from(&[(FILE_ENV, "/etc/missing.json")]).is_err());
     }

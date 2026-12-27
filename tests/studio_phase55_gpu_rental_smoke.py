@@ -367,7 +367,7 @@ def main():
                 assert "gpu" not in {host["id"] for host in call(base, "/api/compute")["hosts"]}
                 shown = json.dumps([call(base, "/api/compute/providers"), call(base, "/api/compute"), audit])
                 version = sqlite3.connect(database).execute("PRAGMA user_version").fetchone()[0]
-                assert version == 71, version
+                assert version == 72, version
             assert API_KEY not in shown and private_key.splitlines()[1] not in shown and str(keys / "client_key") not in shown
             for path in tmp.glob("phase55.sqlite*"):
                 stored = path.read_bytes()

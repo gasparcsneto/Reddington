@@ -23,6 +23,7 @@ pub mod harness_compaction;
 pub mod harness_event_archive;
 pub mod harness_git;
 pub mod harness_queue_drafts;
+pub mod harness_time;
 pub mod harness_turns;
 pub mod hermes;
 pub mod history_retention;
