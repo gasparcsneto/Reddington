@@ -14,6 +14,22 @@ function webhookUrl(path) {
   return `${window.location.origin}/api/webhooks/${path.replace(/^\/+/, '')}`
 }
 
+// What the status line under the test URL says for each state of the listening.
+export function listenLine(shown, now = Date.now()) {
+  if (shown.state === 'listening') {
+    const left = Math.max(0, Math.ceil((shown.expires_ms - now) / 1000))
+    return `Listening for one call · ${left}s left`
+  }
+  if (shown.state === 'received') {
+    const call = shown.received
+    const run = call.run_id ? ` · run #${call.run_id}` : ''
+    const answered = call.answered ? ` · answered ${call.answered}` : ' · running'
+    return `Received ${call.method} at ${formatTime(call.at_ms)}${run}${answered}`
+  }
+  if (shown.state === 'expired') return 'No call arrived in two minutes.'
+  return ''
+}
+
 function curlSnippet(path, method, authEnv, auth) {
   const url = webhookUrl(path)
   const verb = method || 'POST'
@@ -50,7 +66,7 @@ export function triggerRuntime({
   draw,
   onCompareToggle,
 }) {
-  const state = { triggers: [], history: [], filter: 'all', selected: null }
+  const state = { triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null }
 
   function registrationFor(node) {
     const doc = getDoc?.()
@@ -79,6 +95,11 @@ export function triggerRuntime({
     if (!active) return
     const binding = node.trigger ?? { trigger_type: 'manual' }
     const type = binding.trigger_type ?? 'manual'
+    // The test call panel belongs to the trigger it was opened for.
+    if (state.inspected !== node.id) {
+      state.inspected = node.id
+      if (!state.listening || state.listening.node !== node.id) showListening(null)
+    }
     byId('trigger-webhook-runtime').hidden = type !== 'webhook'
     byId('trigger-schedule-runtime').hidden = type !== 'schedule'
     const registration = registrationFor(node)
@@ -144,6 +165,87 @@ export function triggerRuntime({
     await refresh()
     message?.(result.ok ? `Test fire succeeded · run #${result.run_id}` : `Test fire finished · run #${result.run_id}`, !result.ok)
     return result
+  }
+
+  // What is shown under the webhook URL while, and after, a test call is listened for.
+  function showListening(shown) {
+    const fields = byId('trigger-listen-fields')
+    if (!fields) return
+    const active = Boolean(shown) && shown.state !== 'idle'
+    fields.hidden = !active
+    const button = byId('trigger-listen')
+    if (button) button.textContent = shown?.state === 'listening' ? 'Stop listening' : 'Listen for a test call'
+    if (!active) return
+    byId('trigger-test-url').value = `${window.location.origin}${shown.test_path}`
+    byId('trigger-listen-status').textContent = listenLine(shown)
+    const result = byId('trigger-listen-result')
+    result.hidden = shown.state !== 'received'
+    if (shown.state === 'received') {
+      const { method, headers, query, body } = shown.received
+      result.textContent = JSON.stringify({ method, headers, query, body }, null, 2)
+    }
+  }
+
+  function stopPolling() {
+    if (state.listening?.timer) clearTimeout(state.listening.timer)
+    state.listening = null
+  }
+
+  async function poll(listening) {
+    if (state.listening !== listening) return
+    let shown
+    try {
+      shown = await request(`/api/triggers/${encodeURIComponent(listening.id)}/listen`, undefined, 'GET')
+    } catch (error) {
+      stopPolling()
+      message?.(error.message, true)
+      return
+    }
+    if (state.listening !== listening) return
+    if (state.inspected === listening.node) showListening(shown)
+    // Asked again while it listens, and until the call that arrived has been answered.
+    const waiting = shown.state === 'listening' || (shown.state === 'received' && !shown.received.answered)
+    if (shown.state === 'received' && !listening.seen) {
+      listening.seen = true
+      // The body that arrived becomes the test payload, so Test Fire sends it again.
+      const payload = byId('trigger-test-payload')
+      if (payload && shown.received.body !== null && typeof shown.received.body === 'object') {
+        payload.value = JSON.stringify(shown.received.body, null, 2)
+      }
+    }
+    if (shown.state === 'received' && shown.received.run_id && !listening.watched) {
+      listening.watched = true
+      message?.(`Test call received · run #${shown.received.run_id}`)
+      if (watchRun) watchRun(shown.received.run_id).catch(() => {})
+      refresh().catch(() => {})
+    }
+    if (!waiting) {
+      if (shown.state === 'expired') message?.('No test call arrived in two minutes.', true)
+      state.listening = null
+      return
+    }
+    listening.timer = setTimeout(() => poll(listening), 1000)
+  }
+
+  async function listenForTestCall(node) {
+    if (!node || node.trigger?.trigger_type !== 'webhook') throw new Error('Select a webhook trigger to listen for a test call.')
+    if (state.listening) {
+      const { id } = state.listening
+      stopPolling()
+      await request(`/api/triggers/${encodeURIComponent(id)}/listen`, undefined, 'DELETE')
+      showListening(null)
+      message?.('Stopped listening.')
+      return null
+    }
+    const registration = registrationFor(node) ?? (await syncActiveWorkflow(), registrationFor(node))
+    if (!registration) throw new Error('Register this trigger before listening for a test call.')
+    const shown = await request(`/api/triggers/${encodeURIComponent(registration.id)}/listen`, {})
+    const listening = { id: registration.id, node: node.id, timer: null, seen: false, watched: false }
+    state.listening = listening
+    state.inspected = node.id
+    showListening(shown)
+    listening.timer = setTimeout(() => poll(listening), 1000)
+    return shown
   }
 
   function renderPanel() {
@@ -266,6 +368,12 @@ export function triggerRuntime({
       const node = doc?.nodes?.find(item => item.kind === 'trigger')
       await testFire(node)
     }))
+    byId('trigger-listen')?.addEventListener('click', () => runUi(async () => {
+      const doc = getDoc?.()
+      const node = doc?.nodes?.find(item => item.id === state.inspected && item.kind === 'trigger')
+        ?? doc?.nodes?.find(item => item.kind === 'trigger')
+      await listenForTestCall(node)
+    }))
     byId('trigger-copy-url')?.addEventListener('click', async () => {
       const value = byId('trigger-webhook-url')?.value
       if (!value) return
@@ -307,6 +415,7 @@ export function triggerRuntime({
     close,
     syncActiveWorkflow,
     testFire,
+    listenForTestCall,
     registrationFor,
     state: () => state,
   }

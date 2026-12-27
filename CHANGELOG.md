@@ -142,6 +142,15 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Listening for a test call on a webhook (Phase 153)
+- A webhook trigger has a test URL, `/api/webhook-tests/{path}`, beside its live one. **Listen for a test call** in the trigger's editor opens it for one call, for two minutes; the call that arrives runs the workflow and is shown in the editor (method, headers, query, body), with the run it started. Its body becomes the test payload, so **Test Fire** sends it again.
+- It is taken while the trigger is paused too, which is when a workflow is still being built. The live URL of a paused trigger still answers `409`.
+- The test URL is no second way in. It answers `404` unless an editor is listening on that trigger, takes one call and closes, and that call has to pass every check of the live URL first: the method, the secret or sign-in of the trigger, its allowed addresses and browser origins, the body limit. A call that is refused does not use up the one call.
+- What the editor shows is what the workflow was handed: the headers that carry a credential (`authorization`, `cookie`, the trigger's secret, API keys) are not in it. A test call is a real run, recorded in the trigger's history with `test call · ` before its preview.
+- Listening is kept in the memory of the server that was asked: it is not written to SQLite, a restart forgets it, and with several servers behind one address the call has to reach the one that listens. At most 32 triggers listen at once, and what arrived stays readable for ten minutes, for at most 64 triggers (the oldest goes first).
+- Routes: `GET`/`POST`/`DELETE /api/triggers/{id}/listen` (an editor's, as the other trigger routes) and the public `/api/webhook-tests/{path}`, which answers under `REDDINGTON_PUBLIC_HOSTS` as the live URL does.
+- No schema or SQLite change, no new dependency, no change to what the live URL answers.
+
 ### An OpenAPI document of the API (Phase 152)
 - `GET /api/openapi.json` serves an OpenAPI 3.1 document of the routes a program uses: signing in, workflows (list, save, read), runs (start, read, list, events, cancel, replay), publications (list, publish, read, take back), what a publication answers (`/api/run/{slug}`, `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/mcp`, `/mcp/{slug}`), health and metrics. 21 paths, 24 operations. The file is `src/openapi.json`, built into the binary; with sign-in on, anyone who may read may read it.
 - It is checked, not only written: a smoke test calls every operation on a running server, with and without sign-in, and each answer has to be a status the document lists with a body that fits the schema given for it. 92 of the 116 answers the document lists are provoked this way; the other 24 (a full queue, the test gate, a run past its keep time, a run longer than the wait, a member with no role of the Studio) are named in the test.
