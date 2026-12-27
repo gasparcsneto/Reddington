@@ -262,7 +262,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Gateway: one process for channels, schedules and API | Has | `src/main.rs`, `src/channel_gateways.rs` | No service installer |
 | Install methods and platforms | Partial | `Dockerfile` | cargo and Docker; no install script, Nix, Windows or Termux packages |
 | Hermes Cloud | Not planned | — | |
-| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer (Phase 61: triggers, conditions, expressions that read one field, list, date, hash, stop and respond nodes; AI and app nodes stay placeholders); UI is English |
+| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer (Phase 61: triggers, conditions, expressions that read one field, list, date, hash, stop and respond nodes; Phase 80: If nodes with several tests; Phase 81: Merge as a join; AI and app nodes stay placeholders); UI is English |
 
 ### 2. Agent loop
 

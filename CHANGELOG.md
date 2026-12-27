@@ -11,6 +11,12 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### An n8n Merge node becomes a join (Phase 81)
+- The n8n converter turns a Merge node into a `join` with one input per connected input of the Merge, wired by input number (up to 8). Before, the Merge became a placeholder and the second connection into it was dropped, which cut the workflow in two.
+- The join's output is the list of what each branch produced (`inputs.0.value`, `inputs.1.value`), not n8n's merged items; the report says so for each Merge. The Merge's mode is not carried over.
+- A Merge with fewer than two connected inputs stays a pass-through; a second connection into one input and a connection that loops back from after the Merge are dropped, each with its reason. Compare Datasets stays a placeholder.
+- Converter only: no runtime, schema or SQLite change.
+
 ### Conditions with more comparisons and several tests (Phase 80)
 - Workflow schema 32. A `condition` node takes, besides `exists`, `eq`, `gt` and `lt`: `missing`, `ne`, `gte`, `lte`, `contains`, `not_contains`, `starts_with`, `ends_with`, `matches` (a `*`/`?` pattern), `empty`, `not_empty`, and `all` / `any` over 1 to 16 tests. Each is in **Comparison** in the node editor.
 - The first four comparisons are stored as before and need no new schema, so earlier workflows read and run unchanged; another comparison in a document of an older schema is refused with the version it needs.

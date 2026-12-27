@@ -1170,6 +1170,7 @@ The summary line reads `7 of 10 nodes converted · 1 kept as placeholders · 2 n
 | Set / Edit Fields | `set` for fixed values, then one template step per field that reads the payload |
 | If | `condition` (`true` / `false` branches kept); a single `contains` test becomes a `switch` with one rule. Since Phase 80, several tests joined by AND or OR, and "starts with", "ends with", "is empty", "is not empty", stay on one `condition` |
 | Switch (rules) | `switch`, one branch per rule plus the fallback |
+| Merge | `join`, one input per connected input of the Merge (since Phase 81); with fewer than two connected inputs, a pass-through |
 | Sort, Limit, Remove Duplicates, Summarize, Split Out, Filter | `transform` list operations |
 | Date & Time | `transform` date operations |
 | Crypto | `hash` (SHA-256/384/512, plain or HMAC) and `uuid` |
@@ -1188,7 +1189,7 @@ What to check after importing:
 - **Secrets.** Nothing shaped like a credential is copied, and no header that carries one. Attach a credential profile; for an HMAC step, put the secret in an environment variable of the server and write its name in **Key variable** (the converter writes `N8N_HMAC_KEY`).
 - **Time.** A schedule (since Phase 78) and a date step (since Phase 79) keep the n8n workflow's time zone, where this system knows the zone; `$now` in an expression stays in UTC.
 - **Text comparisons** are exact; n8n's "ignore case" option is reported.
-- **Every node has one incoming connection.** A second connection into a node is dropped and reported; use a `join` node to bring branches together.
+- **Every node has one incoming connection.** A second connection into a node is dropped and reported; use a `join` node to bring branches together. A Merge node is converted into one (see Phase 81), and its output is not n8n's: the next step has to be pointed at `inputs`.
 
 The converter was written from the shape of exported files and checked against example exports from n8n's public documentation. It has not been checked against exports from every n8n version; older node versions may be read as placeholders.
 
@@ -1490,3 +1491,27 @@ A test is one comparison: a group inside a group is refused. To mix AND with OR,
 The first four comparisons, alone, are stored as before and need no new schema: workflows written earlier read and run unchanged. Choosing any other comparison in the editor moves the workflow to schema 32; a document of an older schema that holds one is refused with the version it needs.
 
 **From n8n.** An If node with several tests joined by AND or OR becomes one `condition` with `all` or `any`, and its "starts with", "ends with", "is empty" and "is not empty" tests are converted. A test that reads an expression on the right-hand side, a regular expression, or a number with a fraction still leaves the whole node a placeholder, with the reason.
+
+## Phase 81: an n8n Merge node becomes a join
+
+The n8n converter used to keep every Merge node as a placeholder and drop the second connection into it, so a workflow whose branches met again arrived cut in two. A Merge node is now converted into a `join`:
+
+- Each connected input of the Merge becomes one input of the join, named `input1`, `input2`, … after the Merge's input numbers, with the connection wired to it. Up to 8 inputs.
+- The join waits until every branch into it has either produced or been skipped, and runs if at least one produced. This is what a Merge after the two outputs of an If does in n8n: the flow goes on whichever branch ran.
+- Its output is **not** n8n's merged items. It is the list of what each input brought, in order:
+
+```json
+{"inputs": [
+  {"port": "input1", "state": "produced", "value": {"order": 7, "paid": true}},
+  {"port": "input2", "state": "skipped"}
+]}
+```
+
+  Point the next step at the field it needs, for instance `{{input.inputs.0.value.order}}`. The report says so for every Merge it converts. The Merge's own mode (append, combine by key, choose branch) is not carried over.
+
+What still cannot be a join, each said in the report:
+
+- **Fewer than two connected inputs** (after the rules below): the Merge is kept as a pass-through `set` step and counted as a placeholder.
+- **Two connections into the same input**: an input takes one; the second is dropped.
+- **A connection that comes back from a node after the Merge** (a loop): dropped, because a workflow here has no cycles. Use a `loop` node.
+- **Compare Datasets** stays a placeholder; `compare_lists` compares two lists of one payload.

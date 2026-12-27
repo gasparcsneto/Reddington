@@ -132,6 +132,16 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of the converted Merge node (Phase 81)
+- The join hands on each branch's payload under `inputs`; it does not append,
+  combine by key or choose a branch as n8n's Merge modes do. Steps after it
+  need their field paths changed by hand.
+- A loop that returns into a Merge is cut, not converted to a `loop` node.
+- A node other than a Merge with several incoming connections still keeps
+  only the first.
+- Checked against exports written by hand from n8n's documented format, not
+  against a running n8n.
+
 ### Limits of condition tests (Phase 80)
 - Numbers in a comparison are whole numbers; `120.5` is neither greater nor
   less than anything here.
