@@ -46,16 +46,18 @@ def redact_headers(headers):
     return subset
 
 
+def not_json(name):
+    raise ValueError(f"{name} is not JSON")
+
+
 def decode_body(raw, content_type):
+    """The body as a JSON value when it is one, else as text. `NaN` and
+    `Infinity` are not JSON: Python reads them and writes them back, and the
+    runtime then cannot read the helper's answer at all."""
     text = raw.decode("utf-8", "replace")
-    if "json" in (content_type or "").lower():
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            return text
     try:
-        return json.loads(text)
-    except json.JSONDecodeError:
+        return json.loads(text, parse_constant=not_json)
+    except ValueError:
         return text
 
 

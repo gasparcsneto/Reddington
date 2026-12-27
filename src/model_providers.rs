@@ -247,6 +247,11 @@ impl Locality {
 pub fn secret_configured(api_key_env: Option<&str>) -> bool {
     match api_key_env {
         None => true,
+        // The token of an OAuth2 connection is held in memory under a
+        // variable's name, not in the environment.
+        Some(name) if name.starts_with(crate::oauth_connections::TOKEN_ENV_PREFIX) => {
+            crate::oauth_connections::token_known(name)
+        }
         Some(name) => std::env::var_os(name).is_some_and(|value| !value.is_empty()),
     }
 }

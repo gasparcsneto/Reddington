@@ -45,14 +45,14 @@ def fail(kind, message):
 def frames(raw, content_type):
     """Return JSON-RPC messages from a JSON or SSE HTTP response body."""
     if "text/event-stream" not in content_type:
-        return [json.loads(raw)] if raw.strip() else []
+        return [strict(raw)] if raw.strip() else []
     messages = []
     data = []
     for line in raw.decode("utf-8", "replace").splitlines() + [""]:
         if line.startswith("data:"):
             data.append(line[5:].lstrip())
         elif not line and data:
-            messages.append(json.loads("\n".join(data)))
+            messages.append(strict("\n".join(data)))
             data = []
     return messages
 
@@ -113,6 +113,15 @@ class HttpPeer:
         pass
 
 
+def not_json(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def strict(text):
+    """JSON as the standard has it: `NaN` and `Infinity` are refused, since they would be written back as invalid JSON."""
+    return json.loads(text, parse_constant=not_json)
+
+
 ENV_REFERENCE = re.compile(r"\{env:([A-Z][A-Z0-9_]{0,63})\}")
 ASSIGNMENT = re.compile(r"^[A-Z][A-Z0-9_]{0,63}=")
 
@@ -162,7 +171,7 @@ class StdioPeer:
             if len(self.buffer) > MAX_FRAME:
                 raise McpError("MCP response is too large")
         line, self.buffer = self.buffer.split(b"\n", 1)
-        return json.loads(line) if line.strip() else None
+        return strict(line) if line.strip() else None
 
     def request(self, request_id, method, params):
         self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})

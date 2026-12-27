@@ -653,6 +653,15 @@ pub async fn ensure_token(connection: &OAuthConnection, force: bool) -> Result<(
     ))
 }
 
+/// Whether a connection's token can be used: held and current, or held with
+/// a refresh token that renews it on the next call.
+pub fn token_known(name: &str) -> bool {
+    runtime()
+        .tokens
+        .get(name)
+        .is_some_and(|token| token.expires_ms > now_ms() || token.refresh.is_some())
+}
+
 /// Called before a helper is spawned with a credential: when the variable is
 /// an OAuth token name, renew the token if it is missing or about to expire.
 /// Failures are left for the helper to report as a missing credential.
@@ -717,5 +726,32 @@ mod tests {
             .is_err()
         );
         assert!(clean_url(None, "token_url", true).is_err());
+    }
+
+    #[test]
+    fn a_connection_token_counts_as_a_configured_secret() {
+        let held = |name: &str, expires_ms: i64, refresh: Option<&str>| {
+            runtime().tokens.insert(
+                name.to_owned(),
+                Token {
+                    access: "access-value".into(),
+                    refresh: refresh.map(str::to_owned),
+                    expires_ms,
+                },
+            );
+        };
+        let configured = |name: &str| crate::model_providers::secret_configured(Some(name));
+        held("REDDINGTON_OAUTH_TOKEN_P71_LIVE", now_ms() + 60_000, None);
+        held(
+            "REDDINGTON_OAUTH_TOKEN_P71_RENEWABLE",
+            1,
+            Some("refresh-value"),
+        );
+        held("REDDINGTON_OAUTH_TOKEN_P71_SPENT", 1, None);
+        // A connector or profile that uses the token is shown as configured.
+        assert!(configured("REDDINGTON_OAUTH_TOKEN_P71_LIVE"));
+        assert!(configured("REDDINGTON_OAUTH_TOKEN_P71_RENEWABLE"));
+        assert!(!configured("REDDINGTON_OAUTH_TOKEN_P71_SPENT"));
+        assert!(!configured("REDDINGTON_OAUTH_TOKEN_P71_NEVER_AUTHORIZED"));
     }
 }

@@ -368,6 +368,19 @@ impl SqliteStore {
                 failed_node_id: None,
             });
         }
+        if !matches!(view.state.as_str(), "dead_letter" | "cancelled" | "failed") {
+            // Not over yet: nothing failed, and nothing is settled.
+            return Ok(ReplayResponse {
+                ok: false,
+                dlq_id: id.to_owned(),
+                run_id,
+                state: view.state,
+                error: Some(
+                    "the replay is still running; this entry is settled when it ends".into(),
+                ),
+                failed_node_id: None,
+            });
+        }
         let _ = self.capture_run_failure(run_id, now)?;
         let failed = view
             .steps

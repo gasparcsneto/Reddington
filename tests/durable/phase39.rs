@@ -33,7 +33,7 @@ fn hub_actions_come_from_discovered_tools_packages_and_enabled_plugins() {
     let spec = json!({"openapi": "3.0.0", "info": {"title": "Orders"},
         "servers": [{"url": "https://orders.example.com"}],
         "paths": {"/orders": {"get": {"operationId": "listOrders"}}}});
-    let package = import_spec(None, &spec).unwrap();
+    let package = import_spec(None, &spec, None).unwrap();
     store.save_integration_package(&package, 30).unwrap();
     store.save_integration_package(&package, 31).unwrap();
     assert_eq!(store.list_integration_packages(false).unwrap().len(), 1);

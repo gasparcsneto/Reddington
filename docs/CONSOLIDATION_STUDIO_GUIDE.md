@@ -1339,3 +1339,12 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **Side chat** needs a model provider that answers. Set the workspace's default provider to choose which; without one the first registered provider that answers is used, and the status line names it. With no provider, the question stays in the box and the reason is shown.
 - **MCP stdio commands** may start with `NAME={env:NAME}` words and use `{env:NAME}` as arguments. The command keeps the variable's name; the value is read from the Reddington server's environment when the MCP server starts. Example: `SLACK_TEAM_ID={env:SLACK_TEAM_ID} npx -y @modelcontextprotocol/server-slack`.
 - **Docker image**: rebuild it to get `pdftotext` (`poppler-utils`) for PDF text extraction.
+
+## Phase 71 fixes from the review of the whole codebase, part 9: helpers, imports and the chat panel
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Addresses**: `user:password@host` is refused when the workflow is saved; put the secret in a credential profile. An `@` in a path or query is fine.
+- **Import a spec** (`POST /api/integrations/import-spec`): send `base_url` when the spec gives its server as a path or not at all and is pasted rather than downloaded.
+- **Dead-letter queue**: a replay that takes longer than 16 s shows "still running"; the entry is marked replayed when the run succeeds.
+- **Harness chat**: text may appear a word later than it is written, because the end of the text is held back while it could be the start of a secret.

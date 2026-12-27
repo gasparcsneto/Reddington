@@ -1044,6 +1044,61 @@ pub async fn turn(
     Ok(end)
 }
 
+/// Text arrives in pieces, and a value can be cut between two of them: a
+/// piece hidden on its own hides nothing then. The veil shows text only once
+/// what follows can no longer complete a value. It holds back the word
+/// being written, a `Bearer ` before it, and an ending that is the start of
+/// a value the harness was given.
+#[derive(Default)]
+struct Veil {
+    held: String,
+}
+
+impl Veil {
+    /// The longest word held back; a longer run of text without a space is shown as it comes.
+    const WORD: usize = 4_096;
+
+    fn push(&mut self, delta: &str, secrets: &Secrets) -> String {
+        self.held.push_str(delta);
+        let bytes = self.held.as_bytes();
+        let mut cut = bytes.len();
+        // Text whose end could be the start of a value waits for what follows.
+        for value in &secrets.0 {
+            let most = value.len().min(bytes.len());
+            if let Some(length) = (1..=most)
+                .rev()
+                .filter(|length| value.is_char_boundary(*length))
+                .find(|length| self.held.ends_with(&value[..*length]))
+            {
+                cut = cut.min(bytes.len() - length);
+            }
+        }
+        let floor = cut.saturating_sub(Self::WORD);
+        while cut > floor && token_byte(bytes[cut - 1]) {
+            cut -= 1;
+        }
+        if self.held[..cut].ends_with("Bearer ") {
+            cut -= "Bearer ".len();
+        }
+        // A whole value that lies across the cut is kept together.
+        for value in &secrets.0 {
+            for (at, _) in self.held.match_indices(value.as_str()) {
+                if at < cut && cut < at + value.len() {
+                    cut = at;
+                }
+            }
+        }
+        let rest = self.held.split_off(cut);
+        let shown = redact(&secrets.hide(&self.held));
+        self.held = rest;
+        shown
+    }
+
+    fn flush(&mut self, secrets: &Secrets) -> String {
+        redact(&secrets.hide(&std::mem::take(&mut self.held)))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn drive(
     peer: &mut Peer,
@@ -1055,7 +1110,35 @@ async fn drive(
     end: &mut TurnEnd,
     on_event: &mut (impl FnMut(Event) + Send),
     ask: &mut (impl FnMut(&str, &PermissionRequest) -> Option<oneshot::Receiver<bool>> + Send),
+    cancelled: Pin<&mut (impl Future<Output = ()> + Send)>,
+) -> std::result::Result<(), String> {
+    let mut veil = Veil::default();
+    let outcome = drive_turn(
+        peer, session, text, mode, secrets, deadline, end, on_event, ask, cancelled, &mut veil,
+    )
+    .await;
+    // What was held back while more could follow is shown now, on every way out.
+    let rest = veil.flush(secrets);
+    if !rest.is_empty() && end.reply.len() + rest.len() <= MAX_REPLY {
+        end.reply.push_str(&rest);
+        on_event(Event::Text(rest));
+    }
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn drive_turn(
+    peer: &mut Peer,
+    session: &str,
+    text: &str,
+    mode: Mode,
+    secrets: &Secrets,
+    deadline: Instant,
+    end: &mut TurnEnd,
+    on_event: &mut (impl FnMut(Event) + Send),
+    ask: &mut (impl FnMut(&str, &PermissionRequest) -> Option<oneshot::Receiver<bool>> + Send),
     mut cancelled: Pin<&mut (impl Future<Output = ()> + Send)>,
+    veil: &mut Veil,
 ) -> std::result::Result<(), String> {
     let prompt = peer
         .request(
@@ -1099,14 +1182,14 @@ async fn drive(
                         return Ok(());
                     }
                     Incoming::Update(Update::Text(delta)) => {
-                        let delta = redact(&secrets.hide(&delta));
-                        if end.reply.len() + delta.len() <= MAX_REPLY {
+                        let delta = veil.push(&delta, secrets);
+                        if !delta.is_empty() && end.reply.len() + delta.len() <= MAX_REPLY {
                             end.reply.push_str(&delta);
                             on_event(Event::Text(delta));
                         }
                     }
                     Incoming::Update(Update::Thought(delta)) => {
-                        on_event(Event::Thought(secrets.hide(&clean(&delta, 2_000))))
+                        on_event(Event::Thought(redact(&secrets.hide(&clean(&delta, 2_000)))))
                     }
                     Incoming::Update(Update::Tool(mut call)) => {
                         call.title = call.title.map(|title| redact(&secrets.hide(&title)));
@@ -1128,7 +1211,14 @@ async fn drive(
                         record.duration_ms = started[at].1.elapsed().as_millis() as i64;
                         on_event(Event::Tool(record.call.clone()));
                     }
-                    Incoming::Update(Update::Plan(entries)) => on_event(Event::Plan(entries)),
+                    Incoming::Update(Update::Plan(mut entries)) => {
+                        for entry in &mut entries {
+                            if let Some(content) = entry.get("content").and_then(Value::as_str) {
+                                entry["content"] = json!(redact(&secrets.hide(content)));
+                            }
+                        }
+                        on_event(Event::Plan(entries))
+                    }
                     Incoming::Permission { id, mut request } => {
                         request.tool.title = request.tool.title.map(|title| redact(&secrets.hide(&title)));
                         let decision = if stopping.is_some() {
@@ -1577,5 +1667,44 @@ mod tests {
         );
         assert_eq!(secrets.hide("short stays"), "short stays");
         assert_eq!(quoted("it's"), "'it'\\''s'");
+    }
+
+    #[test]
+    fn a_value_cut_between_two_pieces_is_still_hidden() {
+        let secrets = Secrets::new(["hunter2-very-long-password".to_string()]);
+        let pieces = [
+            "The password is hunter2-very",
+            "-long-password, and the key is sk-abcdefgh",
+            "ijklmnopqrstuvwx. Send Bearer ",
+            "abcdefghijklmnopqrstuvwxyz012345",
+            " to résumé-service, then stop.",
+        ];
+        let mut veil = Veil::default();
+        let mut shown = String::new();
+        for piece in pieces {
+            let part = veil.push(piece, &secrets);
+            // Nothing shown so far holds a value or the start of one.
+            shown.push_str(&part);
+            assert!(!shown.contains("hunter2"), "{shown}");
+            assert!(!shown.contains("sk-abcdefgh"), "{shown}");
+            assert!(
+                !shown.contains("abcdefghijklmnopqrstuvwxyz012345"),
+                "{shown}"
+            );
+        }
+        shown.push_str(&veil.flush(&secrets));
+        // The full stop after the key is taken with it: a key may end in one.
+        assert_eq!(
+            shown,
+            format!(
+                "The password is {REDACTED}, and the key is {REDACTED} Send Bearer {REDACTED} to résumé-service, then stop."
+            )
+        );
+        // Without values to hide, only the word being written waits.
+        let none = Secrets::default();
+        let mut veil = Veil::default();
+        assert_eq!(veil.push("Hello wor", &none), "Hello ");
+        assert_eq!(veil.push("ld. ", &none), "world. ");
+        assert_eq!(veil.flush(&none), "");
     }
 }

@@ -31,7 +31,7 @@ def emit(value):
     sys.stdout.flush()
 
 
-def stream_completion(http_request, timeout_ms):
+def stream_completion(http_request, timeout_ms, completion):
     """Relay OpenAI-compatible SSE deltas as NDJSON lines, then the full text."""
     deadline = time.monotonic() + MAX_STREAM_MS / 1000
     parts = []
@@ -92,6 +92,8 @@ def stream_completion(http_request, timeout_ms):
                 parts.append(delta)
                 emit({"delta": delta})
     except urllib.error.HTTPError as error:
+        if refused_temperature(error, completion):
+            return REFUSED_TEMPERATURE
         return fail(f"provider returned HTTP {error.code}")
     except Exception:
         return fail("provider request failed")
@@ -163,14 +165,42 @@ def main():
     if stream:
         completion["stream"] = True
         headers["Accept"] = "text/event-stream, application/json"
+    outcome = ask(url, completion, headers, stream, timeout_ms)
+    if outcome is REFUSED_TEMPERATURE:
+        # Some models accept only their default temperature. The answer is
+        # worth more than the setting: ask once more without it.
+        del completion["temperature"]
+        outcome = ask(url, completion, headers, stream, timeout_ms)
+        if outcome is REFUSED_TEMPERATURE:
+            return fail("provider returned HTTP 400")
+    return outcome
+
+
+REFUSED_TEMPERATURE = object()
+
+
+def refused_temperature(error, completion):
+    """True when a 400 answer is about the temperature we sent."""
+    if error.code != 400 or "temperature" not in completion:
+        return False
+    try:
+        detail = error.read(4_096).decode("utf-8", "replace") if error.fp else ""
+    except Exception:
+        return False
+    return "temperature" in detail.lower()
+
+
+def ask(url, completion, headers, stream, timeout_ms):
     body = json.dumps(completion).encode("utf-8")
     http_request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     if stream:
-        return stream_completion(http_request, timeout_ms)
+        return stream_completion(http_request, timeout_ms, completion)
     try:
         with send_fixed(http_request, timeout_ms / 1000) as response:
             payload = response.read(MAX_RESPONSE + 1)
     except urllib.error.HTTPError as error:
+        if refused_temperature(error, completion):
+            return REFUSED_TEMPERATURE
         return fail(f"provider returned HTTP {error.code}")
     except Exception:
         return fail("provider request failed")

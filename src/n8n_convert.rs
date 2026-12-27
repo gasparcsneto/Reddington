@@ -575,6 +575,7 @@ fn condition(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
         return keep_placeholder(id, "if");
     };
     case_note(parameters, notes);
+    whole_note(parameters, notes);
     Piece {
         nodes: vec![node],
         ports: ports.map(str::to_owned).to_vec(),
@@ -628,6 +629,7 @@ fn switch(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
             break;
         }
     }
+    whole_note(parameters, notes);
     if parameters.pointer("/options/allMatchingOutputs") == Some(&json!(true)) {
         notes.add(
             "n8n sent the item to every matching output; here the first matching rule decides",
@@ -925,7 +927,22 @@ fn http(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
     Piece::one(bare(&url))
 }
 
-fn wait(id: &str, parameters: &Value) -> Value {
+fn wait(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
+    let longest = crate::workflow_wait::MAX_DURATION_MS;
+    // n8n could also wait for a webhook call, a form or a moment in time.
+    // None of those is a length of time: the node gets a short wait and the
+    // report says what it stood for.
+    match text(parameters, "resume").unwrap_or("timeInterval") {
+        "timeInterval" => {}
+        "webhook" | "form" => {
+            notes.add("n8n waited here for a webhook call or a form; this became a 1 second wait: use a human_input node to wait for a person");
+            return json!({ "id": id, "kind": "wait", "wait_ms": 1_000 });
+        }
+        _ => {
+            notes.add("n8n waited here until a moment in time; this became a 1 second wait: set the length on the node");
+            return json!({ "id": id, "kind": "wait", "wait_ms": 1_000 });
+        }
+    }
     let amount = parameters
         .get("amount")
         .and_then(Value::as_f64)
@@ -936,7 +953,33 @@ fn wait(id: &str, parameters: &Value) -> Value {
         "days" => 86_400_000.0,
         _ => 1_000.0,
     };
-    json!({ "id": id, "kind": "wait", "wait_ms": ((amount * unit) as i64).clamp(1, 86_400_000) })
+    let asked = (amount * unit) as i64;
+    if asked > longest {
+        notes.add("the wait was longer than a wait node allows and was shortened to the longest one; use a schedule for longer pauses");
+    }
+    json!({ "id": id, "kind": "wait", "wait_ms": asked.clamp(1, longest) })
+}
+
+/// "At least 5" has no operator here and becomes "more than 4", which is the
+/// same for whole numbers and not for 4.5.
+fn whole_note(holder: &Value, notes: &mut Notes) {
+    fn found(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) => fields.iter().any(|(key, inner)| {
+                (key == "operation"
+                    && matches!(
+                        inner.as_str(),
+                        Some("gte" | "largerEqual" | "lte" | "smallerEqual")
+                    ))
+                    || found(inner)
+            }),
+            Value::Array(items) => items.iter().any(found),
+            _ => false,
+        }
+    }
+    if found(holder) {
+        notes.add("\"at least\" and \"at most\" became \"more than\" and \"less than\" the next whole number: the result differs for values with decimals");
+    }
 }
 
 fn names(text: &str) -> Vec<String> {
@@ -1304,7 +1347,7 @@ fn convert_node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) 
         }
         "httpRequest" => http(id, parameters, &mut notes),
         "set" | "editFields" => set(id, parameters, &mut notes),
-        "wait" => Piece::one(wait(id, parameters)),
+        "wait" => Piece::one(wait(id, parameters, &mut notes)),
         "if" => condition(id, parameters, &mut notes),
         "switch" => switch(id, parameters, &mut notes),
         "sort" | "limit" | "removeDuplicates" | "summarize" | "splitOut" | "filter" => {
@@ -2660,5 +2703,58 @@ mod tests {
         assert!(!written_credential("keyword", "rust"));
         assert!(!written_credential("monkey", "banana"));
         assert!(written_credential("X-Api-Key", "abc"));
+    }
+
+    #[test]
+    fn waits_and_whole_number_tests_that_change_are_reported() {
+        let export = export(
+            vec![
+                n8n("manualTrigger", "Start", json!({})),
+                n8n("wait", "Three days", json!({"amount": 3, "unit": "days"})),
+                n8n("wait", "For a call", json!({"resume": "webhook"})),
+                n8n("wait", "Short", json!({"amount": 5, "unit": "seconds"})),
+                n8n(
+                    "if",
+                    "Big",
+                    json!({"conditions": {"number": [
+                    {"value1": "={{ $json.total }}", "operation": "largerEqual", "value2": 5}]}}),
+                ),
+            ],
+            vec![
+                wire("Start", &[&["Three days"]]),
+                wire("Three days", &[&["For a call"]]),
+                wire("For a call", &[&["Short"]]),
+                wire("Short", &[&["Big"]]),
+            ],
+        );
+        let converted = convert_n8n(&export).unwrap();
+        assert_eq!(find(&converted, "three-days")["wait_ms"], json!(86_400_000));
+        assert_eq!(find(&converted, "for-a-call")["wait_ms"], json!(1_000));
+        assert_eq!(find(&converted, "short")["wait_ms"], json!(5_000));
+        let reasons = |node: &str| -> Vec<String> {
+            converted["report"]["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["node"] == node)
+                .map(|item| item["reason"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert!(
+            reasons("Three days")
+                .iter()
+                .any(|reason| reason.contains("shortened"))
+        );
+        assert!(
+            reasons("For a call")
+                .iter()
+                .any(|reason| reason.contains("webhook call or a form"))
+        );
+        assert!(reasons("Short").is_empty());
+        assert!(
+            reasons("Big")
+                .iter()
+                .any(|reason| reason.contains("values with decimals"))
+        );
     }
 }
