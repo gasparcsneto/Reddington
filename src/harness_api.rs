@@ -42,8 +42,14 @@ pub fn routes() -> Router<Store> {
             "/api/chat/sessions/{id}/harness/permissions/{request_id}",
             post(answer),
         )
-        .route("/api/chat/sessions/{id}/harness/compact/preview", post(preview_compaction))
-        .route("/api/chat/sessions/{id}/harness/compact", post(apply_compaction))
+        .route(
+            "/api/chat/sessions/{id}/harness/compact/preview",
+            post(preview_compaction),
+        )
+        .route(
+            "/api/chat/sessions/{id}/harness/compact",
+            post(apply_compaction),
+        )
         .merge(queue::routes())
 }
 
@@ -533,7 +539,12 @@ pub(crate) async fn stream_turn(
     .await?;
     let (history, compaction) = db(store.clone(), {
         let id = session.id.clone();
-        move |store| Ok((store.harness_prior_messages(&id)?, store.harness_compaction(&id)?))
+        move |store| {
+            Ok((
+                store.harness_prior_messages(&id)?,
+                store.harness_compaction(&id)?,
+            ))
+        }
     })
     .await?;
     let context = context(session, &history, compaction.as_ref());
@@ -858,10 +869,14 @@ fn idle_harness_for_compaction(
     id: &str,
 ) -> Result<(), Error> {
     if busy(id) {
-        return Err(Error::Conflict("compact context only between turns and after the queue is empty".into()));
+        return Err(Error::Conflict(
+            "compact context only between turns and after the queue is empty".into(),
+        ));
     }
     let session = store.chat_session(id)?;
-    let provider = session.provider_id.as_ref()
+    let provider = session
+        .provider_id
+        .as_ref()
         .filter(|_| session.mode == "direct_model")
         .and_then(|provider| store.model_provider(provider).ok())
         .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
@@ -895,10 +910,13 @@ async fn preview_compaction(
             || provider.input_cost_per_1m != 0.0
             || provider.output_cost_per_1m != 0.0
         {
-            return Err(Error::Invalid("choose an enabled callable local provider with zero configured cost".into()));
+            return Err(Error::Invalid(
+                "choose an enabled callable local provider with zero configured cost".into(),
+            ));
         }
         Ok((provider, store.harness_compaction_source(&id)?))
-    }).await?;
+    })
+    .await?;
     let request = reddington::workflow_model::DispatchRequest {
         model_id: provider.model_id.clone(),
         provider,
@@ -907,8 +925,11 @@ async fn preview_compaction(
         skill_markdown: None,
         images: Vec::new(),
     };
-    let response = reddington::workflow_model::dispatch(&request).await
-        .map_err(|_| Error::Conflict("the local summary model did not return a completion".into()))?;
+    let response = reddington::workflow_model::dispatch(&request)
+        .await
+        .map_err(|_| {
+            Error::Conflict("the local summary model did not return a completion".into())
+        })?;
     if !access.active() {
         return Err(Error::Forbidden.into());
     }
@@ -941,7 +962,8 @@ async fn apply_compaction(
         }
         idle_harness_for_compaction(store, &id)?;
         store.apply_harness_compaction(&id, &body.through_message_id, &body.summary, now_ms())
-    }).await?;
+    })
+    .await?;
     Ok(Json(compacted))
 }
 

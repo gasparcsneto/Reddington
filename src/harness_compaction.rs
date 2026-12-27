@@ -30,9 +30,13 @@ pub fn validate_summary(text: &str) -> Result<&str> {
     if text.is_empty()
         || text.len() > MAX_SUMMARY
         || contains_secret_material(text)
-        || text.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+        || text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
     {
-        return Err(Error::Invalid("invalid or too large ACP context summary".into()));
+        return Err(Error::Invalid(
+            "invalid or too large ACP context summary".into(),
+        ));
     }
     Ok(text)
 }
@@ -69,7 +73,9 @@ pub fn split_context<'a>(
     compaction: Option<&'a Compaction>,
 ) -> (Option<&'a str>, &'a [ChatMessage]) {
     if let Some(compaction) = compaction
-        && let Some(index) = earlier.iter().position(|item| item.id == compaction.through_message_id)
+        && let Some(index) = earlier
+            .iter()
+            .position(|item| item.id == compaction.through_message_id)
     {
         return (Some(&compaction.summary), &earlier[index + 1..]);
     }
@@ -78,18 +84,23 @@ pub fn split_context<'a>(
 
 impl SqliteStore {
     pub fn harness_compaction(&self, session: &str) -> Result<Option<Compaction>> {
-        Ok(self.connection.query_row(
-            "SELECT c.through_message_id,c.summary,c.covered_messages,c.created_ms
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT c.through_message_id,c.summary,c.covered_messages,c.created_ms
              FROM chat_harness_compactions c JOIN chat_messages m ON m.id=c.through_message_id
              WHERE c.session_id=?1 AND m.session_id=?1",
-            [session],
-            |row| Ok(Compaction {
-                through_message_id: row.get(0)?,
-                summary: row.get(1)?,
-                covered_messages: row.get(2)?,
-                created_ms: row.get(3)?,
-            }),
-        ).optional()?)
+                [session],
+                |row| {
+                    Ok(Compaction {
+                        through_message_id: row.get(0)?,
+                        summary: row.get(1)?,
+                        covered_messages: row.get(2)?,
+                        created_ms: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// Exclude the actual admitted user message by receipt, rather than
@@ -110,7 +121,9 @@ impl SqliteStore {
     pub fn harness_compaction_source(&self, session: &str) -> Result<DraftSource> {
         self.chat_session(session)?;
         let previous = self.harness_compaction(session)?;
-        let anchor = previous.as_ref().map(|value| value.through_message_id.as_str());
+        let anchor = previous
+            .as_ref()
+            .map(|value| value.through_message_id.as_str());
         let mut statement = self.connection.prepare(
             "SELECT id,role,content FROM chat_messages WHERE session_id=?1
              AND (?2 IS NULL OR (created_at,id) > (SELECT created_at,id FROM chat_messages WHERE id=?2 AND session_id=?1))
@@ -130,8 +143,12 @@ impl SqliteStore {
             let role: String = row.get(1)?;
             let content: String = row.get(2)?;
             count += 1;
-            if count > MAX_DRAFT_MESSAGES || text.len() + role.len() + content.len() + 3 > MAX_DRAFT_SOURCE {
-                return Err(Error::Invalid("too much context to draft at once; write a reviewed summary manually".into()));
+            if count > MAX_DRAFT_MESSAGES
+                || text.len() + role.len() + content.len() + 3 > MAX_DRAFT_SOURCE
+            {
+                return Err(Error::Invalid(
+                    "too much context to draft at once; write a reviewed summary manually".into(),
+                ));
             }
             text.push_str(&role);
             text.push_str(": ");
@@ -139,8 +156,12 @@ impl SqliteStore {
             text.push('\n');
             latest = Some(id);
         }
-        let through_message_id = latest.ok_or_else(|| Error::Invalid("no newer messages to compact".into()))?;
-        Ok(DraftSource { through_message_id, text })
+        let through_message_id =
+            latest.ok_or_else(|| Error::Invalid("no newer messages to compact".into()))?;
+        Ok(DraftSource {
+            through_message_id,
+            text,
+        })
     }
 
     /// Applying a reviewed summary and forgetting the old native ACP session
@@ -160,7 +181,9 @@ impl SqliteStore {
             |row| row.get(0),
         ).optional()?;
         if latest.as_deref() != Some(through) {
-            return Err(Error::Conflict("the conversation changed; review the latest messages before compacting".into()));
+            return Err(Error::Conflict(
+                "the conversation changed; review the latest messages before compacting".into(),
+            ));
         }
         let covered: i64 = tx.query_row(
             "SELECT COUNT(*) FROM chat_messages WHERE session_id=?1",
