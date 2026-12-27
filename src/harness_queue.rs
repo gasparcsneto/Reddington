@@ -111,16 +111,26 @@ impl ThreadQueue {
 
     fn can_edit(&self, index: usize, actor: &str, role: StudioRole) -> bool {
         self.items.get(index).is_some_and(|item| {
-            role >= StudioRole::Editor && !item.starting && item.access.active() && item.actor.0 == actor
+            role >= StudioRole::Editor
+                && !item.starting
+                && item.access.active()
+                && item.actor.0 == actor
         })
     }
 
     fn can_move(&self, index: usize, target: usize, actor: &str, role: StudioRole) -> bool {
-        self.items.get(index).zip(self.items.get(target)).is_some_and(|(item, neighbor)| {
-            !item.starting && !neighbor.starting && item.access.active()
-                && (role == StudioRole::Owner || (role == StudioRole::Editor
-                    && item.actor.0 == actor && neighbor.actor.0 == actor))
-        })
+        self.items
+            .get(index)
+            .zip(self.items.get(target))
+            .is_some_and(|(item, neighbor)| {
+                !item.starting
+                    && !neighbor.starting
+                    && item.access.active()
+                    && (role == StudioRole::Owner
+                        || (role == StudioRole::Editor
+                            && item.actor.0 == actor
+                            && neighbor.actor.0 == actor))
+            })
     }
 
     fn update(
@@ -132,10 +142,14 @@ impl ThreadQueue {
     ) -> Result<(), Error> {
         let item = self.items.get(index).ok_or(Error::NotFound)?;
         if item.starting {
-            return Err(Error::Conflict("this queued prompt is being admitted".into()));
+            return Err(Error::Conflict(
+                "this queued prompt is being admitted".into(),
+            ));
         }
         if !item.access.active() {
-            return Err(Error::Conflict("the queued prompt's original login is no longer active".into()));
+            return Err(Error::Conflict(
+                "the queued prompt's original login is no longer active".into(),
+            ));
         }
         match change {
             QueueChange::Content(content) => {
@@ -147,10 +161,13 @@ impl ThreadQueue {
                 self.items[index].content = content;
             }
             QueueChange::Move(direction) => {
-                let target = direction.target(index, self.items.len()).ok_or_else(||
-                    Error::Conflict("the queued prompt is already at that end".into()))?;
+                let target = direction.target(index, self.items.len()).ok_or_else(|| {
+                    Error::Conflict("the queued prompt is already at that end".into())
+                })?;
                 if self.items[target].starting {
-                    return Err(Error::Conflict("the adjacent queued prompt is being admitted".into()));
+                    return Err(Error::Conflict(
+                        "the adjacent queued prompt is being admitted".into(),
+                    ));
                 }
                 if !self.can_move(index, target, actor, role) {
                     return Err(Error::Forbidden);
@@ -465,7 +482,9 @@ impl EditBody {
                 Ok(QueueChange::Content(content.trim().to_owned()))
             }
             (None, Some(direction)) => Ok(QueueChange::Move(direction)),
-            _ => Err(Error::Invalid("provide one valid queued prompt or one move (up/down)".into())),
+            _ => Err(Error::Invalid(
+                "provide one valid queued prompt or one move (up/down)".into(),
+            )),
         }
     }
 }
@@ -487,10 +506,16 @@ async fn edit(
         }
         let mut queues = queues().lock().unwrap();
         let queue = queues.get_mut(&thread).ok_or(Error::NotFound)?;
-        let index = queue.items.iter().position(|item| item.id == id).ok_or(Error::NotFound)?;
+        let index = queue
+            .items
+            .iter()
+            .position(|item| item.id == id)
+            .ok_or(Error::NotFound)?;
         queue.update(index, &actor, role, change)?;
         Ok(queue.view(&access))
-    }).await.map(Json)
+    })
+    .await
+    .map(Json)
 }
 
 async fn cancel(
@@ -551,19 +576,71 @@ mod tests {
             starting: false,
         };
         let mut queue = ThreadQueue::default();
-        queue.items.extend([make("one", "owner"), make("two", "editor"), make("three", "editor")]);
-        assert!(queue.update(1, "owner", StudioRole::Owner, QueueChange::Content("other".into())).is_err());
-        assert!(queue.update(1, "editor", StudioRole::Editor, QueueChange::Move(Direction::Up)).is_err());
-        queue.update(2, "editor", StudioRole::Editor, QueueChange::Move(Direction::Up)).unwrap();
+        queue.items.extend([
+            make("one", "owner"),
+            make("two", "editor"),
+            make("three", "editor"),
+        ]);
+        assert!(
+            queue
+                .update(
+                    1,
+                    "owner",
+                    StudioRole::Owner,
+                    QueueChange::Content("other".into())
+                )
+                .is_err()
+        );
+        assert!(
+            queue
+                .update(
+                    1,
+                    "editor",
+                    StudioRole::Editor,
+                    QueueChange::Move(Direction::Up)
+                )
+                .is_err()
+        );
+        queue
+            .update(
+                2,
+                "editor",
+                StudioRole::Editor,
+                QueueChange::Move(Direction::Up),
+            )
+            .unwrap();
         assert_eq!(queue.items[1].id, "three");
-        queue.update(1, "editor", StudioRole::Editor, QueueChange::Content("changed".into())).unwrap();
+        queue
+            .update(
+                1,
+                "editor",
+                StudioRole::Editor,
+                QueueChange::Content("changed".into()),
+            )
+            .unwrap();
         assert_eq!(queue.items[1].content, "changed");
         assert_eq!(queue.items[1].actor.0, "editor");
         queue.items[0].starting = true;
-        assert!(queue.update(1, "owner", StudioRole::Owner, QueueChange::Move(Direction::Up)).is_err());
+        assert!(
+            queue
+                .update(
+                    1,
+                    "owner",
+                    StudioRole::Owner,
+                    QueueChange::Move(Direction::Up)
+                )
+                .is_err()
+        );
         assert_eq!(queue.items[0].id, "one");
         queue.items[0].starting = false;
-        queue.update(1, "owner", StudioRole::Owner, QueueChange::Move(Direction::Up)).unwrap();
+        queue
+            .update(
+                1,
+                "owner",
+                StudioRole::Owner,
+                QueueChange::Move(Direction::Up),
+            )
+            .unwrap();
         assert_eq!(queue.items[0].id, "three");
     }
 
