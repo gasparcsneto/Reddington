@@ -11,6 +11,13 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fixes from a review of the whole codebase, part 12: prompts, preflight, model import and compute hosts (Phase 74)
+- **A deleted starter prompt stays deleted.** The starter prompts were put back every time the prompt list was read and every time the server started, so deleting one had no lasting effect. They are now given only to a library with nothing in it (a new workspace, or one whose prompts were all deleted).
+- **Preflight warns of a provider nothing answers at.** A node on a provider with no address the server can call (a local runtime with no base URL and no `REDDINGTON_LLAMA_PORT`) passed preflight without a word and then got a stand-in reply or failed. The report now carries the warning `provider_not_callable`; it does not block the run.
+- **Model import under a container host name.** Importing a llama.cpp server found at `host.docker.internal` (the address the shipped Docker setup uses) was refused, and every other model selected with it was dropped. It is registered through its OpenAI-compatible address. A model that cannot be registered is now left out with its reason and the rest are imported; the Studio shows the reasons instead of calling every skipped model a duplicate.
+- **A compute host that floods the connection is cut off.** Everything a host sent was held in memory and measured afterwards, so a host that never stopped writing grew the server's memory until the call timed out. Reading stops at what the call accepts.
+- **A command longer than the idle allowance runs to its end.** A session was marked as used when a command started and not again until it ended, so a command longer than the host's idle allowance had its session ended, and itself stopped, midway. The session is marked as used while the command runs.
+
 ### Fixes from a review of the whole codebase, part 11: outputs that did not fit (Phase 73)
 - **A long page no longer fails its `web_extract` step.** A step hands on at most 64 KiB, and the node hands on the page twice (as markdown and as text). A page in a script other than Latin failed at the default `max_chars` of 12,000; any long page failed from about 33,000 characters. The output is now cut to fit, the form that was not asked for first, and says so: `truncated: true` and `truncated_fields`.
 - **Links and headings are bounded.** A link label or heading is cut at 300 characters, and a link whose address is longer than 2,000 characters (a `data:` address) is left out.

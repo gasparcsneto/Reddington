@@ -407,13 +407,30 @@ async fn run(
         Ok((live, host))
     })
     .await?;
-    let output = compute::run(
-        &compute::target(&host)?,
+    let target = compute::target(&host)?;
+    let running = compute::run(
+        &target,
         session.id,
         &body.command,
         body.timeout_s.unwrap_or(30),
-    )
-    .await;
+    );
+    tokio::pin!(running);
+    // A command still running is use, not idleness: the session is marked as
+    // used while it runs. Marked only at the start, a command longer than the
+    // host's idle allowance had its session ended, and itself stopped, midway.
+    let mut beat = tokio::time::interval(std::time::Duration::from_secs(20));
+    beat.tick().await;
+    let output = loop {
+        tokio::select! {
+            output = &mut running => break output,
+            _ = beat.tick() => {
+                let _ = db(store.clone(), move |store| {
+                    store.touch_compute_session(session.id, now_ms())
+                })
+                .await;
+            }
+        }
+    };
     // A command that ran for a while is use, not idleness.
     let _ = db(store, move |store| {
         store.touch_compute_session(session.id, now_ms())

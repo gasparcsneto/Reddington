@@ -372,6 +372,22 @@ fn check_providers(
                             ),
                             "Enable the provider in Model Providers or pick another one for this node.",
                         ));
+                    } else if provider.kind != crate::model_providers::ProviderKind::Acp
+                        && !crate::agent_profiles::can_dispatch(provider)
+                    {
+                        // Nothing answers at this provider: the step gets a
+                        // stand-in reply marked `simulated`, or fails. The
+                        // check used to pass without a word.
+                        checks.push(check(
+                            "warn",
+                            "provider_not_callable",
+                            Some(node.id.clone()),
+                            format!(
+                                "Provider {} has no address this server can call, so node {} gets a stand-in reply or fails.",
+                                provider.id, node.id
+                            ),
+                            "Give the provider a base URL in Model Providers (for a local runtime, the address it listens on), or pick another provider for this node.",
+                        ));
                     }
                     if let Some(env_name) = provider.api_key_env.as_deref() {
                         let present = secret_configured(Some(env_name));
