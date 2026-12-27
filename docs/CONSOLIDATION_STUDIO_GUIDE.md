@@ -825,6 +825,60 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 151: `POST /v1/responses` for published workflows
+
+A published workflow already answers `POST /v1/chat/completions`. Newer OpenAI clients and agent frameworks speak the Responses API instead; this is the same run asked for and answered in that shape. Nothing is switched on: a publication answers both, under the same key (`auth_env_var`).
+
+```bash
+curl -sS http://127.0.0.1:3217/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_DESK_KEY" \
+  -d '{"model":"reddington/support-desk","instructions":"Answer in one paragraph.","input":"Where is my order?"}'
+```
+
+What is read from the request:
+
+| Field | Meaning |
+| --- | --- |
+| `model` | `reddington/{slug}` or the bare slug of the publication |
+| `input` | a text (one user message), or a list of messages: `{"role": "user" \| "assistant" \| "system" \| "developer", "content": …}`, where content is a text or a list of text parts (`input_text`, `output_text`, `text`). Up to 200 items |
+| `instructions` | sent first, as a `system` message |
+| `stream` | `true` for server-sent events |
+
+The workflow receives what it receives from a chat completion: `prompt` and `input` (the last user text), `messages` (roles and texts in order) and `conversation`.
+
+Refused with `400` before any run starts, because ignoring it would change what the caller gets:
+
+- `tools` that is not empty: a published workflow uses the tools it was built with.
+- `previous_response_id`, `conversation`: responses are not stored; send the earlier messages in `input`.
+- `prompt` (a stored template), `background: true`.
+- An input item that is not a message (`function_call_output`, `reasoning`, `item_reference`…), a content part that is not text (`input_image`, `input_file`, `input_audio`), a list without a user message that has text.
+
+Everything else in the request (`temperature`, `max_output_tokens`, `metadata`, `store`, `text`, `reasoning`, `truncation`, `user`…) is read past: the workflow's own nodes decide the model and its settings.
+
+The answer:
+
+```json
+{
+  "id": "resp_reddington_41", "object": "response", "status": "completed",
+  "model": "reddington/support-desk", "created_at": 1798400000,
+  "output": [{"id": "msg_reddington_41", "type": "message", "role": "assistant", "status": "completed",
+              "content": [{"type": "output_text", "text": "…", "annotations": []}]}],
+  "usage": {"input_tokens": 12, "output_tokens": 30, "total_tokens": 42,
+            "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}},
+  "tools": [], "tool_choice": "none", "store": false, "reddington_run_id": 41
+}
+```
+
+- `usage` is what the run's model calls came to (all nodes, sub-workflows included), as on the chat route. Cached and reasoning tokens are not counted apart, so both read `0`.
+- A run that did not succeed is not answered with a response object: `502` (`run_failed`) or `504` (`run_unfinished`, after 20 seconds), with the error body of the chat route.
+- With `stream: true` the events are, in order: `response.created`, `response.in_progress`, `response.output_item.added`, `response.content_part.added`, one `response.output_text.delta` per piece of text, then `response.output_text.done`, `response.content_part.done`, `response.output_item.done` and `response.completed`, which carries the whole response. Each is numbered (`sequence_number`) and named in its `event:` line. There is no `[DONE]` line.
+- Text arrives while the model writes when the workflow ends in one model node, and in one piece at the end otherwise, exactly as in Phase 102. If the run fails, or stores an answer that does not begin with what was sent, the stream ends with `response.failed` (the reason in `response.error.message`) and never with `response.completed`.
+
+One change reaches the chat route too. The `502`/`504` answers now carry `x-should-retry: false`. The official OpenAI SDKs retry a 5xx twice by default, and here each retry was a new run of the workflow, with whatever it does done again: one failed call measured as three runs. The header is the one those SDKs read to stop.
+
+Checked by hand, outside CI, with the official OpenAI Python SDK (3.76.1) as the client: `responses.create` with and without `stream`, the `responses.stream` helper and its final response, the refusal of `tools`, and that the chat routes still answer.
+
 ## Phase 150: published workflows as MCP tools
 
 The Studio already calls MCP servers (the `mcp_tool` node, agent tools, the connector registry). This is the other direction: an agent elsewhere (a coding assistant, a chat client, another orchestrator) calls a workflow built here as one of its tools. n8n has this as the MCP Server Trigger and the instance-level MCP server; Hermes exposes its agent the same way.

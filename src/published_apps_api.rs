@@ -10,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::answer_stream::{AnswerStream, Changed, answer_node};
 use reddington::model::Error;
+use reddington::openai_responses::{self as responses, ResponsesRequest};
 use reddington::ports::{ExecutionQueue, WorkflowStore};
 use reddington::published_apps::{
     ChatCompletionsRequest, PublishDraft, PublishedApp, RunAppResponse, authorize_published_app,
@@ -44,6 +45,10 @@ pub fn public_routes() -> Router<Store> {
         .route(
             "/v1/chat/completions",
             post(chat_completions).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/v1/responses",
+            post(create_response).layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .route("/v1/models", get(list_models))
         .route("/app/{slug}", get(runner_page))
@@ -246,20 +251,28 @@ async fn run_spend(store: Store, run_id: i64) -> reddington::run_limits::Spent {
         .unwrap_or_default()
 }
 
-/// Why a run gave no completion, as an OpenAI error object.
-fn completion_failure(run: &reddington::model::RunView) -> (StatusCode, Value) {
-    let (status, kind, message) = if terminal_state(&run.state) {
+/// Why a run gave no answer: a code and a sentence.
+fn run_failure(run: &reddington::model::RunView) -> (&'static str, String) {
+    if terminal_state(&run.state) {
         (
-            StatusCode::BAD_GATEWAY,
             "run_failed",
             format!("run {} ended in {}", run.id, run.state),
         )
     } else {
         (
-            StatusCode::GATEWAY_TIMEOUT,
             "run_unfinished",
             format!("run {} was still {} when the wait ended", run.id, run.state),
         )
+    }
+}
+
+/// Why a run gave no completion, as an OpenAI error object.
+fn completion_failure(run: &reddington::model::RunView) -> (StatusCode, Value) {
+    let (kind, message) = run_failure(run);
+    let status = if terminal_state(&run.state) {
+        StatusCode::BAD_GATEWAY
+    } else {
+        StatusCode::GATEWAY_TIMEOUT
     };
     (
         status,
@@ -268,6 +281,14 @@ fn completion_failure(run: &reddington::model::RunView) -> (StatusCode, Value) {
             "reddington_run_id": run.id,
         }),
     )
+}
+
+/// The answer to a caller whose run gave none. The run happened: asking
+/// again starts another, with whatever the workflow does done twice. Clients
+/// that retry a 5xx by themselves are told not to, in the header they read.
+fn no_answer(run: &reddington::model::RunView) -> Response {
+    let (status, body) = completion_failure(run);
+    (status, [("x-should-retry", "false")], Json(body)).into_response()
 }
 
 /// One live event of a run, as text of the answer that may be sent now.
@@ -315,22 +336,115 @@ async fn live_answer_node(store: Store, run_id: i64) -> Option<String> {
 /// decides: what is still missing is sent (all of it, for a workflow that
 /// ends otherwise), and a stream whose sent text is not how the stored answer
 /// begins ends with an error frame instead of a stop.
-fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64) -> Response {
-    let (sender, receiver) = tokio::sync::mpsc::channel::<String>(8);
+/// One server-sent event: its data and, where the form names events, its name.
+struct Frame {
+    event: Option<&'static str>,
+    data: String,
+}
+
+/// The form a live answer is sent in: chat-completion chunks, or the typed
+/// events of a response. What is sent when is the same for both.
+struct Wire {
+    app: PublishedApp,
+    run_id: i64,
+    started: i64,
+    /// Set for a response; chat-completion chunks otherwise.
+    events: Option<responses::Events>,
+}
+
+impl Wire {
+    fn chunk(&self, delta: Value, finish: Option<&str>, usage: Option<Value>) -> Frame {
+        Frame {
+            event: None,
+            data: openai_chunk(&self.app, self.run_id, self.started, delta, finish, usage)
+                .to_string(),
+        }
+    }
+
+    fn named((event, body): responses::Event) -> Frame {
+        Frame {
+            event: Some(event),
+            data: body.to_string(),
+        }
+    }
+
+    /// What opens the stream, before any text.
+    fn open(&mut self) -> Vec<Frame> {
+        match &mut self.events {
+            Some(events) => events.open().into_iter().map(Self::named).collect(),
+            None => vec![self.chunk(json!({"role": "assistant", "content": ""}), None, None)],
+        }
+    }
+
+    /// More text of the answer.
+    fn text(&mut self, text: &str) -> Frame {
+        match &mut self.events {
+            Some(events) => Self::named(events.delta(text)),
+            None => self.chunk(json!({"content": text}), None, None),
+        }
+    }
+
+    /// The answer is whole. `rest` is what of it was not sent while it was
+    /// written; `sent_live` says whether anything was.
+    fn stop(
+        &mut self,
+        rest: &str,
+        sent_live: bool,
+        spent: &reddington::run_limits::Spent,
+    ) -> Vec<Frame> {
+        match &mut self.events {
+            Some(events) => {
+                let mut frames = Vec::new();
+                if !rest.is_empty() {
+                    frames.push(Self::named(events.delta(rest)));
+                }
+                frames.extend(events.completed(spent).into_iter().map(Self::named));
+                frames
+            }
+            None => {
+                let mut frames = Vec::new();
+                if !sent_live || !rest.is_empty() {
+                    frames.push(self.chunk(json!({"content": rest}), None, None));
+                }
+                frames.push(self.chunk(json!({}), Some("stop"), Some(openai_usage(spent))));
+                frames
+            }
+        }
+    }
+
+    /// No answer: the error, never a stand-in answer. Sent text cannot be
+    /// taken back, and a stop would say it is the answer.
+    fn failure(&mut self, code: &str, message: &str) -> Frame {
+        match &mut self.events {
+            Some(events) => Self::named(events.failed(&format!("{message} ({code})"))),
+            None => Frame {
+                event: None,
+                data: json!({
+                    "error": { "message": message, "type": "server_error", "code": code },
+                    "reddington_run_id": self.run_id,
+                })
+                .to_string(),
+            },
+        }
+    }
+
+    /// What closes the stream after its last event, if the form has a marker.
+    fn end(&self) -> Option<Frame> {
+        self.events.is_none().then(|| Frame {
+            event: None,
+            data: "[DONE]".into(),
+        })
+    }
+}
+
+fn completion_stream(store: Store, mut wire: Wire) -> Response {
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Frame>(8);
+    let run_id = wire.run_id;
     tokio::spawn(async move {
-        let frame = |delta: Value, finish: Option<&str>, usage: Option<Value>| {
-            openai_chunk(&app, run_id, started, delta, finish, usage).to_string()
-        };
-        if sender
-            .send(frame(
-                json!({"role": "assistant", "content": ""}),
-                None,
-                None,
-            ))
-            .await
-            .is_err()
-        {
-            return;
+        for frame in wire.open() {
+            if sender.send(frame).await.is_err() {
+                return;
+            }
         }
         let mut live = AnswerStream::default();
         let run = match live_answer_node(store.clone(), run_id).await {
@@ -348,10 +462,7 @@ fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64)
                 let mut caller_gone = false;
                 let run = loop {
                     for text in waiting.drain(..) {
-                        caller_gone |= sender
-                            .send(frame(json!({"content": text}), None, None))
-                            .await
-                            .is_err();
+                        caller_gone |= sender.send(wire.text(&text)).await.is_err();
                     }
                     if caller_gone {
                         break None;
@@ -380,9 +491,7 @@ fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64)
                     token_streams::settle_relay(store.clone(), run_id).await;
                     while let Ok(token) = tokens.try_recv() {
                         if let Some(text) = live_text(&mut live, &node, Ok(token)) {
-                            let _ = sender
-                                .send(frame(json!({"content": text}), None, None))
-                                .await;
+                            let _ = sender.send(wire.text(&text)).await;
                         }
                     }
                 }
@@ -397,7 +506,7 @@ fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64)
             }
         };
         let counted = {
-            let slug = app.slug.clone();
+            let slug = wire.app.slug.clone();
             db(store.clone(), move |store| {
                 store.record_published_invocation(&slug, now_ms())
             })
@@ -405,52 +514,40 @@ fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64)
         };
         let frames = match (run, counted) {
             (Ok(run), Ok(_)) if run.state == "succeeded" => {
-                let usage = openai_usage(&run_spend(store, run_id).await);
+                let spent = run_spend(store, run_id).await;
                 let sent_live = !live.sent().is_empty();
                 match live.finish(&run_output_text(&run)) {
-                    Ok(rest) => {
-                        let mut frames = Vec::new();
-                        if !sent_live || !rest.is_empty() {
-                            frames.push(frame(json!({"content": rest}), None, None));
-                        }
-                        frames.push(frame(json!({}), Some("stop"), Some(usage)));
-                        frames
-                    }
-                    // Sent text cannot be taken back, and a stop would say it is the answer.
-                    Err(Changed) => vec![
-                        json!({"error": {
-                            "message": "the stored answer is not what was sent while it was written; read the run for it",
-                            "type": "server_error",
-                            "code": "answer_changed",
-                        }, "reddington_run_id": run_id})
-                        .to_string(),
-                    ],
+                    Ok(rest) => wire.stop(&rest, sent_live, &spent),
+                    Err(Changed) => vec![wire.failure(
+                        "answer_changed",
+                        "the stored answer is not what was sent while it was written; read the run for it",
+                    )],
                 }
             }
-            // No completion: the client gets an error frame, never a stand-in answer.
-            (Ok(run), Ok(_)) => vec![completion_failure(&run).1.to_string()],
-            _ => vec![
-                json!({"error": {
-                    "message": "the run could not be read",
-                    "type": "server_error",
-                    "code": "run_unreadable",
-                }, "reddington_run_id": run_id})
-                .to_string(),
-            ],
+            (Ok(run), Ok(_)) => {
+                let (code, message) = run_failure(&run);
+                vec![wire.failure(code, &message)]
+            }
+            _ => vec![wire.failure("run_unreadable", "the run could not be read")],
         };
         for frame in frames {
             if sender.send(frame).await.is_err() {
                 return;
             }
         }
-        let _ = sender.send("[DONE]".into()).await;
+        if let Some(frame) = wire.end() {
+            let _ = sender.send(frame).await;
+        }
     });
     let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
-        receiver.recv().await.map(|data| {
-            (
-                Ok::<_, std::convert::Infallible>(SseEvent::default().data(data)),
-                receiver,
-            )
+        receiver.recv().await.map(|frame| {
+            // The name goes first: the fields are written in the order they are set.
+            let event = match frame.event {
+                Some(name) => SseEvent::default().event(name),
+                None => SseEvent::default(),
+            }
+            .data(frame.data);
+            (Ok::<_, std::convert::Infallible>(event), receiver)
         })
     });
     Sse::new(stream)
@@ -547,7 +644,15 @@ async fn chat_completions(
         Err(error) => return crate::ApiError::from(error).into_response(),
     };
     if request.stream == Some(true) {
-        return completion_stream(store, app, run_id, started);
+        return completion_stream(
+            store,
+            Wire {
+                app,
+                run_id,
+                started,
+                events: None,
+            },
+        );
     }
     match finish_app(store.clone(), app.slug.clone(), run_id).await {
         Ok((updated, run)) => {
@@ -557,8 +662,64 @@ async fn chat_completions(
             }
             // Anything else is no completion: a client reading `choices`
             // would take whatever stood there for the model's answer.
-            let (status, body) = completion_failure(&run);
-            (status, Json(body)).into_response()
+            no_answer(&run)
+        }
+        Err(error) => crate::ApiError::from(error).into_response(),
+    }
+}
+
+/// `POST /v1/responses`: the same run as a chat completion, asked for and
+/// answered in the shape of the Responses API.
+async fn create_response(
+    State(store): State<Store>,
+    headers: HeaderMap,
+    Json(request): Json<ResponsesRequest>,
+) -> Response {
+    let slug = match resolve_model_slug(&request.model) {
+        Ok(slug) => slug,
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    };
+    let app = match db(store.clone(), {
+        let slug = slug.clone();
+        move |store| store.enabled_published_app_by_slug(&slug)
+    })
+    .await
+    {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    if authorize_published_app(&app, authorization_header(&headers)).is_err() {
+        return unauthorized();
+    }
+    let payload = match responses::messages(&request).and_then(|messages| chat_payload(&messages)) {
+        Ok(payload) => payload,
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    };
+    let (run_id, started) = match submit_app(store.clone(), &app, payload, "api").await {
+        Ok(admitted) => admitted,
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    };
+    let instructions = request.instructions.filter(|text| !text.trim().is_empty());
+    let shape = responses::Shape::new(&app, run_id, started, instructions);
+    if request.stream == Some(true) {
+        return completion_stream(
+            store,
+            Wire {
+                app,
+                run_id,
+                started,
+                events: Some(responses::Events::new(shape)),
+            },
+        );
+    }
+    match finish_app(store.clone(), app.slug.clone(), run_id).await {
+        Ok((_, run)) => {
+            if run.state == "succeeded" {
+                let spent = run_spend(store, run_id).await;
+                return Json(shape.completed(&run, &spent)).into_response();
+            }
+            // A response object with no output would read as an empty answer.
+            no_answer(&run)
         }
         Err(error) => crate::ApiError::from(error).into_response(),
     }
