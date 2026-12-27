@@ -103,6 +103,8 @@ are not the result of a call carry `simulated: true`. Still open:
 
 - **Web research templates (D-P3 fixed in Phase 90)**: new instances of both research templates use the supplied URL and configured model instead of fixed HTML and a pinned reply. The smoke uses local HTTP and model stand-ins; in-app notifications remain explicitly dry-run previews. Existing saved instances are not rewritten.
 
+- **Credential checks (D-P4 clarified in Phase 91)**: the configuration check does not contact the vendor; the API and UI say so explicitly. A blocked URL is distinguished from a configured environment. Actual authentication against vendor endpoints remains unverified and requires authorized integration calls.
+
 ### Found by the review of the interface and not fixed
 
 - **Panels the node editor hides.** The redesign hides every panel of the older

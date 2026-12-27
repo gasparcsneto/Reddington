@@ -214,6 +214,8 @@ pub struct CredentialAuthSpec {
 #[derive(Clone, Debug, Serialize)]
 pub struct CredentialTestReport {
     pub ok: bool,
+    pub check_scope: &'static str,
+    pub remote_verified: bool,
     pub env_present: bool,
     pub secondary_env_present: bool,
     pub ready: bool,
@@ -650,36 +652,11 @@ impl SqliteStore {
             .as_deref()
             .map(|name| secret_configured(Some(name)))
             .unwrap_or(true);
-        let ready = env_present && secondary_env_present;
-        let masked = if profile.kind == "basic_auth" {
-            "Basic ••••".to_owned()
-        } else if profile.prefix.is_empty() {
-            "••••".to_owned()
-        } else {
-            format!("{}••••", profile.prefix)
-        };
-        let mut header_preview = serde_json::Map::new();
-        header_preview.insert(profile.header_name.clone(), json!(masked));
-        let mut base_url_status = None;
-        if let Some(url) = profile.base_url.as_deref() {
-            base_url_status = Some(match enforce_host_policy(url, false) {
-                Ok(()) => "ready".into(),
-                Err(_) => "ssrf_blocked".into(),
-            });
-        }
-        Ok(CredentialTestReport {
-            ok: ready,
+        Ok(credential_configuration_report(
+            &profile,
             env_present,
             secondary_env_present,
-            ready,
-            header_preview: Value::Object(header_preview),
-            base_url_status,
-            message: if ready {
-                "Referenced environment variables are set. Secret values are never returned.".into()
-            } else {
-                "One or more referenced environment variables are missing.".into()
-            },
-        })
+        ))
     }
 
     pub fn credential_env_template(&self, workspace_id: Option<&str>) -> Result<String> {
@@ -760,4 +737,82 @@ pub fn validate_optional_profile_id(profile_id: Option<&str>) -> Result<()> {
         return Err(Error::Invalid("invalid credential_profile_id".into()));
     }
     Ok(())
+}
+
+fn credential_configuration_report(
+    profile: &CredentialProfile,
+    env_present: bool,
+    secondary_env_present: bool,
+) -> CredentialTestReport {
+    let ready = env_present && secondary_env_present;
+    let masked = if profile.kind == "basic_auth" {
+        "Basic ••••".to_owned()
+    } else if profile.prefix.is_empty() {
+        "••••".to_owned()
+    } else {
+        format!("{}••••", profile.prefix)
+    };
+    let mut header_preview = serde_json::Map::new();
+    header_preview.insert(profile.header_name.clone(), json!(masked));
+    let mut base_url_status = None;
+    if let Some(url) = profile.base_url.as_deref() {
+        base_url_status = Some(match enforce_host_policy(url, false) {
+            Ok(()) => "ready".into(),
+            Err(_) => "ssrf_blocked".into(),
+        });
+    }
+    CredentialTestReport {
+        ok: ready,
+        check_scope: "configuration_only",
+        remote_verified: false,
+        env_present,
+        secondary_env_present,
+        ready,
+        header_preview: Value::Object(header_preview),
+        message: if !ready {
+            "One or more referenced environment variables are missing. No remote authentication was attempted.".into()
+        } else if base_url_status.as_deref() == Some("ssrf_blocked") {
+            "Environment variables are set, but the base URL is blocked by the host policy. No remote authentication was attempted.".into()
+        } else {
+            "Referenced environment variables are set. No remote authentication was attempted."
+                .into()
+        },
+        base_url_status,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configuration_report_never_claims_remote_authentication() {
+        let profile = CredentialProfile {
+            id: "test".into(),
+            workspace_id: "default".into(),
+            name: "Example".into(),
+            kind: "bearer_token".into(),
+            header_name: "Authorization".into(),
+            prefix: "Bearer ".into(),
+            env_var_name: "EXAMPLE_ENV".into(),
+            secondary_env_var_name: None,
+            base_url: Some("http://127.0.0.1:9".into()),
+            notes: String::new(),
+            env_present: true,
+            secondary_env_present: true,
+            usage_count: 0,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let blocked = credential_configuration_report(&profile, true, true);
+        assert_eq!(blocked.check_scope, "configuration_only");
+        assert!(!blocked.remote_verified);
+        assert_eq!(blocked.base_url_status.as_deref(), Some("ssrf_blocked"));
+        assert!(blocked.message.contains("blocked"));
+        assert!(blocked.ready); // legacy meaning: env names resolve
+        let missing = credential_configuration_report(&profile, false, true);
+        assert!(!missing.ready);
+        assert!(!missing.remote_verified);
+        assert!(missing.message.contains("missing"));
+    }
 }

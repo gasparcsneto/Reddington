@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Distinguish credential configuration checks from authentication (Phase 91)
+- The existing credential test route explicitly reports `check_scope: configuration_only` and `remote_verified: false`. Its legacy `ready` and `ok` flags still mean environment values are present. The Studio action is labelled Check configuration and displays a warning for blocked base URLs. No remote authentication request is made, and no secret value is returned.
+
 ### Use live sources in research templates (Phase 90)
 - Newly instantiated Web Research & Digest Agent and Web Research → Data Table CRM templates fetch the supplied `input.url` and call the configured model router instead of embedding fixed HTML or pinning a canned reply. Knowledge ingestion and CRM writes use actual fetched results; in-app alerts remain previews. Existing saved workflows are unchanged. No schema or dependency change.
 
