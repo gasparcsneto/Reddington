@@ -340,8 +340,7 @@ are not the result of a call carry `simulated: true`. Still open:
 ### Recorded in Phase 75 and not fixed
 - More than a thousand agent runs going at the same moment, each with a
   sandbox of its own, are still refused a sandbox: only ended runs make room.
-- A routine's permission mode is applied by publishing its workflow again; a
-  routine pinned to a revision keeps that revision's mode.
+- An unpinned routine's permission mode is still applied by publishing its workflow again. Phase 98 blocks admission of a pinned non-plan routine when the pinned workflow-level mode differs, and records a blocked history row. Node overrides and child workflow modes remain unchanged.
 - An OpenAPI document in YAML with a line starting `*` or `&` inside a block of
   text is refused; convert it to JSON first.
 
@@ -394,8 +393,7 @@ are not the result of a call carry `simulated: true`. Still open:
 - **Private-address checks and the connection use separate DNS lookups** in the
   HTTP and web-extract helpers, so a name that changes its answer between the
   two is not caught.
-- **Routine permission mode** is applied by republishing the workflow and is not
-  applied to a routine pinned to a revision.
+- **Routine permission mode (A7, partial Phase 98)**: conflicting pinned workflow-level modes are refused before admission with a blocked history row. Unpinned modes still use republication; a per-run permission overlay remains unimplemented.
 - **Step output limit of 64 KiB** is easy to exceed with `web_extract` on
   non-ASCII pages; the step fails instead of trimming.
 

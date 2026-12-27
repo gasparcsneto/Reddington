@@ -450,6 +450,31 @@ impl SqliteStore {
             return self.plan_workspace_routine(id, now);
         }
         let mut workflow = WorkflowStore::revision(self, &routine.workflow_id, routine.revision)?;
+        // Pinned revisions are immutable. Never claim to apply the routine's
+        // workflow-level mode while executing a revision with a different mode.
+        if routine.revision.is_some()
+            && crate::permission::workflow_mode(&workflow.workflow) != routine.permission_mode
+        {
+            let reason = format!(
+                "Pinned workflow revision {} has permission mode {}, but routine requests {}; choose a matching revision or change the routine mode.",
+                workflow.revision,
+                crate::permission::workflow_mode(&workflow.workflow).as_str(),
+                routine.permission_mode.as_str()
+            );
+            self.record_routine_run(RoutineRunWrite {
+                routine_id: id,
+                run_id: None,
+                source,
+                status: "blocked",
+                mode: routine.permission_mode,
+                dry_run: false,
+                duration_ms: Some(0),
+                summary: Some(&reason),
+                created_ms: now,
+                finished_ms: Some(now),
+            })?;
+            return Err(Error::Conflict(reason));
+        }
         let mut input = routine.input.clone();
         input.extend(extra);
         input.insert(
@@ -780,6 +805,66 @@ fn redact_summary(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_routine_refuses_different_workflow_mode_without_submitting() {
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let graph: Workflow = serde_json::from_value(json!({
+            "id":"pinned-mode", "name":"Pinned mode", "schema_version":32,
+            "permission_mode":"full_access",
+            "nodes":[{"id":"start", "kind":"trigger", "trigger":{"trigger_type":"manual"}},
+                {"id":"last", "kind":"set", "fields":{"done":true}}],
+            "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+        }))
+        .unwrap();
+        let revision = store
+            .publish(crate::model::Publication {
+                workflow: graph,
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap()
+            .revision;
+        for (id, mode) in [
+            ("mismatch", PermissionMode::Manual),
+            ("matching", PermissionMode::FullAccess),
+            ("preview", PermissionMode::Plan),
+        ] {
+            store
+                .create_workspace_routine(
+                    RoutineDraft {
+                        id: id.into(),
+                        name: id.into(),
+                        workflow_id: "pinned-mode".into(),
+                        revision: Some(revision),
+                        trigger: TriggerBinding::default(),
+                        permission_mode: mode,
+                        enabled: true,
+                        input: Payload::new(),
+                    },
+                    10,
+                )
+                .unwrap();
+        }
+        assert!(matches!(
+            store.run_workspace_routine("mismatch", "manual", Payload::new(), 11),
+            Err(Error::Conflict(_))
+        ));
+        let history = store.list_workspace_routine_runs("mismatch", 10, 12).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].status, "blocked");
+        assert!(history[0].run_id.is_none());
+        assert!(store.claim("test-worker", 12).unwrap().is_none());
+        let plan = store
+            .run_workspace_routine("preview", "manual", Payload::new(), 13)
+            .unwrap();
+        assert!(plan.history.dry_run && plan.run_id.is_none());
+        let admitted = store
+            .run_workspace_routine("matching", "manual", Payload::new(), 14)
+            .unwrap();
+        assert!(admitted.run_id.is_some());
+        assert_eq!(store.revision("pinned-mode", None).unwrap().revision, revision);
+    }
 
     #[test]
     fn summaries_classify_only_executed_memory_operations() {
