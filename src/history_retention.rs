@@ -216,19 +216,41 @@ impl Purged {
 
 impl SqliteStore {
     /// Removes history past its keep time, at most `batch` rows per table.
-    /// Rows left over go in the next pass. With no keep time set this reads
-    /// nothing and writes nothing.
+    /// Rows left over go in the next pass. With no keep time set, by the
+    /// instance or by a workflow, this counts the revisions and writes nothing.
     pub fn purge_history(&mut self, now: i64, policy: &Policy, batch: usize) -> Result<Purged> {
-        if policy.is_off() || batch == 0 {
+        if batch == 0 {
             return Ok(Purged::default());
         }
+        // Which workflows ask for a keep time of their own, and which of
+        // their runs are past it: plain reads, before any lock is taken.
+        crate::workflow_run_keep::refresh(&self.connection, &mut self.workflow_run_keep)?;
+        let found = if self.workflow_run_keep.any() {
+            Some(crate::workflow_run_keep::find(
+                &self.connection,
+                &self.workflow_run_keep,
+                now,
+                batch,
+            )?)
+        } else {
+            None
+        };
+        if policy.is_off() && found.as_ref().is_none_or(|found| found.due.is_empty()) {
+            // Nothing to remove: no transaction. What the look learned is kept.
+            if let Some(found) = found {
+                self.workflow_run_keep = found.next;
+            }
+            return Ok(Purged::default());
+        }
+        let due_by_workflow: &[(i64, String)] = found.as_ref().map_or(&[], |found| &found.due);
         let previous: i64 = self
             .connection
             .query_row("PRAGMA secure_delete", [], |row| row.get(0))?;
         self.connection.pragma_update(None, "secure_delete", 1)?;
         let outcome = match self.connection.execute_batch("BEGIN IMMEDIATE") {
             Ok(()) => {
-                let outcome = self.purge_history_in_transaction(now, policy, batch);
+                let outcome =
+                    self.purge_history_in_transaction(now, policy, batch, due_by_workflow);
                 let closed = match &outcome {
                     Ok(_) => self.connection.execute_batch("COMMIT"),
                     Err(_) => self.connection.execute_batch("ROLLBACK"),
@@ -250,6 +272,9 @@ impl SqliteStore {
         if let Some(progress) = progress {
             self.run_expiry = progress;
         }
+        if let Some(found) = found {
+            self.workflow_run_keep = found.next;
+        }
         if purged.total() > 0 {
             // Best effort: a reader in another process can keep the log from being emptied now.
             let _ = self
@@ -264,6 +289,7 @@ impl SqliteStore {
         now: i64,
         policy: &Policy,
         batch: usize,
+        due_by_workflow: &[(i64, String)],
     ) -> Result<(Purged, Option<crate::run_expiry::Progress>)> {
         let mut purged = Purged::default();
         // workspace -> table -> rows
@@ -368,6 +394,24 @@ impl SqliteStore {
             }
             progress = Some(pass.next);
         }
+        // Runs whose own workflow asked for less than the instance keeps.
+        // After the pass above, in the same transaction: a run it took is
+        // marked and is not taken twice.
+        // workspace -> runs
+        let mut asked_by_workflow: BTreeMap<String, usize> = BTreeMap::new();
+        if !due_by_workflow.is_empty() {
+            let taken = crate::workflow_run_keep::take(&self.connection, due_by_workflow, now)?;
+            for workspace in taken {
+                let workspace = known_workspace(workspace);
+                *purged.rows.entry("runs").or_default() += 1;
+                *by_workspace
+                    .entry(workspace.clone())
+                    .or_default()
+                    .entry("runs")
+                    .or_default() += 1;
+                *asked_by_workflow.entry(workspace).or_default() += 1;
+            }
+        }
         for (workspace, rows) in by_workspace {
             let total: usize = rows.values().sum();
             self.record_audit(
@@ -378,11 +422,18 @@ impl SqliteStore {
                     entity_name: "History retention",
                     action: "delete",
                     summary: &format!("Retention removed {total} records past their keep time"),
-                    metadata: json!({
-                        "removed": rows,
-                        "policy": policy.days(),
-                        "by": "retention policy",
-                    }),
+                    metadata: {
+                        let mut metadata = json!({
+                            "removed": rows,
+                            "policy": policy.days(),
+                            "by": "retention policy",
+                        });
+                        // How many of the runs went by their workflow's own setting.
+                        if let Some(runs) = asked_by_workflow.get(&workspace) {
+                            metadata["runs_by_workflow_setting"] = json!(runs);
+                        }
+                        metadata
+                    },
                 },
                 now,
             )?;

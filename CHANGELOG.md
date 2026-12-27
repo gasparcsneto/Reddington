@@ -114,6 +114,15 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A workflow's own keep time for run data (Phase 108)
+- A workflow may set `run_keep: {"success_minutes": N, "failure_minutes": M}` (each optional, 1 to 5,256,000): how long its runs keep their input and outputs after they end, apart for runs that succeeded and runs that ended any other way. In the editor: `•••` > **Keep run data after success (min)** and **Keep run data after failure (min)**. Empty leaves those runs to the instance.
+- Past its minutes a run is treated as a run past `REDDINGTON_RETAIN_RUN_DAYS` (Phase 100): it stays listed with its state, times and steps, loses what it carried, and can no longer be replayed. With a keep time on the instance too, a run goes at whichever comes first.
+- A run is judged by the revision it ran with: saving a setting does not reach back to earlier runs, and removing it does not spare the runs that had it.
+- Works with no keep time on the instance. The janitor does it on its timer; nothing is stored for it, and a pass that finds no run due takes no write lock.
+- The audit entry of a retention pass gains `runs_by_workflow_setting` when runs went this way.
+- n8n import: `saveDataSuccessExecution: "none"` and `saveDataErrorExecution: "none"` become one minute, and the report says how that differs.
+- No schema or SQLite change.
+
 ### API keys for programs (Phase 107)
 - `reddington api-key <name> <editor|viewer> [--days N] --write`, on the server's machine, makes a key for a program (a CI job, a script, a monitoring system) and appends it to the sign-in file. The key is printed once; the file holds its SHA-256, as it does for a person's token. An owner then presses **Reload members**, or the server is restarted.
 - The program sends the key with each request as `Authorization: Bearer <key>`. There is no sign-in step and nothing to renew: a viewer key reads (the metrics page of Phase 106 included), an editor key also builds and runs. What a key does is in the audit log under its name.

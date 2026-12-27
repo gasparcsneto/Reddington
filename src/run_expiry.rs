@@ -31,16 +31,30 @@ pub const EVENT: &str = "run.expired";
 /// Runs whose keep time is over, oldest first. `?1` is the cutoff, `?2` the
 /// most runs one pass takes, `?3` the end time below which this process has
 /// nothing left to look at.
-const DUE: &str = "SELECT r.id, COALESCE(w.workspace_id, 'default'), r.finished_ms FROM runs r
+const DUE: &str = concat!(
+    "SELECT r.id, COALESCE(w.workspace_id, 'default'), r.finished_ms FROM runs r
      LEFT JOIN workflows w ON w.id=r.workflow_id
      WHERE r.finished_ms IS NOT NULL AND r.finished_ms < ?1 AND r.finished_ms >= ?3
-       AND NOT EXISTS(SELECT 1 FROM events e WHERE e.run_id=r.id AND e.kind='run.expired')
+       AND ",
+    crate::run_expiry::may_go!(),
+    " ORDER BY r.finished_ms, r.id LIMIT ?2"
+);
+
+/// What must hold for an ended run `r` to lose its content, whoever asks
+/// (the keep time of the instance here, a workflow's own in
+/// `crate::workflow_run_keep`): it still has it, no parent run is still
+/// reading it, and a run that went to the dead-letter queue is in the queue.
+macro_rules! may_go {
+    () => {
+        "NOT EXISTS(SELECT 1 FROM events e WHERE e.run_id=r.id AND e.kind='run.expired')
        AND NOT EXISTS(SELECT 1 FROM workflow_subworkflow_children c JOIN runs p ON p.id=c.parent_run_id
                       WHERE c.child_run_id=r.id AND p.finished_ms IS NULL)
        AND (r.state<>'dead_letter'
             OR EXISTS(SELECT 1 FROM dlq_entries d WHERE d.run_id=r.id)
-            OR EXISTS(SELECT 1 FROM dlq_removed_runs d WHERE d.run_id=r.id))
-     ORDER BY r.finished_ms, r.id LIMIT ?2";
+            OR EXISTS(SELECT 1 FROM dlq_removed_runs d WHERE d.run_id=r.id))"
+    };
+}
+pub(crate) use may_go;
 
 /// The end time of the oldest of the `?1 + 1` runs that ended last.
 const OLDEST_KEPT: &str = "SELECT finished_ms FROM runs WHERE finished_ms IS NOT NULL
@@ -184,11 +198,18 @@ pub(crate) fn expire(
     };
     let mut workspaces = Vec::with_capacity(due.len());
     for (run, workspace, _) in due {
-        for removal in REMOVALS {
-            connection.prepare_cached(removal)?.execute([run])?;
-        }
-        event(connection, run, None, EVENT, now)?;
+        remove(connection, run, now)?;
         workspaces.push(workspace);
     }
     Ok(Pass { workspaces, next })
+}
+
+/// Removes what one run carried and marks the run. The caller has checked
+/// that the run may lose it, in the same transaction.
+pub(crate) fn remove(connection: &Connection, run: i64, now: i64) -> Result<()> {
+    for removal in REMOVALS {
+        connection.prepare_cached(removal)?.execute([run])?;
+    }
+    event(connection, run, None, EVENT, now)?;
+    Ok(())
 }

@@ -2025,6 +2025,23 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
             );
         }
     }
+    // "Do not save" for successful or failed executions. Here a run is always
+    // listed; what it carried can be dropped a minute after it ends, which
+    // is the nearest setting, and the report says so.
+    let mut keep = serde_json::Map::new();
+    for (setting, field) in [
+        ("saveDataSuccessExecution", "success_minutes"),
+        ("saveDataErrorExecution", "failure_minutes"),
+    ] {
+        if source.pointer(&format!("/settings/{setting}")) == Some(&json!("none")) {
+            keep.insert(field.into(), json!(1));
+            pending.push(json!({ "node": "(workflow settings)", "type": setting,
+                "reason": "n8n does not save these executions; here the run stays listed and its data is removed one minute after it ends" }));
+        }
+    }
+    if !keep.is_empty() {
+        workflow["run_keep"] = Value::Object(keep);
+    }
     let validation = serde_json::from_value::<Workflow>(workflow.clone())
         .map_err(|error| error.to_string())
         .and_then(|parsed| {
@@ -2142,6 +2159,53 @@ mod tests {
         let plain =
             convert_n8n(&export(vec![n8n("manualTrigger", "Go", json!({}))], vec![])).unwrap();
         assert!(plain["workflow"].get("limits").is_none());
+    }
+
+    #[test]
+    fn executions_that_are_not_saved_keep_their_data_for_a_minute() {
+        let flow = |settings: Value| {
+            let mut source = export(
+                vec![
+                    n8n("manualTrigger", "Go", json!({})),
+                    n8n("noOp", "Pass", json!({})),
+                ],
+                vec![wire("Go", &[&["Pass"]])],
+            );
+            source["settings"] = settings;
+            convert_n8n(&source).unwrap()
+        };
+        let quiet =
+            flow(json!({ "saveDataSuccessExecution": "none", "saveDataErrorExecution": "all" }));
+        assert_eq!(
+            quiet["workflow"]["run_keep"],
+            json!({ "success_minutes": 1 })
+        );
+        assert_eq!(quiet["report"]["valid"], json!(true), "{}", quiet["report"]);
+        let said = quiet["report"]["pending"].to_string();
+        assert!(
+            said.contains("saveDataSuccessExecution") && said.contains("one minute"),
+            "{said}"
+        );
+        assert!(!said.contains("saveDataErrorExecution"), "{said}");
+        let neither =
+            flow(json!({ "saveDataSuccessExecution": "none", "saveDataErrorExecution": "none" }));
+        assert_eq!(
+            neither["workflow"]["run_keep"],
+            json!({ "success_minutes": 1, "failure_minutes": 1 })
+        );
+        // Saved, the instance default or anything else: no setting here.
+        for kept in [
+            json!({ "saveDataSuccessExecution": "all" }),
+            json!({ "saveDataSuccessExecution": "DEFAULT" }),
+            json!({ "saveDataSuccessExecution": true }),
+            json!({ "saveManualExecutions": false }),
+            json!({}),
+        ] {
+            assert!(
+                flow(kept.clone())["workflow"].get("run_keep").is_none(),
+                "{kept}"
+            );
+        }
     }
 
     fn find<'a>(converted: &'a Value, id: &str) -> &'a Value {
