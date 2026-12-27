@@ -22,8 +22,11 @@ export function mediaStudio({ request, scoped, message, files }) {
       const rows = meta.row_count ?? output?.records?.length ?? 0
       return [`CSV • ${rows} rows`]
     }
-    if (kind === 'image' || binding.mode === 'vision_payload') {
-      return ['IMG • Vision']
+    if (kind === 'image') {
+      return [meta.vision_ready === true ? 'IMG • Header checked' : 'IMG • Unverified']
+    }
+    if (binding.mode === 'vision_payload') {
+      return ['Vision • Needs image']
     }
     if (file || output?.filename) {
       const size = Number(file?.size_bytes ?? meta.chars ?? output?.text?.length ?? 0)

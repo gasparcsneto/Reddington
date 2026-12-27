@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Check image headers before preparing vision input (Phase 88)
+- File Vault reports `vision_ready` only for recognized positive-dimension raster headers matching their MIME, with `image_validation: header_only`. Older unverified metadata is labelled as such. This is not full decoding or a provider capability test.
+- The media node rejects unsupported/mismatched headers in Vision Payload mode; only recognized headers produce vision blocks. Direct chat and workflow model attachment preparation omit unrecognized images and include an explicit notice. The existing editor badges distinguish checked from unverified headers. No schema change.
+
 ### Report actual routine memory effects (Phase 87)
 - Routine history distinguishes executed memory reads/searches from confirmed writes/deletions using the pinned workflow revision and its actual completed steps. It no longer interprets arbitrary leaf payload fields as proof of a mutation. Planned, pinned, disabled and restored steps do not count; no schema change.
 - Review H-P1: the authenticated v2 MCP preview is intentionally a fixture, as specified by ADR 0006; general connector calls belong to `mcp_tool`. No change to the legacy gate.

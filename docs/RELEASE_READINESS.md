@@ -99,10 +99,7 @@ are not the result of a call carry `simulated: true`. Still open:
   reason, when steps wait and no worker is alive, and counts the providers
   that could be called. It still does not call a model provider to see whether
   it answers.
-- **Media node**: the modes `extract_text` and `vision_payload` do the same
-  thing; since Phase 73 `parse_table` keeps the rows rather than the text when
-  a file does not fit. The Docker image installs `pdftotext` since Phase 70,
-  but the image was not built in that change.
+- **Media node (Phase 88)**: `vision_payload` now requires a MIME-matching recognized raster header, while `extract_text` can still report metadata for an unrecognized file. Header-only validation is not decoding or inference. Model preparation omits unrecognized images with a notice. Since Phase 73 `parse_table` keeps rows rather than text when a file does not fit; the Docker image installs `pdftotext` since Phase 70.
 
 ### Found by the review of the interface and not fixed
 
