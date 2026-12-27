@@ -436,6 +436,13 @@ fn open_step(tx: &Transaction<'_>, run: i64) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// Result of one independent watchdog sweep. Failed checks remain incomplete.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct TimeSweep {
+    pub stopped: Vec<i64>,
+    pub failures: u64,
+}
+
 /// How many revisions' time ceilings are remembered between passes.
 const REMEMBERED: usize = 4_096;
 
@@ -516,11 +523,21 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Stops every run that has used up its time: a run nobody is working on
-    /// (it waits, or its queue is busy) as much as one in the middle of a
-    /// call. Answers with the runs stopped. A step being worked on is settled
-    /// here; the worker that holds it sees the run has ended and drops the call.
+    /// Compatibility path for direct callers: incomplete checks are not
+    /// reported as a wholly successful sweep.
     pub fn stop_overdue_runs(&mut self, now: i64) -> Result<Vec<i64>> {
+        let report = self.stop_overdue_runs_report(now)?;
+        if report.failures != 0 {
+            return Err(Error::Storage("some run-time ceiling checks failed".into()));
+        }
+        Ok(report.stopped)
+    }
+
+    /// Stops independently evaluable overdue runs. A damaged revision or
+    /// failure while settling one run cannot starve every subsequent run.
+    /// No workflow text, error detail or credentials are returned in the
+    /// diagnostic count; failed checks will be tried again on the next pass.
+    pub fn stop_overdue_runs_report(&mut self, now: i64) -> Result<TimeSweep> {
         let open: Vec<(i64, String, i64, i64)> = {
             let mut statement = self.connection.prepare_cached(
                 "SELECT id,workflow_id,revision,created_ms FROM runs
@@ -531,14 +548,20 @@ impl SqliteStore {
             })?;
             rows.collect::<rusqlite::Result<_>>()?
         };
+        let mut report = TimeSweep::default();
         let mut due = Vec::new();
         for (run, workflow_id, revision, created_ms) in open {
             let key = (workflow_id, revision);
             let limits = match self.run_time_limits.get(&key) {
                 Some(limits) => *limits,
                 None => {
-                    let workflow =
-                        crate::sqlite::revision(&self.connection, &key.0, Some(key.1))?.workflow;
+                    let workflow = match crate::sqlite::revision(&self.connection, &key.0, Some(key.1)) {
+                        Ok(revision) => revision.workflow,
+                        Err(_) => {
+                            report.failures += 1;
+                            continue;
+                        }
+                    };
                     let limits = effective(&workflow);
                     if self.run_time_limits.len() >= REMEMBERED {
                         self.run_time_limits.clear();
@@ -551,31 +574,44 @@ impl SqliteStore {
                 due.push(run);
             }
         }
-        let mut stopped = Vec::new();
         for run in due {
-            let tx = self.write()?;
-            // Read again inside the write: the run may have ended meanwhile.
-            let state: String =
-                tx.query_row("SELECT state FROM runs WHERE id=?1", [run], |row| {
-                    row.get(0)
-                })?;
-            let node = match state.as_str() {
-                "queued" | "running" | "waiting_human" => open_step(&tx, run)?,
-                _ => None,
-            };
-            let Some(node) = node else {
-                tx.commit()?;
-                continue;
-            };
-            crate::sqlite::stop_at_limit(&tx, run, &node, LimitKind::Time, now)?;
-            crate::approvals_inbox::void_gates(&tx, run, now)?;
-            tx.commit()?;
-            self.refresh_delegation_traces(run, now)?;
-            let _ = self.refresh_routine_history(now);
-            let _ = self.capture_run_failure(run, now);
-            stopped.push(run);
+            match self.stop_one_overdue_run(run, now) {
+                Ok(true) => {
+                    // The terminal transaction has committed. A failure in an
+                    // ancillary refresh does not undo that result.
+                    report.stopped.push(run);
+                    if self.refresh_delegation_traces(run, now).is_err() {
+                        report.failures += 1;
+                    }
+                    let _ = self.refresh_routine_history(now);
+                    let _ = self.capture_run_failure(run, now);
+                }
+                Ok(false) => {}
+                Err(_) => report.failures += 1,
+            }
         }
-        Ok(stopped)
+        Ok(report)
+    }
+
+    fn stop_one_overdue_run(&mut self, run: i64, now: i64) -> Result<bool> {
+        let tx = self.write()?;
+        // Read again inside the write: the run may have ended meanwhile.
+        let state: String =
+            tx.query_row("SELECT state FROM runs WHERE id=?1", [run], |row| {
+                row.get(0)
+            })?;
+        let node = match state.as_str() {
+            "queued" | "running" | "waiting_human" => open_step(&tx, run)?,
+            _ => None,
+        };
+        let Some(node) = node else {
+            tx.commit()?;
+            return Ok(false);
+        };
+        crate::sqlite::stop_at_limit(&tx, run, &node, LimitKind::Time, now)?;
+        crate::approvals_inbox::void_gates(&tx, run, now)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn run_limits_view(&mut self, run_id: i64) -> Result<RunLimitsView> {

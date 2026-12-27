@@ -292,3 +292,25 @@ fn the_time_ceiling_is_validated_and_belongs_to_the_revision() {
     // The same pass again, with the ceilings now remembered, changes nothing.
     assert_eq!(store.stop_overdue_runs(5_001).unwrap(), Vec::<i64>::new());
 }
+
+
+#[test]
+fn corrupt_revision_cannot_starve_other_due_runs() {
+    let path = Database::new();
+    let mut store = path.open();
+    publish(&mut store, three_steps("damaged", json!({"max_seconds": 2})));
+    publish(&mut store, three_steps("healthy", json!({"max_seconds": 2})));
+    let damaged = start(&mut store, "damaged", 1_000);
+    let healthy = start(&mut store, "healthy", 1_000);
+    // A malformed on-disk document simulates an unreadable revision.
+    // Never write invalid data through the real publication API.
+    let raw = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
+    raw.execute("UPDATE revisions SET document='not-json' WHERE workflow_id='damaged'", []).unwrap();
+    let report = store.stop_overdue_runs_report(4_000).unwrap();
+    assert_eq!(report.failures, 1);
+    assert_eq!(report.stopped, vec![healthy]);
+    assert_eq!(view(&store, healthy).state, "dead_letter");
+    let unresolved: String = raw.query_row("SELECT state FROM runs WHERE id=?1", [damaged], |row| row.get(0)).unwrap();
+    assert_eq!(unresolved, "queued");
+    assert!(store.stop_overdue_runs(5_000).is_err());
+}

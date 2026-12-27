@@ -1852,9 +1852,27 @@ const RUN_TIME_CHECK: Duration = Duration::from_secs(1);
 /// whose workers are all in the middle of long calls, or that only waits,
 /// is stopped as well. Does nothing where no run has a time ceiling.
 async fn watch_run_time(store: Store) {
+    let mut consecutive = 0u64;
     loop {
         tokio::time::sleep(RUN_TIME_CHECK).await;
-        let _ = db(store.clone(), |s| s.stop_overdue_runs(now_ms())).await;
+        let failures = match db(store.clone(), |s| s.stop_overdue_runs_report(now_ms())).await {
+            Ok(report) => report.failures,
+            Err(_) => 1,
+        };
+        reddington::ops_guard::record_run_time_sweep(failures);
+        if failures == 0 {
+            if consecutive != 0 {
+                eprintln!("run-time watchdog: checks recovered");
+            }
+            consecutive = 0;
+        } else {
+            consecutive = consecutive.saturating_add(1);
+            // Bounded, non-sensitive diagnostics: never emit a workflow,
+            // run id, error detail, or credential value.
+            if consecutive == 1 || consecutive.is_multiple_of(60) {
+                eprintln!("run-time watchdog: {failures} check(s) incomplete; retrying on the next pass");
+            }
+        }
     }
 }
 
