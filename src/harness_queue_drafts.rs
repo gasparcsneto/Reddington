@@ -39,7 +39,9 @@ fn fingerprint(provider: &ModelProvider) -> Result<String> {
 pub fn valid_prompt(content: &str) -> bool {
     !content.is_empty()
         && content.len() <= 8 * 1024
-        && !content.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+        && !content
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
         && !contains_secret_material(content)
 }
 
@@ -126,11 +128,14 @@ impl SqliteStore {
     }
 
     pub fn harness_draft(&self, thread: &str, id: &str) -> Result<Draft> {
-        self.connection.query_row(
-            &format!("{SELECT} WHERE session_id=?1 AND id=?2"),
-            params![thread,id],
-            read,
-        ).optional()?.ok_or(Error::NotFound)
+        self.connection
+            .query_row(
+                &format!("{SELECT} WHERE session_id=?1 AND id=?2"),
+                params![thread, id],
+                read,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
     }
 
     pub fn create_harness_draft(&mut self, draft: NewDraft<'_>) -> Result<String> {
@@ -140,24 +145,40 @@ impl SqliteStore {
         let hash = fingerprint(draft.provider)?;
         let tx = self.write()?;
         let total: usize = tx.query_row(
-            "SELECT COUNT(*) FROM chat_harness_queue_drafts", [], |row| row.get(0),
+            "SELECT COUNT(*) FROM chat_harness_queue_drafts",
+            [],
+            |row| row.get(0),
         )?;
         let count: usize = tx.query_row(
             "SELECT COUNT(*) FROM chat_harness_queue_drafts WHERE session_id=?1",
-            [draft.thread], |row| row.get(0),
+            [draft.thread],
+            |row| row.get(0),
         )?;
         if total >= MAX_TOTAL || count >= MAX_PER_THREAD {
-            return Err(Error::Conflict("the durable harness prompt queue is full".into()));
+            return Err(Error::Conflict(
+                "the durable harness prompt queue is full".into(),
+            ));
         }
         let id: String = tx.query_row(
-            "SELECT 'queued-' || lower(hex(randomblob(16)))", [], |row| row.get(0),
+            "SELECT 'queued-' || lower(hex(randomblob(16)))",
+            [],
+            |row| row.get(0),
         )?;
         let ordinal = next_ordinal(&tx, draft.thread)?;
         tx.execute(
             "INSERT INTO chat_harness_queue_drafts
              (id,session_id,actor,content,fingerprint,permission_mode,ordinal,created_ms,state)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'live')",
-            params![id,draft.thread,draft.actor,draft.content,hash,draft.mode,ordinal,draft.now],
+            params![
+                id,
+                draft.thread,
+                draft.actor,
+                draft.content,
+                hash,
+                draft.mode,
+                ordinal,
+                draft.now
+            ],
         )?;
         tx.commit()?;
         Ok(id)
@@ -172,9 +193,12 @@ impl SqliteStore {
         if tx.execute(
             "UPDATE chat_harness_queue_drafts SET state='live',ordinal=?4
              WHERE session_id=?1 AND id=?2 AND actor=?3 AND state='recovered'",
-            params![thread,id,actor,ordinal],
-        )? != 1 {
-            return Err(Error::Conflict("the recovery draft is no longer available".into()));
+            params![thread, id, actor, ordinal],
+        )? != 1
+        {
+            return Err(Error::Conflict(
+                "the recovery draft is no longer available".into(),
+            ));
         }
         tx.commit()?;
         Ok(())
@@ -183,21 +207,30 @@ impl SqliteStore {
     /// A local snapshot of live entries after an authorized edit/reorder.
     /// Apply only if every expected row is still live; never change recovered
     /// drafts or their actor/configuration fences.
-    pub fn update_harness_draft_order(&mut self, thread: &str, entries: &[(String,String)]) -> Result<()> {
-        if entries.len() > MAX_PER_THREAD || entries.iter().any(|(_,content)| !valid_prompt(content)) {
+    pub fn update_harness_draft_order(
+        &mut self,
+        thread: &str,
+        entries: &[(String, String)],
+    ) -> Result<()> {
+        if entries.len() > MAX_PER_THREAD
+            || entries.iter().any(|(_, content)| !valid_prompt(content))
+        {
             return Err(Error::Invalid("invalid queued prompt update".into()));
         }
         let tx = self.write()?;
         // New order comes after every recovered draft, which itself retains
         // its original order relative to the other recovered drafts.
         let first = next_ordinal(&tx, thread)?;
-        for (index,(id,content)) in entries.iter().enumerate() {
+        for (index, (id, content)) in entries.iter().enumerate() {
             if tx.execute(
                 "UPDATE chat_harness_queue_drafts SET content=?3,ordinal=?4
                  WHERE session_id=?1 AND id=?2 AND state='live'",
-                params![thread,id,content,first+index as i64],
-            )? != 1 {
-                return Err(Error::Conflict("a queued draft changed during the update".into()));
+                params![thread, id, content, first + index as i64],
+            )? != 1
+            {
+                return Err(Error::Conflict(
+                    "a queued draft changed during the update".into(),
+                ));
             }
         }
         tx.commit()?;
@@ -208,7 +241,7 @@ impl SqliteStore {
         let tx = self.write()?;
         let changed = tx.execute(
             "DELETE FROM chat_harness_queue_drafts WHERE session_id=?1 AND id=?2",
-            params![thread,id],
+            params![thread, id],
         )?;
         tx.commit()?;
         Ok(changed == 1)
@@ -218,13 +251,18 @@ impl SqliteStore {
 /// Transfer ownership to the durable turn receipt, not to a process-local
 /// queue. Any mismatch rolls back the message and its receipt too.
 pub(crate) fn consume(
-    tx: &Transaction<'_>, thread: &str, id: &str, actor: &str, content: &str,
+    tx: &Transaction<'_>,
+    thread: &str,
+    id: &str,
+    actor: &str,
+    content: &str,
 ) -> Result<()> {
     if tx.execute(
         "DELETE FROM chat_harness_queue_drafts
          WHERE session_id=?1 AND id=?2 AND actor=?3 AND content=?4 AND state='live'",
-        params![thread,id,actor,content],
-    )? != 1 {
+        params![thread, id, actor, content],
+    )? != 1
+    {
         return Err(Error::Conflict("the queued draft is no longer live".into()));
     }
     Ok(())
@@ -238,28 +276,51 @@ mod tests {
     #[test]
     fn only_matching_live_draft_can_be_consumed_and_rollback_restores_it() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE chat_sessions(id TEXT PRIMARY KEY);
-            INSERT INTO chat_sessions VALUES('thread');").unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; CREATE TABLE chat_sessions(id TEXT PRIMARY KEY);
+            INSERT INTO chat_sessions VALUES('thread');",
+        )
+        .unwrap();
         let tx = db.transaction().unwrap();
         migrate(&tx).unwrap();
         migrate(&tx).unwrap();
-        tx.execute_batch("INSERT INTO chat_harness_queue_drafts VALUES
+        tx.execute_batch(
+            "INSERT INTO chat_harness_queue_drafts VALUES
             ('one','thread','author','hello','fingerprint','manual',1,100,'live'),
-            ('two','thread','author','hello','fingerprint','manual',2,100,'recovered');").unwrap();
-        assert!(consume(&tx,"thread","one","other","hello").is_err());
-        assert!(consume(&tx,"thread","one","author","different").is_err());
-        assert!(consume(&tx,"thread","two","author","hello").is_err());
+            ('two','thread','author','hello','fingerprint','manual',2,100,'recovered');",
+        )
+        .unwrap();
+        assert!(consume(&tx, "thread", "one", "other", "hello").is_err());
+        assert!(consume(&tx, "thread", "one", "author", "different").is_err());
+        assert!(consume(&tx, "thread", "two", "author", "hello").is_err());
         tx.commit().unwrap();
         let tx = db.transaction().unwrap();
-        consume(&tx,"thread","one","author","hello").unwrap();
-        assert!(consume(&tx,"thread","one","author","hello").is_err());
+        consume(&tx, "thread", "one", "author", "hello").unwrap();
+        assert!(consume(&tx, "thread", "one", "author", "hello").is_err());
         tx.rollback().unwrap();
         let tx = db.transaction().unwrap();
-        consume(&tx,"thread","one","author","hello").unwrap();
+        consume(&tx, "thread", "one", "author", "hello").unwrap();
         tx.commit().unwrap();
-        assert_eq!(db.query_row("SELECT COUNT(*) FROM chat_harness_queue_drafts",[],|row|row.get::<_,i64>(0)).unwrap(),1);
-        db.execute("DELETE FROM chat_sessions WHERE id='thread'",[]).unwrap();
-        assert_eq!(db.query_row("SELECT COUNT(*) FROM chat_harness_queue_drafts",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM chat_harness_queue_drafts",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        db.execute("DELETE FROM chat_sessions WHERE id='thread'", [])
+            .unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM chat_harness_queue_drafts",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
     }
 
     #[test]

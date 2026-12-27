@@ -288,7 +288,11 @@ async fn admit_user_message(
         let user = if let Some(admission) = tracked {
             if let Some(claim) = queued.as_ref() {
                 store.insert_queued_harness_user_message(
-                    &id, insert, &admission.provider.id, claim.id(), claim.actor(),
+                    &id,
+                    insert,
+                    &admission.provider.id,
+                    claim.id(),
+                    claim.actor(),
                 )?
             } else {
                 store.insert_harness_user_message(&id, insert, &admission.provider.id)?
