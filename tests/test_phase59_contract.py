@@ -83,7 +83,7 @@ class Phase59ContractTests(unittest.TestCase):
         self.assertIn("No MD5 or SHA-1", changelog)
         guide = read("docs/CONSOLIDATION_STUDIO_GUIDE.md")
         section = guide[guide.index("## Phase 59 dates, hashes, encodings and two lists"):]
-        for phrase in ("Date steps use no time zone database", "NAME of an environment variable", "no SQL mode",
+        for phrase in ("Time zones in date steps", "NAME of an environment variable", "no SQL mode",
                        "more than 10,000 rows"):
             self.assertIn(phrase, section)
         matrix = read("docs/PARITY_MATRIX.md")

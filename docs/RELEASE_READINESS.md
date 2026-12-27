@@ -132,6 +132,17 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of date operations in a time zone (Phase 79)
+- `date_diff` does not take a zone: months and years between two dates are
+  counted in the start date's own offset, so across a change of clock a
+  difference can be one unit short of what the zone's calendar says.
+- `{{$now}}`, `{{$today}}` and the date functions of expressions stay in UTC.
+- "Nearest" rounding compares distances before the result is put back on the
+  zone's clock: within an hour of a change of clock it can pick the other side.
+- A date text without an offset is still read as UTC, not as a time on the
+  zone's clock.
+- The same dependence on the machine's time zone database as schedules.
+
 ### Limits of schedule time zones (Phase 78)
 - Zone names depend on the operating system's time zone database: a workflow
   saved with `TZ=Europe/Lisbon` is refused on a machine without the database,

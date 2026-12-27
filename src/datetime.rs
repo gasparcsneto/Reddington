@@ -1,9 +1,11 @@
 //! Calendar arithmetic for the transform node's date operations.
 //!
-//! There is no time zone database here: a moment is an instant plus a fixed
-//! offset from UTC in minutes. Daylight saving changes are the caller's to
-//! give as an offset; a zone name such as `America/Recife` is not understood.
+//! A moment is an instant plus an offset from UTC in minutes. The offset is
+//! fixed for the arithmetic here; a caller that works in a time zone reads
+//! the zone's offset for the instant (`in_zone`) and puts the result of a
+//! calendar step back on the zone's clock (`on_clock_of`).
 
+use crate::schedule_zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -223,6 +225,41 @@ impl Moment {
     pub fn with_offset(self, offset: i32) -> Self {
         Self { offset, ..self }
     }
+
+    /// The same instant, read on the clock of `zone`.
+    pub fn in_zone(self, zone: &Zone) -> Self {
+        Self {
+            offset: zone_minutes(zone, self.millis),
+            ..self
+        }
+    }
+
+    /// The instant at which the clock of `zone` shows what this moment shows
+    /// in its own offset: the result of a calendar step, put back on the
+    /// zone's clock. A time that clock skips moves ahead by the skip; a time
+    /// it shows twice stays on the side of the change it came from.
+    pub fn on_clock_of(self, zone: &Zone) -> Self {
+        let wall = self.local();
+        let at = |offset: i32| wall - i64::from(offset) * 60_000;
+        let first = zone_minutes(zone, self.millis);
+        let landed = zone_minutes(zone, at(first));
+        let (millis, offset) = if landed == first {
+            (at(first), first)
+        } else if zone_minutes(zone, at(landed)) == landed {
+            (at(landed), landed)
+        } else {
+            // The clock never shows this time: the later of the two readings
+            // is the one past the change.
+            let millis = at(first.min(landed));
+            (millis, zone_minutes(zone, millis))
+        };
+        Self { millis, offset }
+    }
+}
+
+/// The offset of `zone` at an instant, in whole minutes.
+fn zone_minutes(zone: &Zone, millis: i64) -> i32 {
+    zone.offset_at(millis.div_euclid(1_000)) / 60
 }
 
 pub fn now() -> Moment {
@@ -938,5 +975,41 @@ mod tests {
         ] {
             assert_eq!(parse_offset(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_moment_is_read_on_and_put_back_on_a_zones_clock() {
+        let new_york = crate::schedule_zone::zone("America/New_York").unwrap();
+        let shown = |moment: Moment| to_iso(moment);
+        assert_eq!(
+            shown(at("2027-01-15T12:00:00Z").in_zone(&new_york)),
+            "2027-01-15T07:00:00-05:00"
+        );
+        assert_eq!(
+            shown(at("2027-07-15T12:00:00Z").in_zone(&new_york)),
+            "2027-07-15T08:00:00-04:00"
+        );
+        // What a calendar step left in the old offset goes back on the clock.
+        for (left, settled) in [
+            ("2027-03-14T09:00:00-05:00", "2027-03-14T09:00:00-04:00"),
+            ("2027-11-07T09:00:00-04:00", "2027-11-07T09:00:00-05:00"),
+            ("2027-06-01T09:00:00-04:00", "2027-06-01T09:00:00-04:00"),
+            // Skipped: 02:30 is not shown on 14 March, from either side.
+            ("2027-03-14T02:30:00-05:00", "2027-03-14T03:30:00-04:00"),
+            ("2027-03-14T02:30:00-04:00", "2027-03-14T03:30:00-04:00"),
+            // Shown twice: it stays on the side it came from.
+            ("2027-11-07T01:30:00-04:00", "2027-11-07T01:30:00-04:00"),
+            ("2027-11-07T01:30:00-05:00", "2027-11-07T01:30:00-05:00"),
+        ] {
+            assert_eq!(shown(at(left).on_clock_of(&new_york)), settled, "{left}");
+        }
+        // A fixed offset is a clock that never changes.
+        let fixed = crate::schedule_zone::zone("-03:00").unwrap();
+        let moment = at("2027-03-14T02:30:00-03:00");
+        assert_eq!(moment.on_clock_of(&fixed), moment);
+        assert_eq!(
+            shown(at("2027-03-14T12:00:00Z").in_zone(&fixed)),
+            "2027-03-14T09:00:00-03:00"
+        );
     }
 }

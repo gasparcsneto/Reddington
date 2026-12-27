@@ -6,6 +6,7 @@ use crate::datetime::{DatePart, DateUnit, Moment, Rounding};
 use crate::model::{Error, Node, NodeKind, Payload, Result, valid_id, valid_text};
 use crate::model_providers::contains_secret_material;
 use crate::ports::ExecutionQueue;
+use crate::schedule_zone::Zone;
 use crate::sqlite::SqliteStore;
 use crate::transform_codec::{Codec, DigestEncoding, HashAlgorithm};
 use crate::webhook_response::{RESPONSE_KEY, ResponseType};
@@ -259,7 +260,8 @@ pub struct TransformBinding {
     pub other_path: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// A fixed offset such as `-03:00`. Zone names are not understood.
+    /// A fixed offset such as `-03:00`, or a zone name such as
+    /// `America/Sao_Paulo` of the system's time zone database.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utc_offset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -362,12 +364,14 @@ impl TransformBinding {
         {
             return invalid("format must be 1 to 64 characters");
         }
-        if self
-            .utc_offset
-            .as_deref()
-            .is_some_and(|offset| crate::datetime::parse_offset(offset).is_none())
-        {
-            return invalid("utc_offset must look like +03:00 or -03:00, up to 18 hours");
+        if let Some(Err(error)) = self.utc_offset.as_deref().map(crate::schedule_zone::zone) {
+            return Err(Error::Invalid(format!(
+                "utc_offset must be an offset such as -03:00 (up to 18 hours) or a time zone: {}",
+                match error {
+                    Error::Invalid(reason) => reason,
+                    other => other.to_string(),
+                }
+            )));
         }
         let match_keys_ok = || {
             self.keys.as_deref().is_some_and(|keys| {
@@ -800,16 +804,18 @@ fn date_at(binding: &TransformBinding, input: &Payload, path: &[String]) -> Resu
                 path.join(".")
             ))
         })?;
-    Ok(
-        match binding
-            .utc_offset
-            .as_deref()
-            .and_then(crate::datetime::parse_offset)
-        {
-            Some(offset) => moment.with_offset(offset),
-            None => moment,
-        },
-    )
+    Ok(match zone_of(binding) {
+        Some(zone) => moment.in_zone(&zone),
+        None => moment,
+    })
+}
+
+/// The offset or time zone a date operation was given.
+fn zone_of(binding: &TransformBinding) -> Option<Zone> {
+    binding
+        .utc_offset
+        .as_deref()
+        .and_then(|name| crate::schedule_zone::zone(name).ok())
 }
 
 fn written(binding: &TransformBinding, moment: Moment) -> Value {
@@ -827,11 +833,7 @@ fn apply_value(binding: &TransformBinding, input: &Payload) -> Result<Value> {
     Ok(match binding.operation {
         TransformOp::DateNow => {
             let now = crate::datetime::now();
-            let offset = binding
-                .utc_offset
-                .as_deref()
-                .and_then(crate::datetime::parse_offset);
-            written(binding, now.with_offset(offset.unwrap_or(0)))
+            written(binding, now.in_zone(&zone_of(binding).unwrap_or(Zone::UTC)))
         }
         TransformOp::DateFormat => written(binding, date_at(binding, input, path)?),
         TransformOp::DateAdd => {
@@ -839,6 +841,15 @@ fn apply_value(binding: &TransformBinding, input: &Payload) -> Result<Value> {
             let unit = binding.unit.unwrap_or(DateUnit::Day);
             let moved = crate::datetime::add(moment, binding.amount.unwrap_or(0), unit)
                 .ok_or_else(out_of_range)?;
+            // In a time zone, hours and less are that long; a day and more
+            // keep the time of day on the zone's clock.
+            let moved = match (zone_of(binding), unit) {
+                (Some(zone), DateUnit::Second | DateUnit::Minute | DateUnit::Hour) => {
+                    moved.in_zone(&zone)
+                }
+                (Some(zone), _) => moved.on_clock_of(&zone),
+                (None, _) => moved,
+            };
             written(binding, moved)
         }
         TransformOp::DateDiff => {
@@ -858,7 +869,13 @@ fn apply_value(binding: &TransformBinding, input: &Payload) -> Result<Value> {
                 binding.rounding.unwrap_or(Rounding::Down),
             )
             .ok_or_else(out_of_range)?;
-            written(binding, rounded)
+            written(
+                binding,
+                match zone_of(binding) {
+                    Some(zone) => rounded.on_clock_of(&zone),
+                    None => rounded,
+                },
+            )
         }
         TransformOp::Hash => {
             // A text is hashed as its UTF-8 bytes; anything else as its compact JSON.
@@ -1938,7 +1955,7 @@ mod tests {
         ));
         assert!(refused(
             "date_format",
-            with(json!({"utc_offset": "America/Recife"}))
+            with(json!({"utc_offset": "Nowhere/Missing"}))
         ));
         assert!(refused("date_add", value.clone()));
         assert!(refused("date_add", with(json!({"amount": 1}))));
@@ -2165,5 +2182,126 @@ mod tests {
             crate::model::MAX_SCHEMA
         );
         assert_eq!(TransformOp::Hash.min_schema(), VALUE_VERSION);
+    }
+
+    #[test]
+    fn a_date_operation_in_a_time_zone_follows_that_zones_clock() {
+        let on = |operation: &str, placed: &str, rest: Value| {
+            let mut rest = rest;
+            rest["value_path"] = json!(["at"]);
+            rest["output_field"] = json!("out");
+            run(operation, rest, json!({ "at": placed })).map(|output| output["out"].clone())
+        };
+        let new_york = |rest: Value| {
+            let mut rest = rest;
+            rest["utc_offset"] = json!("America/New_York");
+            rest
+        };
+        // One instant in winter and one in summer take the offset of their day.
+        assert_eq!(
+            on("date_format", "2027-01-15T12:00:00Z", new_york(json!({}))).unwrap(),
+            json!("2027-01-15T07:00:00-05:00")
+        );
+        assert_eq!(
+            on("date_format", "2027-07-15T12:00:00Z", new_york(json!({}))).unwrap(),
+            json!("2027-07-15T08:00:00-04:00")
+        );
+        assert_eq!(
+            on(
+                "date_extract",
+                "2027-07-15T03:30:00Z",
+                new_york(json!({"part": "day"}))
+            )
+            .unwrap(),
+            json!(14)
+        );
+        // A day keeps the time of day across the change of 14 March 2027;
+        // 24 hours are 24 hours.
+        let eve = "2027-03-13T09:00:00-05:00";
+        assert_eq!(
+            on(
+                "date_add",
+                eve,
+                new_york(json!({"amount": 1, "unit": "day"}))
+            )
+            .unwrap(),
+            json!("2027-03-14T09:00:00-04:00")
+        );
+        assert_eq!(
+            on(
+                "date_add",
+                eve,
+                new_york(json!({"amount": 24, "unit": "hour"}))
+            )
+            .unwrap(),
+            json!("2027-03-14T10:00:00-04:00")
+        );
+        assert_eq!(
+            on(
+                "date_add",
+                eve,
+                new_york(json!({"amount": 8, "unit": "month"}))
+            )
+            .unwrap(),
+            json!("2027-11-13T09:00:00-05:00")
+        );
+        // A time the clock skips moves ahead by the skip.
+        assert_eq!(
+            on(
+                "date_add",
+                "2027-03-13T02:30:00-05:00",
+                new_york(json!({"amount": 1, "unit": "day"}))
+            )
+            .unwrap(),
+            json!("2027-03-14T03:30:00-04:00")
+        );
+        // A time the clock shows twice: reached from before, the first one.
+        assert_eq!(
+            on(
+                "date_add",
+                "2027-11-06T01:30:00-04:00",
+                new_york(json!({"amount": 1, "unit": "day"}))
+            )
+            .unwrap(),
+            json!("2027-11-07T01:30:00-04:00")
+        );
+        // The start of a day and of a month are the zone's.
+        assert_eq!(
+            on(
+                "date_round",
+                "2027-03-14T15:00:00Z",
+                new_york(json!({"unit": "day"}))
+            )
+            .unwrap(),
+            json!("2027-03-14T00:00:00-05:00")
+        );
+        assert_eq!(
+            on(
+                "date_round",
+                "2027-03-20T15:00:00Z",
+                new_york(json!({"unit": "month", "rounding": "up"}))
+            )
+            .unwrap(),
+            json!("2027-04-01T00:00:00-04:00")
+        );
+        // A fixed offset reads as it always did, and a zone the system does
+        // not have is refused with the reason.
+        assert_eq!(
+            on(
+                "date_add",
+                eve,
+                json!({"amount": 1, "unit": "day", "utc_offset": "-05:00"})
+            )
+            .unwrap(),
+            json!("2027-03-14T09:00:00-05:00")
+        );
+        let refused = on("date_format", eve, json!({"utc_offset": "Nowhere/Missing"}))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("time zone database"), "{refused}");
+        let refused = on("date_format", eve, json!({"utc_offset": "../etc/passwd"}))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("is not a zone name"), "{refused}");
     }
 }

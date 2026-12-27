@@ -1049,7 +1049,7 @@ Format tokens: `yyyy yy`, `MMMM MMM MM M`, `dd d`, `EEEE EEE`, `HH H` (24 h), `h
 - Adding months or years keeps the time of day; a day the month does not have becomes its last day (31 January + 1 month is 28 February).
 - `date_diff` in months or years counts whole calendar steps; in shorter units it may return a fraction (36 hours is 1.5 days).
 - Weeks start on Monday, and week numbers are ISO 8601.
-- **Date steps use no time zone database.** An offset is fixed, `-03:00`; a zone name such as `America/Recife` is refused, and daylight saving is not applied. Month and weekday names are English. (Schedules do read zone names since Phase 78.)
+- **Time zones in date steps.** An offset is fixed, `-03:00`. Since Phase 79 the same field also takes a zone name such as `America/Recife`, read from the system's time zone database, and then daylight saving is applied (see that section); before it, a zone name was refused. Month and weekday names are English.
 - Years 1 to 9999. A result outside them fails the step.
 
 **Hash and encode.**
@@ -1186,7 +1186,7 @@ What to check after importing:
 - **Lists.** n8n passes many items from node to node; Reddington passes one payload, and a list is one of its fields. Converted list steps point at a field named `items`: change **List path** to the field that holds your list.
 - **The webhook's payload.** n8n puts the request under `body`, `query` and `headers`. Here the fields of a JSON body are at the top of the payload and the rest is under `webhook`.
 - **Secrets.** Nothing shaped like a credential is copied, and no header that carries one. Attach a credential profile; for an HMAC step, put the secret in an environment variable of the server and write its name in **Key variable** (the converter writes `N8N_HMAC_KEY`).
-- **Time.** Date steps have no time zone here (a fixed offset only). A schedule keeps the n8n workflow's time zone since Phase 78, where this system knows the zone.
+- **Time.** A schedule (since Phase 78) and a date step (since Phase 79) keep the n8n workflow's time zone, where this system knows the zone; `$now` in an expression stays in UTC.
 - **Text comparisons** are exact; n8n's "ignore case" option is reported.
 - **Every node has one incoming connection.** A second connection into a node is dropped and reported; use a `join` node to bring branches together.
 
@@ -1440,3 +1440,20 @@ Zone names are read from `/usr/share/zoneinfo` on the machine that runs Reddingt
 The day of the month and the weekday are the zone's too: `30 0 * * MON` at `+09:00` is Sunday 15:30 in UTC.
 
 An interval takes no time zone. The preview of the next run stays in UTC and names the zone beside the line. Routines read schedules the same way. The n8n converter keeps the time zone of the n8n workflow's settings on converted cron lines where this system knows the zone, and says so in its report; otherwise the line is written in UTC with a note to check the hour.
+
+## Phase 79: date operations in a time zone
+
+The **UTC offset or time zone** field of the transform node's date operations (`date_now`, `date_format`, `date_add`, `date_extract`, `date_round`) takes, besides a fixed offset such as `-03:00`, a zone name of the system's time zone database such as `America/Sao_Paulo` — the same names, read the same way, as a schedule's time zone (Phase 78). In the workflow document it is still the `utc_offset` field.
+
+With a zone name, the offset is the zone's at the date in question:
+
+| Operation | In a zone |
+| --- | --- |
+| `date_now`, `date_format`, `date_extract` | the instant is read on the zone's clock: `2027-01-15T12:00:00Z` in `America/New_York` is `07:00 -05:00`, and `2027-07-15T12:00:00Z` is `08:00 -04:00` |
+| `date_add` of seconds, minutes, hours | exactly that long; the result is written with the zone's offset at the new instant |
+| `date_add` of days, weeks, months, years | the calendar date moves and the time of day stays on the zone's clock: 09:00 plus one day is 09:00, also across a change of clock (23 or 25 hours later) |
+| `date_round` | the start of the hour, day, week, month or year on the zone's clock |
+
+A time of day the zone's clock skips moves ahead by the skip (02:30 on the night the clock goes from 02:00 to 03:00 becomes 03:30). A time the clock shows twice stays on the side of the change it was reached from.
+
+`date_diff` takes no zone: it counts in the start date's own offset, as before. A fixed offset reads exactly as it did. A zone name the system does not have is refused when the workflow is saved, with the reason. The n8n converter writes the n8n workflow's time zone into converted Date & Time steps where this system knows the zone.
