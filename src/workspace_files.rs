@@ -736,12 +736,7 @@ impl SqliteStore {
         mime_type: Option<&str>,
         bytes: &[u8],
     ) -> Result<UploadResponse> {
-        if bytes.is_empty() {
-            return Err(Error::Invalid("uploaded file is empty".into()));
-        }
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(Error::Invalid("file exceeds 10 MB".into()));
-        }
+        validate_upload_bytes(bytes)?;
         let workspace_id = resolve_workspace_id(workspace_id)?;
         self.require_workspace(&workspace_id)?;
         let filename = sanitize_filename(filename)?;
@@ -1041,6 +1036,53 @@ fn rows_within(rows: &[Value], most: usize) -> Vec<Value> {
 /// What is stored of a file's extracted details: redacted like its text, and
 /// with as many rows as fit. `row_count` stays the number found in the file;
 /// `records_kept` says how many are here when some were left out.
+fn validate_upload_bytes(bytes: &[u8]) -> Result<()> {
+    if bytes.is_empty() {
+        return Err(Error::Invalid("uploaded file is empty".into()));
+    }
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(Error::Invalid("file exceeds 10 MB".into()));
+    }
+    Ok(())
+}
+
+/// Prepare the same redacted extraction as an upload, without placing a
+/// file in the vault. The empty id/path are internal and must never become
+/// an attachment reference or a download URL.
+pub(crate) fn preview_file_base64(
+    workspace_id: &str,
+    filename: &str,
+    mime_type: Option<&str>,
+    content: &str,
+) -> Result<(WorkspaceFile, Option<(u32, u32)>)> {
+    let bytes = decode_base64(content)?;
+    validate_upload_bytes(&bytes)?;
+    let filename = sanitize_filename(filename)?;
+    let mime_type = guess_mime(&filename, mime_type);
+    let extraction = extract_bytes(&filename, &mime_type, &bytes);
+    let dimensions = if extraction.kind == "image" {
+        image_dimensions(&bytes, &mime_type)
+    } else {
+        None
+    };
+    Ok((
+        WorkspaceFile {
+            id: String::new(),
+            workspace_id: workspace_id.to_owned(),
+            filename,
+            safe_relpath: String::new(),
+            mime_type,
+            size_bytes: bytes.len() as i64,
+            sha256: sha256_hex(&bytes),
+            kind: extraction.kind,
+            extracted_text: redact_secrets(&extraction.text),
+            extracted_meta: stored_meta(extraction.meta),
+            created_at: 0,
+        },
+        dimensions,
+    ))
+}
+
 fn stored_meta(meta: Value) -> Value {
     let mut meta = crate::workflow_resilience::redact_output(meta);
     let Some(fields) = meta.as_object_mut() else {

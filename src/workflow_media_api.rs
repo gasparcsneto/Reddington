@@ -8,6 +8,8 @@ use reddington::model::Error;
 use reddington::workflow_media::{MediaTestRequest, MediaTestResponse};
 use reddington::workspace_files::MAX_FILE_BYTES;
 
+static INLINE_PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 pub fn routes() -> Router<Store> {
     Router::new().route(
         "/api/nodes/media/test",
@@ -36,6 +38,23 @@ async fn test_media(
     Json(request): Json<MediaTestRequest>,
 ) -> ApiResult<Json<MediaTestResponse>> {
     operator(&access, &identity)?;
+    if request.content_base64.is_some() {
+        let permit = INLINE_PREVIEWS
+            .try_acquire()
+            .map_err(|_| Error::Conflict("inline media preview capacity reached".into()))?;
+        let (workspace, request) = db(store, move |store| {
+            let workspace = reddington::workflow_media::test_media_workspace(store, &request)?;
+            Ok((workspace, request))
+        })
+        .await?;
+        let response = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            reddington::workflow_media::test_inline_media(&request, &workspace)
+        })
+        .await
+        .map_err(|_| Error::Storage("media preview task failed".into()))??;
+        return Ok(Json(response));
+    }
     Ok(Json(
         db(store, move |store| {
             reddington::workflow_media::test_media(store, &request)
