@@ -261,6 +261,7 @@ mod tests {
         assert_eq!(required_role("GET", "/api/access/members"), Owner);
         assert_eq!(required_role("POST", "/api/system/self-check"), Owner);
         assert_eq!(required_role("GET", "/api/system/health"), Viewer);
+        assert_eq!(required_role("GET", "/api/system/metrics"), Viewer);
         // "/api/workflows" must not open "/api/workflow-webhooks" or "/api/workflows-admin".
         assert_eq!(required_role("GET", "/api/workflow-webhooks"), Owner);
         assert_eq!(required_role("GET", "/api/workflows-admin"), Owner);
