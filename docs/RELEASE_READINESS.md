@@ -498,3 +498,6 @@ Needs the owner:
 
 ### Limits of drag expression mapping (Phase 109)
 - Native mapping drag is limited to tokens from the existing Map Data popover and supported visible fields in the same editor context. The node input pane, table view and functions are not drag sources. Drop inserts the expression, not the preview value; the whole-node catalog uses the same existing shape-based redaction as leaves, not a new universal secret scanner.
+
+### Limits of SKILL.md interchange (Phase 110)
+- Only portable name, description and Markdown instructions are exchanged, with deliberately limited scalar front matter. No external file or script is loaded; no authorization or activation is imported. Explicitly enabled skills remain governed by the existing tool allow-list. The import and its first version are atomic; older create/edit/rollback history paths retain their known limitations. Real external skill repositories were not exercised.

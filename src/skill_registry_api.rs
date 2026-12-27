@@ -6,6 +6,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::model::Error;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use reddington::skill_registry::{SkillDraft, SkillQuery, SkillUpdate, StudioSkill};
 
 pub fn routes() -> Router<Store> {
@@ -23,6 +25,11 @@ pub fn routes() -> Router<Store> {
                 .delete(remove)
                 .layer(DefaultBodyLimit::max(16 * 1024)),
         )
+        .route(
+            "/api/studio-skills/markdown/import",
+            post(import_markdown).layer(DefaultBodyLimit::max(80 * 1024)),
+        )
+        .route("/api/studio-skills/{id}/markdown", get(export_markdown))
         .route("/api/studio-skills/{id}/enable", post(enable))
         .route("/api/studio-skills/{id}/disable", post(disable))
 }
@@ -156,4 +163,44 @@ async fn disable(
         })
         .await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarkdownImport {
+    markdown: String,
+    #[serde(default)]
+    commit: bool,
+}
+
+async fn import_markdown(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Json(request): Json<MarkdownImport>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = operator(&access, &identity)?;
+    let draft = reddington::skill_markdown::parse(&request.markdown)?;
+    if !request.commit {
+        return Ok((StatusCode::OK, Json(json!({"draft": draft, "committed": false}))));
+    }
+    let skill = db(store, move |store| {
+        store.import_skill_markdown(&request.markdown, &actor, now_ms())
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(json!({"skill": skill, "committed": true}))))
+}
+
+async fn export_markdown(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let markdown = db(store, move |store| {
+        reddington::skill_markdown::export(&store.studio_skill(&id)?)
+    })
+    .await?;
+    Ok(Json(json!({"filename": "SKILL.md", "markdown": markdown})))
 }

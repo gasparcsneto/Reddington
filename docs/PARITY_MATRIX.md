@@ -212,7 +212,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Custom keyboard shortcuts; themes and theme preview | Missing | — | Fixed shortcuts, one dark theme. Themes are cosmetic: the owner may reclassify |
 | Custom ACP agents and custom models | Partial | `src/model_providers.rs` | Any OpenAI-compatible model can be registered; ACP as above |
 | Agent instruction files (AGENTS.md); custom-instructions | Partial | `src/studio_chat.rs`, `src/agent_profiles.rs` | Persona per thread, prompt per agent profile; no instruction files |
-| Skills as SKILL.md folders (user, project, plugin tiers) | Partial | `src/skill_registry.rs` | Own skill records with versions; Phase 106 records explicit enable/disable atomically (`src/agent_memory.rs`, `src/skill_registry.rs`); no SKILL.md (searched) |
+| Skills as SKILL.md folders (user, project, plugin tiers) | Partial | `src/skill_registry.rs` | Own skill records with versions; Phase 106 records explicit enable/disable atomically (`src/agent_memory.rs`, `src/skill_registry.rs`); Phase 110: portable text-only SKILL.md import/export in `src/skill_markdown.rs`; no folder, project or plugin tiers |
 | Plugin system (about 50 plugins with app and server code) | Partial | `src/integrations_hub.rs` | Declarative JSON manifests only |
 | CLI (`room-cli`: threads, machines, previews, storage) | Partial | `src/run_cli.rs` | `reddington run`, `worker`, `backup`, `auth-entry` |
 
@@ -317,7 +317,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| SKILL.md format | Missing | — | Own JSON skill records |
+| SKILL.md format | Partial | `src/skill_markdown.rs`, `src/skill_registry_api.rs`, `web/visual-explorer.js` | Phase 110: name/description scalar front matter and Markdown instructions, imported disabled; no extra YAML, resources or tool grants |
 | Progressive disclosure and self-authoring | Has | `src/agent_tools.rs`, `src/agent_memory.rs` | `skill_list`, `skill_read`, create, update, rollback |
 | `/learn`, curator, project-local and per-channel skills | Missing | — | |
 | Bundled (43) and optional (142) skills | Missing | — | |
@@ -412,7 +412,7 @@ Sizes: S = days, M = one phase, L = several phases.
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M
 7. Agent tools: patch and search files, background processes, clarify, cron, session search, command blocklist (Hermes, Cloudroom) — M
-8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M
+8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phase 110: portable two-field SKILL.md import/export; left: richer metadata, resource files, bundled skills and curator
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
 11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102)

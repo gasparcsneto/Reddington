@@ -232,6 +232,7 @@ jobs:
           python3 tests/studio_phase99_profile_route_resolution_smoke.py
           python3 tests/studio_phase105_numeric_expression_references_smoke.py
           python3 tests/studio_phase106_skill_toggle_history_smoke.py
+          python3 tests/studio_phase110_skill_markdown_smoke.py
           python3 tests/studio_phase107_eval_regex_dialects_smoke.py
           python3 tests/studio_phase108_calendar_diff_zones_smoke.py
           python3 tests/model_provider_api_smoke.py

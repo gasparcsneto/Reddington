@@ -137,7 +137,28 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         event.stopPropagation()
         onSkillVersions?.(entry.skill, button)
       }
-      actions.append(edit, toggle, versions)
+      const download = document.createElement('button')
+      download.type = 'button'
+      download.textContent = 'SKILL.md'
+      download.onclick = async event => {
+        event.stopPropagation()
+        download.disabled = true
+        try {
+          const result = await request(`/api/studio-skills/${encodeURIComponent(entry.id)}/markdown`, undefined, 'GET')
+          const url = URL.createObjectURL(new Blob([result.markdown], { type: 'text/markdown;charset=utf-8' }))
+          const link = document.createElement('a')
+          link.href = url
+          link.download = result.filename
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+          setStatus('Exported portable instructions only, without tool permissions or activation.')
+        } catch (error) {
+          setStatus(error.message, true)
+        } finally {
+          download.disabled = false
+        }
+      }
+      actions.append(edit, toggle, versions, download)
       button.append(actions)
     }
     if (entry.tab === 'tools') {
@@ -682,6 +703,31 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         setStatus('Teleport bundle imported.')
       } catch (error) {
         setStatus(error.message, true)
+      }
+    }
+  }
+  const markdownFile = document.getElementById('skill-markdown-file')
+  const markdownImport = document.getElementById('skill-markdown-import')
+  if (markdownImport && markdownFile) {
+    markdownImport.onclick = async () => {
+      const file = markdownFile.files?.[0]
+      if (!file || file.size > 12 * 1024) {
+        setStatus('Choose a UTF-8 SKILL.md file up to 12 KiB.', true)
+        return
+      }
+      markdownImport.disabled = true
+      try {
+        const markdown = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+        const preview = await request('/api/studio-skills/markdown/import', { markdown })
+        if (!confirm(`Import "${preview.draft.id}" as a new disabled skill?\n\n${preview.draft.description}\n\nNo tools or activation are imported. Review its instructions before enabling.`)) return
+        const result = await request('/api/studio-skills/markdown/import', { markdown, commit: true })
+        markdownFile.value = ''
+        await refresh()
+        setStatus(`Imported ${result.skill.id} (disabled). Edit and review it before enabling.`)
+      } catch (error) {
+        setStatus(error.message, true)
+      } finally {
+        markdownImport.disabled = false
       }
     }
   }
