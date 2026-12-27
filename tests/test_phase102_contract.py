@@ -36,12 +36,20 @@ class Phase102ContractTests(unittest.TestCase):
         route = read("src/published_apps_api.rs")
         stream = route[route.index("fn completion_stream("):route.index("async fn run_published(")]
         # `stop` is only sent on the arm where the stored answer begins with what was sent.
+        # Since Phase 151 the loop serves two forms, and each form's frames are made by `Wire`.
         ok = stream[stream.index("match live.finish(&run_output_text(&run)) {"):stream.index("Err(Changed) => vec![")]
-        changed = stream[stream.index("Err(Changed) => vec!["):stream.index("// No completion: the client gets an error frame")]
-        self.assertEqual(stream.count('Some("stop")'), 1)
-        self.assertIn('Some("stop")', ok)
-        self.assertIn('"code": "answer_changed"', changed)
-        self.assertNotIn("choices", changed)
+        changed = stream[stream.index("Err(Changed) => vec!["):stream.index("(Ok(run), Ok(_)) => {")]
+        self.assertEqual(stream.count("wire.stop("), 1)
+        self.assertIn("Ok(rest) => wire.stop(&rest, sent_live, &spent),", ok)
+        self.assertIn('"answer_changed",', changed)
+        self.assertIn("wire.failure(", changed)
+        wire = route[route.index("impl Wire {"):route.index("fn completion_stream(")]
+        self.assertEqual(route.count('Some("stop")'), 1)
+        self.assertIn('Some("stop")', wire[wire.index("fn stop("):wire.index("fn failure(")])
+        failure = wire[wire.index("fn failure("):wire.index("fn end(")]
+        self.assertIn('"error": { "message": message, "type": "server_error", "code": code },', failure)
+        self.assertNotIn("choices", failure)
+        self.assertNotIn("chunk(", failure)
         # A second attempt, lost text and a reader that fell behind all stop the live part.
         relay = route[route.index("fn live_text("):route.index("async fn live_answer_node(")]
         for event, call in (("RunToken::Begin", "live.restart();"), ("RunToken::Gap", "live.lost();"), ("RecvError::Lagged(_)", "live.lost();")):

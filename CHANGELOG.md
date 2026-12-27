@@ -142,6 +142,14 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Published workflows answer the Responses API (Phase 151)
+- `POST /v1/responses` runs a published workflow asked for in the newer OpenAI shape: `model` (`reddington/{slug}`), `input` (a text, or a list of messages with text parts) and `instructions` (sent first, as the system's message). It is the same run as a chat completion, under the same key of the publication.
+- The answer is one `response` object with one assistant message, its text and the token counts of the run. With `stream: true` it is the typed events of that API (`response.created` … `response.output_text.delta` … `response.completed`) while the model writes, under the rules of the chat stream (Phase 102): whole words, redacted as the stored answer is, completed only when what was sent is how the stored answer reads, `response.failed` otherwise.
+- What a workflow cannot honour is refused (`400`) before a run starts, not ignored: `tools` of the caller's own, `previous_response_id` and `conversation` (responses are not stored), `prompt` templates, `background`, and input that is not text (images, files, tool results).
+- Behaviour change, also on `/v1/chat/completions`: the `502`/`504` answer of a run that gave no answer now carries `x-should-retry: false`. The run happened, and a client that retries a 5xx by itself started the workflow again each time: measured with the official OpenAI Python SDK, one failed call was three runs before and is one now.
+- The publish dialog shows an example for the route.
+- No schema or SQLite change, no new dependency.
+
 ### Published workflows as MCP tools (Phase 150)
 - The server speaks the Model Context Protocol over Streamable HTTP. A published workflow is a tool named by its slug, with the publication's title, description and input fields; a call runs the workflow and returns its output (as text, and as data when it is an object).
 - `POST /mcp` lists every published workflow of a workspace (`?workspace_id=` for another). It belongs to the Studio's API: with sign-in on it needs an editor, by a person's session or an API key (Phase 107).
