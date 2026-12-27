@@ -1049,7 +1049,7 @@ Format tokens: `yyyy yy`, `MMMM MMM MM M`, `dd d`, `EEEE EEE`, `HH H` (24 h), `h
 - Adding months or years keeps the time of day; a day the month does not have becomes its last day (31 January + 1 month is 28 February).
 - `date_diff` in months or years counts whole calendar steps; in shorter units it may return a fraction (36 hours is 1.5 days).
 - Weeks start on Monday, and week numbers are ISO 8601.
-- **There is no time zone database.** An offset is fixed, `-03:00`; a zone name such as `America/Recife` is refused, and daylight saving is not applied. Month and weekday names are English.
+- **Date steps use no time zone database.** An offset is fixed, `-03:00`; a zone name such as `America/Recife` is refused, and daylight saving is not applied. Month and weekday names are English. (Schedules do read zone names since Phase 78.)
 - Years 1 to 9999. A result outside them fails the step.
 
 **Hash and encode.**
@@ -1186,7 +1186,7 @@ What to check after importing:
 - **Lists.** n8n passes many items from node to node; Reddington passes one payload, and a list is one of its fields. Converted list steps point at a field named `items`: change **List path** to the field that holds your list.
 - **The webhook's payload.** n8n puts the request under `body`, `query` and `headers`. Here the fields of a JSON body are at the top of the payload and the rest is under `webhook`.
 - **Secrets.** Nothing shaped like a credential is copied, and no header that carries one. Attach a credential profile; for an HMAC step, put the secret in an environment variable of the server and write its name in **Key variable** (the converter writes `N8N_HMAC_KEY`).
-- **Time.** Schedules and date steps have no time zone here.
+- **Time.** Date steps have no time zone here (a fixed offset only). A schedule keeps the n8n workflow's time zone since Phase 78, where this system knows the zone.
 - **Text comparisons** are exact; n8n's "ignore case" option is reported.
 - **Every node has one incoming connection.** A second connection into a node is dropped and reported; use a `join` node to bring branches together.
 
@@ -1201,7 +1201,7 @@ The converter was written from the shape of exported files and checked against e
 | `0-30/10 6 * * *` | 06:00, 06:10, 06:20, 06:30 |
 | `0 0 1,15 * *` | midnight on the 1st and the 15th |
 
-Sunday is `0` or `7`. Month and weekday names are not read. Times are UTC. When both the day of the month and the weekday name values, either one matching is enough, as in cron (`0 9 13 * 5` is the 13th and every Friday). `*/N` counts from the field's first value, so `*/2` in the day field is the 1st, 3rd, 5th and so on.
+Sunday is `0` or `7`. Month and weekday names and a time zone are read since Phase 78 (see that section); without a zone, times are UTC. When both the day of the month and the weekday name values, either one matching is enough, as in cron (`0 9 13 * 5` is the 13th and every Friday). `*/N` counts from the field's first value, so `*/2` in the day field is the 1st, 3rd, 5th and so on.
 
 ## Phase 62 functions in templates
 
@@ -1409,3 +1409,34 @@ All four act on the node selected on the canvas, and each is also in the command
 Undo (`Ctrl/Cmd+Z`) takes back each of these.
 
 In a run's timeline a skipped step is marked `deactivated`, and the run's events show `step.deactivated` for it. Preflight leaves a deactivated node's needs unchecked. A node deactivated in an n8n export stays deactivated when converted.
+
+## Phase 78: schedules in a time zone, with names and shortcuts
+
+A schedule is one of:
+
+| Form | Example | Reads as |
+| --- | --- | --- |
+| Interval | `@every 15m`, `interval:60` | every 15 minutes; every 60 seconds |
+| Cron line | `30 8 * * 1-5` | 08:30 UTC, Monday to Friday |
+| Cron line with names | `0 9 1 JAN,JUL *`, `0 9 * * MON-FRI` | names for months and weekdays, any letter case |
+| Shortcut | `@hourly`, `@daily` (`@midnight`), `@weekly`, `@monthly`, `@yearly` (`@annually`) | minute 0 of the hour; 00:00; Sunday 00:00; the 1st at 00:00; 1 January at 00:00 |
+| In a time zone | `TZ=America/Sao_Paulo 0 9 * * MON-FRI` | 09:00 on São Paulo's clock, on its working days |
+
+**Time zone.** Write it before a cron line or a shortcut, or type it into **Time zone of the cron line** in the trigger's fields (the editor writes it before the line for you). It is one of:
+
+- a zone name of the system's time zone database, such as `America/Sao_Paulo` or `Europe/Lisbon`;
+- a fixed offset, such as `-03:00` or `+0530`;
+- `UTC`, which is also what a line without a zone uses.
+
+Zone names are read from `/usr/share/zoneinfo` on the machine that runs Reddington. Where that database is not installed (a minimal container without `tzdata`), a zone name is refused when the workflow is saved, with the reason; a fixed offset always works. The provided Docker image installs `tzdata`. A zone file is read once per process: after the operating system updates its database, restart Reddington to pick the change up.
+
+**When the clock changes** (daylight time):
+
+- A time of day stays on the clock: `0 9 * * *` in `America/New_York` is 14:00 UTC in winter and 13:00 UTC in summer.
+- A time the clock skips (02:30 on the night the clock goes from 02:00 to 03:00) runs once, at the moment of the change.
+- A time the clock shows twice (01:30 on the night it goes back from 02:00 to 01:00) runs the first time only.
+- A line whose hour or minute starts with `*` (`0 * * * *`, `*/20 1 * * *`) follows the hours that pass: it runs in every real hour, also in a repeated one, and not in a skipped one.
+
+The day of the month and the weekday are the zone's too: `30 0 * * MON` at `+09:00` is Sunday 15:30 in UTC.
+
+An interval takes no time zone. The preview of the next run stays in UTC and names the zone beside the line. Routines read schedules the same way. The n8n converter keeps the time zone of the n8n workflow's settings on converted cron lines where this system knows the zone, and says so in its report; otherwise the line is written in UTC with a note to check the hour.

@@ -482,7 +482,7 @@ fn schedule_expression(parameters: &Value) -> Option<String> {
     parse_schedule(&expression).is_ok().then_some(expression)
 }
 
-fn schedule(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
+fn schedule(id: &str, parameters: &Value, zone: Option<&str>, notes: &mut Notes) -> Value {
     let manual = json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } });
     let Some(expression) = schedule_expression(parameters) else {
         notes.add("the schedule could not be converted; recreate it in the Trigger Inspector");
@@ -491,9 +491,26 @@ fn schedule(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
     if list(parameters, "/rule/interval").len() > 1 {
         notes.add("only the first schedule rule was converted");
     }
-    notes.add(&format!(
-        "schedule written as `{expression}`. n8n used the workflow's time zone; no time zone is applied here, check the hour and the weekday"
-    ));
+    // The workflow's own time zone goes before a cron line, where this
+    // system knows the zone. An interval has no time of day to move.
+    let zoned = zone
+        .filter(|_| !expression.starts_with('@'))
+        .map(|zone| format!("TZ={zone} {expression}"))
+        .filter(|zoned| parse_schedule(zoned).is_ok());
+    let expression = match zoned {
+        Some(zoned) => {
+            notes.add(&format!(
+                "schedule written as `{zoned}`, in the time zone of the n8n workflow"
+            ));
+            zoned
+        }
+        None => {
+            notes.add(&format!(
+                "schedule written as `{expression}`. n8n used the workflow's time zone; no time zone is applied here, check the hour and the weekday"
+            ));
+            expression
+        }
+    };
     let node = json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "schedule", "schedule": expression } });
     if fits(&node) { node } else { manual }
 }
@@ -1342,8 +1359,14 @@ fn respond(parameters: &Value, notes: &mut Notes) -> Value {
 }
 
 /// One n8n node as nodes here, with a note when what was written reads the clock.
-fn node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) -> Option<Piece> {
-    let piece = convert_node(kind, id, source, pending)?;
+fn node(
+    kind: &str,
+    id: &str,
+    source: &Value,
+    zone: Option<&str>,
+    pending: &mut Vec<Value>,
+) -> Option<Piece> {
+    let piece = convert_node(kind, id, source, zone, pending)?;
     if piece
         .nodes
         .iter()
@@ -1355,7 +1378,13 @@ fn node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) -> Optio
     Some(piece)
 }
 
-fn convert_node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) -> Option<Piece> {
+fn convert_node(
+    kind: &str,
+    id: &str,
+    source: &Value,
+    zone: Option<&str>,
+    pending: &mut Vec<Value>,
+) -> Option<Piece> {
     let empty = json!({});
     let parameters = source.get("parameters").unwrap_or(&empty);
     let name = source.get("name").and_then(Value::as_str).unwrap_or(id);
@@ -1370,7 +1399,7 @@ fn convert_node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) 
         "noOp" | "stickyNote" => return None,
         "manualTrigger" | "start" => Piece::one(manual()),
         "webhook" => Piece::one(webhook(id, parameters, &mut notes)),
-        "scheduleTrigger" => Piece::one(schedule(id, parameters, &mut notes)),
+        "scheduleTrigger" => Piece::one(schedule(id, parameters, zone, &mut notes)),
         "executeWorkflowTrigger" => {
             notes.add("n8n started this workflow from another one; here a subworkflow node calls it, and it starts with a manual trigger");
             Piece::one(manual())
@@ -1532,6 +1561,8 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("Imported n8n workflow");
+    // The time zone the workflow was given in its settings, if it was.
+    let zone = source.pointer("/settings/timezone").and_then(Value::as_str);
     let mut pending = Vec::new();
     let mut mapped = Vec::new();
     // Original name -> (first id, last id, port of each output).
@@ -1555,7 +1586,7 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
         if taken.contains(&id) {
             id = format!("{}-{index}", id.chars().take(56).collect::<String>());
         }
-        let Some(piece) = node(kind, &id, source_node, &mut pending) else {
+        let Some(piece) = node(kind, &id, source_node, zone, &mut pending) else {
             dropped.insert(original.to_owned());
             continue;
         };
@@ -2899,5 +2930,63 @@ mod tests {
             "{}",
             converted["report"]
         );
+    }
+
+    #[test]
+    fn a_schedule_keeps_the_time_zone_of_its_workflow() {
+        let scheduled = |rule: Value, zone: Option<&str>| {
+            let node = n8n(
+                "scheduleTrigger",
+                "Tick",
+                json!({"rule": {"interval": [rule]}}),
+            );
+            let mut source = export(vec![node], vec![]);
+            if let Some(zone) = zone {
+                source["settings"] = json!({ "timezone": zone });
+            }
+            let converted = convert_n8n(&source).unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            (
+                find(&converted, "tick")["trigger"]["schedule"].clone(),
+                reasons(&converted),
+            )
+        };
+        let daily = json!({"field": "days", "triggerAtHour": 9});
+        let (schedule, noted) = scheduled(daily.clone(), Some("America/Sao_Paulo"));
+        assert_eq!(schedule, json!("TZ=America/Sao_Paulo 0 9 * * *"));
+        assert!(
+            noted.contains("in the time zone of the n8n workflow"),
+            "{noted}"
+        );
+        assert!(!noted.contains("no time zone is applied"), "{noted}");
+        // A cron line with names, as n8n accepts it.
+        let (schedule, _) = scheduled(
+            json!({"field": "cronExpression", "expression": "0 30 8 * * MON-FRI"}),
+            Some("Europe/Lisbon"),
+        );
+        assert_eq!(schedule, json!("TZ=Europe/Lisbon 30 8 * * MON-FRI"));
+        // No zone in the export, a zone this system does not know, or the
+        // instance's default: UTC, and the report says to check.
+        for zone in [
+            None,
+            Some("Nowhere/Missing"),
+            Some("DEFAULT"),
+            Some("../etc/passwd"),
+        ] {
+            let (schedule, noted) = scheduled(daily.clone(), zone);
+            assert_eq!(schedule, json!("0 9 * * *"), "{zone:?}");
+            assert!(noted.contains("no time zone is applied"), "{zone:?}");
+        }
+        // An interval has no time of day to move.
+        let (schedule, _) = scheduled(
+            json!({"field": "minutes", "minutesInterval": 15}),
+            Some("America/Sao_Paulo"),
+        );
+        assert_eq!(schedule, json!("@every 15m"));
     }
 }

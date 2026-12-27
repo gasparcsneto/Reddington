@@ -132,6 +132,24 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of schedule time zones (Phase 78)
+- Zone names depend on the operating system's time zone database: a workflow
+  saved with `TZ=Europe/Lisbon` is refused on a machine without the database,
+  and two machines with different versions of it can disagree about a future
+  change of rules. A zone file is read once per process.
+- The zone belongs to each schedule. There is no time zone setting for a whole
+  workflow, and `$now`, the date operations and the next-run preview stay in
+  UTC (the date operations take a fixed offset).
+- Checked against the database of this build's test machines only: each zone's
+  next run is compared with Python's reader of the same files, and the clock
+  changes with fixed dates of America/New_York. A schedule has not been left
+  running across a real change of clock.
+- No seconds field, no `L`, `W`, `#` or `?` in a cron line, and Sunday is `0`
+  or `SUN` in a range (`7` alone is also read).
+- A zone whose clock is set back across midnight by an amount that is not a
+  whole number of days can give a `*` line its runs slightly out of order on
+  that one night; no zone in use today does this.
+
 ### Limits of the node controls (Phase 77)
 - One node at a time: there is no selection of several nodes, so duplicate,
   copy and paste do not carry a group of nodes or the connections between them.

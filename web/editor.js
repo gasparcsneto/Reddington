@@ -1434,7 +1434,10 @@ function renderInspector() {
   if (selected?.kind === 'trigger') {
     const binding = selected.trigger ?? { trigger_type: 'manual' }
     byId('trigger-type').value = binding.trigger_type ?? 'manual'
-    byId('trigger-schedule').value = binding.schedule ?? ''
+    const [zone, line] = splitScheduleZone(binding.schedule ?? '')
+    byId('trigger-schedule').value = line
+    byId('trigger-timezone').value = zone
+    byId('trigger-timezone-label').hidden = (binding.trigger_type ?? 'manual') !== 'schedule'
     byId('trigger-path').value = binding.path ?? ''
     byId('trigger-method').value = binding.method ?? 'POST'
     byId('trigger-secret').value = binding.secret_env ?? ''
@@ -2442,17 +2445,30 @@ function storeAgent() {
   markDirty()
 }
 
+// A schedule such as "TZ=America/Sao_Paulo 0 9 * * *" as its zone and its line.
+function splitScheduleZone(schedule) {
+  const found = /^(?:CRON_)?TZ=(\S+)\s+(.*)$/.exec(schedule.trim())
+  return found ? [found[1], found[2]] : ['', schedule]
+}
+
 function storeTrigger() {
   const node = selectedNode()
   if (node?.kind !== 'trigger') return
   const triggerType = byId('trigger-type').value
+  byId('trigger-timezone-label').hidden = triggerType !== 'schedule'
   byId('trigger-response-label').hidden = triggerType !== 'webhook'
   byId('trigger-webhook-options').hidden = triggerType !== 'webhook'
   const trigger = { trigger_type: triggerType }
   if (triggerType === 'schedule') {
     const schedule = byId('trigger-schedule').value.trim()
     if (!schedule) throw new Error('Enter a schedule such as @every 15m.')
-    trigger.schedule = schedule
+    const zone = byId('trigger-timezone').value.trim()
+    if (zone && /\s/.test(zone)) throw new Error('A time zone is a name such as America/Sao_Paulo or an offset such as -03:00.')
+    if (zone && /^(@every |interval:)/.test(schedule)) {
+      throw new Error('A time zone applies to a cron line such as 0 9 * * *, not to an interval. Clear the time zone or write a cron line.')
+    }
+    // A zone typed into the line itself is kept as typed.
+    trigger.schedule = zone && !/^(?:CRON_)?TZ=/.test(schedule) ? 'TZ=' + zone + ' ' + schedule : schedule
   }
   if (triggerType === 'webhook') {
     const path = byId('trigger-path').value.trim()
@@ -4395,7 +4411,7 @@ for (const id of ['code-timeout', 'code-script']) {
     draw()
   }))
 }
-for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode', 'trigger-auth', 'trigger-allowed-ips', 'trigger-allowed-origins', 'trigger-raw-body']) {
+for (const id of ['trigger-type', 'trigger-schedule', 'trigger-timezone', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode', 'trigger-auth', 'trigger-allowed-ips', 'trigger-allowed-origins', 'trigger-raw-body']) {
   byId(id)?.addEventListener('change', action(() => {
     storeTrigger()
     triggerNode?.fillInspector(selectedNode())

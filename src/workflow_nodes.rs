@@ -1,11 +1,12 @@
 //! Schema-9 trigger and workspace-memory node bindings.
 use crate::model::{Error, Node, NodeKind, Payload, Result, valid_id, valid_text};
 use crate::model_providers::{contains_secret_material, valid_env_name};
+use crate::schedule_zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const IR_VERSION: u32 = 9;
-const MAX_SCHEDULE: usize = 80;
+const MAX_SCHEDULE: usize = 160;
 const MAX_PATH: usize = 80;
 const MAX_NAMESPACE: usize = 64;
 const MAX_KEY: usize = 64;
@@ -287,6 +288,8 @@ pub struct CronSpec {
     day: CronField,
     month: CronField,
     weekday: CronField,
+    /// The clock the fields are read on.
+    zone: Zone,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,6 +307,13 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
     let expression = expression.trim();
     if expression.is_empty() || expression.len() > MAX_SCHEDULE {
         return Err(Error::Invalid("invalid schedule expression".into()));
+    }
+    let (zone, expression) = split_zone(expression)?;
+    let interval = expression.starts_with("@every ") || expression.starts_with("interval:");
+    if interval && zone.is_some() {
+        return Err(Error::Invalid(
+            "a time zone applies to a cron line, not to an interval".into(),
+        ));
     }
     if let Some(rest) = expression.strip_prefix("@every ") {
         return Ok(ScheduleSpec::IntervalMs(parse_interval(rest)?));
@@ -323,19 +333,81 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
         }
         return Ok(ScheduleSpec::IntervalMs(millis));
     }
+    let expression = match expression {
+        "@hourly" => "0 * * * *",
+        "@daily" | "@midnight" => "0 0 * * *",
+        "@weekly" => "0 0 * * 0",
+        "@monthly" => "0 0 1 * *",
+        "@yearly" | "@annually" => "0 0 1 1 *",
+        other => other,
+    };
     let fields: Vec<&str> = expression.split_whitespace().collect();
     if fields.len() != 5 {
         return Err(Error::Invalid(
-            "schedule must be `@every 15m`, `interval:60`, or a 5-field cron expression".into(),
+            "schedule must be `@every 15m`, `interval:60`, `@daily` or a 5-field cron expression, with `TZ=zone` before a cron line for a time zone".into(),
         ));
     }
     Ok(ScheduleSpec::Cron(CronSpec {
         minute: parse_cron_field(fields[0], 0, 59)?,
         hour: parse_cron_field(fields[1], 0, 23)?,
         day: parse_cron_field(fields[2], 1, 31)?,
-        month: parse_cron_field(fields[3], 1, 12)?,
-        weekday: parse_cron_field(fields[4], 0, 6)?,
+        month: parse_cron_field(&named(fields[3], &MONTHS, 1)?, 1, 12)?,
+        weekday: parse_cron_field(&named(fields[4], &WEEKDAYS, 0)?, 0, 6)?,
+        zone: zone.unwrap_or(Zone::UTC),
     }))
+}
+
+/// `TZ=America/Sao_Paulo 0 9 * * *` (also `CRON_TZ=`): the zone and the rest.
+fn split_zone(expression: &str) -> Result<(Option<Zone>, &str)> {
+    let Some(rest) = expression
+        .strip_prefix("CRON_TZ=")
+        .or_else(|| expression.strip_prefix("TZ="))
+    else {
+        return Ok((None, expression));
+    };
+    let (name, rest) = rest
+        .split_once(char::is_whitespace)
+        .ok_or_else(|| Error::Invalid("a schedule must follow the time zone".into()))?;
+    Ok((Some(crate::schedule_zone::zone(name)?), rest.trim_start()))
+}
+
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+const WEEKDAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/// Writes the names of a month or weekday field as numbers: `MON-FRI` is
+/// `1-5`, `JAN,JUL` is `1,7`. A step (`/2`) is a number and is left as it is.
+fn named(field: &str, names: &[&str], first: usize) -> Result<String> {
+    if !field.bytes().any(|byte| byte.is_ascii_alphabetic()) {
+        return Ok(field.to_owned());
+    }
+    let one = |text: &str| -> Result<String> {
+        if !text.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+            return Ok(text.to_owned());
+        }
+        names
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(text))
+            .map(|index| (index + first).to_string())
+            .ok_or_else(|| Error::Invalid(format!("`{text}` is not a month or weekday name")))
+    };
+    let mut written = Vec::new();
+    for part in field.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((range, step)) => (range, Some(step)),
+            None => (part, None),
+        };
+        let mut text = match range.split_once('-') {
+            Some((from, to)) => format!("{}-{}", one(from)?, one(to)?),
+            None => one(range)?,
+        };
+        if let Some(step) = step {
+            text = format!("{text}/{step}");
+        }
+        written.push(text);
+    }
+    Ok(written.join(","))
 }
 
 fn parse_interval(value: &str) -> Result<i64> {
@@ -453,7 +525,77 @@ impl CronSpec {
             self.day.matches(day) || self.weekday.matches(weekday)
         }
     }
+
+    /// Whether the month and the day fields take this day, counted from 1970.
+    fn on_date(&self, days: i64) -> bool {
+        let (_, month, day) = civil_from_days(days);
+        let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday = 4
+        self.month.matches(month) && self.on_day(day, weekday)
+    }
+
+    /// Whether every field takes this second of the zone's own clock.
+    fn at_local(&self, local: i64) -> bool {
+        let second = local.rem_euclid(DAY_S);
+        second % 60 == 0
+            && self.hour.matches((second / 3_600) as u32)
+            && self.minute.matches((second % 3_600 / 60) as u32)
+            && self.on_date(local.div_euclid(DAY_S))
+    }
+
+    /// A line whose hour or minute starts with `*` follows the hours that
+    /// pass; any other names times of day.
+    fn wild(&self) -> bool {
+        self.hour.open() || self.minute.open()
+    }
+
+    /// The first fire time from `start` on a day whose clock keeps one offset.
+    fn on_steady_day(&self, days: i64, offset: i64, start: i64) -> Option<i64> {
+        let midnight = days * DAY_S - offset;
+        let from = (start - midnight).max(0).div_euclid(60);
+        (from..DAY_S / 60)
+            .find(|minute| {
+                self.hour.matches((minute / 60) as u32) && self.minute.matches((minute % 60) as u32)
+            })
+            .map(|minute| midnight + minute * 60)
+    }
+
+    /// The first fire time from `start`, minute by minute, where the clock is
+    /// changed between `from` and `to`. A time of day the clock skips runs
+    /// once, at the change; one the clock shows twice runs the first time.
+    fn across_a_change(&self, from: i64, to: i64, start: i64) -> Option<i64> {
+        let mut at = from.max(start);
+        let mut before = i64::from(self.zone.offset_at(at - 60));
+        while at < to {
+            let offset = i64::from(self.zone.offset_at(at));
+            if offset > before && !self.wild() {
+                let skipped = (at + before..at + offset).step_by(60);
+                if skipped.into_iter().any(|local| self.at_local(local)) {
+                    return Some(at);
+                }
+            }
+            // Offsets are whole minutes, except in the distant past: there the
+            // minute of the zone's clock begins a few seconds into this one.
+            let begins = at + (-(at + offset)).rem_euclid(60);
+            if self.at_local(begins + offset) && (self.wild() || !self.shown_before(begins, offset))
+            {
+                return Some(begins);
+            }
+            before = offset;
+            at += 60;
+        }
+        None
+    }
+
+    /// Whether the clock already showed, before a change back, the time it
+    /// shows at `at`.
+    fn shown_before(&self, at: i64, offset: i64) -> bool {
+        // No zone sets its clock back by more than this.
+        let earlier = i64::from(self.zone.offset_at(at - 3 * 3_600));
+        earlier > offset && i64::from(self.zone.offset_at(at - (earlier - offset))) == earlier
+    }
 }
+
+const DAY_S: i64 = 86_400;
 
 /// How far ahead a fire time is looked for, in days. Eight years reach the
 /// next 29 February from anywhere, also across a century without a leap year.
@@ -467,34 +609,40 @@ pub fn next_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
 }
 
 fn next_cron_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
-    const DAY: i64 = 24 * 60;
-    let start = after_ms.saturating_add(60_000).div_euclid(60_000);
-    let first_day = start.div_euclid(DAY);
+    /// Further than any zone is from UTC, with room for a change of offset.
+    const REACH: i64 = 18 * 3_600;
+    // The first whole minute after, in seconds.
+    let start = after_ms
+        .clamp(-MAX_INSTANT_MS, MAX_INSTANT_MS)
+        .saturating_add(60_000)
+        .div_euclid(60_000)
+        * 60;
+    // A day early: where the clock was set back, a day's last hour comes twice.
+    let first_day = (start + i64::from(spec.zone.offset_at(start))).div_euclid(DAY_S) - 1;
     // Days are tried one at a time, and minutes only within a day that fits:
     // a schedule years away costs a few thousand steps, not millions.
-    for days in first_day..first_day.saturating_add(CRON_HORIZON_DAYS) {
-        let (_, month, day) = civil_from_days(days);
-        let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday = 4
-        if !spec.month.matches(month) || !spec.on_day(day, weekday) {
+    for days in first_day..=first_day + CRON_HORIZON_DAYS {
+        if !spec.on_date(days) {
             continue;
         }
-        let from = if days == first_day {
-            start - first_day * DAY
+        let (from, to) = (days * DAY_S - REACH, (days + 1) * DAY_S + REACH);
+        let offset = i64::from(spec.zone.offset_at(from));
+        let found = if offset == i64::from(spec.zone.offset_at(to)) && offset % 60 == 0 {
+            spec.on_steady_day(days, offset, start)
         } else {
-            0
+            spec.across_a_change(from, to, start)
         };
-        for minute_of_day in from..DAY {
-            if spec.hour.matches((minute_of_day / 60) as u32)
-                && spec.minute.matches((minute_of_day % 60) as u32)
-            {
-                return Ok((days * DAY + minute_of_day).saturating_mul(60_000));
-            }
+        if let Some(found) = found {
+            return Ok(found.saturating_mul(1_000));
         }
     }
     Err(Error::Invalid(
         "cron expression has no upcoming fire time".into(),
     ))
 }
+
+/// Past any time a schedule is asked about (the year 9999 and its mirror).
+const MAX_INSTANT_MS: i64 = 253_402_300_800_000;
 
 fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let z = days + 719_468;
@@ -630,7 +778,8 @@ mod tests {
             "0 9 * * -3",
             "5/10 * * * *",
             "0-30/0 * * * *",
-            "0 9 * * mon-fri",
+            "0 9 * * mon-fr",
+            "0 9 mon * *",
             "0 9 * * 1-5-6",
             "1,+2 * * * *",
             "0 25-26 * * *",
@@ -686,5 +835,239 @@ mod tests {
         );
         // A date that does not exist is refused, not searched for ever.
         assert!(next_fire_ms("0 0 31 2 *", start).is_err());
+    }
+
+    #[test]
+    fn names_and_shortcuts_read_as_the_numbers_they_stand_for() {
+        for (written, numbers) in [
+            ("0 9 * * MON-FRI", "0 9 * * 1-5"),
+            ("0 9 * * mon,Wed,FRI", "0 9 * * 1,3,5"),
+            ("0 9 * * sun", "0 9 * * 0"),
+            ("0 0 1 JAN,JUL *", "0 0 1 1,7 *"),
+            ("0 0 1 jan-mar/2 *", "0 0 1 1-3/2 *"),
+            ("0 0 * dec sat", "0 0 * 12 6"),
+            ("@hourly", "0 * * * *"),
+            ("@daily", "0 0 * * *"),
+            ("@midnight", "0 0 * * *"),
+            ("@weekly", "0 0 * * 0"),
+            ("@monthly", "0 0 1 * *"),
+            ("@yearly", "0 0 1 1 *"),
+            ("@annually", "0 0 1 1 *"),
+        ] {
+            assert_eq!(
+                parse_schedule(written).unwrap(),
+                parse_schedule(numbers).unwrap(),
+                "{written}"
+            );
+        }
+        for refused in [
+            "@fortnightly",
+            "0 9 * * funday",
+            "0 9 * jan-mon *",
+            "0 9 * * */mon",
+            "0 9 * * mon/2",
+            "mon 9 * * *",
+            "@daily 5",
+        ] {
+            assert!(parse_schedule(refused).is_err(), "{refused}");
+        }
+    }
+
+    fn utc_ms(year: i64, month: u32, day: u32, hour: i64, minute: i64) -> i64 {
+        (crate::datetime::days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60)
+            * 1_000
+    }
+
+    /// The fire times of `schedule` after `after`, one after the other.
+    fn fires(schedule: &str, after: i64, count: usize) -> Vec<i64> {
+        (0..count)
+            .scan(after, |after, _| {
+                *after = next_fire_ms(schedule, *after).unwrap();
+                Some(*after)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_zone_moves_the_fire_time_to_its_own_clock() {
+        let noon = utc_ms(2027, 6, 1, 12, 0);
+        // 09:00 in São Paulo is 12:00 UTC, all year.
+        assert_eq!(
+            fires("TZ=America/Sao_Paulo 0 9 * * *", noon, 2),
+            [utc_ms(2027, 6, 2, 12, 0), utc_ms(2027, 6, 3, 12, 0)]
+        );
+        assert_eq!(
+            next_fire_ms(
+                "CRON_TZ=America/Sao_Paulo 0 9 * * *",
+                utc_ms(2027, 6, 1, 11, 59)
+            )
+            .unwrap(),
+            noon
+        );
+        // A fixed offset, and the day of the week of the zone, not of UTC:
+        // Monday 00:30 at +09:00 is still Sunday in UTC.
+        assert_eq!(
+            next_fire_ms("TZ=-03:00 30 18 * * *", noon).unwrap(),
+            utc_ms(2027, 6, 1, 21, 30)
+        );
+        assert_eq!(
+            next_fire_ms("TZ=+09:00 30 0 * * MON", utc_ms(2027, 6, 1, 0, 0)).unwrap(),
+            utc_ms(2027, 6, 6, 15, 30)
+        );
+        // The first of the month at +14:00 is the last of the month before in UTC.
+        assert_eq!(
+            next_fire_ms("TZ=+14:00 0 0 1 * *", noon).unwrap(),
+            utc_ms(2027, 6, 30, 10, 0)
+        );
+        // UTC written out reads as no zone at all.
+        assert_eq!(
+            parse_schedule("TZ=UTC 0 9 * * *").unwrap(),
+            parse_schedule("0 9 * * *").unwrap()
+        );
+        assert_eq!(
+            next_fire_ms("TZ=America/New_York @daily", utc_ms(2027, 1, 10, 0, 0)).unwrap(),
+            utc_ms(2027, 1, 10, 5, 0)
+        );
+        for refused in [
+            "TZ=America/Sao_Paulo @every 15m",
+            "TZ=America/Sao_Paulo interval:60",
+            "TZ=America/Sao_Paulo",
+            "TZ= 0 9 * * *",
+            "TZ=Nowhere/Missing 0 9 * * *",
+            "TZ=../../etc/passwd 0 9 * * *",
+            "tz=UTC 0 9 * * *",
+        ] {
+            assert!(parse_schedule(refused).is_err(), "{refused}");
+        }
+        assert!(parse_schedule(&format!("TZ=UTC 0 9 * * {}", "1,".repeat(80))).is_err());
+    }
+
+    #[test]
+    fn a_time_of_day_follows_the_clock_through_its_changes() {
+        // New York, 2027: the clock goes from 02:00 to 03:00 on 14 March
+        // (07:00 UTC) and from 02:00 back to 01:00 on 7 November (06:00 UTC).
+        let daily = "TZ=America/New_York 0 9 * * *";
+        assert_eq!(
+            fires(daily, utc_ms(2027, 3, 12, 15, 0), 3),
+            [
+                utc_ms(2027, 3, 13, 14, 0),
+                utc_ms(2027, 3, 14, 13, 0),
+                utc_ms(2027, 3, 15, 13, 0)
+            ]
+        );
+        assert_eq!(
+            fires(daily, utc_ms(2027, 11, 5, 14, 0), 3),
+            [
+                utc_ms(2027, 11, 6, 13, 0),
+                utc_ms(2027, 11, 7, 14, 0),
+                utc_ms(2027, 11, 8, 14, 0)
+            ]
+        );
+        // 02:30 does not exist on 14 March: it runs once, at the change.
+        assert_eq!(
+            fires(
+                "TZ=America/New_York 30 2 * * *",
+                utc_ms(2027, 3, 13, 12, 0),
+                2
+            ),
+            [utc_ms(2027, 3, 14, 7, 0), utc_ms(2027, 3, 15, 6, 30)]
+        );
+        // Several skipped times and the first real one are one run, not many.
+        assert_eq!(
+            fires(
+                "TZ=America/New_York 0,30 2,3 * * *",
+                utc_ms(2027, 3, 14, 6, 0),
+                3
+            ),
+            [
+                utc_ms(2027, 3, 14, 7, 0),
+                utc_ms(2027, 3, 14, 7, 30),
+                utc_ms(2027, 3, 15, 6, 0)
+            ]
+        );
+        // 01:30 comes twice on 7 November: it runs the first time only.
+        assert_eq!(
+            fires(
+                "TZ=America/New_York 30 1 * * *",
+                utc_ms(2027, 11, 6, 12, 0),
+                2
+            ),
+            [utc_ms(2027, 11, 7, 5, 30), utc_ms(2027, 11, 8, 6, 30)]
+        );
+        // Asked in the middle of the second 01:00 hour, it does not run again.
+        assert_eq!(
+            next_fire_ms("TZ=America/New_York 30 1 * * *", utc_ms(2027, 11, 7, 6, 10)).unwrap(),
+            utc_ms(2027, 11, 8, 6, 30)
+        );
+    }
+
+    #[test]
+    fn a_line_with_a_star_follows_the_hours_that_pass() {
+        // Every hour runs every real hour: 23 times on the short day, 25 on the long one.
+        let hourly = "TZ=America/New_York 0 * * * *";
+        let short = fires(hourly, utc_ms(2027, 3, 14, 4, 59), 24);
+        assert!(short.windows(2).all(|pair| pair[1] - pair[0] == 3_600_000));
+        assert_eq!(short[0], utc_ms(2027, 3, 14, 5, 0));
+        assert_eq!(short[23], utc_ms(2027, 3, 15, 4, 0));
+        let long = fires(hourly, utc_ms(2027, 11, 7, 3, 59), 26);
+        assert!(long.windows(2).all(|pair| pair[1] - pair[0] == 3_600_000));
+        assert_eq!(long[25], utc_ms(2027, 11, 8, 5, 0));
+        // Every 20 minutes of hour 1 runs in both of its hours on the long day.
+        assert_eq!(
+            fires(
+                "TZ=America/New_York */20 1 * * *",
+                utc_ms(2027, 11, 7, 4, 59),
+                7
+            ),
+            [
+                utc_ms(2027, 11, 7, 5, 0),
+                utc_ms(2027, 11, 7, 5, 20),
+                utc_ms(2027, 11, 7, 5, 40),
+                utc_ms(2027, 11, 7, 6, 0),
+                utc_ms(2027, 11, 7, 6, 20),
+                utc_ms(2027, 11, 7, 6, 40),
+                utc_ms(2027, 11, 8, 6, 0)
+            ]
+        );
+        // And not at all in an hour the clock skips.
+        assert_eq!(
+            next_fire_ms(
+                "TZ=America/New_York */20 2 * * *",
+                utc_ms(2027, 3, 14, 0, 0)
+            )
+            .unwrap(),
+            utc_ms(2027, 3, 15, 6, 0)
+        );
+    }
+
+    #[test]
+    fn the_next_fire_time_is_never_the_one_asked_about_and_never_out_of_order() {
+        // Minute by minute across both changes, against the plain reading of
+        // each instant on the zone's clock.
+        let zone = crate::schedule_zone::zone("America/New_York").unwrap();
+        for (line, from, hours) in [
+            ("*/7 * * * *", utc_ms(2027, 3, 14, 3, 0), 8),
+            ("*/7 * * * *", utc_ms(2027, 11, 7, 3, 0), 8),
+            ("13 */2 * * *", utc_ms(2027, 11, 6, 20, 0), 30),
+        ] {
+            let schedule = format!("TZ=America/New_York {line}");
+            let ScheduleSpec::Cron(spec) = parse_schedule(&schedule).unwrap() else {
+                panic!("{schedule}");
+            };
+            for minute in 0..hours * 60 {
+                let after = from + minute * 60_000;
+                let next = next_fire_ms(&schedule, after).unwrap();
+                assert!(next > after, "{schedule} at {after}");
+                let expected = (1..)
+                    .map(|step| after / 1_000 + step * 60)
+                    .find(|at| spec.at_local(at + i64::from(zone.offset_at(*at))))
+                    .unwrap();
+                assert_eq!(next, expected * 1_000, "{schedule} at {after}");
+            }
+        }
+        // The far past and the far future neither loop nor overflow.
+        assert!(next_fire_ms("TZ=America/New_York 0 9 * * *", i64::MIN).is_ok());
+        assert!(next_fire_ms("TZ=America/New_York 0 9 * * *", i64::MAX).is_ok());
+        assert!(next_fire_ms("0 9 * * *", i64::MAX).is_ok());
     }
 }
