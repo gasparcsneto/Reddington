@@ -2091,7 +2091,9 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                     })
                                     .await;
                                     if settled.is_err() {
-                                        eprintln!("worker could not settle an incomplete agent tool loop");
+                                        eprintln!(
+                                            "worker could not settle an incomplete agent tool loop"
+                                        );
                                         tokio::time::sleep(Duration::from_millis(250)).await;
                                     }
                                     return;
