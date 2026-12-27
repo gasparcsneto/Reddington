@@ -10,13 +10,12 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use futures_util::stream::Stream;
 use reddington::model::{Error, StartRun};
-use reddington::model_providers::ProviderKind;
+use reddington::model_providers::{ModelProvider, ProviderKind};
 use reddington::ports::ExecutionQueue;
 use reddington::studio_chat::{
-    ChatForkRequest, ChatMessageDraft, ChatMessageInsert, ChatSessionDetail, ChatSessionDraft,
-    ChatSessionUpdate, workflow_input_from_message,
+    ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession,
+    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, TraceNode, workflow_input_from_message,
 };
-use reddington::studio_chat::{ChatMessage, ChatSession, TraceNode};
 use reddington::workflow_model::{self, DispatchRequest, StreamEnd};
 use serde_json::{Value, json};
 use std::convert::Infallible;
@@ -154,7 +153,16 @@ async fn update_session(
 ) -> ApiResult<Json<reddington::studio_chat::ChatSession>> {
     operator(&access, &identity)?;
     Ok(Json(
-        db(store, move |store| store.update_chat_session(&id, update)).await?,
+        db(store, move |store| {
+            if crate::harness_api::running(&id) {
+                return Err(Error::Conflict(
+                    "a harness turn is running in this thread; change the thread between turns"
+                        .into(),
+                ));
+            }
+            store.update_chat_session(&id, update)
+        })
+        .await?,
     ))
 }
 
@@ -165,71 +173,104 @@ async fn delete_session(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     operator(&access, &identity)?;
-    if crate::harness_api::running(&id) {
-        return Err(Error::Conflict(
-            "a harness turn is running in this thread; stop it before deleting the thread".into(),
-        )
-        .into());
-    }
     let thread = id.clone();
-    db(store.clone(), move |store| store.delete_chat_session(&id)).await?;
+    db(store.clone(), move |store| {
+        if crate::harness_api::running(&id) {
+            return Err(Error::Conflict(
+                "a harness turn is running in this thread; stop it before deleting the thread"
+                    .into(),
+            ));
+        }
+        store.delete_chat_session(&id)
+    })
+    .await?;
     // The thread's sandbox, if a harness ever worked in it, goes with it.
     crate::harness_api::forget(&store, &thread).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Validates a draft, stores the user message and returns the turn context.
+/// The ACP provider snapshot and its reservation travel with the admitted
+/// message until the assistant reply has been stored. This prevents a later
+/// provider edit from turning a different kind of request into an ACP turn.
+struct HarnessAdmission {
+    reservation: crate::harness_api::Turn,
+    provider: ModelProvider,
+}
+
+fn harness_guidance(provider: &ModelProvider) -> &'static str {
+    if provider.enabled {
+        "This thread uses a harness: send the message over the streaming endpoint (Accept: text/event-stream)."
+    } else {
+        "Model provider is disabled."
+    }
+}
+
+struct AdmittedMessage {
+    session: ChatSession,
+    user: ChatMessage,
+    content: String,
+    attachments: Value,
+    harness: Option<HarnessAdmission>,
+}
+
+/// Reserve a harness thread before storing its next user message. Both this
+/// reservation and edits of the thread are serialized by the store lock.
 async fn admit_user_message(
     store: Store,
     id: &str,
     draft: ChatMessageDraft,
-) -> ApiResult<(ChatSession, ChatMessage, String, Value)> {
+) -> ApiResult<AdmittedMessage> {
     let id = id.to_owned();
-    let attachments = draft.attachments.clone().unwrap_or_else(|| json!([]));
+    let attachments = draft.attachments.unwrap_or_else(|| json!([]));
     let content = draft.content.trim().to_owned();
     if content.is_empty() {
         return Err(Error::Invalid("chat message content is required".into()).into());
     }
-    // A harness works on one message at a time: the next waits for the turn to end.
-    if crate::harness_api::running(&id) {
-        return Err(Error::Conflict(
-            "a harness turn is already running in this thread; stop it or wait for it".into(),
-        )
-        .into());
-    }
-    let session = db(store.clone(), {
-        let id = id.clone();
-        move |store| store.chat_session(&id)
-    })
-    .await?;
-    let user = db(store.clone(), {
-        let id = id.clone();
-        let content = content.clone();
-        let attachments = attachments.clone();
-        let provider_id = session.provider_id.clone();
-        let model_id = session.model_id.clone();
-        move |store| {
-            store.insert_chat_message(
-                &id,
-                ChatMessageInsert {
-                    role: "user".into(),
-                    content,
-                    provider_id,
-                    model_id,
-                    run_id: None,
-                    trace_nodes: Vec::new(),
-                    attachments,
-                },
-            )
+    db(store, move |store| {
+        if crate::harness_api::running(&id) {
+            return Err(Error::Conflict(
+                "a harness turn is already running in this thread; stop it or wait for it".into(),
+            ));
         }
+        let session = store.chat_session(&id)?;
+        let provider = if session.mode == "direct_model" {
+            session
+                .provider_id
+                .as_ref()
+                .and_then(|provider_id| store.model_provider(provider_id).ok())
+                .filter(|provider| provider.kind == ProviderKind::Acp)
+        } else {
+            None
+        };
+        let harness = match provider {
+            Some(provider) => Some(HarnessAdmission {
+                reservation: crate::harness_api::Turn::claim(&id)?,
+                provider,
+            }),
+            None => None,
+        };
+        let user = store.insert_chat_message(
+            &id,
+            ChatMessageInsert {
+                role: "user".into(),
+                content: content.clone(),
+                provider_id: session.provider_id.clone(),
+                model_id: session.model_id.clone(),
+                run_id: None,
+                trace_nodes: Vec::new(),
+                attachments: attachments.clone(),
+            },
+        )?;
+        store.maybe_autotitle_chat_session(&id, &content)?;
+        Ok(AdmittedMessage {
+            session,
+            user,
+            content,
+            attachments,
+            harness,
+        })
     })
-    .await?;
-    db(store, {
-        let content = content.clone();
-        move |store| store.maybe_autotitle_chat_session(&id, &content)
-    })
-    .await?;
-    Ok((session, user, content, attachments))
+    .await
 }
 
 async fn post_message(
@@ -247,10 +288,23 @@ async fn post_message(
             .await?
             .into_response());
     }
-    let (session, user, content, attachments) =
-        admit_user_message(store.clone(), &id, draft).await?;
+    let AdmittedMessage {
+        session,
+        user,
+        content,
+        attachments,
+        harness,
+    } = admit_user_message(store.clone(), &id, draft).await?;
 
-    let (reply, run_id, traces, provider_id, model_id) = if session.mode == "workflow" {
+    let (reply, run_id, traces, provider_id, model_id) = if let Some(admission) = &harness {
+        (
+            harness_guidance(&admission.provider).into(),
+            None,
+            Vec::new(),
+            Some(admission.provider.id.clone()),
+            session.model_id.clone(),
+        )
+    } else if session.mode == "workflow" {
         execute_workflow_turn(store.clone(), &session, &content, &attachments).await?
     } else {
         execute_model_turn(store.clone(), &session, &content, &attachments).await?
@@ -279,6 +333,9 @@ async fn post_message(
         move |store| store.chat_session_detail(&id)
     })
     .await?;
+    // Even the plain endpoint's explanatory response to an ACP request
+    // belongs to the admitted message; release the reservation after storage.
+    drop(harness);
     Ok(Json(json!({
         "session": detail.session,
         "messages": detail.messages,
@@ -488,18 +545,45 @@ async fn stream_model_turn(
     attachments: &Value,
     sender: &mpsc::Sender<SseEvent>,
     handle: &mut token_streams::StreamHandle,
+    harness: Option<&HarnessAdmission>,
 ) -> ApiResult<StreamedTurn> {
-    // A harness keeps its own conversation and works in the thread's sandbox.
-    let harness = db(store.clone(), {
-        let provider_id = session.provider_id.clone();
-        move |store| {
-            Ok(provider_id
-                .and_then(|id| store.model_provider(&id).ok())
-                .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp))
+    // Only the ACP provider admitted before the user message can run a harness.
+    if let Some(admission) = harness {
+        let provider = &admission.provider;
+        if !provider.enabled {
+            let reply = harness_guidance(provider).to_owned();
+            forward(sender, "token", json!({"delta": reply}));
+            return Ok(StreamedTurn {
+                reply,
+                run_id: None,
+                traces: Vec::new(),
+                provider_id: Some(provider.id.clone()),
+                model_id: session.model_id.clone(),
+                cancelled: false,
+                harness: false,
+            });
         }
-    })
-    .await?;
-    if let Some(provider) = harness {
+        // A provider disabled or edited after admission must not silently
+        // launch either the stale harness or a different one.
+        let valid = db(store.clone(), {
+            let (id, revision, harness_id) = (
+                provider.id.clone(),
+                provider.revision,
+                provider.harness.clone(),
+            );
+            move |store| {
+                Ok(store.model_provider(&id).is_ok_and(|current| {
+                    current.enabled
+                        && current.kind == ProviderKind::Acp
+                        && current.revision == revision
+                        && current.harness == harness_id
+                }))
+            }
+        })
+        .await?;
+        if !valid {
+            return Err(Error::Conflict("the ACP provider changed after admission; send a new message to use the current configuration".into()).into());
+        }
         let (extra, _images) = db(store.clone(), {
             let mut input = reddington::model::Payload::new();
             input.insert("attachments".into(), attachments.clone());
@@ -514,14 +598,21 @@ async fn stream_model_turn(
         })
         .await?;
         let prompt = reddington::workflow_media::append_multimodal_text(content.to_owned(), &extra);
-        let finished =
-            crate::harness_api::stream_turn(store, session, &provider, prompt, sender, handle)
-                .await?;
+        let finished = crate::harness_api::stream_turn(
+            store,
+            session,
+            provider,
+            prompt,
+            sender,
+            handle,
+            &admission.reservation,
+        )
+        .await?;
         return Ok(StreamedTurn {
             reply: finished.reply,
             run_id: None,
             traces: finished.traces,
-            provider_id: Some(provider.id),
+            provider_id: Some(provider.id.clone()),
             model_id: session.model_id.clone(),
             cancelled: finished.cancelled,
             harness: true,
@@ -671,11 +762,16 @@ async fn stream_message(
     draft: ChatMessageDraft,
     access: Access,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
-    let (session, user, content, attachments) =
-        admit_user_message(store.clone(), &id, draft).await?;
+    let AdmittedMessage {
+        session,
+        user,
+        content,
+        attachments,
+        harness,
+    } = admit_user_message(store.clone(), &id, draft).await?;
     let mut handle = token_streams::register();
     let (sender, receiver) = mpsc::channel(1024);
-    tokio::spawn(async move {
+    crate::spawn_as_caller(async move {
         forward(
             &sender,
             "start",
@@ -699,6 +795,7 @@ async fn stream_message(
                 &attachments,
                 &sender,
                 &mut handle,
+                harness.as_ref(),
             )
             .await
         };
@@ -740,6 +837,9 @@ async fn stream_message(
             Ok(payload) => token_streams::event("done", payload),
             Err(error) => token_streams::event("error", json!({"message": error.0.to_string()})),
         };
+        // The final reply is stored (or the error known) before another
+        // harness turn is admitted; do not wait for a slow SSE reader.
+        drop(harness);
         let _ = sender.send(last).await;
     });
     Ok(token_streams::sse(receiver, access))
