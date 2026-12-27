@@ -489,7 +489,8 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
                 | 0xcd
                 | 0xce
                 | 0xcf
-        ) && length >= 8 && index + 8 < bytes.len()
+        ) && length >= 8
+            && index + 8 < bytes.len()
         {
             let height = u16::from_be_bytes([bytes[index + 5], bytes[index + 6]]) as u32;
             let width = u16::from_be_bytes([bytes[index + 7], bytes[index + 8]]) as u32;
