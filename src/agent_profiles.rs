@@ -356,6 +356,53 @@ pub struct ResolvedRoute {
     pub dry_run: bool,
 }
 
+/// Read-only profile routing check; the profile's existing JSON fields stay
+/// at the top level of the response for clients of the old resolve endpoint.
+#[derive(Clone, Debug, Serialize)]
+pub struct AgentProfileResolution {
+    #[serde(flatten)]
+    pub profile: AgentProfile,
+    pub resolution: ProfileRouteResolution,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProfileRouteResolution {
+    pub state: &'static str,
+    pub check_scope: &'static str,
+    pub remote_verified: bool,
+    pub route: Option<ResolvedRoute>,
+    pub primary: Option<ProfileProviderConfiguration>,
+    pub fallback: Option<ProfileProviderConfiguration>,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProfileProviderConfiguration {
+    pub provider_id: String,
+    pub configured: bool,
+    pub issues: Vec<&'static str>,
+}
+
+fn profile_provider_configuration(provider: &ModelProvider) -> ProfileProviderConfiguration {
+    let mut issues = Vec::new();
+    if !provider.enabled {
+        issues.push("provider is disabled");
+    }
+    if provider.kind == ProviderKind::Acp {
+        issues.push("ACP serves direct chat harness sessions, not workflow agents");
+    } else if !can_dispatch(provider) {
+        issues.push("provider has no configured model endpoint");
+    }
+    if provider.secret_required && !provider.secret_configured {
+        issues.push("referenced secret is not configured");
+    }
+    ProfileProviderConfiguration {
+        provider_id: provider.id.clone(),
+        configured: issues.is_empty(),
+        issues,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DelegationTrace {
     pub id: i64,
@@ -888,6 +935,54 @@ impl SqliteStore {
             self.model_provider(id)?;
         }
         Ok(())
+    }
+
+    /// Resolve the profile's defaults using the same routing path as a
+    /// workflow agent. This synthetic graph is never published or executed.
+    pub fn resolve_profile_defaults(&self, id: &str) -> Result<AgentProfileResolution> {
+        let profile = self.agent_profile(id)?;
+        let graph: Workflow = serde_json::from_value(json!({
+            "schema_version": crate::model::MAX_SCHEMA,
+            "id": "profile-route-preview",
+            "name": "Profile route preview",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "agent", "kind": "agent", "agent": {"profile_id": id, "prompt": "Route preview"}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "agent", "to_port": "main"}]
+        }))
+        .map_err(|_| Error::Storage("invalid profile route preview".into()))?;
+        let node = graph.node("agent").ok_or(Error::NotFound)?;
+        let mut resolution = ProfileRouteResolution {
+            state: "unresolved",
+            check_scope: "profile_defaults_configuration_only",
+            remote_verified: false,
+            route: None,
+            primary: None,
+            fallback: None,
+            reason: None,
+        };
+        match self.resolve_agent_route(&graph, node) {
+            Ok(mut route) => {
+                route.dry_run = true;
+                let primary = self.model_provider(&route.provider_id)?;
+                resolution.primary = Some(profile_provider_configuration(&primary));
+                if let Some(id) = route.fallback_provider_id.as_deref() {
+                    let fallback = self.model_provider(id)?;
+                    resolution.fallback = Some(profile_provider_configuration(&fallback));
+                }
+                resolution.state = "resolved";
+                resolution.route = Some(route);
+            }
+            Err(Error::Invalid(reason)) | Err(Error::Conflict(reason)) => {
+                resolution.reason = Some(redact_text(&reason));
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(AgentProfileResolution {
+            profile,
+            resolution,
+        })
     }
 
     pub fn resolve_agent_route(&self, workflow: &Workflow, node: &Node) -> Result<ResolvedRoute> {
@@ -1555,6 +1650,56 @@ mod tests {
             value["permission_mode"] = json!(mode);
         }
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn profile_defaults_resolve_the_same_route_as_an_unoverridden_agent() {
+        let (dir, mut store) = store();
+        store
+            .create_model_provider(
+                ProviderDraft {
+                    id: "ollama".into(),
+                    name: "Local model".into(),
+                    kind: ProviderKind::OpenaiCompatible,
+                    classification: Classification::Abliterated,
+                    locality: Locality::Local,
+                    model_id: "stand-in".into(),
+                    base_url: Some("http://127.0.0.1:11434/v1".into()),
+                    context_window: None,
+                    api_key_env: None,
+                    enabled: true,
+                    harness: None,
+                    input_cost_per_1m: 0.0,
+                    output_cost_per_1m: 0.0,
+                },
+                "local-operator",
+                1,
+            )
+            .unwrap();
+        store
+            .create_agent_profile(draft("p99"), "local-operator", 2)
+            .unwrap();
+        let graph = workflow("p99-flow", "p99", None);
+        let mut expected = store
+            .resolve_agent_route(&graph, graph.node("writer").unwrap())
+            .unwrap();
+        expected.dry_run = true;
+        let result = store.resolve_profile_defaults("p99").unwrap();
+        assert_eq!(result.profile.id, "p99");
+        assert_eq!(result.resolution.route, Some(expected));
+        assert!(result.resolution.primary.unwrap().configured);
+        assert!(!result.resolution.remote_verified);
+        let mut disabled = draft("p99-disabled");
+        disabled.enabled = false;
+        store
+            .create_agent_profile(disabled, "local-operator", 3)
+            .unwrap();
+        let result = store.resolve_profile_defaults("p99-disabled").unwrap();
+        assert_eq!(result.resolution.state, "unresolved");
+        assert!(result.resolution.route.is_none());
+        assert!(result.resolution.reason.unwrap().contains("disabled"));
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

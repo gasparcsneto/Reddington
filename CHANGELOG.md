@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Resolve actual agent profile routing defaults (Phase 99)
+- The profile resolve endpoint now uses the same selector as a workflow agent, returning a configuration-only resolution (primary/fallback, tier, locality, permission, and configuration issues), while preserving the existing top-level profile fields. Missing/disabled routes are reported and ACP is identified as unsupported for workflow-agent dispatch. No model, harness or network call is made. The shared Agents explorer offers Check route on persisted profiles in Canvas and Chat. No schema or dependency change.
+
 ### Refuse mismatched permissions on pinned routines (Phase 98)
 - A non-plan routine pinned to a revision whose workflow-level permission differs from the routine's mode now records a blocked history entry and refuses admission with 409, without running or republishing the workflow. Matching and plan-only routines continue as before. Unpinned routines still use the historic republish path; node-specific modes are unchanged. No schema change.
 

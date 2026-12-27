@@ -466,3 +466,6 @@ Needs the owner:
 
 ### Limits of imported calculator agents (Phase 97)
 - Only the recognized enabled Calculator sub-node attached to the recognized n8n AI Agent is mapped to a native tool. Other tools, memory and unsupported calculator syntax are not converted; the import remains in plan mode. Provider selection and downstream output field follow Phase 84. The unit tests and stand-in smoke cover a genuine native tool invocation, not execution against n8n or a real model.
+
+### Limits of profile route checks (Phase 99)
+- Review E-P3: the resolve endpoint now actually resolves profile defaults using the workflow-agent selector. This is configuration only; it does not test model connectivity, authentication, performance, a harness, or node-specific overrides. The shared Explorer shows this distinction. The older deterministic and delegation fixture entries are still separate from persistent profiles.

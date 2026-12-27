@@ -6,7 +6,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::agent_profiles::{
-    AgentProfile, AgentProfileDraft, AgentProfileUpdate, DelegationTrace, ResolvedRoute,
+    AgentProfile, AgentProfileDraft, AgentProfileResolution, AgentProfileUpdate, DelegationTrace,
+    ResolvedRoute,
 };
 use reddington::model::Error;
 use serde::Deserialize;
@@ -131,10 +132,10 @@ async fn resolve_profile(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     Path(id): Path<String>,
-) -> ApiResult<Json<AgentProfile>> {
+) -> ApiResult<Json<AgentProfileResolution>> {
     operator(&access, &identity)?;
     Ok(Json(
-        db(store, move |store| store.agent_profile(&id)).await?,
+        db(store, move |store| store.resolve_profile_defaults(&id)).await?,
     ))
 }
 
