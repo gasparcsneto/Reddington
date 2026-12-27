@@ -34,6 +34,17 @@ jobs:
           node --input-type=module --check < web/agent-profiles.js
           node --input-type=module --check < web/workspace.js
           node --input-type=module --check < web/checkpoints.js
+          node --input-type=module --check < web/canvas-annotations.js
+          node --input-type=module --check < web/code-studio.js
+          node --input-type=module --check < web/crew-studio.js
+          node --input-type=module --check < web/human-input-studio.js
+          node --input-type=module --check < web/loop-studio.js
+          node --input-type=module --check < web/output-schema.js
+          node --input-type=module --check < web/preflight-health.js
+          node --input-type=module --check < web/router-studio.js
+          node --input-type=module --check < web/run-replay.js
+          node --input-type=module --check < web/workflow-generate.js
+          node --input-type=module --check < web/workspace-bundle.js
           node --input-type=module --check < web/side-chat.js
           node --input-type=module --check < web/skill-registry.js
           node --input-type=module --check < web/mcp-connectors.js
@@ -177,6 +188,18 @@ jobs:
           python3 tests/studio_phase63_review_fixes_smoke.py
           python3 tests/studio_phase64_review_security_smoke.py
           python3 tests/studio_phase66_honest_steps_smoke.py
+          python3 tests/studio_phase67_engine_data_smoke.py
+          python3 tests/model_provider_api_smoke.py
+          python3 tests/session_api_smoke.py
+          python3 tests/workspace_api_smoke.py
+          python3 tests/studio_phase6_api_smoke.py
+          python3 tests/studio_phase8_api_smoke.py
+          python3 tests/studio_phase9_api_smoke.py
+          python3 tests/studio_phase18_api_smoke.py
+          python3 tests/studio_phase19_api_smoke.py
+          python3 tests/studio_phase20_api_smoke.py
+          python3 tests/studio_phase21_api_smoke.py
+          python3 tests/studio_phase22_api_smoke.py
       - name: Attack an agent sandbox from inside, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase53_session_sandbox_smoke.py --require-root
       - name: Run a harness in a chat thread's sandbox and attack from inside, as root

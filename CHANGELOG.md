@@ -11,6 +11,18 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fixes from a review of the whole codebase, part 5: the engine and its data (Phase 67)
+- **Stopping.** With a Studio tab open (an event stream), the server never finished stopping after SIGTERM: it waited for the stream, a container runtime killed it after ten seconds, and its workers' leases stayed held. It now stops taking work at once and gives requests in hand five seconds.
+- **Code node and loops of code.** A script ran while holding the store's one lock, so every request and every worker waited for it (measured: an unrelated request waited 5.0 s behind a 5 s script). Scripts now run with the store free (measured after: 0.01 s).
+- **Loop templates.** An item's text was pasted into the template and the result rendered again, so an item containing `{{vars.NAME}}` or `{{input.field}}` had that evaluated. Templates are rendered in one pass; what comes out of a token is never read as a template.
+- **Files named by a payload.** An LLM, agent, crew, router or compare step read any file id its input named, from any workspace. Inside a step only the run's workspace is read.
+- **Data tables.** Count and delete-by-filter saw only the first 500 matching rows of a table that holds up to 5,000. A delete whose filter value resolved to nothing (a field the input lacks) deleted every row without that column; it is refused now. A delete step lists the first 50 deleted rows and counts them all, so its output fits. **Behaviour change:** deleting rows whose column is empty needs another filter.
+- **Webhook query strings** are percent-decoded: `?name=Jo%C3%A3o` reads `João`.
+- **Reaching webhooks from outside.** Every route refused a request whose `Host` was not this machine's own name, so a webhook, a channel's inbound route or a published app behind a public name answered 403 unless a proxy rewrote the header. `REDDINGTON_PUBLIC_HOSTS` (off by default; up to eight host names) lets the routes made for outside callers answer under the names listed. The Studio and its API still answer local names only.
+- **CI** now runs eleven smokes that existed and were never run, and syntax-checks eleven web modules that were never checked.
+- Refuted while checking: the percent-decoders cannot panic on a multi-byte character; the worker name already carried a per-start part; the headless run already loads the instance's ceilings.
+- No workflow schema change, no SQLite migration, no new dependency.
+
 ### Fixes from a review of the whole codebase, part 4: steps that did not get an answer say so (Phase 66)
 - **Agent node.** When the agent's model was asked and failed (and the fallback, if any, failed too), the step succeeded with an invented reply: `<agent> (<harness>) routed to <provider> / <model> [...]: <input>`. The step now fails, so it is retried, routed by **On error** or dead-lettered like any other. **Behaviour change:** a workflow that only "worked" because of that text now fails where its model fails.
 - **Agent node with no model to ask.** The built-in local provider with no server configured still gets the placeholder reply, so a first run works without a model; the output now carries `simulated: true`.

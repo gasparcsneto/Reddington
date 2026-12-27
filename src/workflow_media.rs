@@ -440,8 +440,12 @@ fn collect_file_ids(input: &Payload) -> Vec<String> {
     ids
 }
 
+/// The files a payload names, as text and images for a model. Inside a
+/// workflow step they are read from the run's workspace only: a payload can
+/// come from anyone who can reach a webhook, and a file id is not a secret.
 pub fn multimodal_context(store: &SqliteStore, input: &Payload) -> (String, Vec<String>) {
-    multimodal_context_in(store, input, None)
+    let workspace = store.step_workspace();
+    multimodal_context_in(store, input, workspace.as_deref())
 }
 
 /// As `multimodal_context`, reading only files of the named workspace: a file

@@ -54,7 +54,7 @@ class Phase62ContractTests(unittest.TestCase):
         resolved = body_of(renderer, "pub fn token_is_resolved(")
         self.assertIn("with_functions(raw, vars, input).is_some()", resolved)
         # The other places that read tokens leave a token with functions to the renderer.
-        self.assertIn("!raw.contains('|') && (raw == root", read("src/workflow_loop.rs"))
+        self.assertIn("let own = !raw.contains('|')", read("src/workflow_loop.rs"))
         self.assertIn('.filter(|_| !raw.contains(\'|\'))', read("src/workflow_cache.rs"))
         self.assertIn("after[..end].split('|').next()", read("src/workflow_preflight.rs"))
 

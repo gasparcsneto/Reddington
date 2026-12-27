@@ -89,7 +89,10 @@ class Phase63ContractTests(unittest.TestCase):
         self.assertIn("Some(view.revision)", at_run_time)
         self.assertIn("false,", at_run_time)
         self.assertIn("workflow.filter(|_| from_earlier_runs)", expressions)
-        self.assertIn("apply_scoped_loop(&binding, &vars, &claim.input, &scoped, dry_run)", read("src/workflow_loop.rs"))
+        # The loop runs with the scope it read while the store was held, onto what the step was given.
+        loop = read("src/workflow_loop.rs")
+        self.assertIn("let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);", loop)
+        self.assertIn("apply_scoped_loop(&self.binding, &self.vars, base, &self.scoped, self.dry_run)", loop)
         scoped = body_of(read("src/workflow_transform.rs"), "pub fn apply_scoped_transform(")
         self.assertLess(scoped.index("strip_expression_scope("), scoped.index("check_output(&output)?"))
 
