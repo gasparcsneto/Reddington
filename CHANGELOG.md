@@ -93,6 +93,17 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### API keys for programs (Phase 107)
+- `reddington api-key <name> <editor|viewer> [--days N] --write`, on the server's machine, makes a key for a program (a CI job, a script, a monitoring system) and appends it to the sign-in file. The key is printed once; the file holds its SHA-256, as it does for a person's token. An owner then presses **Reload members**, or the server is restarted.
+- The program sends the key with each request as `Authorization: Bearer <key>`. There is no sign-in step and nothing to renew: a viewer key reads (the metrics page of Phase 106 included), an editor key also builds and runs. What a key does is in the audit log under its name.
+- `--days` (1 to 3650) gives the key an end; past it the key is refused, also in the middle of being used. Without `--days` the key works until it is removed.
+- A key is never an owner and never an agent profile. Members, the audit log, credentials, providers, publishing and the other owner-only actions stay with people.
+- Keys are listed with the people under Audit > Members, marked "API key" with their end date. An owner changes a key between editor and viewer or removes it there; either holds from the next request.
+- A key does not sign in at `POST /api/session`, and a person's sign-in token is not accepted as a key.
+- Only with sign-in configured (`REDDINGTON_AUTH_FILE`). Without it nothing changes. The sign-in file stays readable by a server from before this phase as long as it has no key in it.
+- Fixed in the documents: a session lasts 30 minutes; the Phase 106 notes said one hour.
+- No schema or SQLite change.
+
 ### Metrics for a monitoring system (Phase 106)
 - `GET /api/system/metrics`: the numbers of System Health in the Prometheus text format (version 0.0.4), with the access of System Health. 19 families: runs by state, steps in the queue, workers, the dead-letter queue by status, model calls, tokens and estimated cost of workflow runs, what the guards did, live text held, database size, process memory and start time.
 - No label carries a name a user chose (workflow, workspace, provider), so the page does not grow with use; nothing on it is content, an address or the name of a variable.
