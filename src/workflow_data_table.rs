@@ -581,7 +581,6 @@ pub fn web_research_crm_template() -> crate::workflow_resilience::WorkflowTempla
             {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"},"position":{"x":48,"y":168}},
             {"id":"reader","kind":"web_extract","web_extract":{
                 "url":"{{input.url}}",
-                "html_input":"<html><head><title>Acme Research</title><meta name=\"description\" content=\"CRM fixture\"></head><body><article><h1>Acme Robotics</h1><p>Lead captured from a research page.</p><p><a href=\"https://example.com/acme\">Acme</a></p></article></body></html>",
                 "mode":"markdown",
                 "max_chars":12000,
                 "timeout_s":12
@@ -592,8 +591,6 @@ pub fn web_research_crm_template() -> crate::workflow_resilience::WorkflowTempla
                 "provider_chain":["llama-local"],
                 "prompt":"Classify this research lead as standard or abliterated follow-up: {{markdown}}"
             },
-            "pin_enabled":true,
-            "pinned_output":{"reply":"standard lead: Acme Robotics research page","model":"standard","title":"Acme Robotics","url":"https://example.com/acme"},
             "position":{"x":508,"y":156}},
             {"id":"crm","kind":"data_table","data_table":{
                 "table_name":"research_crm",
@@ -631,7 +628,7 @@ pub fn web_research_crm_template() -> crate::workflow_resilience::WorkflowTempla
     crate::workflow_resilience::WorkflowTemplate {
         id: "web-research-data-table-crm".into(),
         name: "Web Research → Data Table CRM".into(),
-        summary: "Extract a page, classify it with the model router, upsert a CRM row, and notify, organized in two canvas group frames.".into(),
+        summary: "Fetch the supplied input.url, classify the page with a configured model router, upsert the actual CRM row, and preview an in-app alert, organized in two canvas group frames.".into(),
         schema_version: 26,
         workflow,
         supporting: Vec::new(),

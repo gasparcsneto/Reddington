@@ -425,12 +425,11 @@ def main():
             created_template = instantiated["workflow"]["workflow"]
             assert created_template["schema_version"] == 26, created_template
             assert len(created_template.get("groups") or []) == 2, created_template
-            _, crm_run = run_workflow(base, created_template["id"], {"url": "https://example.com/acme"})
-            assert crm_run["state"] == "succeeded", crm_run
-            crm_step = next(step for step in crm_run["steps"] if step["node_id"] == "crm")
-            assert crm_step["output"]["ok"] is True, crm_step
-            tables = call(base, scoped("/api/tables"))
-            assert any(item["name"] == "research_crm" and item["row_count"] >= 1 for item in tables["tables"]), tables
+            reader = next(node for node in created_template["nodes"] if node["id"] == "reader")
+            router = next(node for node in created_template["nodes"] if node["id"] == "classify")
+            assert reader["web_extract"]["url"] == "{{input.url}}" and not reader["web_extract"].get("html_input")
+            assert not router.get("pin_enabled") and not router.get("pinned_output")
+            # Phase 90's smoke verifies actual CRM rows from local pages and model replies.
 
             generated = call(
                 base,
