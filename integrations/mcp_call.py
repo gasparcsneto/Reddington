@@ -7,6 +7,7 @@ named environment variable and are never written to stdout or stderr.
 
 import json
 import os
+import re
 import selectors
 import shlex
 import subprocess
@@ -112,6 +113,20 @@ class HttpPeer:
         pass
 
 
+ENV_REFERENCE = re.compile(r"\{env:([A-Z][A-Z0-9_]{0,63})\}")
+ASSIGNMENT = re.compile(r"^[A-Z][A-Z0-9_]{0,63}=")
+
+
+def from_environment(text):
+    """Replaces each `{env:NAME}` with that variable. The error names the variable, never a value."""
+    def value(match):
+        found = os.environ.get(match.group(1), "")
+        if not found:
+            raise McpError(f"environment variable {match.group(1)} is not set on the server")
+        return found
+    return ENV_REFERENCE.sub(value, text)
+
+
 class StdioPeer:
     def __init__(self, command, env, deadline):
         self.deadline = deadline
@@ -212,11 +227,19 @@ def main():
             peer = HttpPeer(str(request.get("endpoint", "")), token, deadline)
         elif transport == "stdio":
             command = shlex.split(str(request.get("command", "")))
-            if not command:
-                return fail("invalid", "empty MCP stdio command")
             env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp")}
             if token:
                 env[env_name] = token
+            # A server that needs more than one variable, or a secret as an
+            # argument, names them: leading `NAME=value` words are its
+            # environment, and `{env:NAME}` anywhere stands for that variable
+            # of this server, read now and stored nowhere.
+            while command and ASSIGNMENT.match(command[0]):
+                name, value = command.pop(0).split("=", 1)
+                env[name] = from_environment(value)
+            command = [from_environment(word) for word in command]
+            if not command:
+                return fail("invalid", "empty MCP stdio command")
             peer = StdioPeer(command, env, deadline)
         else:
             return fail("invalid", "unsupported MCP transport")

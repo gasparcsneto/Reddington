@@ -1331,3 +1331,11 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **CSV files** from tables and the audit log mark formula-looking cells with a leading apostrophe. A program that reads the CSV back sees that apostrophe; use the JSON export for machine use.
 - **Eval runs** keep going when the tab is closed; reload the suite to see the result.
 - **Rolling a skill back** does not switch it on or off.
+
+## Phase 70 fixes from the review of the whole codebase, part 8: side chat and MCP presets
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Side chat** needs a model provider that answers. Set the workspace's default provider to choose which; without one the first registered provider that answers is used, and the status line names it. With no provider, the question stays in the box and the reason is shown.
+- **MCP stdio commands** may start with `NAME={env:NAME}` words and use `{env:NAME}` as arguments. The command keeps the variable's name; the value is read from the Reddington server's environment when the MCP server starts. Example: `SLACK_TEAM_ID={env:SLACK_TEAM_ID} npx -y @modelcontextprotocol/server-slack`.
+- **Docker image**: rebuild it to get `pdftotext` (`poppler-utils`) for PDF text extraction.

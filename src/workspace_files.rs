@@ -350,6 +350,23 @@ fn parse_csv(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
     (headers, rows)
 }
 
+/// Whether a PDF string literal is text a person could read: it has a
+/// letter or digit, nothing that failed to decode, no control characters,
+/// and is made almost entirely of letters, digits, spaces and punctuation.
+fn readable_literal(literal: &str) -> bool {
+    let total = literal.chars().count();
+    let plain = literal
+        .chars()
+        .filter(|item| item.is_alphanumeric() || *item == ' ' || item.is_ascii_punctuation())
+        .count();
+    literal.chars().any(char::is_alphanumeric)
+        && !literal.contains('\u{fffd}')
+        && !literal
+            .chars()
+            .any(|item| item.is_control() && item != '\n' && item != '\t')
+        && plain * 10 >= total * 9
+}
+
 fn extract_pdf_text(bytes: &[u8]) -> String {
     if let Ok(output) = std::process::Command::new("pdftotext")
         .args(["-q", "-enc", "UTF-8", "-", "-"])
@@ -393,7 +410,11 @@ fn extract_pdf_text(bytes: &[u8]) -> String {
                 }
                 literal.push(next);
             }
-            if literal.chars().any(|item| item.is_ascii_alphanumeric()) {
+            // Most PDFs compress their text, and what sits between two
+            // parentheses in a compressed stream is bytes, not words. Only
+            // a literal that reads as text is kept: the rest used to be
+            // handed to models and search as the document's content.
+            if readable_literal(&literal) {
                 if !extracted.is_empty() {
                     extracted.push(' ');
                 }
@@ -1009,5 +1030,16 @@ mod tests {
         png.extend_from_slice(&3u32.to_be_bytes());
         png.extend_from_slice(&[8, 2, 0, 0, 0]);
         assert_eq!(png_dimensions(&png), Some((2, 3)));
+    }
+
+    #[test]
+    fn the_pdf_fallback_keeps_words_and_drops_bytes() {
+        assert!(readable_literal("Quarterly report, 2026: revenue up 4%"));
+        assert!(readable_literal("Relatório de março"));
+        // What a compressed stream leaves between two parentheses.
+        assert!(!readable_literal("x\u{fffd}\u{1}Q\u{fffd}9"));
+        assert!(!readable_literal("a\u{0}\u{7}\u{1b}"));
+        assert!(!readable_literal("~^|`{}[]<>#*=+"));
+        assert!(!readable_literal(""));
     }
 }

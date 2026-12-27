@@ -335,8 +335,43 @@ async fn post_message(
     Json(draft): Json<SideChatMessageDraft>,
 ) -> ApiResult<(StatusCode, Json<SideChatTurn>)> {
     operator(&access, &identity)?;
+    // Read under the lock, ask the model outside it, store under it again.
+    let (thread, asked) = (id.clone(), draft.clone());
+    let ask = db(store.clone(), move |store| {
+        store.prepare_side_chat_reply(&thread, &asked)
+    })
+    .await?;
+    let mut answered = None;
+    let mut silent = Vec::new();
+    for provider in ask.providers {
+        let provider_id = provider.id.clone();
+        let reply =
+            reddington::workflow_model::dispatch(&reddington::workflow_model::DispatchRequest {
+                model_id: provider.model_id.clone(),
+                provider,
+                prompt: ask.prompt.clone(),
+                skill_markdown: None,
+                images: Vec::new(),
+                system_prompt: Some(ask.system_prompt.clone()),
+            })
+            .await;
+        match reply {
+            Ok(reply) => {
+                answered = Some((provider_id, reply));
+                break;
+            }
+            Err(_) => silent.push(provider_id),
+        }
+    }
+    let Some((provider_id, reply)) = answered else {
+        return Err(Error::Conflict(format!(
+            "no provider answered the side chat (asked: {}); nothing was stored",
+            silent.join(", ")
+        ))
+        .into());
+    };
     let created = db(store, move |store| {
-        store.post_side_chat_message(&id, draft, now_ms())
+        store.post_side_chat_message(&id, draft, &reply, &provider_id, now_ms())
     })
     .await?;
     Ok((StatusCode::CREATED, Json(created)))

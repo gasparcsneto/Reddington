@@ -1,6 +1,6 @@
 //! Isolated Side Chat threads that never write into the main workflow run.
 use crate::model::{Error, Result, valid_id, valid_text};
-use crate::model_providers::contains_secret_material;
+use crate::model_providers::{ModelProvider, contains_secret_material};
 use crate::sqlite::SqliteStore;
 use crate::workflow_nodes::redact_value;
 use crate::workspace_memory::MemoryDraft;
@@ -48,7 +48,27 @@ pub struct SideChatMessageDraft {
     pub content: String,
     #[serde(default = "default_role")]
     pub role: String,
+    /// The model that answers. Without one: the workspace's default
+    /// provider, then the first enabled provider that can be called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
 }
+
+/// What answering a side chat message needs. It is read under the store's
+/// lock; the model is called outside it.
+#[derive(Clone, Debug)]
+pub struct SideChatAsk {
+    /// Asked in this order until one answers.
+    pub providers: Vec<ModelProvider>,
+    pub system_prompt: String,
+    pub prompt: String,
+}
+
+/// How much of the thread the model is shown.
+const HISTORY_MESSAGES: usize = 12;
+const MAX_REPLY: usize = 8_000;
+/// How many providers one message may be tried on.
+const MAX_CANDIDATES: usize = 3;
 
 fn default_role() -> String {
     "user".into()
@@ -97,6 +117,8 @@ pub struct SideChatTurn {
     pub thread: SideChatThread,
     pub user: SideChatMessage,
     pub assistant: SideChatMessage,
+    /// The model provider that wrote the answer.
+    pub provider_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -156,9 +178,25 @@ fn new_id(store: &SqliteStore, prefix: &str) -> Result<String> {
     Ok(format!("{prefix}-{token}"))
 }
 
-fn isolated_reply(thread: &SideChatThread, prompt: &str) -> String {
-    let scope = thread.workflow_id.as_deref().unwrap_or("studio");
-    format!("Side chat · {scope}: explored “{prompt}” without changing the main run.")
+fn check_message(draft: &SideChatMessageDraft) -> Result<()> {
+    if draft.role != "user" {
+        return Err(Error::Invalid(
+            "side chat posts accept user messages only".into(),
+        ));
+    }
+    if !valid_text(&draft.content, MAX_CONTENT, true) || contains_secret_material(&draft.content) {
+        return Err(Error::Invalid("invalid side chat message".into()));
+    }
+    if let Some(id) = &draft.provider_id
+        && !valid_id(id)
+    {
+        return Err(Error::Invalid("invalid side chat provider id".into()));
+    }
+    Ok(())
+}
+
+fn callable(provider: &ModelProvider) -> bool {
+    provider.enabled && crate::agent_profiles::can_dispatch(provider)
 }
 
 impl SqliteStore {
@@ -305,23 +343,7 @@ impl SqliteStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    pub fn post_side_chat_message(
-        &mut self,
-        thread_id: &str,
-        draft: SideChatMessageDraft,
-        now: i64,
-    ) -> Result<SideChatTurn> {
-        let thread = self.side_chat_thread(thread_id)?;
-        if draft.role != "user" {
-            return Err(Error::Invalid(
-                "side chat posts accept user messages only".into(),
-            ));
-        }
-        if !valid_text(&draft.content, MAX_CONTENT, true)
-            || contains_secret_material(&draft.content)
-        {
-            return Err(Error::Invalid("invalid side chat message".into()));
-        }
+    fn side_chat_room(&self, thread_id: &str) -> Result<()> {
         let count: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM side_chat_messages WHERE thread_id=?1",
             [thread_id],
@@ -330,17 +352,120 @@ impl SqliteStore {
         if count + 2 > MAX_MESSAGES {
             return Err(Error::Capacity);
         }
+        Ok(())
+    }
+
+    /// The models that may answer this thread, in the order they are asked:
+    /// the one named in the message and no other; else the workspace's
+    /// default, then the providers people registered, then the built-in
+    /// ones (which are listed whether or not anything runs behind them).
+    /// With none, the message is refused: the side chat used to answer with
+    /// a fixed sentence that no model had written.
+    fn side_chat_providers(
+        &self,
+        thread_id: &str,
+        wanted: Option<&str>,
+    ) -> Result<Vec<ModelProvider>> {
+        if let Some(id) = wanted {
+            let provider = self.model_provider(id)?;
+            if !callable(&provider) {
+                return Err(Error::Conflict(format!(
+                    "the provider {id} cannot answer a side chat: it is disabled, an ACP harness or has no address"
+                )));
+            }
+            return Ok(vec![provider]);
+        }
+        let workspace = self.side_chat_workspace_id(thread_id)?;
+        let preferred = self
+            .studio_workspace(&workspace)
+            .ok()
+            .and_then(|view| view.default_provider_id);
+        let mut providers: Vec<ModelProvider> = self
+            .list_model_providers()?
+            .into_iter()
+            .filter(callable)
+            .collect();
+        providers.sort_by_key(|provider| {
+            (
+                preferred.as_deref() != Some(provider.id.as_str()),
+                provider.builtin,
+            )
+        });
+        providers.truncate(MAX_CANDIDATES);
+        if providers.is_empty() {
+            return Err(Error::Conflict(
+                "no model provider can answer the side chat: register and enable one under Models, or set the workspace's default provider".into(),
+            ));
+        }
+        Ok(providers)
+    }
+
+    /// Checks the message and gathers what the model is asked. Writes nothing.
+    pub fn prepare_side_chat_reply(
+        &self,
+        thread_id: &str,
+        draft: &SideChatMessageDraft,
+    ) -> Result<SideChatAsk> {
+        let thread = self.side_chat_thread(thread_id)?;
+        check_message(draft)?;
+        self.side_chat_room(thread_id)?;
+        let providers = self.side_chat_providers(thread_id, draft.provider_id.as_deref())?;
+        let history = self.list_side_chat_messages(thread_id)?;
+        let mut prompt = String::new();
+        let skip = history.len().saturating_sub(HISTORY_MESSAGES);
+        for message in history.iter().skip(skip) {
+            let who = if message.role == "user" {
+                "User"
+            } else {
+                "Assistant"
+            };
+            prompt.push_str(&format!("{who}: {}\n\n", message.content));
+        }
+        prompt.push_str(&format!("User: {}", draft.content));
+        let about = match &thread.workflow_id {
+            Some(id) => format!(" The question is asked beside the workflow `{id}`."),
+            None => String::new(),
+        };
+        Ok(SideChatAsk {
+            providers,
+            system_prompt: format!(
+                "You answer a side question in a thread titled \"{}\".{about} Nothing you say changes a workflow or a run. Answer the last user message directly.",
+                thread.title
+            ),
+            prompt,
+        })
+    }
+
+    /// Stores the question and the answer a model gave to it.
+    pub fn post_side_chat_message(
+        &mut self,
+        thread_id: &str,
+        draft: SideChatMessageDraft,
+        reply: &str,
+        provider_id: &str,
+        now: i64,
+    ) -> Result<SideChatTurn> {
+        self.side_chat_thread(thread_id)?;
+        check_message(&draft)?;
+        self.side_chat_room(thread_id)?;
+        let reply = crate::workflow_resilience::redact_reply(reply, MAX_REPLY);
+        if reply.is_empty() {
+            return Err(Error::Conflict(format!(
+                "the provider {provider_id} answered the side chat with nothing"
+            )));
+        }
         let user = self.insert_side_chat_message(thread_id, "user", &draft.content, now)?;
-        let reply = isolated_reply(&thread, &draft.content);
-        let assistant = self.insert_side_chat_message(thread_id, "assistant", &reply, now)?;
+        // One millisecond later, so the pair reads back in order.
+        let assistant = self.insert_side_chat_message(thread_id, "assistant", &reply, now + 1)?;
         self.connection.execute(
             "UPDATE side_chat_threads SET updated_ms=?2 WHERE id=?1",
-            params![thread_id, now],
+            params![thread_id, now + 1],
         )?;
         Ok(SideChatTurn {
             thread: self.side_chat_thread(thread_id)?,
             user,
             assistant,
+            provider_id: provider_id.to_owned(),
         })
     }
 

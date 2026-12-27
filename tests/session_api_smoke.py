@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from server_harness import launch, test_binary
+from stand_in_model import REPLY, serving
 
 
 def call(base, path, *, method="GET", payload=None, status=200):
@@ -47,7 +48,10 @@ def workflow(mode):
 def main():
     binary = test_binary()
     with TemporaryDirectory() as directory:
-        with launch(binary, Path(directory) / "session.sqlite") as base:
+        with serving() as model, launch(binary, Path(directory) / "session.sqlite") as base:
+            call(base, "/api/model-providers", method="POST", status=201, payload={
+                "id": "session-model", "name": "Session model", "kind": "openai_compatible", "classification": "standard",
+                "locality": "local", "model_id": "stand-in", "base_url": model, "enabled": True})
             call(
                 base,
                 "/api/model-providers",
@@ -168,7 +172,7 @@ def main():
                 status=201,
                 payload={"content": "What if we used a local model?", "role": "user"},
             )
-            assert "Side chat" in turn["assistant"]["content"]
+            assert turn["assistant"]["content"] == REPLY and turn["provider_id"] == "session-model", turn
             after = call(base, f"/api/runs/{started['run_id']}")
             assert after["output"] == run["output"]
             promoted = call(

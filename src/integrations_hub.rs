@@ -125,9 +125,10 @@ const fn local(
 
 const BYO: &str =
     "No single reference server: supply the command or endpoint of the MCP server you use.";
-const NPX: &str =
-    "Runs a local MCP server with npx; needs Node.js and REDDINGTON_MCP_STDIO=1 on the server.";
 
+const SLACK: &str = "Runs the reference server with npx. Set SLACK_BOT_TOKEN and SLACK_TEAM_ID on the server, with Node.js and REDDINGTON_MCP_STDIO=1.";
+const POSTGRES: &str = "Runs the reference server with npx, giving it the connection string from DATABASE_URL on the server (the command holds the variable's name, never its value). Needs Node.js and REDDINGTON_MCP_STDIO=1.";
+const GDRIVE: &str = "The reference server (`npx -y @modelcontextprotocol/server-gdrive`) signs in to Google in a browser on the server first. Do that there, then give the command here.";
 const FILESYSTEM: &str = "Give the command with the folder to expose, for example `npx -y @modelcontextprotocol/server-filesystem /srv/shared`; never the folder that holds the Reddington database. Needs Node.js and REDDINGTON_MCP_STDIO=1 on the server.";
 
 pub const MCP_PRESETS: &[McpPreset] = &[
@@ -184,25 +185,29 @@ pub const MCP_PRESETS: &[McpPreset] = &[
         "slack",
         "Slack",
         "messaging",
-        Some("npx -y @modelcontextprotocol/server-slack"),
+        // The reference server reads two variables; a connector passes one.
+        Some("SLACK_TEAM_ID={env:SLACK_TEAM_ID} npx -y @modelcontextprotocol/server-slack"),
         Some("SLACK_BOT_TOKEN"),
-        NPX,
+        SLACK,
     ),
     local(
         "google-drive",
         "Google Drive",
         "google",
-        Some("npx -y @modelcontextprotocol/server-gdrive"),
+        // It signs in to Google in a browser on the server before it can
+        // answer: there is nothing to start until someone has done that.
         None,
-        NPX,
+        None,
+        GDRIVE,
     ),
     local(
         "postgres",
         "Postgres",
         "database",
-        Some("npx -y @modelcontextprotocol/server-postgres"),
+        // The reference server takes the connection string as its argument.
+        Some("npx -y @modelcontextprotocol/server-postgres {env:DATABASE_URL}"),
         Some("DATABASE_URL"),
-        NPX,
+        POSTGRES,
     ),
     local(
         "filesystem",
