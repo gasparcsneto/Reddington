@@ -286,11 +286,16 @@ async fn admit_user_message(
             .filter(|admission| streaming && admission.provider.enabled);
         let receipt = tracked.is_some();
         let user = if let Some(admission) = tracked {
-            let budget = crate::harness_api::harness_of(&admission.provider).ok()
+            let budget = crate::harness_api::harness_of(&admission.provider)
+                .ok()
                 .map(reddington::harness::time_request);
             let queue = queued.as_ref().map(|claim| (claim.id(), claim.actor()));
             let (user, granted) = store.insert_budgeted_harness_user_message(
-                &id, insert, &admission.provider.id, queue, budget,
+                &id,
+                insert,
+                &admission.provider.id,
+                queue,
+                budget,
             )?;
             admission.reservation.set_protocol_seconds(granted);
             user

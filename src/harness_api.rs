@@ -523,9 +523,14 @@ pub(crate) async fn stream_turn(
     }
     let original = harness_of(provider)?;
     let mut definition = original.clone();
-    definition.turn_seconds = reservation.protocol_seconds
-        .filter(|seconds| (reddington::harness_time::MIN_TURN..=original.turn_seconds).contains(seconds))
-        .ok_or_else(|| Error::Conflict("the ACP turn has no valid protocol-time reservation".into()))?;
+    definition.turn_seconds = reservation
+        .protocol_seconds
+        .filter(|seconds| {
+            (reddington::harness_time::MIN_TURN..=original.turn_seconds).contains(seconds)
+        })
+        .ok_or_else(|| {
+            Error::Conflict("the ACP turn has no valid protocol-time reservation".into())
+        })?;
     // Refused before anything is created for the turn.
     if !definition.available() {
         return Err(Error::Invalid(format!(
@@ -751,7 +756,9 @@ async fn state(
                     store.harness_event_archive_ids(&id)?,
                     store.harness_compaction(&id)?,
                     queue::view(store, &id, &access)?,
-                    request.map(|request| store.harness_time_view(&id, request)).transpose()?,
+                    request
+                        .map(|request| store.harness_time_view(&id, request))
+                        .transpose()?,
                 ))
             }
         })

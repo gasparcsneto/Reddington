@@ -583,8 +583,14 @@ impl SqliteStore {
         queue_id: &str,
         actor: &str,
     ) -> Result<ChatMessage> {
-        self.insert_budgeted_harness_user_message(session_id, insert, provider_id,
-            Some((queue_id, actor)), None).map(|(user, _)| user)
+        self.insert_budgeted_harness_user_message(
+            session_id,
+            insert,
+            provider_id,
+            Some((queue_id, actor)),
+            None,
+        )
+        .map(|(user, _)| user)
     }
 
     /// Studio's actual ACP admission: receipt, draft transfer and the
@@ -607,7 +613,9 @@ impl SqliteStore {
                 crate::harness_queue_drafts::consume(tx, session_id, queue_id, actor, &content)?;
             }
             crate::harness_turns::begin(tx, session_id, id, provider_id, now)?;
-            granted = budget.map(|request| crate::harness_time::reserve(tx, session_id, request)).transpose()?;
+            granted = budget
+                .map(|request| crate::harness_time::reserve(tx, session_id, request))
+                .transpose()?;
             autotitle_in(tx, session_id, &content, now)
         })?;
         Ok((user, granted))

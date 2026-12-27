@@ -216,9 +216,18 @@ impl Settings {
             settings.idle_ms = days * 86_400_000;
         }
         if let Some(text) = lookup(THREAD_SECONDS_ENV) {
-            settings.thread_seconds = Some(text.trim().parse::<u64>().ok()
-                .filter(|value| (crate::harness_time::MIN_TURN..=crate::harness_time::MAX_THREAD).contains(value))
-                .ok_or_else(|| format!("{THREAD_SECONDS_ENV} must be a whole number from 10 to 604800"))?);
+            settings.thread_seconds = Some(
+                text.trim()
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|value| {
+                        (crate::harness_time::MIN_TURN..=crate::harness_time::MAX_THREAD)
+                            .contains(value)
+                    })
+                    .ok_or_else(|| {
+                        format!("{THREAD_SECONDS_ENV} must be a whole number from 10 to 604800")
+                    })?,
+            );
         }
         if let Some(path) = lookup(FILE_ENV) {
             let path = path.trim();

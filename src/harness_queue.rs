@@ -502,7 +502,8 @@ async fn enqueue(
                 .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
                 .ok_or_else(|| Error::Invalid("this thread has no enabled ACP provider".into()))?;
             let definition = harness_of(&provider)?;
-            let time = store.harness_time_view(&thread, reddington::harness::time_request(definition))?;
+            let time =
+                store.harness_time_view(&thread, reddington::harness::time_request(definition))?;
             if time.next_turn_seconds == 0 {
                 return Err(Error::Conflict(reddington::harness_time::EXHAUSTED.into()));
             }
@@ -586,7 +587,8 @@ async fn recover(
                 .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
                 .ok_or_else(|| Error::Conflict(CONFIG_CHANGED.into()))?;
             let definition = harness_of(&provider)?;
-            let time = store.harness_time_view(&thread, reddington::harness::time_request(definition))?;
+            let time =
+                store.harness_time_view(&thread, reddington::harness::time_request(definition))?;
             if time.next_turn_seconds == 0 {
                 return Err(Error::Conflict(reddington::harness_time::EXHAUSTED.into()));
             }
