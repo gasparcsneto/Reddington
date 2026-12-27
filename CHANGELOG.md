@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Record explicit skill activation changes (Phase 106)
+- Enable and disable commit the new state and an attributed version in one SQLite transaction. Repeating the same state does not change its timestamp or history, and a history-write failure rolls back the toggle. Rollback restores instructions only, never activation. Existing history is not reconstructed. No schema, dependency or layout change.
+
 ### Use a numeric input field as an expression operand (Phase 105)
 - Binary arithmetic (plus, minus, times, divided_by, modulo) accepts an unquoted `input.path` second operand, including nested fields and list indexes. It must resolve to a finite JSON number; missing, wrong-type, invalid and zero-divisor cases stay unresolved. Existing quoted literals keep their meaning, no JavaScript or recursive rendering, no schema or dependency change. The picker describes the supported operand, and linked workflow chat uses the same renderer.
 

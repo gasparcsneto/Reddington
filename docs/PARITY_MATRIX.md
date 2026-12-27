@@ -212,7 +212,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Custom keyboard shortcuts; themes and theme preview | Missing | — | Fixed shortcuts, one dark theme. Themes are cosmetic: the owner may reclassify |
 | Custom ACP agents and custom models | Partial | `src/model_providers.rs` | Any OpenAI-compatible model can be registered; ACP as above |
 | Agent instruction files (AGENTS.md); custom-instructions | Partial | `src/studio_chat.rs`, `src/agent_profiles.rs` | Persona per thread, prompt per agent profile; no instruction files |
-| Skills as SKILL.md folders (user, project, plugin tiers) | Partial | `src/skill_registry.rs` | Own skill records with versions; no SKILL.md (searched) |
+| Skills as SKILL.md folders (user, project, plugin tiers) | Partial | `src/skill_registry.rs` | Own skill records with versions; Phase 106 records explicit enable/disable atomically (`src/agent_memory.rs`, `src/skill_registry.rs`); no SKILL.md (searched) |
 | Plugin system (about 50 plugins with app and server code) | Partial | `src/integrations_hub.rs` | Declarative JSON manifests only |
 | CLI (`room-cli`: threads, machines, previews, storage) | Partial | `src/run_cli.rs` | `reddington run`, `worker`, `backup`, `auth-entry` |
 
@@ -310,7 +310,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Write approval and scanning of entries | Partial | `src/agent_tools.rs`, `src/agent_memory.rs` | Tools follow the node's permission mode, no staged review; secret material is refused, no injection or Unicode scan |
 | Background review; user modelling; external providers | Missing | — | |
 | Session search | Partial | `src/studio_chat.rs` | Thread search with `LIKE`; not an agent tool |
-| Learning journey | Partial | `src/agent_memory.rs` | List and delete memories, skill version list; no timeline |
+| Learning journey | Partial | `src/agent_memory.rs` | List and delete memories, skill version list including explicit activation changes (Phase 106); no broader timeline |
 | Isolation per agent | Has | `src/profile_scope.rs`, `src/agent_memory.rs` | |
 
 ### 5. Skills

@@ -134,10 +134,10 @@ async fn enable(
     Extension(access): Extension<Access>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<StudioSkill>> {
-    operator(&access, &identity)?;
+    let actor = operator(&access, &identity)?;
     Ok(Json(
         db(store, move |store| {
-            store.set_studio_skill_enabled(&id, true, now_ms())
+            store.set_studio_skill_enabled_recorded(&id, true, &actor, now_ms())
         })
         .await?,
     ))
@@ -149,10 +149,10 @@ async fn disable(
     Extension(access): Extension<Access>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<StudioSkill>> {
-    operator(&access, &identity)?;
+    let actor = operator(&access, &identity)?;
     Ok(Json(
         db(store, move |store| {
-            store.set_studio_skill_enabled(&id, false, now_ms())
+            store.set_studio_skill_enabled_recorded(&id, false, &actor, now_ms())
         })
         .await?,
     ))
