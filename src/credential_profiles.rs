@@ -774,7 +774,8 @@ fn credential_configuration_report(
         } else if base_url_status.as_deref() == Some("ssrf_blocked") {
             "Environment variables are set, but the base URL is blocked by the host policy. No remote authentication was attempted.".into()
         } else {
-            "Referenced environment variables are set. No remote authentication was attempted.".into()
+            "Referenced environment variables are set. No remote authentication was attempted."
+                .into()
         },
         base_url_status,
     }
