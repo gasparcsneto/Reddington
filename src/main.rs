@@ -1500,6 +1500,15 @@ fn app(
             }),
         )
         .route(
+            "/http-pagination.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/http-pagination.js"),
+                )
+            }),
+        )
+        .route(
             "/system-health.js",
             get(|| async {
                 (
@@ -2623,8 +2632,26 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 .await
             };
             // A failure whose cause is the response itself carries its reason.
-            let outcome = match prepared {
-                Ok(request) => {
+            let pagination = claim
+                .node
+                .http
+                .as_ref()
+                .and_then(|http| http.pagination.clone());
+            let outcome = match (prepared, pagination) {
+                // Page after page, each sent as one request is.
+                (Ok(request), Some(pagination)) => {
+                    let budget = reddington::http_pagination::items_budget(&claim.input);
+                    match reddington::http_pagination::dispatch_paged(&request, &pagination, budget)
+                        .await
+                    {
+                        Ok(paged) => {
+                            reddington::http_pagination::apply_pages(claim.input.clone(), paged)
+                                .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))
+                        }
+                        Err(failure) => Err(failure),
+                    }
+                }
+                (Ok(request), None) => {
                     match reddington::workflow_http::dispatch_explained(&request).await {
                         Ok(response) => {
                             reddington::workflow_http::apply_response(claim.input.clone(), response)
@@ -2633,7 +2660,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         Err((failure, reason)) => Err((failure, reason.map(str::to_owned))),
                     }
                 }
-                Err(_) => Err((Failure::InvalidOutput, None)),
+                (Err(_), _) => Err((Failure::InvalidOutput, None)),
             };
             let finished = db(store.clone(), move |s| match outcome {
                 Ok(output) => s.finish(&claim, &output, now_ms()),

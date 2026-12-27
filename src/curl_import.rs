@@ -993,6 +993,7 @@ pub fn import(command: &str) -> Result<Value> {
         credential_profile_id: None,
         timeout_ms,
         allow_private_hosts: false,
+        pagination: None,
     };
     // Nothing a saved workflow would refuse is handed back.
     binding.validate()?;

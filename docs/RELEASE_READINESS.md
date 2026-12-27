@@ -208,6 +208,22 @@ are not the result of a call carry `simulated: true`. Still open:
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of pagination in the HTTP node (Phase 104)
+- The items of all pages must fit one step's output: 64 KiB together with
+  what the run already carries. Past that the step stops with `more: true`;
+  it does not continue in a later step by itself.
+- Each response is still read up to 32 KiB; a larger JSON page fails the step.
+- The page setting goes in the query. APIs that take a cursor or a page
+  number in the request body or in a header are not covered.
+- There is no expression for "is this the last page": the stop rules are an
+  empty page, no next page named, the ceiling, a status outside 2xx.
+- A retry of the step starts again at the first page.
+- `more` after `max_pages` means the API was not asked further, not that it
+  certainly has more.
+- Tried only against a local stand-in API; no real paged API was called.
+- The fields in the node editor were checked by hand in a headless browser;
+  no browser test for them runs in CI.
+
 ### Limits of the time ceiling (Phase 103)
 - It is wall-clock time since the run was admitted. Time waiting for a
   person or in a wait node counts; there is no way to exclude it.
