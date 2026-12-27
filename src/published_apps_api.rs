@@ -247,15 +247,28 @@ async fn run_published(
         "api"
     };
     match invoke_app(store, app, payload, source).await {
-        Ok((updated, run, started)) => Json(RunAppResponse {
-            ok: run.state == "succeeded",
-            slug: updated.slug,
-            run_id: run.id,
-            status: run.state.clone(),
-            output: run_output_value(&run),
-            duration_ms: duration_ms(&run, started),
-        })
-        .into_response(),
+        Ok((updated, run, started)) => {
+            // A run the wait gave up on is still going: say so, with its id,
+            // and give no output, for there is none yet.
+            let finished = terminal_state(&run.state);
+            let body = Json(RunAppResponse {
+                ok: run.state == "succeeded",
+                slug: updated.slug,
+                run_id: run.id,
+                status: run.state.clone(),
+                output: if finished {
+                    run_output_value(&run)
+                } else {
+                    Value::Null
+                },
+                duration_ms: duration_ms(&run, started),
+            });
+            if finished {
+                body.into_response()
+            } else {
+                (StatusCode::ACCEPTED, body).into_response()
+            }
+        }
         Err(error) => crate::ApiError::from(error).into_response(),
     }
 }
@@ -287,7 +300,32 @@ async fn chat_completions(
     };
     match invoke_app(store, app, payload, "api").await {
         Ok((updated, run, started)) => {
-            Json(openai_completion(&updated, &run, started)).into_response()
+            if run.state == "succeeded" {
+                return Json(openai_completion(&updated, &run, started)).into_response();
+            }
+            // Anything else is no completion: a client reading `choices`
+            // would take whatever stood there for the model's answer.
+            let (status, kind, message) = if terminal_state(&run.state) {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    "run_failed",
+                    format!("run {} ended in {}", run.id, run.state),
+                )
+            } else {
+                (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "run_unfinished",
+                    format!("run {} was still {} when the wait ended", run.id, run.state),
+                )
+            };
+            (
+                status,
+                Json(json!({
+                    "error": { "message": message, "type": "server_error", "code": kind },
+                    "reddington_run_id": run.id,
+                })),
+            )
+                .into_response()
         }
         Err(error) => crate::ApiError::from(error).into_response(),
     }

@@ -192,9 +192,7 @@ where
     // so the call that settles the step stores it in the same transaction.
     let spend = reddington::run_limits::current();
     tokio::task::spawn_blocking(move || {
-        let mut connection = state
-            .lock()
-            .map_err(|_| Error::Storage("store lock unavailable".into()))?;
+        let mut connection = held(&state);
         connection.set_audit_actor(actor);
         connection.set_step_spend(spend);
         let result = operation(&mut connection);
@@ -205,6 +203,18 @@ where
     .await
     .map_err(|_| Error::Storage("storage task unavailable".into()))?
     .map_err(ApiError)
+}
+
+/// The store, behind its lock. A panic inside one storage call must not take
+/// the store away from every request after it: the call's transaction was
+/// rolled back as it unwound, so the lock is cleared and the store handed on.
+pub(crate) fn held(store: &Store) -> std::sync::MutexGuard<'_, SqliteStore> {
+    store.lock().unwrap_or_else(|poisoned| {
+        store.clear_poison();
+        let mut store = poisoned.into_inner();
+        store.settle_after_panic();
+        store
+    })
 }
 
 fn trusted_origin(headers: &HeaderMap) -> bool {
@@ -1632,15 +1642,30 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn heartbeat(store: Store, id: String) {
+/// The longest a step's lease is kept by renewal. Every call a step makes has
+/// its own time limit; this only bounds a step that never comes back.
+const MAX_STEP_MS: i64 = 30 * 60 * 1000;
+
+/// Runs beside a step: reports the worker in and keeps the step's lease, so
+/// that a model still streaming after its first lease is not handed out again.
+async fn heartbeat(store: Store, id: String, step: Option<(i64, String, i64)>) {
+    let started = now_ms();
     loop {
         tokio::time::sleep(Duration::from_millis(
             reddington::queue_workers::HEARTBEAT_MS as u64,
         ))
         .await;
         let worker = id.clone();
+        let step = step.clone();
         let _ = db(store.clone(), move |s| {
-            s.worker_heartbeat(&worker, now_ms())
+            let now = now_ms();
+            s.worker_heartbeat(&worker, now)?;
+            if let Some((run_id, node_id, epoch)) = step
+                && now - started < MAX_STEP_MS
+            {
+                s.renew_step_lease(run_id, &node_id, epoch, &worker, now)?;
+            }
+            Ok(())
         })
         .await;
     }
@@ -1660,8 +1685,11 @@ async fn work(store: Store, id: String) {
         }
         let worker = id.clone();
         let claimed = db(store.clone(), move |s| s.claim(&worker, now_ms())).await;
-        let run_id = match &claimed {
-            Ok(Some(claim)) => claim.run_id,
+        let (run_id, leased) = match &claimed {
+            Ok(Some(claim)) => (
+                claim.run_id,
+                (claim.run_id, claim.node.id.clone(), claim.epoch),
+            ),
             _ => {
                 settle_claim(store.clone(), claimed).await;
                 continue;
@@ -1716,7 +1744,7 @@ async fn work(store: Store, id: String) {
         let settled = tokio::select! {
             _ = metered => true,
             _ = token_streams::run_cancelled(store.clone(), run_id) => false,
-            _ = heartbeat(store.clone(), id.clone()) => false,
+            _ = heartbeat(store.clone(), id.clone(), Some(leased)) => false,
         };
         // A step dropped before it settled still spent what its calls cost.
         if !settled && let Some(meter) = meter {
@@ -3271,10 +3299,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The harness file is read once, here: nothing sent later changes what may run.
     reddington::harness::configure()?;
     let mut database = SqliteStore::open(path)?;
-    let worker_id = format!("local-{}", std::process::id());
+    // A worker is named after this start, not only after its process id: in
+    // a container every start is process 1, and a restarted worker must not
+    // pass for the one whose leases are still to be given up.
+    let boot = now_ms() & 0xff_ffff;
+    let worker_id = format!("local-{}-{boot:06x}", std::process::id());
     if let Some(options) = headless {
+        // The instance's ceilings hold for a headless run as they do for the server.
+        reddington::ops_guard::configure()?;
         let store = Arc::new(Mutex::new(database));
-        let worker = format!("cli-{}", std::process::id());
+        let worker = format!("cli-{}-{boot:06x}", std::process::id());
         let code = run_cli::execute(store, options, worker)
             .await
             .unwrap_or_else(|error| run_cli::abort(&error));

@@ -366,9 +366,7 @@ pub(crate) fn dispatch_one(
     execute: impl FnOnce(&DelegationClaim) -> DelegationOutcome,
 ) -> StoreResult<()> {
     let claim = {
-        let mut database = store
-            .lock()
-            .map_err(|_| Error::Storage("store lock unavailable".into()))?;
+        let mut database = crate::held(store);
         identity.with_delegation_authority(profiles, None, |_, live| {
             database.claim_delegation(live, || Ok(now_ms()))
         })?
@@ -377,9 +375,7 @@ pub(crate) fn dispatch_one(
         return Ok(());
     };
     let current = {
-        let database = store
-            .lock()
-            .map_err(|_| Error::Storage("store lock unavailable".into()))?;
+        let database = crate::held(store);
         identity.with_delegation_authority(profiles, None, |_, live| {
             database.delegation_claim_is_current(live, &claim, now_ms())
         })?
@@ -389,9 +385,7 @@ pub(crate) fn dispatch_one(
     }
     // The fixed tools are bounded CPU-only operations. No store or session lock is held here.
     let outcome = execute(&claim);
-    let mut database = store
-        .lock()
-        .map_err(|_| Error::Storage("store lock unavailable".into()))?;
+    let mut database = crate::held(store);
     match identity.with_delegation_authority(profiles, None, |_, live| {
         database.settle_delegation(live, &claim, outcome, || Ok(now_ms()))
     }) {

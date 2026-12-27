@@ -12,7 +12,12 @@ pub const IR_VERSION: u32 = 21;
 const MAX_PATTERNS: usize = 32;
 const MAX_PATTERN: usize = 256;
 const MAX_LENGTH_CAP: u32 = 65_536;
+/// Steps one starting position may take, and a whole scan may take. A scan
+/// that runs out is an error, which fails the step: text that was not fully
+/// checked is never passed on as if it had been.
 const REGEX_STEP_LIMIT: usize = 20_000;
+const REGEX_SCAN_LIMIT: usize = 4_000_000;
+const MAX_FILTERED_TEXT: usize = 8_192;
 const MAX_TEXT: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,10 +297,18 @@ pub fn apply_guardrail(
     );
     output.insert("violations".into(), json!(evaluation.violations));
     output.insert("redactions".into(), json!(evaluation.redactions));
-    output.insert(
-        "text".into(),
-        Value::String(redact_summary(&evaluation.filtered)),
-    );
+    // A payload that already has a `text` keeps it: redacted field by field
+    // when the action redacts, untouched when it only flags. Only a payload
+    // without one is given the filtered text, whole.
+    if !matches!(output.get("text"), Some(Value::String(_))) {
+        output.insert(
+            "text".into(),
+            Value::String(crate::workflow_resilience::redact_reply(
+                &evaluation.filtered,
+                MAX_FILTERED_TEXT,
+            )),
+        );
+    }
     if planned {
         output.insert("planned".into(), Value::Bool(true));
     }
@@ -407,9 +420,7 @@ fn redact_payload(input: &Payload, binding: &GuardrailBinding, evaluation: &Eval
     for (key, value) in input {
         output.insert(key.clone(), redact_value(value, binding));
     }
-    if let Some(Value::String(_)) = output.get("text") {
-        output.insert("text".into(), Value::String(evaluation.filtered.clone()));
-    }
+    let _ = evaluation;
     output
 }
 
@@ -422,9 +433,10 @@ fn redact_value(value: &Value, binding: &GuardrailBinding) -> Value {
             }
             if binding.action == GuardrailAction::Redact {
                 for pattern in &binding.blocked_patterns {
-                    if let Ok(replaced) = redact_pattern(&next, pattern) {
-                        next = replaced;
-                    }
+                    // A pattern that could not be run over this text hides
+                    // all of it: unchecked text is not let through.
+                    next =
+                        redact_pattern(&next, pattern).unwrap_or_else(|_| "[REDACTED]".to_owned());
                 }
             }
             Value::String(next)
@@ -801,22 +813,43 @@ fn redact_pattern(text: &str, pattern: &str) -> Result<String> {
     }
 }
 
+/// Replaces every occurrence of `needle`, whatever its letter case. The text
+/// is compared character by character, never through a lowercased copy: the
+/// two can differ in length, and an offset in one is not an offset in the other.
 fn replace_insensitive(text: &str, needle: &str, replacement: &str) -> String {
-    if needle.is_empty() {
+    fn matched(rest: &str, target: &[char]) -> Option<usize> {
+        let mut done = 0;
+        for (at, character) in rest.char_indices() {
+            if done == target.len() {
+                return Some(at);
+            }
+            for lowered in character.to_lowercase() {
+                if target.get(done) != Some(&lowered) {
+                    return None;
+                }
+                done += 1;
+            }
+        }
+        (done == target.len()).then_some(rest.len())
+    }
+    let target: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if target.is_empty() {
         return text.to_owned();
     }
-    let lower = text.to_lowercase();
-    let target = needle.to_lowercase();
-    let mut out = String::new();
-    let mut rest = text;
-    let mut lower_rest = lower.as_str();
-    while let Some(offset) = lower_rest.find(&target) {
-        out.push_str(&rest[..offset]);
-        out.push_str(replacement);
-        rest = &rest[offset + needle.len()..];
-        lower_rest = &lower_rest[offset + target.len()..];
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(character) = text[at..].chars().next() {
+        match matched(&text[at..], &target) {
+            Some(length) if length > 0 => {
+                out.push_str(replacement);
+                at += length;
+            }
+            _ => {
+                out.push(character);
+                at += character.len_utf8();
+            }
+        }
     }
-    out.push_str(rest);
     out
 }
 
@@ -987,26 +1020,36 @@ fn regex_finds(pattern: &str, text: &str) -> Result<Vec<(usize, usize)>> {
     let chars: Vec<char> = text.chars().collect();
     let anchored = matches!(tokens.first().map(|token| &token.atom), Some(Atom::Start));
     let start_index = usize::from(anchored);
-    let mut steps = 0;
+    let too_costly = || Error::Invalid("pattern is too costly to run on this text".into());
     let mut hits = Vec::new();
     if anchored {
-        if let Some(end) = match_end(&tokens, start_index, &chars, 0, &mut steps) {
+        let mut steps = 0;
+        let end = match_end(&tokens, start_index, &chars, 0, &mut steps);
+        if steps > REGEX_STEP_LIMIT {
+            return Err(too_costly());
+        }
+        if let Some(end) = end {
             hits.push((0, end));
         }
         return Ok(hits);
     }
     let mut offset = 0;
+    let mut spent = 0usize;
     while offset <= chars.len() {
-        if let Some(end) = match_end(&tokens, 0, &chars, offset, &mut steps)
-            && end > offset
-        {
-            hits.push((offset, end));
-            offset = end;
-        } else {
-            offset += 1;
+        // Each starting position has its own allowance, so a long text is
+        // scanned to its end rather than given up on part of the way.
+        let mut steps = 0;
+        let end = match_end(&tokens, 0, &chars, offset, &mut steps);
+        spent = spent.saturating_add(steps);
+        if steps > REGEX_STEP_LIMIT || spent > REGEX_SCAN_LIMIT {
+            return Err(too_costly());
         }
-        if steps > REGEX_STEP_LIMIT {
-            break;
+        match end {
+            Some(end) if end > offset => {
+                hits.push((offset, end));
+                offset = end;
+            }
+            _ => offset += 1,
         }
     }
     Ok(hits)
@@ -1182,5 +1225,44 @@ mod tests {
         };
         assert!(apply_guardrail(&block, &input, false).is_err());
         assert!(compile_regex("[unterminated").is_err());
+    }
+
+    #[test]
+    fn a_blocked_word_is_replaced_where_it_stands_in_any_letters() {
+        // Lowercasing this capital adds a byte: offsets of the two texts differ.
+        assert_eq!(
+            replace_insensitive("\u{130} PassWord reset", "password", "[REDACTED]"),
+            "\u{130} [REDACTED] reset"
+        );
+        assert_eq!(
+            replace_insensitive("\u{130}stanbul password reset", "PASSWORD", "[REDACTED]"),
+            "\u{130}stanbul [REDACTED] reset"
+        );
+        assert_eq!(
+            replace_insensitive("senha, SENHA e Senha", "senha", "x"),
+            "x, x e x"
+        );
+        assert_eq!(
+            replace_insensitive("a\u{e7}\u{e3}o", "\u{c7}\u{c3}", "-"),
+            "a-o"
+        );
+        assert_eq!(replace_insensitive("nothing here", "", "x"), "nothing here");
+        assert_eq!(replace_insensitive("pass", "password", "x"), "pass");
+    }
+
+    #[test]
+    fn a_long_text_is_scanned_to_its_end_or_not_passed_at_all() {
+        // The match sits past where the old shared allowance ran out.
+        let text = format!("{} card 4111-1111", "palavra ".repeat(6_000));
+        let hits = regex_finds("\\d\\d\\d\\d-\\d\\d\\d\\d", &text).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(
+            redact_regex("\\d\\d\\d\\d-\\d\\d\\d\\d", &text)
+                .unwrap()
+                .ends_with("card [REDACTED]")
+        );
+        // A pattern that cannot be run to the end is an error, not "no match".
+        let line = "a".repeat(30_000);
+        assert!(regex_finds(".*b", &line).is_err());
     }
 }

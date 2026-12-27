@@ -88,13 +88,13 @@ fn percent_decode(value: &str) -> String {
     let mut out = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = &value[index + 1..index + 3];
-            if let Ok(parsed) = u8::from_str_radix(hex, 16) {
-                out.push(parsed);
-                index += 3;
-                continue;
-            }
+        if bytes[index] == b'%'
+            && let Some(hex) = value.get(index + 1..index + 3)
+            && let Ok(parsed) = u8::from_str_radix(hex, 16)
+        {
+            out.push(parsed);
+            index += 3;
+            continue;
         }
         out.push(bytes[index]);
         index += 1;
@@ -259,7 +259,7 @@ async fn post_message(
     let assistant = db(store.clone(), {
         let id = id.clone();
         move |store| {
-            store.insert_chat_message(
+            store.insert_chat_reply(
                 &id,
                 ChatMessageInsert {
                     role: "assistant".into(),
@@ -713,7 +713,7 @@ async fn stream_message(
                         Some(if turn.harness {
                             store.insert_harness_reply(&id, insert)?
                         } else {
-                            store.insert_chat_message(&id, insert)?
+                            store.insert_chat_reply(&id, insert)?
                         })
                     };
                     let detail = store.chat_session_detail(&id)?;

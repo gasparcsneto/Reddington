@@ -1142,6 +1142,37 @@ impl SqliteStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Moves a due schedule on before its run is queued. Done first, a
+    /// restart while the run is awaited does not fire the same slot again,
+    /// and the next slot is counted from when this one was due, not from
+    /// when its run happened to end. Says whether this call was the one that
+    /// moved it.
+    pub fn advance_schedule_trigger(&mut self, id: &str, due_at: i64, now: i64) -> Result<bool> {
+        let tx = self.write()?;
+        let expression: Option<String> = tx
+            .query_row(
+                "SELECT schedule_expr FROM trigger_registrations
+                 WHERE id=?1 AND enabled=1 AND trigger_type='schedule' AND next_run_at=?2",
+                params![id, due_at],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(expression) = expression else {
+            return Ok(false);
+        };
+        // Counted from the slot itself when the clock is still before it, as
+        // when a tick is asked for a time ahead: the slot used is never the next one.
+        let next = next_trigger_fire_ms(&expression, now.max(due_at)).ok();
+        tx.execute(
+            "UPDATE trigger_registrations SET next_run_at=?2, updated_at=MAX(updated_at, ?3)
+             WHERE id=?1",
+            params![id, next, now],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn submit_trigger_run(
         &mut self,
         workflow_id: &str,
@@ -1193,15 +1224,13 @@ impl SqliteStore {
             return Err(Error::Invalid("invalid trigger event status".into()));
         }
         let id = new_id("tev", now);
-        let next_run = if advance_schedule && registration.trigger_type == "schedule" {
-            registration
-                .schedule_expr
-                .as_deref()
-                .map(|expr| next_trigger_fire_ms(expr, now))
-                .transpose()?
-        } else {
-            registration.next_run_at
-        };
+        // A schedule with no further fire time stops: it is never left due,
+        // which would fire it again every second.
+        let advance = advance_schedule && registration.trigger_type == "schedule";
+        let next_run = registration
+            .schedule_expr
+            .as_deref()
+            .and_then(|expr| next_trigger_fire_ms(expr, now).ok());
         let tx = self.write()?;
         tx.execute(
             "INSERT INTO trigger_events(
@@ -1222,11 +1251,19 @@ impl SqliteStore {
             ],
         )?;
         if status != "rejected" {
+            // The next fire time is written only by a fire that moves it. The
+            // copy this call was given may be minutes old by now.
             tx.execute(
                 "UPDATE trigger_registrations SET
-                    last_triggered_at=?2, trigger_count=trigger_count+1, next_run_at=?3, updated_at=?2
+                    last_triggered_at=?2, trigger_count=trigger_count+1, updated_at=?2,
+                    next_run_at=CASE WHEN ?4 THEN ?3 ELSE next_run_at END
                  WHERE id=?1",
-                params![registration.id, now.max(registration.created_at), next_run],
+                params![
+                    registration.id,
+                    now.max(registration.created_at),
+                    next_run,
+                    advance
+                ],
             )?;
         }
         tx.commit()?;
@@ -1322,10 +1359,11 @@ impl SqliteStore {
 }
 
 pub fn fire_status(state: &str) -> &'static str {
-    if state == "succeeded" {
-        "succeeded"
-    } else {
-        "failed"
+    match state {
+        "succeeded" => "succeeded",
+        "dead_letter" | "cancelled" | "failed" => "failed",
+        // Not over when the wait ended: it has neither succeeded nor failed.
+        _ => "running",
     }
 }
 

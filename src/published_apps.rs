@@ -780,8 +780,10 @@ pub fn run_output_value(run: &RunView) -> Value {
     for (node, payload) in &run.output {
         combined.insert(node.clone(), Value::Object(payload.clone()));
     }
+    // A run that produced nothing has no output. What the caller sent is not
+    // an answer, and must not come back looking like one.
     if combined.is_empty() {
-        Value::Object(run.input.clone())
+        Value::Null
     } else {
         redact_json(&Value::Object(combined))
     }
@@ -790,6 +792,7 @@ pub fn run_output_value(run: &RunView) -> Value {
 pub fn run_output_text(run: &RunView) -> String {
     match run_output_value(run) {
         Value::String(text) => text,
+        Value::Null => String::new(),
         other => {
             let encoded = other.to_string();
             if encoded.len() > MAX_OUTPUT {

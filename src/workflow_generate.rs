@@ -1075,8 +1075,8 @@ fn fold(value: &str) -> String {
 fn workflow_name(prompt: &str) -> String {
     let trimmed = prompt.trim();
     let mut name: String = trimmed.chars().take(80).collect();
-    if name.len() > 120 {
-        name.truncate(120);
+    while name.len() > 120 {
+        name.pop();
     }
     if name.trim().is_empty() {
         "Generated workflow".into()
@@ -1299,7 +1299,7 @@ fn extract_json(reply: &str) -> Option<Value> {
     }
     let start = reply.find('{')?;
     let end = reply.rfind('}')?;
-    serde_json::from_str(&reply[start..=end]).ok()
+    serde_json::from_str(reply.get(start..=end)?).ok()
 }
 
 fn response_from(workflow: Workflow, summary: String, source: &str) -> GenerateResponse {
@@ -1666,5 +1666,14 @@ mod tests {
             let position = node.position.clone().expect("layout position");
             assert!(seen.insert((position.x, position.y)), "overlapping layout");
         }
+    }
+
+    #[test]
+    fn names_and_replies_in_any_script_do_not_panic() {
+        let name = workflow_name(&format!("a{}", "\u{e9}".repeat(79)));
+        assert!(name.len() <= 120 && !name.is_empty());
+        assert!(workflow_name(&"\u{4e2d}".repeat(200)).len() <= 120);
+        assert_eq!(extract_json("} see {"), None);
+        assert_eq!(extract_json("text {\"a\":1} more"), Some(json!({"a": 1})));
     }
 }

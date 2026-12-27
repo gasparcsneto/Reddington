@@ -68,7 +68,70 @@ pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<Disp
         .as_ref()
         .ok_or_else(|| Error::Invalid("LLM node is missing a model binding".into()))?;
     binding.validate()?;
-    let provider = store.model_provider(&binding.provider_id)?;
+    let skill_markdown = published_skill(store, binding.skill_id.as_deref())?;
+    let prompt = assemble_prompt(node, input, skill_markdown.as_deref())?;
+    request_for(
+        store,
+        &binding.provider_id,
+        binding.model_id.clone(),
+        skill_markdown,
+        prompt,
+        input,
+    )
+}
+
+/// A request for a prompt a node put together while running: a crew member's
+/// turn, a router's or a comparison's question. Such a prompt carries the
+/// step's input and earlier answers, so it is not held to what a person may
+/// type into a node's prompt field (4 KiB, no carriage return); only the
+/// size of the request as a whole bounds it.
+pub fn prepare_assembled(
+    store: &SqliteStore,
+    provider_id: &str,
+    model_id: Option<String>,
+    skill_id: Option<&str>,
+    prompt: &str,
+    input: &Payload,
+) -> Result<DispatchRequest> {
+    let skill_markdown = published_skill(store, skill_id)?;
+    let mut parts = Vec::new();
+    if let Some(markdown) = skill_markdown
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        parts.push(format!("Skill instructions:\n{markdown}"));
+    }
+    parts.push(prompt.replace("\r\n", "\n").replace('\r', "\n"));
+    request_for(
+        store,
+        provider_id,
+        model_id,
+        skill_markdown,
+        parts.join("\n\n"),
+        input,
+    )
+}
+
+fn published_skill(store: &SqliteStore, skill_id: Option<&str>) -> Result<Option<String>> {
+    match skill_id {
+        Some(skill_id) => {
+            Ok(Some(store.published_skill_markdown(skill_id)?.ok_or_else(
+                || Error::Invalid("published skill is required".into()),
+            )?))
+        }
+        None => Ok(None),
+    }
+}
+
+fn request_for(
+    store: &SqliteStore,
+    provider_id: &str,
+    model_id: Option<String>,
+    skill_markdown: Option<String>,
+    prompt: String,
+    input: &Payload,
+) -> Result<DispatchRequest> {
+    let provider = store.model_provider(provider_id)?;
     if !provider.enabled {
         return Err(Error::Invalid("model provider is disabled".into()));
     }
@@ -82,15 +145,6 @@ pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<Disp
             "referenced provider secret is not configured".into(),
         ));
     }
-    let skill_markdown = match &binding.skill_id {
-        Some(skill_id) => Some(
-            store
-                .published_skill_markdown(skill_id)?
-                .ok_or_else(|| Error::Invalid("published skill is required".into()))?,
-        ),
-        None => None,
-    };
-    let prompt = assemble_prompt(node, input, skill_markdown.as_deref())?;
     let (extra, images) = crate::workflow_media::multimodal_context(store, input);
     let prompt = crate::workflow_media::append_multimodal_text(prompt, &extra);
     if prompt.trim().is_empty() || prompt.len() > 24_576 {
@@ -100,10 +154,7 @@ pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<Disp
     }
     Ok(DispatchRequest {
         system_prompt: None,
-        model_id: binding
-            .model_id
-            .clone()
-            .unwrap_or_else(|| provider.model_id.clone()),
+        model_id: model_id.unwrap_or_else(|| provider.model_id.clone()),
         provider,
         prompt,
         skill_markdown,

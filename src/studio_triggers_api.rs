@@ -544,6 +544,18 @@ async fn tick_due(store: Store, now: i64) -> Result<TriggerTickResult, crate::Ap
     let mut fired = Vec::new();
     let mut skipped = 0;
     for registration in due {
+        let Some(due_at) = registration.next_run_at else {
+            continue;
+        };
+        let moved = db(store.clone(), {
+            let id = registration.id.clone();
+            move |store| store.advance_schedule_trigger(&id, due_at, now_ms())
+        })
+        .await?;
+        if !moved {
+            // Another tick took this slot, or the schedule changed meanwhile.
+            continue;
+        }
         let extra = json!({ "scheduled": true, "tick": true });
         let prepared = PreparedFire {
             workflow_id: registration.workflow_id.clone(),
@@ -566,7 +578,7 @@ async fn tick_due(store: Store, now: i64) -> Result<TriggerTickResult, crate::Ap
             response_mode: ResponseMode::RunSummary,
             respond_nodes: Vec::new(),
         };
-        match execute_prepared(store.clone(), prepared, true).await {
+        match execute_prepared(store.clone(), prepared, false).await {
             Ok(result) => fired.push(result),
             Err(_) => skipped += 1,
         }
@@ -630,13 +642,19 @@ async fn settle_prepared(
     let duration = duration_ms(&run, started);
     let status = fire_status(&run.state).to_owned();
     let ok = run.state == "succeeded";
-    let outputs = outputs_from_run(&run);
+    let outputs = if terminal_state(&run.state) {
+        outputs_from_run(&run)
+    } else {
+        Value::Null
+    };
     let preview = prepared.preview.clone();
     let registration = prepared.registration.clone();
     let error = if ok {
         None
-    } else {
+    } else if terminal_state(&run.state) {
         Some(format!("run ended in {}", run.state))
+    } else {
+        Some(format!("run was still {} when the wait ended", run.state))
     };
     db(store, move |store| {
         store.record_trigger_event(

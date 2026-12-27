@@ -208,6 +208,31 @@ async fn run_tests(
         match admission {
             Ok(admission) => {
                 let view = wait_for_run(store.clone(), admission.run_id).await?;
+                if !matches!(
+                    view.state.as_str(),
+                    "succeeded" | "dead_letter" | "cancelled" | "failed"
+                ) {
+                    // Still running when the wait ended: there is no result
+                    // to score yet, and scoring what exists so far would let
+                    // a case pass on a run that never finished.
+                    let unfinished = "workflow run did not finish in time";
+                    let latency_ms = latency_placeholder();
+                    results.push(WorkflowTestCaseResult {
+                        test_id: case.id,
+                        name: case.name,
+                        passed: false,
+                        run_id: Some(view.id),
+                        latency_ms,
+                        assertions: evaluate_assertions(
+                            &case.assertions,
+                            None,
+                            latency_ms,
+                            Some(unfinished),
+                        ),
+                        error: Some(unfinished.into()),
+                    });
+                    continue;
+                }
                 let latency_ms = view
                     .finished_ms
                     .map(|finished| finished.saturating_sub(view.created_ms))

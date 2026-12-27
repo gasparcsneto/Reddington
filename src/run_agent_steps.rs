@@ -550,9 +550,13 @@ impl SqliteStore {
     }
 
     pub fn attach_agent_steps(output: &mut Payload, steps: &[AgentStep]) -> Result<()> {
+        // The trace rides along only when it fits: the reply matters more,
+        // and a trace that does not fit is still readable from its own route.
         let encoded = serde_json::to_value(steps).unwrap_or(json!([]));
-        output.insert("agent_steps".into(), encoded);
-        crate::model::validate_payload(output)?;
+        let mut with_steps = output.clone();
+        with_steps.insert("agent_steps".into(), encoded);
+        crate::model::validate_payload(&with_steps)?;
+        *output = with_steps;
         Ok(())
     }
 }

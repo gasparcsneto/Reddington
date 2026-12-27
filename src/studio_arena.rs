@@ -7,7 +7,7 @@ use crate::sqlite::{SqliteStore, decode, encode};
 use crate::studio_budget::{estimate_cost, estimate_tokens};
 use crate::studio_workspaces::resolve_workspace_id;
 use crate::workflow_model::DispatchRequest;
-use crate::workflow_resilience::redact_summary;
+use crate::workflow_resilience::redact_reply;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -199,7 +199,7 @@ pub fn score_result(
     let prompt_tokens = estimate_tokens(&prepared.prompt);
     match output {
         Some(text) => {
-            let redacted = redact_summary(&text);
+            let redacted = redact_reply(&text, MAX_OUTPUT);
             let completion = estimate_tokens(&redacted);
             let cost = if prepared.provider.locality == Locality::Local {
                 0.0
@@ -215,7 +215,7 @@ pub fn score_result(
                 candidate_index: index,
                 provider_id: prepared.candidate.provider_id.clone(),
                 model_id: prepared.candidate.model_id.clone(),
-                output: redacted.chars().take(MAX_OUTPUT).collect(),
+                output: redacted,
                 status: "ok".into(),
                 error: None,
                 latency_ms,

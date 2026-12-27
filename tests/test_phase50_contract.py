@@ -73,7 +73,8 @@ class Phase50ContractTests(unittest.TestCase):
         main = source("main.rs")
         self.assertIn("tokio::spawn(token_streams::janitor(store.clone()))", main)
         self.assertIn("token_streams::drain_relay(&store", main)
-        self.assertEqual(main.count("reddington::ops_guard::configure()?"), 2)
+        # The server, the worker process and the headless run each configure it.
+        self.assertEqual(main.count("reddington::ops_guard::configure()?"), 3)
         relay = source("run_token_relay.rs")
         purge = relay[relay.index("pub fn purge_run_token_chunks("):]
         self.assertIn('"secure_delete", 1', purge)

@@ -36,6 +36,13 @@ CREATE INDEX IF NOT EXISTS dlq_entries_workspace
     ON dlq_entries(workspace_id, status, created_at DESC, id);
 CREATE INDEX IF NOT EXISTS dlq_entries_workflow
     ON dlq_entries(workflow_id, status, created_at DESC);
+-- A failed run whose entry a person deleted. Without it the next sweep would
+-- find the run without an entry, add it again and start its error workflow
+-- once more.
+CREATE TABLE IF NOT EXISTS dlq_removed_runs (
+    run_id INTEGER PRIMARY KEY,
+    removed_at INTEGER NOT NULL
+) STRICT;
 PRAGMA user_version=47;
 ";
 
@@ -98,6 +105,7 @@ impl SqliteStore {
                 "SELECT id FROM runs
                  WHERE state='dead_letter'
                    AND id NOT IN (SELECT run_id FROM dlq_entries)
+                   AND id NOT IN (SELECT run_id FROM dlq_removed_runs)
                  ORDER BY id",
             )?;
             let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
@@ -122,6 +130,14 @@ impl SqliteStore {
             return Ok(None);
         }
         if self.dlq_entry_for_run(run_id)?.is_some() {
+            return Ok(None);
+        }
+        let removed: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dlq_removed_runs WHERE run_id=?1)",
+            [run_id],
+            |row| row.get(0),
+        )?;
+        if removed {
             return Ok(None);
         }
         let workflow =
@@ -248,13 +264,27 @@ impl SqliteStore {
         Ok(dismissed)
     }
 
-    pub fn delete_dlq(&mut self, id: &str) -> Result<()> {
-        let changed = self
-            .connection
-            .execute("DELETE FROM dlq_entries WHERE id=?1", [id])?;
-        if changed == 0 {
+    pub fn delete_dlq(&mut self, id: &str, now: i64) -> Result<()> {
+        let tx = self.write()?;
+        let run_id: Option<i64> = tx
+            .query_row("SELECT run_id FROM dlq_entries WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(run_id) = run_id else {
             return Err(Error::NotFound);
-        }
+        };
+        // The run stays failed; what goes is its entry, for good.
+        tx.execute(
+            "INSERT OR IGNORE INTO dlq_removed_runs(run_id, removed_at) VALUES(?1, ?2)",
+            params![run_id, now],
+        )?;
+        tx.execute("DELETE FROM dlq_entries WHERE id=?1", [id])?;
+        tx.execute(
+            "DELETE FROM dlq_removed_runs WHERE run_id NOT IN (SELECT id FROM runs)",
+            [],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
