@@ -226,7 +226,7 @@ def chat(base, workspace, database, fake):
     stream, done, reply = turn(base, main, "hello CONTEXT?")
     assert [event for event, _, _ in stream.events][:3] == ["start", "harness", "session"], stream.events[:4]
     assert stream.named("harness")[0] == {"harness_id": "fake", "name": "Fake harness", "isolation": level,
-                                          "permission_mode": "manual"}, stream.named("harness")
+                                          "permission_mode": "manual", "protocol_seconds": 60}, stream.named("harness")
     assert stream.named("session") == [{"resumed": False}]
     assert reply == "context:no turn 1: you said hello CONTEXT?" == stream.text(), (reply, stream.text())
     stamps = [at for event, _, at in stream.events if event == "token"]
