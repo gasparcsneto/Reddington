@@ -129,12 +129,25 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     await refresh()
   }
 
+  function queueActive(harness = state.harness) {
+    return Boolean(harness?.queue?.items?.length)
+  }
+
   function syncSendButton() {
     const button = byId('cloudroom-send')
     if (!button) return
     const running = Boolean(state.streaming || state.harness?.background_stream)
-    button.textContent = running ? 'Stop' : 'Send Thread'
+    const waiting = queueActive()
+    button.textContent = running ? 'Stop' : waiting ? 'Queued prompts' : 'Send Thread'
+    button.disabled = document.body.dataset.role === 'viewer' || (!running && waiting)
     button.dataset.streaming = String(running)
+    const enqueue = byId('cloudroom-queue')
+    if (enqueue) {
+      const local = state.streaming?.sessionId === state.activeId && isHarness(currentSession())
+      enqueue.hidden = !(local || state.harness?.background_stream || waiting)
+      enqueue.disabled = document.body.dataset.role === 'viewer'
+        || (state.harness?.queue?.items?.length ?? 0) >= (state.harness?.queue?.capacity ?? 8)
+    }
   }
 
   // A returning tab can tail the bounded live event window. The final
@@ -181,8 +194,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       followTimer = null
     }
     const thread = state.activeId
-    if (state.harness?.background_stream) followThread = thread
-    if (followThread !== thread || !state.harness?.running) {
+    if (state.harness?.background_stream || queueActive()) followThread = thread
+    if (followThread !== thread || (!state.harness?.running && !queueActive())) {
       followThread = null
       recent = null
       return
@@ -193,9 +206,10 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       try {
         const latest = await request(`/api/chat/sessions/${thread}/harness`, undefined, 'GET')
         if (state.activeId !== thread || state.streaming?.sessionId === thread) return
+        const changedTurn = state.harness?.background_stream !== latest.background_stream
         state.harness = latest
-        if (!latest.running) {
-          followThread = null
+        if (!latest.running || changedTurn) {
+          if (!latest.running && !queueActive(latest)) followThread = null
           await refresh()
         } else {
           await replayBackground(thread, latest)
@@ -644,7 +658,46 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         host.append(permissionArticle(card, state.activeId))
       }
     }
+    renderQueue(host)
     host.scrollTop = host.scrollHeight
+  }
+
+  function renderQueue(host) {
+    const queue = state.harness?.queue
+    if (!queue) return
+    const thread = state.activeId
+    for (const item of queue.items ?? []) {
+      const article = document.createElement('article')
+      article.className = 'cloudroom-message cloudroom-message-user'
+      article.dataset.queued = item.id
+      const heading = document.createElement('strong')
+      heading.textContent = item.state === 'starting' ? 'Starting queued prompt' : 'Queued prompt'
+      const body = document.createElement('p')
+      body.textContent = item.content
+      article.append(heading, body)
+      if (item.can_cancel) {
+        const cancel = document.createElement('button')
+        cancel.type = 'button'
+        cancel.textContent = 'Cancel queued prompt'
+        cancel.onclick = async () => {
+          try {
+            await request(`/api/chat/sessions/${thread}/harness/queue/${item.id}`, undefined, 'DELETE')
+            await refresh()
+          } catch (error) {
+            message(error.message, true)
+          }
+        }
+        article.append(cancel)
+      }
+      host.append(article)
+    }
+    for (const item of queue.recent ?? []) {
+      if (item.state === 'admitted') continue
+      const notice = document.createElement('p')
+      notice.className = 'explorer-empty'
+      notice.textContent = `Queued prompt ${item.state}: ${item.reason ?? ''}`
+      host.append(notice)
+    }
   }
 
   function render() {
@@ -705,6 +758,22 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         provider_id: byId('cloudroom-provider')?.value,
         model_id: byId('cloudroom-model').value,
       }).catch(error => message(error.message, true))
+    })
+    byId('cloudroom-queue')?.addEventListener('click', async () => {
+      const box = byId('cloudroom-prompt')
+      const content = box?.value.trim()
+      if (!content) {
+        message('Enter a prompt to queue.', true)
+        return
+      }
+      const thread = state.activeId
+      try {
+        await request(`/api/chat/sessions/${thread}/harness/queue`, { content })
+        if (state.activeId === thread && box.value.trim() === content) box.value = ''
+        await refresh()
+      } catch (error) {
+        message(error.message, true)
+      }
     })
     byId('cloudroom-send')?.addEventListener('click', async () => {
       const backgroundStream = state.harness?.background_stream

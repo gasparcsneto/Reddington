@@ -62,7 +62,7 @@ async fn list(
 /// A harness turn holds its sandbox for minutes: say so instead of waiting
 /// for its lock, and never stop what it runs.
 fn busy(key: &str) -> Result<(), Error> {
-    if crate::harness_api::running(key) {
+    if crate::harness_api::busy(key) {
         return Err(Error::Conflict(
             "a harness turn is running in this sandbox; stop the turn first".into(),
         ));

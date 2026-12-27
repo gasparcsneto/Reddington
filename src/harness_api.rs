@@ -21,6 +21,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+#[path = "harness_queue.rs"]
+pub(crate) mod queue;
+
 pub fn routes() -> Router<Store> {
     Router::new()
         .route("/api/harnesses", get(list))
@@ -33,6 +36,7 @@ pub fn routes() -> Router<Store> {
             "/api/chat/sessions/{id}/harness/permissions/{request_id}",
             post(answer),
         )
+        .merge(queue::routes())
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<String, Error> {
@@ -148,6 +152,15 @@ pub(crate) fn running(key: &str) -> bool {
     turns().lock().unwrap().contains_key(key)
 }
 
+pub(crate) fn busy(key: &str) -> bool {
+    running(key) || queue::pending(key)
+}
+
+fn background_running(key: &str) -> bool {
+    turns().lock().unwrap().get(key).and_then(|active| active.live.as_ref())
+        .is_some_and(|live| live.background && live.owner.active())
+}
+
 /// The claim on a thread for the length of a turn.
 pub(crate) struct Turn {
     thread: String,
@@ -250,6 +263,9 @@ impl Turn {
 /// Call this while holding the store lock, before any sandbox lock is taken.
 pub(crate) fn maintenance(key: &str) -> Result<Option<Turn>, Error> {
     if key.starts_with(harness::CHAT_PREFIX) {
+        if queue::pending(key) {
+            return Err(Error::Conflict("the harness thread has queued prompts".into()));
+        }
         Ok(Some(Turn::claim(key)?))
     } else {
         Ok(None)
@@ -722,6 +738,7 @@ async fn state(
     if let Some(receipt) = last_turn {
         response["last_turn"] = json!(receipt);
     }
+    response["queue"] = queue::view(&session.id, &access);
     if let Some(stream_id) = background_stream {
         response["background_stream"] = json!(stream_id);
         response["event_replay"] = json!(event_replay);
@@ -801,7 +818,7 @@ async fn set_mode(
         Error::Invalid("permission_mode must be plan, manual, auto or full_access".into())
     })?;
     let thread = db(store, move |store| {
-        if running(&id) {
+        if busy(&id) {
             return Err(Error::Conflict(
                 "a harness turn is running in this thread; the mode changes between turns".into(),
             ));
@@ -867,6 +884,7 @@ async fn answer(
 
 /// Removes what a deleted thread leaves: its sandbox.
 pub(crate) async fn forget(store: &Store, thread: &str) {
+    queue::forget(thread);
     let key = thread.to_owned();
     if let Ok(row) = db(store.clone(), move |store| store.sandbox(&key)).await {
         let _ = crate::sandbox_api::discard(store, row).await;
@@ -883,7 +901,7 @@ pub(crate) async fn sweep(store: &Store) -> usize {
     .unwrap_or_default();
     let mut removed = 0;
     for row in stale {
-        if !running(&row.session_key) && crate::sandbox_api::discard(store, row).await.is_ok() {
+        if !busy(&row.session_key) && crate::sandbox_api::discard(store, row).await.is_ok() {
             removed += 1;
         }
     }
