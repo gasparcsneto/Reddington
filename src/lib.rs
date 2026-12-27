@@ -27,6 +27,7 @@ pub mod mcp_connectors;
 pub mod memory_embedding_runtime;
 pub mod memory_embeddings;
 pub mod memory_sharing;
+pub mod metrics;
 pub mod model;
 pub mod model_discovery;
 pub mod model_providers;
