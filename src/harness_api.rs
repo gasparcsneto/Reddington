@@ -157,7 +157,11 @@ pub(crate) fn busy(key: &str) -> bool {
 }
 
 fn background_running(key: &str) -> bool {
-    turns().lock().unwrap().get(key).and_then(|active| active.live.as_ref())
+    turns()
+        .lock()
+        .unwrap()
+        .get(key)
+        .and_then(|active| active.live.as_ref())
         .is_some_and(|live| live.background && live.owner.active())
 }
 
@@ -264,7 +268,9 @@ impl Turn {
 pub(crate) fn maintenance(key: &str) -> Result<Option<Turn>, Error> {
     if key.starts_with(harness::CHAT_PREFIX) {
         if queue::pending(key) {
-            return Err(Error::Conflict("the harness thread has queued prompts".into()));
+            return Err(Error::Conflict(
+                "the harness thread has queued prompts".into(),
+            ));
         }
         Ok(Some(Turn::claim(key)?))
     } else {

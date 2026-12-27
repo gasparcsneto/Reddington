@@ -238,7 +238,9 @@ async fn admit_user_message(
             ));
         }
         if queued.is_none() && crate::harness_api::queue::pending(&id) {
-            return Err(Error::Conflict("this thread has queued prompts; wait or cancel them first".into()));
+            return Err(Error::Conflict(
+                "this thread has queued prompts; wait or cancel them first".into(),
+            ));
         }
         let session = store.chat_session(&id)?;
         let provider = if session.mode == "direct_model" {
@@ -258,7 +260,8 @@ async fn admit_user_message(
             ));
         }
         if let Some(claim) = queued.as_ref() {
-            let mode = store.harness_thread(&id)?
+            let mode = store
+                .harness_thread(&id)?
                 .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
             crate::harness_api::queue::validate(&id, claim, provider.as_ref(), &mode)?;
         }
