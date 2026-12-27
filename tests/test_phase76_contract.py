@@ -1,4 +1,5 @@
 """Contract checks: webhook options."""
+import re
 import unittest
 from pathlib import Path
 
@@ -15,7 +16,8 @@ class Phase76ContractTests(unittest.TestCase):
         self.assertIn("pub options: Option<crate::webhook_options::WebhookOptions>,", nodes)
         self.assertIn("options.validate(self.secret_env.is_some())", nodes)
         model = read("src/model.rs")
-        self.assertIn("pub const MAX_SCHEMA: u32 = 30;", model)
+        newest = int(re.search(r"pub const MAX_SCHEMA: u32 = (\d+);", model).group(1))
+        self.assertGreaterEqual(newest, 30)
         self.assertIn("if binding.options.is_some()\n                        && expected_version < crate::webhook_options::IR_VERSION", model)
         options = read("src/webhook_options.rs")
         self.assertIn("pub const IR_VERSION: u32 = 30;", options)

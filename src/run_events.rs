@@ -50,7 +50,7 @@ pub fn live_type(kind: &str) -> &'static str {
         | "step.mcp_approved"
         | "step.human_responded" => "approval_resolved",
         "step.succeeded" | "step.planned" | "step.continued" | "step.error_routed"
-        | "step.skipped" | "step.pinned" => "node_completed",
+        | "step.skipped" | "step.pinned" | "step.deactivated" => "node_completed",
         "step.dead_letter" => "node_failed",
         "run.succeeded" | "run.dead_letter" | "run.cancelled" => "run_completed",
         _ => "run_event",

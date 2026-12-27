@@ -132,6 +132,21 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of the node controls (Phase 77)
+- One node at a time: there is no selection of several nodes, so duplicate,
+  copy and paste do not carry a group of nodes or the connections between them.
+- Every node needs one node before it, so a copy cannot be left unconnected as
+  in n8n: a duplicate hangs from the same node as its original and a pasted
+  node from the selected one.
+- The copied node is kept in the browser's storage for this address, not on the
+  system clipboard: it cannot be pasted into another browser or a text editor.
+- A condition, a switch and a join cannot be deactivated. There is no "run up
+  to this node".
+- The canvas run view does not mark a skipped node differently from one that
+  ran; the timeline and the events do.
+- Checked in a headless browser by hand (9 checks); no browser test for these
+  controls runs in CI.
+
 ### Limits of the webhook options (Phase 76)
 - JWT sign-in verifies HS256 only. A token signed with a key pair (RS256,
   ES256) is refused: the crate has no public-key code and adding it is a

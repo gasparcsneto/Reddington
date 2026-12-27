@@ -226,7 +226,8 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       actions.className = 'node-hover-actions'
       for (const [label, title, handler] of [
         ['▶', 'Run', () => clickId('run')],
-        ['📌', 'Disable/Pin', () => clickId('pin-enabled')],
+        ['📌', 'Pin output', () => clickId('pin-enabled')],
+        ['⏻', 'Deactivate or activate', () => clickId('node-deactivated')],
         ['⌫', 'Delete', () => clickId('remove-node')],
       ]) {
         const button = document.createElement('button')

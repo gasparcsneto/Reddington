@@ -505,6 +505,7 @@ mod tests {
             on_error: None,
             pin_enabled: false,
             pinned_output: None,
+            disabled: false,
             position: None,
         };
         let input = json!({"text":"hello world"}).as_object().unwrap().clone();

@@ -43,7 +43,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Canvas editor, nodes panel, command bar and shortcuts | Has | `web/editor.js`, `web/node-palette.js`, `web/command-palette.js` | Auto-Layout stands in for "Tidy up" |
-| Node controls: run, pin, delete, rename, duplicate, copy, deactivate, select all | Partial | `web/n8n-shell.js` | Hover actions are run, pin, delete; no duplicate, copy/paste or deactivate (searched `duplicate`, `paste`, `deactivate` in `web/`) |
+| Node controls: run, pin, delete, rename, duplicate, copy, deactivate, select all | Partial | `web/n8n-shell.js`, `web/editor.js`, `src/workflow_disabled.rs` | Hover actions are run, pin, deactivate, delete; Phase 77: deactivate (`D`, schema 31, skipped by the run), duplicate (`Ctrl/Cmd+D`), copy and paste of one node, also across workflows; no selection of several nodes, no select all, a copy is always connected |
 | Per-node settings: Retry On Fail, On Error, Always Output Data, Execute Once, notes | Partial | `src/workflow_resilience.rs` | Retry (max 3, backoff up to 250 ms) and `on_error` fail/continue/route_error; the other three are absent |
 | Sticky notes and canvas groups | Partial | `web/canvas-annotations.js`, `web/canvas-groups.js` | Notes: 4 fixed colours, plain text. Groups: not collapsible, no description |
 | Auto-save drafts; publish and unpublish | Partial | `src/published_apps.rs`, `src/studio_triggers.rs` | Explicit save makes a revision; no auto-save (searched `autosave`), no draft/published split for triggers |
@@ -408,7 +408,7 @@ Sizes: S = days, M = one phase, L = several phases.
 1. Data and flow nodes (n8n) — done as `transform` operations: sort, limit, dedupe, summarize/aggregate, split out (Phase 57); date and time, hash/HMAC, encodings, merge and compare of two lists (Phase 59); stop-and-error and respond-to-webhook with webhook answer modes (Phase 60). Left: MD5/SHA-1, JWT and named time zones (each needs a dependency), binary responses, SQL-style merge.
 2. Expression functions and drag-to-map (n8n) — M. Done: 33 functions on template tokens, list positions and `$now` (Phase 62). Left: arithmetic between two fields, conditionals, drag-to-map
 3. Webhook test URL and binary body, and schedule timezone, one-shot times (n8n, Hermes) — S. Done: response modes (Phase 60), cron lists and ranges (Phase 61), Basic/JWT, CORS preflight, IP list and raw body (Phase 76)
-4. Editor ergonomics: duplicate, copy/paste, run up to a node, deactivate, tags and folders, convert to sub-workflow (n8n) — M
+4. Editor ergonomics: selection of several nodes, run up to a node, tags and folders, convert to sub-workflow (n8n) — M. Done: deactivate, duplicate, copy/paste of one node (Phase 77)
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M
 7. Agent tools: patch and search files, background processes, clarify, cron, session search, command blocklist (Hermes, Cloudroom) — M

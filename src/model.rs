@@ -151,6 +151,9 @@ pub struct Node {
     pub pin_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_output: Option<Value>,
+    /// Kept in the workflow and skipped by a run: hands on what it received.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
@@ -217,7 +220,7 @@ pub fn valid_id(value: &str) -> bool {
 }
 
 /// The newest workflow schema this runtime reads. Older documents stay valid.
-pub const MAX_SCHEMA: u32 = 30;
+pub const MAX_SCHEMA: u32 = 31;
 
 /// Makes a step's output fit what a step may hand on, by cutting the fields
 /// named in `order`, most expendable first: a text is cut from its end, a
@@ -473,6 +476,7 @@ impl Workflow {
             }
             crate::workflow_resilience::validate_node(node, self.schema_version)?;
             crate::workflow_pin::validate_node(node)?;
+            crate::workflow_disabled::validate_node(node, self.schema_version)?;
             crate::workflow_output_schema::validate_node(node, self.schema_version)?;
             match (
                 node.kind,

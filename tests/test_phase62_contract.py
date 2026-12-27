@@ -81,8 +81,11 @@ class Phase62ContractTests(unittest.TestCase):
         manifest = read("Cargo.toml")
         for crate in ("regex", "chrono", "liquid", "tera", "handlebars", "minijinja"):
             self.assertIsNone(re.search(rf"^{crate}\s*=", manifest, re.M), crate)
-        # Phase 62 added no schema: 29 was the highest until webhook options (Phase 76) took 30.
-        self.assertIn("pub const MAX_SCHEMA: u32 = 30;", read("src/model.rs"))
+        # Phase 62 added no schema: 29 was the highest until webhook options (Phase 76) took 30
+        # and deactivated nodes (Phase 77) took 31. Each later schema has a constant of its own.
+        newest = int(re.search(r"pub const MAX_SCHEMA: u32 = (\d+);", read("src/model.rs")).group(1))
+        self.assertGreaterEqual(newest, 31)
+        self.assertIn("pub const IR_VERSION: u32 = 31;", read("src/workflow_disabled.rs"))
         self.assertIn("pub const FLOW_VERSION: u32 = 29;", read("src/workflow_transform.rs"))
         self.assertIn("pub const IR_VERSION: u32 = 30;", read("src/webhook_options.rs"))
         self.assertIn("pub mod expression_filters;", read("src/lib.rs"))
