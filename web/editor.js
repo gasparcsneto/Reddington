@@ -3082,11 +3082,15 @@ function drawRun(run) {
   const pill = byId('run-state')
   pill.dataset.state = run.state
   byId('cancel-run').hidden = terminal.has(run.state)
-  byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after)
-  pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}${run.resume_after ? ' · continued' : ''}`
+  // A run past its keep time is still shown, without what it carried: there is nothing to replay.
+  const expired = Number.isInteger(run.expired_ms)
+  byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after) || expired
+  pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}${run.resume_after ? ' · continued' : ''}${expired ? ' · data removed' : ''}`
   limits?.renderRun(run, pill)
+  if (expired) pill.title = `The input and outputs of this run were removed by the run keep time on ${new Date(run.expired_ms).toLocaleString()}.`
   if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
+    ...(expired ? { expired: 'The input and outputs of this run were removed by the run keep time.' } : {}),
     output: run.output,
     steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state, batch, restored }) => ({ node_id, state, attempt,
       ...(restored ? { restored: true } : {}),
