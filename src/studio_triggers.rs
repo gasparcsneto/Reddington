@@ -1077,11 +1077,36 @@ impl SqliteStore {
         query: Map<String, Value>,
         body: Value,
     ) -> Result<PreparedFire> {
+        self.prepare_webhook_call(path, method, headers, query, body, false)
+    }
+
+    /// A test call an editor is listening for: prepared as a live call is,
+    /// also while the trigger is paused.
+    pub fn prepare_webhook_test_call(
+        &self,
+        path: &str,
+        method: &str,
+        headers: Map<String, Value>,
+        query: Map<String, Value>,
+        body: Value,
+    ) -> Result<PreparedFire> {
+        self.prepare_webhook_call(path, method, headers, query, body, true)
+    }
+
+    fn prepare_webhook_call(
+        &self,
+        path: &str,
+        method: &str,
+        headers: Map<String, Value>,
+        query: Map<String, Value>,
+        body: Value,
+        while_paused: bool,
+    ) -> Result<PreparedFire> {
         let registration = self.trigger_registration_by_path(path)?;
         if registration.trigger_type != "webhook" {
             return Err(Error::NotFound);
         }
-        if !registration.enabled {
+        if !registration.enabled && !while_paused {
             return Err(Error::Conflict("trigger is paused".into()));
         }
         if registration.http_method != method {

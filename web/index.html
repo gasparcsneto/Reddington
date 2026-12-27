@@ -2705,6 +2705,14 @@
           <div class="chat-actions">
             <button id="trigger-copy-url" type="button">Copy URL</button>
             <button id="trigger-copy-curl" type="button">Copy curl</button>
+            <button id="trigger-listen" type="button" title="Take one call on the test URL, also while the trigger is paused, and show what arrived">Listen for a test call</button>
+          </div>
+          <div id="trigger-listen-fields" hidden>
+            <label for="trigger-test-url">Test URL · one call
+              <input id="trigger-test-url" readonly spellcheck="false">
+            </label>
+            <p id="trigger-listen-status" role="status"></p>
+            <pre id="trigger-listen-result" aria-label="Test call received" hidden></pre>
           </div>
         </div>
         <div id="trigger-schedule-runtime" hidden>

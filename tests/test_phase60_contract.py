@@ -76,7 +76,9 @@ class Phase60ContractTests(unittest.TestCase):
 
     def test_the_caller_of_a_failed_run_is_not_told_why(self):
         api = read("src/studio_triggers_api.rs")
-        answer = body_of(api, "async fn answer_from_step(")
+        # Since Phase 153 the answer is written by `step_answer`; `answer_from_step` starts the run and hands on.
+        self.assertIn("step_answer(store, prepared, run_id, started).await", body_of(api, "async fn answer_from_step("))
+        answer = body_of(api, "async fn step_answer(")
         self.assertIn('"code": "run_failed"', answer)
         self.assertIn("StatusCode::GATEWAY_TIMEOUT", answer)
         failed = answer[answer.index('"code": "run_failed"') - 200:answer.index('"code": "run_failed"') + 200]
