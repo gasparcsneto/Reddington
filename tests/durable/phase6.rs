@@ -172,6 +172,7 @@ fn switch_routes_matching_rules_and_falls_back_to_default() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "route-task".into(),
                 revision: None,
                 input: serde_json::from_value(json!({"task": "creative"})).unwrap(),
@@ -194,6 +195,7 @@ fn switch_routes_matching_rules_and_falls_back_to_default() {
     let fallback = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "route-task".into(),
                 revision: None,
                 input: serde_json::from_value(json!({"task": "other"})).unwrap(),
@@ -246,6 +248,7 @@ fn subworkflow_executes_nested_steps_and_rejects_cycles_and_depth() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "parent-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({"task": "compose"})).unwrap(),
@@ -283,6 +286,7 @@ fn subworkflow_executes_nested_steps_and_rejects_cycles_and_depth() {
     let cycle = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "cycle-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),
@@ -324,6 +328,7 @@ fn subworkflow_executes_nested_steps_and_rejects_cycles_and_depth() {
     let deep = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "deep-parent".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),
@@ -388,6 +393,7 @@ fn plan_mode_previews_switch_rules_and_expands_subworkflow_without_side_effects(
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "plan-parent".into(),
                 revision: None,
                 input: serde_json::from_value(json!({"task": "creative"})).unwrap(),
@@ -443,6 +449,7 @@ fn schema_one_through_ten_workflows_remain_valid() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "legacy".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),

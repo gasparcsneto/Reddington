@@ -188,6 +188,7 @@ async fn run_tests(
             move |store| {
                 store.submit(
                     StartRun {
+                        stop_after: None,
                         workflow_id,
                         input,
                         idempotency_key: None,

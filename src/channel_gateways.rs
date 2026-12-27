@@ -809,6 +809,7 @@ impl SqliteStore {
         .map_err(|_| Error::Invalid("invalid channel message".into()))?;
         let receipt = self.submit(
             StartRun {
+                stop_after: None,
                 workflow_id: gateway.workflow_id.clone(),
                 revision: None,
                 input,

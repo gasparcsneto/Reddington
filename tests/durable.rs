@@ -224,6 +224,7 @@ fn workflow(value: i64) -> Workflow {
 
 fn admission(key: Option<&str>) -> StartRun {
     StartRun {
+        stop_after: None,
         workflow_id: "demo".into(),
         input: serde_json::from_value(json!({"origin":"fixture"})).unwrap(),
         idempotency_key: key.map(str::to_owned),
@@ -871,5 +872,7 @@ mod phase55;
 mod phase56;
 #[path = "durable/phase77.rs"]
 mod phase77;
+#[path = "durable/phase82.rs"]
+mod phase82;
 #[path = "durable/phase9.rs"]
 mod phase9;

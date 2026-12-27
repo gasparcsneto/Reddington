@@ -456,6 +456,7 @@ impl SqliteStore {
         let pinned = validate_pin(&tx, &webhook.workflow_id, webhook.publication)?;
         let now = validate_ms(clock()?)?;
         let request = StartRun {
+            stop_after: None,
             workflow_id: webhook.workflow_id,
             revision: Some(webhook.publication),
             input: payload.input,

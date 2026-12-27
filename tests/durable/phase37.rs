@@ -47,6 +47,7 @@ fn start(store: &mut reddington::sqlite::SqliteStore, now: i64) -> i64 {
     store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "outer-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({"task": "go"})).unwrap(),

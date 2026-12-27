@@ -1245,6 +1245,7 @@ impl SqliteStore {
         let admission = ExecutionQueue::submit(
             self,
             StartRun {
+                stop_after: None,
                 workflow_id: workflow_id.to_owned(),
                 input,
                 idempotency_key: None,

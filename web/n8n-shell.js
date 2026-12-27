@@ -30,7 +30,13 @@ function clickId(id) {
   byId(id)?.click()
 }
 
-export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, views, commit, message } = {}) {
+export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, views, commit, message, runUpTo } = {}) {
+  // Runs the selected node and what leads to it, and nothing after it.
+  const runSelected = () => {
+    const node = getSelected?.()
+    if (node && runUpTo) runUpTo(node.id)
+    else clickId('run')
+  }
   document.body.classList.add('n8n-shell')
   const layout = byId('workspace')
   layout?.classList.add('n8n-layout')
@@ -225,7 +231,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       const actions = document.createElement('span')
       actions.className = 'node-hover-actions'
       for (const [label, title, handler] of [
-        ['▶', 'Run', () => clickId('run')],
+        ['▶', 'Run up to this node', runSelected],
         ['📌', 'Pin output', () => clickId('pin-enabled')],
         ['⏻', 'Deactivate or activate', () => clickId('node-deactivated')],
         ['⌫', 'Delete', () => clickId('remove-node')],
@@ -298,7 +304,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     })
     byId('node-editor-back')?.addEventListener('click', closeEditor)
     byId('node-editor-open')?.addEventListener('click', openEditor)
-    byId('node-editor-execute-step')?.addEventListener('click', () => clickId('run'))
+    byId('node-editor-execute-step')?.addEventListener('click', runSelected)
     byId('logs-toggle')?.addEventListener('click', () => {
       const open = logsBar?.dataset.open === 'true'
       if (logsBar) logsBar.dataset.open = open ? 'false' : 'true'

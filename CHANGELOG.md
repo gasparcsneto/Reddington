@@ -11,6 +11,12 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Run up to a node (Phase 82)
+- A run can stop after one node: `stop_after` in `POST /api/runs`, `--stop-after NODE` in `reddington run`. That node and every node that leads to it run; every other step is settled without running, flagged `not_run`, and writes, sends and calls nothing. The run's `output` is the node's own.
+- **Behaviour change:** **Execute step** in the node editor and the ▶ button on a node now run up to that node. Before, both ran the whole workflow. **Execute workflow** is unchanged; **Run Up To Selected Node** is in `Cmd/Ctrl+K`.
+- On the canvas the nodes that were not run show as skipped, not as succeeded. A replay of such a run, also from the dead-letter queue, stops after the same node.
+- A condition, a switch or a join outside the part that runs still decides its branch. No schema or SQLite change: the request is the run's `run.stop_after` event.
+
 ### An n8n Merge node becomes a join (Phase 81)
 - The n8n converter turns a Merge node into a `join` with one input per connected input of the Merge, wired by input number (up to 8). Before, the Merge became a placeholder and the second connection into it was dropped, which cut the workflow in two.
 - The join's output is the list of what each branch produced (`inputs.0.value`, `inputs.1.value`), not n8n's merged items; the report says so for each Merge. The Merge's mode is not carried over.

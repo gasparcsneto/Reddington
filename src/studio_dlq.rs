@@ -307,12 +307,14 @@ impl SqliteStore {
             )?,
         };
         validate_payload(&input)?;
+        let stop_after = self.replayed_stop(&entry)?;
         let admission = if request.from_failed_node {
-            self.submit_from_failed_node(&entry, input, now)?
+            self.submit_from_failed_node(&entry, input, stop_after, now)?
         } else {
             ExecutionQueue::submit(
                 self,
                 StartRun {
+                    stop_after,
                     workflow_id: entry.workflow_id.clone(),
                     input,
                     idempotency_key: None,
@@ -400,15 +402,33 @@ impl SqliteStore {
         })
     }
 
+    /// A replay runs no more than the failed run was asked for: one that
+    /// stopped after a node stops after it again. The replay uses the
+    /// workflow as it is now, so the node has to be in it still.
+    fn replayed_stop(&self, entry: &DlqEntry) -> Result<Option<String>> {
+        let Some(node) = crate::workflow_stop_after::target(&self.connection, entry.run_id)? else {
+            return Ok(None);
+        };
+        let workflow = WorkflowStore::revision(self, &entry.workflow_id, None)?.workflow;
+        if workflow.node(&node).is_none() {
+            return Err(Error::Conflict(format!(
+                "the failed run stopped after `{node}`, which the workflow no longer has; run the workflow instead"
+            )));
+        }
+        Ok(Some(node))
+    }
+
     fn submit_from_failed_node(
         &mut self,
         entry: &DlqEntry,
         input: Payload,
+        stop_after: Option<String>,
         now: i64,
     ) -> Result<crate::model::Admission> {
         let admission = ExecutionQueue::submit(
             self,
             StartRun {
+                stop_after,
                 workflow_id: entry.workflow_id.clone(),
                 input,
                 idempotency_key: None,
@@ -503,6 +523,7 @@ impl SqliteStore {
         let _ = ExecutionQueue::submit(
             self,
             StartRun {
+                stop_after: None,
                 workflow_id: error_workflow_id.to_owned(),
                 input,
                 idempotency_key: None,

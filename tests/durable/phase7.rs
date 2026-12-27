@@ -147,6 +147,7 @@ fn per_node_retries_then_records_retried_telemetry() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "retry-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),
@@ -228,6 +229,7 @@ fn on_error_fail_continue_and_route_error() {
     let failed = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "fail-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),
@@ -260,6 +262,7 @@ fn on_error_fail_continue_and_route_error() {
     let continued = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "continue-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),
@@ -305,6 +308,7 @@ fn on_error_fail_continue_and_route_error() {
     let routed = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "route-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),
@@ -361,6 +365,7 @@ fn telemetry_redacts_secret_material_from_summaries() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "secret-flow".into(),
                 revision: None,
                 input: serde_json::from_value(json!({})).unwrap(),

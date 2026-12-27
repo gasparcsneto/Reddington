@@ -533,6 +533,7 @@ impl SqliteStore {
         let revision = self.published_revision(app)?;
         let admission = self.submit(
             crate::model::StartRun {
+                stop_after: None,
                 workflow_id: app.workflow_id.clone(),
                 input,
                 idempotency_key: None,
@@ -555,6 +556,7 @@ impl SqliteStore {
         let revision = self.published_revision(app)?;
         let admission = self.submit(
             crate::model::StartRun {
+                stop_after: None,
                 workflow_id: app.workflow_id.clone(),
                 input,
                 idempotency_key: None,

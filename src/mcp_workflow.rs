@@ -406,6 +406,7 @@ mod tests {
         let run = store
             .submit_mcp(
                 StartRun {
+                    stop_after: None,
                     workflow_id: "approved_preview".into(),
                     input: Default::default(),
                     idempotency_key: None,

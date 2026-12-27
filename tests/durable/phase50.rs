@@ -709,6 +709,7 @@ fn a_worker_claim_announces_a_streaming_attempt_atomically() {
         })
         .unwrap();
     let start_run = || StartRun {
+        stop_after: None,
         workflow_id: "ask-model".into(),
         revision: None,
         idempotency_key: None,

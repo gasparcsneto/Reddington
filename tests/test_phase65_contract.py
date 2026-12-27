@@ -54,7 +54,8 @@ class Phase65ContractTests(unittest.TestCase):
         self.assertLess(close.index("commit?.()"), close.index("inspector.dataset.open = 'false'"))
         self.assertIn("message?.(error.message, true)", close)
         editor = read("web/editor.js")
-        self.assertIn("commit: () => storeInspector(),\n  message,\n})", editor)
+        # Phase 82 added `runUpTo` after these two.
+        self.assertIn("commit: () => storeInspector(),\n  message,\n  runUpTo: action(async nodeId => {", editor)
         self.assertIn("if (!holdInspector) renderInspector()", function(editor, "function draw() {"))
         run = function(editor, "function drawRun(run) {")
         self.assertIn("holdInspector = typingInNodeEditor()", run)

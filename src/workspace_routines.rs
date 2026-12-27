@@ -475,6 +475,7 @@ impl SqliteStore {
         }
         let admission = self.submit(
             StartRun {
+                stop_after: None,
                 workflow_id: routine.workflow_id.clone(),
                 input,
                 idempotency_key: None,

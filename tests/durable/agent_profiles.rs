@@ -73,6 +73,7 @@ fn submit(store: &mut reddington::sqlite::SqliteStore, id: &str) -> i64 {
     store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: id.into(),
                 revision: None,
                 idempotency_key: None,
@@ -220,6 +221,7 @@ fn agent_nodes_honor_four_permission_modes_and_plan_dry_run() {
     assert!(matches!(
         store.submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "plan-agent".into(),
                 revision: None,
                 idempotency_key: None,

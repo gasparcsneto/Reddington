@@ -1114,6 +1114,7 @@ impl SqliteStore {
         Ok(self
             .submit(
                 StartRun {
+                    stop_after: None,
                     workflow_id,
                     input,
                     idempotency_key: None,

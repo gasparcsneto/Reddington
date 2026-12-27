@@ -41,6 +41,7 @@ fn queue(store: &mut SqliteStore, now: i64, input: Value) -> i64 {
     store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "joined".into(),
                 revision: None,
                 idempotency_key: None,

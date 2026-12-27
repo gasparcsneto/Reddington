@@ -29,6 +29,7 @@ fn submit(store: &mut reddington::sqlite::SqliteStore, now: i64) -> i64 {
     store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "fan".into(),
                 revision: None,
                 input: Default::default(),
@@ -131,6 +132,7 @@ fn a_dead_registered_worker_loses_its_lease_before_the_deadline() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "slow".into(),
                 revision: None,
                 input: Default::default(),

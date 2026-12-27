@@ -33,6 +33,7 @@ fn publish(store: &mut SqliteStore, document: Value, expected_revision: Option<i
 
 fn request(input: Value) -> StartRun {
     StartRun {
+        stop_after: None,
         workflow_id: "batched".into(),
         revision: None,
         idempotency_key: None,

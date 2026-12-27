@@ -716,6 +716,10 @@ pub(crate) fn enqueue_run(
         workflow_join::register(tx, run_id, &selected.workflow)?;
     }
     event(tx, run_id, None, "run.queued", now)?;
+    // Before the first step is looked at: what the run may run is decided by this.
+    if let Some(node) = &request.stop_after {
+        crate::workflow_stop_after::record(tx, run_id, node, now)?;
+    }
     if replay_of.is_some() {
         event(tx, run_id, None, "run.replayed", now)?;
     }
@@ -750,9 +754,10 @@ impl SqliteStore {
             if let Some((run_id, revision, previous_input)) = prior {
                 if previous_input != input
                     || request.revision.is_some_and(|value| value != revision)
+                    || crate::workflow_stop_after::target(&tx, run_id)? != request.stop_after
                 {
                     return Err(Error::Conflict(
-                        "idempotency key already has another input or revision".into(),
+                        "idempotency key already has another input, revision or stop_after".into(),
                     ));
                 }
                 let pinned = self::revision(&tx, &request.workflow_id, Some(revision))?;
@@ -772,6 +777,9 @@ impl SqliteStore {
             return Err(Error::Invalid(
                 "plan mode does not execute workflows".into(),
             ));
+        }
+        if let Some(node) = &request.stop_after {
+            crate::workflow_stop_after::validate(&selected.workflow, node)?;
         }
         if open_run_count(&tx)? >= MAX_OPEN_RUNS {
             return Err(Error::Capacity);
@@ -801,8 +809,12 @@ impl SqliteStore {
                 "finish or cancel the source run before replay".into(),
             ));
         }
+        // A replay runs what the source run ran: one that stopped after a
+        // node stops after it again.
+        let stop_after = crate::workflow_stop_after::target(&self.connection, id)?;
         self.submit_run(
             StartRun {
+                stop_after,
                 workflow_id,
                 revision: Some(revision),
                 input: decode(&input)?,
@@ -878,6 +890,8 @@ impl ExecutionQueue for SqliteStore {
         let (workflow_id, number, state, created_ms, finished_ms, input, replay_of) =
             run_row(&tx, id)?;
         let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
+        let stop_after = crate::workflow_stop_after::target(&tx, id)?;
+        let not_run = crate::workflow_stop_after::not_run(&tx, id)?;
         let mut steps = Vec::new();
         let mut output = std::collections::BTreeMap::new();
         {
@@ -938,6 +952,7 @@ impl ExecutionQueue for SqliteStore {
                     output.insert(node_id.clone(), data.clone());
                 }
                 steps.push(StepView {
+                    not_run: not_run.contains(&node_id),
                     node_id,
                     state,
                     attempt,
@@ -951,8 +966,18 @@ impl ExecutionQueue for SqliteStore {
                 });
             }
         }
+        // What a run that stopped after a node produced is that node's
+        // output, not what the steps after it handed on.
+        if let Some(target) = &stop_after {
+            output = steps
+                .iter()
+                .filter(|step| &step.node_id == target)
+                .filter_map(|step| Some((step.node_id.clone(), step.output.clone()?)))
+                .collect();
+        }
         tx.commit()?;
         Ok(RunView {
+            stop_after,
             id,
             workflow_id,
             revision: number,

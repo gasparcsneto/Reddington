@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-pub(crate) const USAGE: &str = "usage: reddington run --workflow <FILE|ID> [--input JSON | --input-file PATH] [--attach FILE]... [--workspace ID] [--revision N] [--timeout SECONDS]";
+pub(crate) const USAGE: &str = "usage: reddington run --workflow <FILE|ID> [--input JSON | --input-file PATH] [--attach FILE]... [--workspace ID] [--revision N] [--stop-after NODE] [--timeout SECONDS]";
 pub(crate) const EXIT_SUCCEEDED: i32 = 0;
 pub(crate) const EXIT_FAILED: i32 = 1;
 pub(crate) const EXIT_TIMEOUT: i32 = 2;
@@ -31,6 +31,8 @@ pub(crate) struct Options {
     pub input: Payload,
     pub workspace: Option<String>,
     pub revision: Option<i64>,
+    /// Run this node and what leads to it, and nothing after it.
+    pub stop_after: Option<String>,
     pub timeout: Duration,
     /// Local files to put in the workspace File Vault and hand to the run as `input.attachments`.
     pub attachments: Vec<String>,
@@ -71,6 +73,7 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Error> {
     let mut input = None;
     let mut workspace = None;
     let mut revision = None;
+    let mut stop_after = None;
     let mut timeout = None;
     let mut attachments = Vec::new();
     let mut cursor = arguments.iter();
@@ -119,6 +122,15 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Error> {
                     return Err(duplicate());
                 }
             }
+            "--stop-after" => {
+                let node = value()?;
+                if !reddington::model::valid_id(&node) {
+                    return Err(invalid("--stop-after takes the id of a node"));
+                }
+                if stop_after.replace(node).is_some() {
+                    return Err(duplicate());
+                }
+            }
             "--attach" | "-a" => {
                 let path = value()?;
                 if path.is_empty() || attachments.contains(&path) {
@@ -150,6 +162,7 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Error> {
         input: input.unwrap_or_default(),
         workspace,
         revision,
+        stop_after,
         timeout: Duration::from_secs(timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS)),
         attachments,
     })
@@ -294,6 +307,7 @@ pub(crate) async fn execute(
         let input = attach(s, &options, &workflow_id)?;
         let admission = s.submit(
             StartRun {
+                stop_after: options.stop_after.clone(),
                 workflow_id,
                 input,
                 idempotency_key: None,

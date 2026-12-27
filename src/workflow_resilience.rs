@@ -342,12 +342,15 @@ pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) ->
     })?;
     let steps = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     drop(statement);
+    let not_run = crate::workflow_stop_after::not_run(tx, run)?;
     for (node_id, state, attempt, output, failure, chosen_branch) in steps {
         let Some(node) = workflow.node(&node_id) else {
             continue;
         };
         let status = match state.as_str() {
             "skipped" => "skipped",
+            // Outside what the run was asked for: nothing ran at this node.
+            "succeeded" if not_run.contains(&node_id) => "skipped",
             "dead_letter" => "error",
             "succeeded" => {
                 let planned = output

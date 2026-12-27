@@ -42,6 +42,7 @@ fn submit(store: &mut reddington::sqlite::SqliteStore, id: &str) -> i64 {
     store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: id.into(),
                 revision: None,
                 idempotency_key: None,
@@ -145,6 +146,7 @@ fn plan_mode_returns_a_dry_run_and_refuses_execution() {
     assert!(matches!(
         store.submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "plan-llm".into(),
                 revision: None,
                 idempotency_key: None,

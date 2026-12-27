@@ -908,6 +908,10 @@ pub struct StartRun {
     pub input: Payload,
     pub idempotency_key: Option<String>,
     pub revision: Option<i64>,
+    /// Run this node and what leads to it, and nothing else: every other
+    /// step is settled without running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_after: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -921,6 +925,10 @@ pub struct Admission {
 pub struct StepView {
     pub node_id: String,
     pub state: String,
+    /// The step was outside what the run was asked for (`stop_after`): it
+    /// handed on what it received and its node did not run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_run: bool,
     pub attempt: u32,
     pub output: Option<Payload>,
     pub failure: Option<String>,
@@ -954,6 +962,9 @@ pub struct RunSummary {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunView {
     pub id: i64,
+    /// The node the run was asked to stop after, if it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_after: Option<String>,
     pub workflow_id: String,
     pub revision: i64,
     pub state: String,

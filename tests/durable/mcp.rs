@@ -28,6 +28,7 @@ fn document() -> Workflow {
 
 fn request() -> StartRun {
     StartRun {
+        stop_after: None,
         workflow_id: document().id,
         ..admission(Some("same"))
     }

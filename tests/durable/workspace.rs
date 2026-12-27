@@ -179,6 +179,7 @@ fn memory_nodes_write_and_plan_without_mutating() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "mem-write".into(),
                 revision: None,
                 idempotency_key: None,
@@ -210,6 +211,7 @@ fn memory_nodes_write_and_plan_without_mutating() {
         store
             .submit(
                 StartRun {
+                    stop_after: None,
                     workflow_id: "mem-plan".into(),
                     revision: None,
                     idempotency_key: None,
