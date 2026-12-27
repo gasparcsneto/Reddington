@@ -28,10 +28,7 @@ pub fn routes() -> Router<Store> {
             "/api/chat/sessions/{id}/harness",
             get(state).patch(set_mode),
         )
-        .route(
-            "/api/chat/sessions/{id}/harness/events",
-            get(events),
-        )
+        .route("/api/chat/sessions/{id}/harness/events", get(events))
         .route(
             "/api/chat/sessions/{id}/harness/permissions/{request_id}",
             post(answer),
@@ -115,7 +112,10 @@ impl Window {
         if after > self.tail {
             return Err(Error::Invalid("event cursor is ahead of this turn".into()));
         }
-        let first = self.events.front().map_or(self.tail + 1, |event| event.sequence);
+        let first = self
+            .events
+            .front()
+            .map_or(self.tail + 1, |event| event.sequence);
         Ok(json!({
             "next": self.tail,
             "gap": after + 1 < first,
@@ -182,7 +182,12 @@ impl Turn {
             background,
         };
         let mut turns = turns().lock().unwrap();
-        let record = background && turns.values().filter(|active| active.window.is_some()).count() < MAX_WINDOWS;
+        let record = background
+            && turns
+                .values()
+                .filter(|active| active.window.is_some())
+                .count()
+                < MAX_WINDOWS;
         if let Some(active) = turns.get_mut(&self.thread) {
             active.live = Some(live.clone());
             active.window = record.then(Window::default);
@@ -191,8 +196,12 @@ impl Turn {
     }
 
     fn emit(&self, sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
-        if let Some(window) = turns().lock().unwrap()
-            .get_mut(&self.thread).and_then(|active| active.window.as_mut()) {
+        if let Some(window) = turns()
+            .lock()
+            .unwrap()
+            .get_mut(&self.thread)
+            .and_then(|active| active.window.as_mut())
+        {
             window.push(name, &payload);
         }
         let _ = sender.try_send(token_streams::event(name, payload));
@@ -681,7 +690,8 @@ async fn state(
         let background_stream = live
             .filter(|live| live.background && live.owner.active())
             .map(|live| live.stream_id.clone());
-        let event_replay = background_stream.is_some() && active.is_some_and(|active| active.window.is_some());
+        let event_replay =
+            background_stream.is_some() && active.is_some_and(|active| active.window.is_some());
         (active.is_some(), pending, background_stream, event_replay)
     };
     let mut response = json!({
@@ -738,9 +748,11 @@ async fn events(
     operator(&access, &identity)?;
     let turns = turns().lock().unwrap();
     let active = turns.get(&id).ok_or(Error::NotFound)?;
-    let live = active.live.as_ref().filter(|live|
-        live.background && live.owner.active() && live.stream_id == query.stream_id
-    ).ok_or(Error::NotFound)?;
+    let live = active
+        .live
+        .as_ref()
+        .filter(|live| live.background && live.owner.active() && live.stream_id == query.stream_id)
+        .ok_or(Error::NotFound)?;
     let window = active.window.as_ref().ok_or(Error::NotFound)?;
     let mut page = window.since(query.after)?;
     page["stream_id"] = json!(live.stream_id);
