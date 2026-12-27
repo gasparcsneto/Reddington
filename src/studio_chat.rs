@@ -737,6 +737,14 @@ impl SqliteStore {
         if let Some(text) = outputs().find_map(|output| reply_text(output, &ANSWER_KEYS)) {
             return text;
         }
+        // Converted and native model/agent nodes can store their answer
+        // under an explicitly configured field rather than a standard key.
+        // Use the revision this run actually used, never the current editor.
+        if let Ok(revision) = self.revision(&view.workflow_id, Some(view.revision))
+            && let Some(text) = declared_reply(&revision.workflow, view)
+        {
+            return text;
+        }
         if let Some(text) = outputs().find_map(|output| reply_text(output, &["prompt"])) {
             return text;
         }
@@ -745,6 +753,29 @@ impl SqliteStore {
         }
         format!("Workflow {} completed.", view.workflow_id)
     }
+}
+
+/// Look only at answer fields explicitly declared by executed model/agent
+/// nodes. Do not guess from arbitrary input fields or skipped steps.
+fn declared_reply(workflow: &crate::model::Workflow, view: &RunView) -> Option<String> {
+    view.steps.iter().rev().find_map(|step| {
+        if step.state != "succeeded" || step.not_run || step.restored {
+            return None;
+        }
+        let node = workflow.nodes.iter().find(|node| node.id == step.node_id)?;
+        if node.disabled {
+            return None;
+        }
+        let field = match node.kind {
+            crate::model::NodeKind::Llm => node.model.as_ref()?.output_key(),
+            crate::model::NodeKind::Agent => node.agent.as_ref()?.output_key(),
+            _ => return None,
+        };
+        if field == "prompt" {
+            return None;
+        }
+        reply_text(step.output.as_ref()?, &[field])
+    })
 }
 
 const ANSWER_KEYS: [&str; 6] = [
@@ -786,6 +817,35 @@ pub fn workflow_input_from_message(content: &str, attachments: &Value) -> Payloa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declared_model_reply_uses_the_executed_nodes_field_not_the_prompt() {
+        let workflow: crate::model::Workflow = serde_json::from_value(json!({
+            "schema_version": 32, "id": "custom-answer", "name": "Custom answer",
+            "nodes": [
+                {"id": "agent", "kind": "agent", "agent": {"provider_id": "example",
+                    "prompt": "calculate", "output_field": "output"}},
+                {"id": "skipped", "kind": "llm", "model": {"provider_id": "example",
+                    "prompt": "no", "output_field": "other"}}
+            ], "edges": []
+        }))
+        .unwrap();
+        let mut view: RunView = serde_json::from_value(json!({
+            "id": 1, "workflow_id": "custom-answer", "revision": 1,
+            "state": "succeeded", "created_ms": 1, "finished_ms": 2,
+            "replay_of": null, "input": {"prompt": "question"}, "output": {},
+            "steps": [
+                {"node_id": "agent", "state": "succeeded", "attempt": 1,
+                    "failure": null, "output": {"prompt": "question", "output": "computed"}},
+                {"node_id": "skipped", "state": "succeeded", "not_run": true, "attempt": 0,
+                    "failure": null, "output": {"prompt": "question", "other": "inherited"}}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(declared_reply(&workflow, &view), Some("computed".into()));
+        view.steps[0].not_run = true;
+        assert_eq!(declared_reply(&workflow, &view), None);
+    }
 
     #[test]
     fn a_reply_is_made_storable_instead_of_refused() {
