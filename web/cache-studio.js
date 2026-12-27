@@ -89,7 +89,7 @@ export function cacheStudio({ request, scoped, message }) {
     card.dataset.status = result.status || 'preview'
     card.replaceChildren()
     const heading = document.createElement('strong')
-    heading.textContent = `CACHE · ${status}`
+    heading.textContent = `CACHE PREVIEW · ${status}`
     const body = document.createElement('p')
     const key = result.cache_key || byId('cache-key-template')?.value || ''
     const hits = result.hit_count != null ? ` · hits ${result.hit_count}` : ''
@@ -102,15 +102,15 @@ export function cacheStudio({ request, scoped, message }) {
     const binding = readInspector()
     state.testing = true
     const preview = byId('cache-test-result')
-    if (preview) preview.textContent = 'Testing cache action…'
+    if (preview) preview.textContent = 'Previewing cache action…'
     try {
       const sample = byId('cache-sample-input')?.value.trim()
       let input = { query: 'phase27-cache', reply: 'Cached smart pipeline reply.' }
       if (sample) input = JSON.parse(sample)
-      const result = await request(scoped('/api/nodes/cache/test'), { ...binding, input })
+      const result = await request(scoped('/api/nodes/cache/test'), { ...binding, input, apply: false })
       renderPreview(result)
       const status = (result.status || '').toUpperCase()
-      message(`Cache ${status || 'preview'} ready.`)
+      message(`Cache preview: ${status || 'ready'}. No changes saved.`)
       return result
     } finally {
       state.testing = false

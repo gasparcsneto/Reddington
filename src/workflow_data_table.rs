@@ -175,6 +175,9 @@ impl DataTableBinding {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct DataTableTestRequest {
+    /// Explicitly apply the action instead of rolling back the preview.
+    #[serde(default)]
+    pub apply: bool,
     #[serde(default)]
     pub workspace_id: Option<String>,
     #[serde(default)]
@@ -525,14 +528,27 @@ impl SqliteStore {
         let workspace_id = resolve_workspace_id(request.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
         crate::model::validate_payload(&request.input)?;
-        apply_data_table(
-            self,
-            &request.binding(),
-            &request.input,
-            &workspace_id,
-            None,
-            false,
-        )
+        let action = |store: &mut Self| {
+            let mut output = apply_data_table(
+                store,
+                &request.binding(),
+                &request.input,
+                &workspace_id,
+                None,
+                false,
+            )?;
+            output.insert(
+                "test_mode".into(),
+                json!(if request.apply { "apply" } else { "preview" }),
+            );
+            crate::model::validate_payload(&output)?;
+            Ok(output)
+        };
+        if request.apply {
+            action(self)
+        } else {
+            self.preview_node(action)
+        }
     }
 
     pub fn execute_data_table_claim(

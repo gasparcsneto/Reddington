@@ -101,6 +101,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "mode": "set",
                     "namespace": "phase27",
                     "key_template": "{{input.query}}",
@@ -118,6 +119,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "mode": "get",
                     "namespace": "phase27",
                     "key_template": "{{input.query}}",
@@ -137,6 +139,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "mode": "get",
                     "namespace": "phase27",
                     "key_template": "{{input.query}}",
@@ -152,6 +155,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "mode": "get",
                     "namespace": "phase27",
                     "key_template": "{{input.query}}",

@@ -172,6 +172,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "table_name": "research_crm",
                     "operation": "upsert",
                     "key_field": "url",
@@ -198,6 +199,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "table_name": "research_crm",
                     "operation": "count",
                     "limit": 50,
@@ -211,6 +213,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "table_name": "research_crm",
                     "operation": "query",
                     "filter_field": "url",
@@ -226,6 +229,7 @@ def main():
                 method="POST",
                 payload={
                     "workspace_id": WORKSPACE,
+                    "apply": True,
                     "table_name": "research_crm",
                     "operation": "delete",
                     "filter_field": "url",

@@ -41,11 +41,13 @@ async fn test_data_table(
         request.workspace_id =
             crate::studio_live_api::query_value(query.as_deref(), "workspace_id");
     }
+    let test_mode = if request.apply { "apply" } else { "preview" };
     let started = Instant::now();
     match db(store, move |store| store.test_data_table_node(&request)).await {
         Ok(output) => {
             let mut body = json!({
                 "ok": true,
+                "test_mode": test_mode,
                 "table_id": output.get("table_id").cloned().unwrap_or(json!(null)),
                 "table_name": output.get("table_name").cloned().unwrap_or(json!(null)),
                 "operation": output.get("operation").cloned().unwrap_or(json!(null)),
@@ -62,6 +64,7 @@ async fn test_data_table(
         }
         Err(error) => Ok(Json(json!({
             "ok": false,
+            "test_mode": test_mode,
             "error": error.0.to_string(),
             "duration_ms": started.elapsed().as_millis() as u64,
         }))),
