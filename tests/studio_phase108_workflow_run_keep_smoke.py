@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 from server_harness import launch, test_binary
 from studio_phase60_stop_and_respond_smoke import call, chain, save, step, transform, wait_run
-from studio_phase100_run_keep_time_smoke import in_files, protection, query
+from studio_phase100_run_keep_time_smoke import in_files, left_files, protection, query
 from studio_phase105_run_keep_count_smoke import expired, retention_passes, wait_expired
 
 NAMES = ("REDDINGTON_RETAIN_RUN_COUNT", "REDDINGTON_RETAIN_RUN_DAYS", "REDDINGTON_RETAIN_CHAT_DAYS",
@@ -129,7 +129,7 @@ def main():
                 assert gone["state"] == "succeeded" and len(gone["steps"]) == 2, gone
                 assert gone["expired_ms"] >= now and gone["input"] == {} and gone["output"] == {}, gone
                 assert all(item["output"] is None for item in gone["steps"]), gone
-                assert not in_files(database, "PRIVATE-OLD")
+                assert left_files(database, "PRIVATE-OLD")
                 stopped = call(base, f"/api/runs/{failed['id']}")
                 assert stopped["state"] == "dead_letter" and stopped["expired_ms"] >= now and stopped["input"] == {}, stopped
                 assert all(item.get("failure") in (None, "") or "PRIVATE" not in json.dumps(item) for item in stopped["steps"]), stopped
@@ -168,7 +168,7 @@ def main():
                 # Not before its minute, and within a few janitor passes after it.
                 assert 60_000 <= went_ms - (now - 48_000) < 75_000, went_ms - (now - 48_000)
                 report["at_its_minute_ms"] = went_ms - (now - 48_000)
-                assert not in_files(database, "PRIVATE-SOON")
+                assert left_files(database, "PRIVATE-SOON")
                 # The run that ended during the test is inside its minute; the slow workflow's and the others stay.
                 still = expired(database)
                 assert still == sorted([old["id"], failed["id"], soon["id"]]), still

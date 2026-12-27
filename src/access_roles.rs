@@ -111,6 +111,8 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/mcp", Editor, Editor),
     ("/api/effects", Viewer, Owner),
     ("/api/system", Viewer, Owner),
+    // The description of the API: anyone who may read may read it.
+    ("/api/openapi.json", Viewer, Owner),
 ];
 
 /// The least role that may call `method` on the matched route pattern.
@@ -272,6 +274,7 @@ mod tests {
         // Tools over MCP run workflows: an editor, whatever the method.
         assert_eq!(required_role("POST", "/mcp"), Editor);
         assert_eq!(required_role("GET", "/mcp"), Editor);
+        assert_eq!(required_role("GET", "/api/openapi.json"), Viewer);
         assert_eq!(required_role("POST", "/mcpx"), Owner);
     }
 }

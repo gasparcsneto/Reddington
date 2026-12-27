@@ -20,6 +20,7 @@ mod memory_semantic_api;
 mod memory_sharing_api;
 mod model_discovery_api;
 mod model_providers_api;
+mod openapi_api;
 mod permission_api;
 mod profile_goals_api;
 mod profile_inference;
@@ -1690,6 +1691,7 @@ fn app(
         .merge(workspace_knowledge_api::routes())
         .merge(published_apps_api::management_routes())
         .merge(mcp_server_api::management_routes())
+        .merge(openapi_api::routes())
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
         .merge(workflow_code_api::routes())
