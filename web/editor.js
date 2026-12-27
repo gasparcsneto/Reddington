@@ -307,7 +307,6 @@ const explorer = visualExplorer({
   renderTests: host => {
     workflowTestLab?.refresh().then(() => workflowTestLab.renderExplorer(host)).catch(() => workflowTestLab?.renderExplorer(host))
   },
-  onOpenAudit: () => audit?.refresh(document.getElementById('explorer-list')),
   renderAudit: host => audit?.refresh(host),
   onOpenIntegrations: () => integrations?.refresh(document.getElementById('explorer-list')),
   renderIntegrations: host => integrations?.refresh(host),
@@ -558,7 +557,12 @@ preflight = preflightHealth({
   message,
 })
 agentStepTrace = agentTrace({ request })
-audit = auditFeed({ request, scoped })
+audit = auditFeed({
+  request,
+  scoped,
+  isActive: host => host.id !== 'explorer-list' ||
+    document.querySelector('#explorer-tabs button[aria-pressed="true"]')?.textContent === 'Audit',
+})
 integrations = integrationsHub({
   request,
   scoped,

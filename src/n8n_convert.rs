@@ -1998,7 +1998,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         known.contains(edge["from"].as_str().unwrap_or(""))
             && known.contains(edge["to"].as_str().unwrap_or(""))
     });
-    let workflow = json!({
+    let mut workflow = json!({
         "schema_version": needed_schema(&converted),
         "id": slug(name),
         "name": name.chars().take(120).collect::<String>(),
@@ -2006,6 +2006,21 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         "nodes": converted,
         "edges": edges,
     });
+    // The time one execution may take, where the n8n workflow's settings give one.
+    if let Some(seconds) = source
+        .pointer("/settings/executionTimeout")
+        .and_then(Value::as_f64)
+        .filter(|seconds| *seconds >= 1.0)
+    {
+        let most = f64::from(crate::run_limits::MAX_SECONDS);
+        workflow["limits"] = json!({ "max_seconds": seconds.min(most) as u32 });
+        if seconds > most {
+            pending.push(
+                json!({ "node": "(workflow settings)", "type": "executionTimeout",
+                "reason": "timeout above 7 days lowered to 7 days" }),
+            );
+        }
+    }
     let validation = serde_json::from_value::<Workflow>(workflow.clone())
         .map_err(|error| error.to_string())
         .and_then(|parsed| {
@@ -2053,6 +2068,49 @@ mod tests {
 
     fn export(nodes: Vec<Value>, wires: Vec<(String, Value)>) -> Value {
         json!({ "name": "Converted", "nodes": nodes, "connections": Value::Object(wires.into_iter().collect()) })
+    }
+
+    #[test]
+    fn the_execution_timeout_becomes_the_time_ceiling() {
+        let flow = |timeout: Value| {
+            let mut source = export(
+                vec![
+                    n8n("manualTrigger", "Go", json!({})),
+                    n8n("noOp", "Pass", json!({})),
+                ],
+                vec![wire("Go", &[&["Pass"]])],
+            );
+            source["settings"] = json!({ "executionTimeout": timeout });
+            convert_n8n(&source).unwrap()
+        };
+        let timed = flow(json!(3600));
+        assert_eq!(timed["workflow"]["limits"], json!({ "max_seconds": 3600 }));
+        assert_eq!(timed["report"]["valid"], json!(true), "{}", timed["report"]);
+        // n8n writes -1 for "no timeout"; that, zero and text set nothing.
+        for none in [json!(-1), json!(0), json!("3600"), Value::Null] {
+            assert!(
+                flow(none.clone())["workflow"].get("limits").is_none(),
+                "{none}"
+            );
+        }
+        // Longer than this system allows: lowered, and said so.
+        let long = flow(json!(2_592_000));
+        assert_eq!(
+            long["workflow"]["limits"],
+            json!({ "max_seconds": 604_800 })
+        );
+        assert_eq!(long["report"]["valid"], json!(true));
+        assert!(
+            long["report"]["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["type"] == json!("executionTimeout"))
+        );
+        // No settings at all: no ceiling.
+        let plain =
+            convert_n8n(&export(vec![n8n("manualTrigger", "Go", json!({}))], vec![])).unwrap();
+        assert!(plain["workflow"].get("limits").is_none());
     }
 
     fn find<'a>(converted: &'a Value, id: &str) -> &'a Value {

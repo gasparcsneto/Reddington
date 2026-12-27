@@ -5,7 +5,7 @@
 //! code. Secrets are never accepted on the command line: nodes keep resolving
 //! credentials from `api_key_env` names at execution time.
 
-use super::{Store, db, now_ms, work};
+use super::{Store, db, now_ms, watch_run_time, work};
 use reddington::model::{Error, Payload, Publication, RunView, StartRun, Workflow};
 use reddington::ports::{ExecutionQueue, WorkflowStore};
 use reddington::studio_workspaces::DEFAULT_WORKSPACE;
@@ -320,6 +320,7 @@ pub(crate) async fn execute(
     .await
     .map_err(|error| error.0)?;
     let worker = tokio::spawn(work(store.clone(), worker_id));
+    let time_watch = tokio::spawn(watch_run_time(store.clone()));
     let deadline = Instant::now() + timeout;
     let (view, code): (RunView, i32) = loop {
         let view = db(store.clone(), move |s| s.run(run_id))
@@ -346,6 +347,7 @@ pub(crate) async fn execute(
         tokio::time::sleep(POLL).await;
     };
     worker.abort();
+    time_watch.abort();
     let encoded = serde_json::to_string_pretty(&view)
         .map_err(|error| invalid(format!("cannot encode run view: {error}")))?;
     println!("{encoded}");

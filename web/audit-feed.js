@@ -20,7 +20,8 @@ function formatTime(value) {
   }
 }
 
-export function auditFeed({ request, scoped = path => path }) {
+export function auditFeed({ request, scoped = path => path, isActive = () => true }) {
+  let generation = 0
   const state = { entityType: '', query: '', events: [], members: [], actor: '', note: '' }
 
   function download(filename, content, type) {
@@ -208,15 +209,23 @@ export function auditFeed({ request, scoped = path => path }) {
   }
 
   async function refresh(host) {
+    const current = ++generation
+    // The explorer reuses its list for every tab. Never paint a stale response
+    // over another tab, or let an older search replace a newer one.
+    const canPaint = () => host && current === generation && isActive(host)
     try {
       const payload = await fetchEvents('json')
+      const members = (await request('/api/access/members', undefined, 'GET').catch(() => null))?.members ?? []
+      const actor = members.length && !state.actor
+        ? (await request('/api/access', undefined, 'GET').catch(() => null))?.actor ?? ''
+        : state.actor
+      if (!canPaint()) return
       state.events = payload.events ?? []
-      // Only the owner can list members; with sign-in off the list is empty.
-      state.members = (await request('/api/access/members', undefined, 'GET').catch(() => null))?.members ?? []
-      if (state.members.length && !state.actor) state.actor = (await request('/api/access', undefined, 'GET').catch(() => null))?.actor ?? ''
+      state.members = members
+      state.actor = actor
       render(host)
     } catch (error) {
-      if (!host) return
+      if (!canPaint()) return
       host.replaceChildren()
       const message = document.createElement('p')
       message.className = 'explorer-empty'
