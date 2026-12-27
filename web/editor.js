@@ -48,6 +48,7 @@ import { notificationsFeed } from './notifications-feed.js'
 import { runDiff } from './run-diff.js'
 import { cacheStudio } from './cache-studio.js'
 import { curlImport } from './curl-import.js'
+import { describePages, fillPagination, readPagination, showPaginationFields } from './http-pagination.js'
 import { cacheManager } from './cache-manager.js'
 import { webExtractStudio } from './web-extract-studio.js'
 import { edgeInsert } from './edge-insert.js'
@@ -420,6 +421,7 @@ notifyNode = notifyStudio({ request, scoped, message })
 notifications = notificationsFeed({ request, scoped, message })
 cacheNode = cacheStudio({ request, scoped, message })
 curlNode = curlImport({ request, commit: () => storeInspector(), message })
+byId('http-page-mode')?.addEventListener('change', showPaginationFields)
 cacheStore = cacheManager({ request, scoped, message })
 webExtractNode = webExtractStudio({ request, scoped, message })
 dataTableNode = dataTableStudio({ request, scoped, message })
@@ -2128,6 +2130,7 @@ function fillHttpInspector(node) {
   byId('http-auth-env').value = binding.auth_env_var ?? ''
   byId('http-timeout').value = binding.timeout_ms ?? 10000
   byId('http-allow-private').checked = Boolean(binding.allow_private_hosts)
+  fillPagination(binding.pagination)
   credentials?.fillInspector('http', binding.credential_profile_id)
 }
 
@@ -2152,6 +2155,8 @@ function storeHttp() {
   if (auth) next.auth_env_var = auth
   const credential = byId('http-credential-profile')?.value.trim()
   if (credential) next.credential_profile_id = credential
+  const pagination = readPagination()
+  if (pagination) next.pagination = pagination
   if (JSON.stringify(node.http) !== JSON.stringify(next)) ergonomics?.record()
   node.http = next
   bumpSchema(14)
@@ -2460,8 +2465,9 @@ function renderHttpTrace(node) {
     return
   }
   const step = state.runView?.steps?.find(item => item.node_id === node.id)
+  const pages = describePages(step?.output)
   panel.textContent = step
-    ? JSON.stringify({ state: step.state, output: step.output, failure: step.failure }, null, 2)
+    ? (pages ? pages + '\n' : '') + JSON.stringify({ state: step.state, output: step.output, failure: step.failure }, null, 2)
     : 'Select a run to inspect this HTTP node.'
 }
 

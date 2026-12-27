@@ -20,6 +20,7 @@ pub mod expression_filters;
 pub mod harness;
 pub mod hermes;
 pub mod history_retention;
+pub mod http_pagination;
 pub mod integrations_hub;
 pub mod mcp_approval;
 pub mod mcp_connectors;

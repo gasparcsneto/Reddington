@@ -90,6 +90,9 @@ pub struct HttpBinding {
     pub timeout_ms: u64,
     #[serde(default)]
     pub allow_private_hosts: bool,
+    /// Ask for page after page and hand on the items of all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pagination: Option<crate::http_pagination::Pagination>,
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +178,9 @@ impl HttpBinding {
         crate::credential_profiles::validate_optional_profile_id(
             self.credential_profile_id.as_deref(),
         )?;
+        if let Some(pagination) = &self.pagination {
+            pagination.validate(self.method)?;
+        }
         Ok(())
     }
 }
@@ -303,7 +309,7 @@ fn append_query(url: &str, params: &BTreeMap<String, String>) -> String {
     encoded
 }
 
-fn urlencoding(value: &str) -> String {
+pub(crate) fn urlencoding(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
@@ -384,6 +390,9 @@ pub fn preview_output(node: &Node, prepared: &PreparedHttp, mut input: Payload) 
         input.insert("auth_env_var".into(), json!(name));
     }
     input.insert("headers_subset".into(), redact_headers(&prepared.headers));
+    if let Some(pagination) = node.http.as_ref().and_then(|http| http.pagination.as_ref()) {
+        input.insert("pagination".into(), pagination.summary());
+    }
     crate::model::validate_payload(&input)?;
     Ok(input)
 }
@@ -654,6 +663,45 @@ mod tests {
             "allow_private_hosts": true
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn pagination_is_checked_with_the_binding_and_shown_in_a_plan() {
+        let paged = |method: &str, pagination: Value| -> Result<HttpBinding> {
+            let binding: HttpBinding = serde_json::from_value(json!({
+                "method": method, "url": "https://api.example.com/items", "pagination": pagination
+            }))
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+            binding.validate().map(|()| binding)
+        };
+        let by_page = json!({ "mode": "page_number", "param": "page" });
+        let binding = paged("GET", by_page.clone()).unwrap();
+        assert!(paged("POST", by_page.clone()).is_ok());
+        assert!(paged("DELETE", by_page.clone()).is_err());
+        assert!(paged("GET", json!({ "mode": "page_number" })).is_err());
+        assert!(paged("GET", json!({ "mode": "sideways" })).is_err());
+        // What is saved reads back the same, and a node without it has no such key.
+        assert_eq!(
+            serde_json::to_value(&binding).unwrap()["pagination"],
+            json!({ "mode": "page_number", "param": "page", "max_pages": 10 })
+        );
+        assert!(
+            serde_json::to_value(self::tests::binding())
+                .unwrap()
+                .get("pagination")
+                .is_none()
+        );
+        // A plan says that the step would page.
+        let node: Node = serde_json::from_value(json!({
+            "id": "fetch", "kind": "http", "http": serde_json::to_value(&binding).unwrap()
+        }))
+        .unwrap();
+        let prepared = resolve_request(&binding, &BTreeMap::new(), &Payload::new()).unwrap();
+        let planned = preview_output(&node, &prepared, Payload::new()).unwrap();
+        assert_eq!(
+            planned["pagination"],
+            json!({ "mode": "page_number", "max_pages": 10 })
+        );
     }
 
     #[test]
