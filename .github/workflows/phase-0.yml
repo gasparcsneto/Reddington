@@ -243,4 +243,6 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: Audit the Studio's critical flows in a browser
-        run: python3 tests/studio_release_e2e.py
+        run: |
+          python3 tests/studio_release_e2e.py
+          python3 tests/studio_phase94_multi_selection_smoke.py

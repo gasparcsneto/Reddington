@@ -277,8 +277,9 @@ are not the result of a call carry `simulated: true`. Still open:
   that one night; no zone in use today does this.
 
 ### Limits of the node controls (Phase 77)
-- One node at a time: there is no selection of several nodes, so duplicate,
-  copy and paste do not carry a group of nodes or the connections between them.
+- Phase 94 adds modifier-click and select-all for moving several nodes together.
+  Duplicate, copy, paste and delete still work on one node, not a selected group;
+  rectangular selection and group-to-subworkflow are not implemented.
 - Every node needs one node before it, so a copy cannot be left unconnected as
   in n8n: a duplicate hangs from the same node as its original and a pasted
   node from the selected one.

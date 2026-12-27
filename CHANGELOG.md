@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Select and move multiple canvas nodes (Phase 94)
+- Shift/Ctrl/Cmd-click toggles membership; Select All Nodes and Ctrl/Cmd+A (canvas focus) select the whole graph. Drag or Alt-arrow moves selected nodes with one shared delta, preserving spacing; each drag is one undo operation. Escape returns to the primary node. Inspector and individual node operations remain single-node; group copy/delete and rectangular selection are not implemented. Selection is not persisted and no schema changes.
+
 ### Keep inline media extraction previews out of the vault (Phase 93)
 - Inline media tests now use the same bounded extraction and redaction without saving a file or ingesting knowledge. Inline results are marked `preview_only`, with no reusable file id, attachment or image URL. Image preview metadata still requires a recognized MIME-matching header. Existing file-id tests, explicit uploads and workflow media execution remain unchanged.
 - Inline extraction runs off the shared store lock with at most two simultaneous previews. Excess calls are refused rather than queued. No schema change.

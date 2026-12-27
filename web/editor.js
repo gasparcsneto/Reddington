@@ -74,7 +74,7 @@ const byId = (id) => document.getElementById(id)
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
-const state = { doc: null, revision: null, selected: null, dirty: false, run: null, stream: null, traces: [] }
+const state = { doc: null, revision: null, selected: null, selection: new Set(), dirty: false, run: null, stream: null, traces: [] }
 const schedules = workflowSchedules(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const webhooks = workflowWebhooks(request, () => ({ id: state.doc?.id, revision: state.revision }))
 const providers = modelProviders(request)
@@ -971,14 +971,82 @@ function typingInNodeEditor() {
   return Boolean(active?.matches?.('input, textarea, select') && byId('node-editor-modal')?.contains(active))
 }
 
-function select(node) {
-  if (state.selected === node.id) return
-  storeInspector()
-  state.selected = node.id
+// Selection is local canvas state, not part of a workflow document. The
+// primary node owns the inspector; the others move with it.
+function selectOnlyId(id) {
+  state.selected = id
+  state.selection = new Set(id ? [id] : [])
+}
+
+function paintSelection() {
   for (const element of graph.children) {
-    element.setAttribute('aria-pressed', String(element.dataset.node === node.id))
+    const id = element.dataset.node
+    if (!id) continue
+    element.setAttribute('aria-pressed', String(state.selection.has(id)))
+    element.dataset.primarySelected = String(id === state.selected)
   }
-  renderInspector()
+}
+
+function select(node, { additive = false, keepGroup = false } = {}) {
+  let next = new Set(state.selection)
+  let primary = node.id
+  if (additive) {
+    if (next.has(node.id)) {
+      // The inspector has always required one active node.
+      if (next.size === 1) return
+      next.delete(node.id)
+      primary = state.selected === node.id ? [...next].at(-1) : state.selected
+    } else {
+      next.add(node.id)
+    }
+  } else if (!keepGroup || !next.has(node.id)) {
+    next = new Set([node.id])
+  }
+  const changed = state.selected !== primary
+  if (changed) storeInspector()
+  state.selected = primary
+  state.selection = next
+  paintSelection()
+  if (changed) renderInspector()
+  if (additive) message(`${next.size} node(s) selected. Drag to move them together.`)
+}
+
+function selectAllNodes() {
+  if (!state.doc?.nodes.length) return
+  if (!state.selected) selectOnlyId(state.doc.nodes[0].id)
+  state.selection = new Set(state.doc.nodes.map(node => node.id))
+  paintSelection()
+  message(`${state.selection.size} node(s) selected. Drag to move them together.`)
+}
+
+function singleNodeAction() {
+  if (state.selection.size > 1) throw new Error('Select one node for this action. Multiple selection is for moving nodes together.')
+}
+
+// Compute one bounded delta for the selection, not one clamp per node. A
+// group reaching a canvas edge retains its relative positions.
+function moveSelectedNodes(origins, dx, dy) {
+  if (origins.length === 1) {
+    const { node, element, before } = origins[0]
+    moveNode(element, node, before.x + dx, before.y + dy)
+    return
+  }
+  const xs = origins.map(item => item.before.x)
+  const ys = origins.map(item => item.before.y)
+  const boundedX = Math.max(Math.min(0, 8 - Math.min(...xs)), Math.min(Math.max(0, 1138 - Math.max(...xs)), Math.round(dx)))
+  const boundedY = Math.max(Math.min(0, 8 - Math.min(...ys)), Math.min(Math.max(0, 730 - Math.max(...ys)), Math.round(dy)))
+  for (const { node, element, before } of origins) {
+    node.position = { x: before.x + boundedX, y: before.y + boundedY }
+    place(element, node)
+  }
+  drawWires()
+  markDirty()
+}
+
+function selectedOrigins() {
+  const elements = new Map([...graph.querySelectorAll('.graph-node')].map(element => [element.dataset.node, element]))
+  return state.doc.nodes.filter(node => state.selection.has(node.id) && elements.has(node.id))
+    .map(node => ({ node, element: elements.get(node.id), before: { ...point(node) } }))
 }
 
 function draw() {
@@ -991,7 +1059,8 @@ function draw() {
     element.dataset.node = node.id
     element.dataset.kind = node.kind
     if (node.disabled) element.dataset.deactivated = 'true'
-    element.setAttribute('aria-pressed', String(node.id === state.selected))
+    element.setAttribute('aria-pressed', String(state.selection.has(node.id)))
+    element.dataset.primarySelected = String(node.id === state.selected)
     const name = document.createElement('strong')
     name.textContent = node.id
     const kind = document.createElement('span')
@@ -1272,29 +1341,45 @@ function draw() {
       }
     }
     place(element, node)
-    element.addEventListener('click', action(() => {
-      select(node)
-      if (node.kind === 'human_input') humanInput?.openTaskForNode(node.id)
+    let dragged = false
+    element.addEventListener('click', action((event) => {
+      // Pointer capture sends a click after dragging; do not collapse the
+      // group then. A synthetic click from a hover action still selects one.
+      if (dragged && event.detail > 0) {
+        dragged = false
+        return
+      }
+      const additive = event.shiftKey || event.metaKey || event.ctrlKey
+      select(node, { additive })
+      if (!additive && node.kind === 'human_input') humanInput?.openTaskForNode(node.id)
     }))
-    element.addEventListener('keydown', (event) => {
+    element.addEventListener('keydown', action((event) => {
       const direction = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }
       if (!event.altKey || !direction[event.key]) return
       event.preventDefault()
-      const [x, y] = direction[event.key]
-      const current = point(node)
-      moveNode(element, node, current.x + x, current.y + y)
-    })
-    element.addEventListener('pointerdown', action((start) => {
-      // Buttons drawn on the node keep their own clicks: capturing the pointer here would retarget them to the node.
-      if (start.button !== 0 || start.target.closest('.port, .node-leaf-add, .node-hover-actions') || spacePan) return
-      const before = point(node)
+      select(node, { keepGroup: true })
       ergonomics?.record()
-      select(node)
+      const [x, y] = direction[event.key]
+      moveSelectedNodes(selectedOrigins(), x, y)
+    }))
+    element.addEventListener('pointerdown', action((start) => {
+      // Modified clicks toggle membership rather than starting a drag. Buttons
+      // drawn on the node keep their own clicks, and Space still pans.
+      dragged = false
+      if (start.button !== 0 || start.shiftKey || start.metaKey || start.ctrlKey
+        || start.target.closest('.port, .node-leaf-add, .node-hover-actions') || spacePan) return
+      select(node, { keepGroup: true })
+      const origins = selectedOrigins()
       element.setPointerCapture(start.pointerId)
       element.onpointermove = (move) => {
         const dx = (move.clientX - start.clientX) / view.scale
         const dy = (move.clientY - start.clientY) / view.scale
-        if (Math.abs(dx) + Math.abs(dy) > 4) moveNode(element, node, before.x + dx, before.y + dy)
+        if (!dragged && Math.abs(dx) + Math.abs(dy) <= 4) return
+        if (!dragged) {
+          ergonomics?.record()
+          dragged = true
+        }
+        moveSelectedNodes(origins, dx, dy)
       }
       element.onlostpointercapture = () => { element.onpointermove = null }
     }))
@@ -1725,7 +1810,7 @@ function applyGeneratedWorkflow(workflow) {
     permission_mode: workflow.permission_mode ?? state.doc?.permission_mode ?? 'auto',
   }
   state.doc = next
-  state.selected = next.nodes[0]?.id ?? null
+  selectOnlyId(next.nodes[0]?.id ?? null)
   byId('workflow-name').value = next.name
   byId('permission-mode').value = next.permission_mode ?? 'auto'
   markDirty()
@@ -1740,7 +1825,7 @@ function pinReplayOutput(nodeId, output) {
   ergonomics?.record()
   node.pinned_output = output
   node.pin_enabled = true
-  state.selected = node.id
+  selectOnlyId(node.id)
   markDirty()
   pinning?.fillInspector?.(node)
   draw()
@@ -1777,7 +1862,7 @@ function useDocument(doc, revision) {
   replay?.close()
   resilience.clear(graph)
   state.revision = revision
-  state.selected = doc.nodes[0]?.id ?? null
+  selectOnlyId(doc.nodes[0]?.id ?? null)
   state.dirty = false
   byId('workflow-name').value = doc.name
   byId('permission-mode').value = doc.permission_mode ?? 'auto'
@@ -2102,7 +2187,7 @@ byId('transform-operation')?.addEventListener('change', event => {
   if ((LIST_OPERATIONS.has(operation) || operation === 'merge_lists') && byId('transform-output').value.trim() === 'transformed') byId('transform-output').value = ''
   showTransformFields(operation)
   // The canvas is not redrawn while the node editor is open; keep the node's badge true.
-  const badge = document.querySelector('#nodes .graph-node[aria-pressed="true"] [data-badge="transform-operation"]')
+  const badge = document.querySelector('#nodes .graph-node[data-primary-selected="true"] [data-badge="transform-operation"]')
   if (badge) badge.textContent = operation
 })
 
@@ -2798,7 +2883,7 @@ function addTriggerNode(binding) {
     root.kind = 'trigger'
     root.trigger = binding
     delete root.fields
-    state.selected = root.id
+    selectOnlyId(root.id)
     markDirty()
     draw()
     return
@@ -3663,7 +3748,13 @@ window.addEventListener('keydown', (event) => {
     || document.querySelector('dialog[open]') || byId('node-editor-modal')?.dataset.open === 'true') return
   const key = event.key.toLowerCase()
   const withCommand = event.metaKey || event.ctrlKey
-  if (withCommand && !event.shiftKey && key === 'd') {
+  if (key === 'escape' && state.selection.size > 1) {
+    selectOnlyId(state.selected)
+    paintSelection()
+  } else if (withCommand && !event.shiftKey && key === 'a' && viewport.contains(event.target)) {
+    event.preventDefault()
+    selectAllNodes()
+  } else if (withCommand && !event.shiftKey && key === 'd') {
     event.preventDefault()
     action(duplicateNode)()
   } else if (withCommand && !event.shiftKey && key === 'c' && !String(window.getSelection() ?? '')) {
@@ -3691,7 +3782,9 @@ ergonomics = canvasErgonomics({
   getDoc: () => state.doc,
   restoreDoc: (doc) => {
     state.doc = doc
-    if (!doc.nodes.some(node => node.id === state.selected)) state.selected = doc.nodes[0]?.id ?? null
+    const ids = new Set(doc.nodes.map(node => node.id))
+    if (!ids.has(state.selected)) selectOnlyId(doc.nodes[0]?.id ?? null)
+    else state.selection = new Set([...state.selection].filter(id => ids.has(id)))
     renderInspector()
   },
   draw,
@@ -3744,7 +3837,8 @@ edgeInsertUi = edgeInsert({
   defaultConfig: defaultConfigForKind,
   bumpForKind,
   selectNode: (id) => {
-    state.selected = id
+    selectOnlyId(id)
+    paintSelection()
     renderInspector()
   },
   commit: () => storeInspector(),
@@ -3830,6 +3924,7 @@ async function collectPaletteItems() {
   const items = [
     { group: 'Actions', title: 'Run Live', hint: 'Save and execute the current workflow', keywords: ['run', 'execute'], run: () => executeWorkflow() },
     { group: 'Actions', title: 'Run Up To Selected Node', hint: 'Save and execute the selected node and what leads to it; nothing after it runs', keywords: ['run', 'execute', 'step', 'partial', 'until'], run: () => {
+      singleNodeAction()
       if (!selectedNode()) throw new Error('Select a node to run up to.')
       return executeWorkflow(selectedNode().id)
     } },
@@ -3888,6 +3983,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Deactivate or Activate Selected Node', hint: 'A run skips a deactivated node and hands on what it received (D)', keywords: ['deactivate', 'disable', 'activate', 'enable', 'skip', 'off'], run: action(toggleDeactivated) },
+    { group: 'Actions', title: 'Select All Nodes', hint: 'Move all nodes together; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
     { group: 'Actions', title: 'Duplicate Selected Node', hint: 'A copy on a branch of its own (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
     { group: 'Actions', title: 'Copy Selected Node', hint: 'Keep the node to paste here or in another workflow (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
     { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add the copied node after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
@@ -4051,6 +4147,7 @@ const CANNOT_COPY = ['manual', 'trigger', 'join', 'mcp_pure']
 const NODE_CLIPBOARD = 'reddington.node-clipboard'
 
 function toggleDeactivated() {
+  singleNodeAction()
   const node = selectedNode()
   if (!node) return
   if (CANNOT_DEACTIVATE.includes(node.kind)) {
@@ -4092,6 +4189,7 @@ function copyOfNode(node) {
 // A second node like the selected one, on a branch of its own from the same
 // node before it: the flow that was there is not changed.
 function duplicateNode() {
+  singleNodeAction()
   const node = selectedNode()
   if (!node) return
   if (CANNOT_COPY.includes(node.kind)) throw new Error('A trigger or a join cannot be duplicated.')
@@ -4103,7 +4201,7 @@ function duplicateNode() {
   ergonomics?.record()
   state.doc.nodes.push(copy)
   state.doc.edges.push(edgeFrom(incoming.from, copy.id, incoming.from_port, 'main'))
-  state.selected = copy.id
+  selectOnlyId(copy.id)
   markDirty()
   draw()
   message(`Duplicated ${node.id} as ${copy.id}, on a branch of its own.`)
@@ -4111,6 +4209,7 @@ function duplicateNode() {
 
 // Kept in this browser, so a node can be pasted into another workflow.
 function copyNode() {
+  singleNodeAction()
   const node = selectedNode()
   if (!node) return
   if (CANNOT_COPY.includes(node.kind)) throw new Error('A trigger or a join cannot be copied.')
@@ -4120,6 +4219,7 @@ function copyNode() {
 }
 
 function pasteNode() {
+  singleNodeAction()
   let held = null
   try { held = JSON.parse(localStorage.getItem(NODE_CLIPBOARD) ?? 'null') } catch { held = null }
   if (!held?.node?.kind) throw new Error('Nothing to paste: copy a node first.')
@@ -4197,7 +4297,7 @@ function addNode(config) {
   state.doc.nodes.push(node)
   if (node.kind === 'mcp_pure') state.doc.schema_version = 2
   state.doc.edges.push(edgeFrom(parent.id, node.id, undefined, node.inputs?.[0]))
-  state.selected = node.id
+  selectOnlyId(node.id)
   markDirty()
   draw()
 }
@@ -4707,6 +4807,7 @@ byId('add-mcp-node').onclick = action(() => {
   byId('mcp-node-text').focus()
 })
 byId('remove-node').onclick = action(() => {
+  singleNodeAction()
   const node = selectedNode()
   if (!node || node.kind === 'manual' || node.kind === 'trigger') return
   ergonomics?.record()
@@ -4717,7 +4818,7 @@ byId('remove-node').onclick = action(() => {
   state.doc.edges = incoming && node.kind !== 'join'
     ? edges.map(edge => edge.from === node.id ? edgeFrom(incoming.from, edge.to, incoming.from_port, edge.to_port) : edge)
     : edges.filter(edge => edge.from !== node.id)
-  state.selected = incoming?.from ?? state.doc.nodes.find(node => node.kind === 'manual' || node.kind === 'trigger').id
+  selectOnlyId(incoming?.from ?? state.doc.nodes.find(node => node.kind === 'manual' || node.kind === 'trigger').id)
   markDirty()
   draw()
 })
