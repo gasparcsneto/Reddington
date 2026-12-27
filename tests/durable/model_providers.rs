@@ -200,6 +200,7 @@ fn llm_workflow_validates_serializes_and_binds_a_registered_provider() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "ask-model".into(),
                 revision: None,
                 idempotency_key: None,

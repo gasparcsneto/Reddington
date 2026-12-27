@@ -493,7 +493,7 @@ Workspace mutations write `audit_events` without variable values, tokens, or env
 
 ## Phase 35 headless `reddington run`
 
-Phase 35 keeps schema-26 and SQLite `user_version` unchanged. `reddington run --workflow <FILE|ID> [--input JSON | --input-file PATH] [--workspace ID] [--revision N] [--timeout SECONDS]` publishes (when a file changed) and executes one workflow with the same queue, worker loop, budgets, dead-letter queue, audit log, and agent step traces as the Studio, then prints the run view as JSON. It honours `REDDINGTON_DB` / `REDDINGTON_DATA_DIR`, so runs, notifications, cache entries, data-table rows, and pending human tasks produced from a terminal or CI appear in the Studio on the same database.
+Phase 35 keeps schema-26 and SQLite `user_version` unchanged. `reddington run --workflow <FILE|ID> [--input JSON | --input-file PATH] [--workspace ID] [--revision N] [--stop-after NODE] [--timeout SECONDS]` publishes (when a file changed) and executes one workflow with the same queue, worker loop, budgets, dead-letter queue, audit log, and agent step traces as the Studio, then prints the run view as JSON. It honours `REDDINGTON_DB` / `REDDINGTON_DATA_DIR`, so runs, notifications, cache entries, data-table rows, and pending human tasks produced from a terminal or CI appear in the Studio on the same database.
 
 Exit codes are `0` succeeded, `1` failed / dead-letter / cancelled, `2` timed out (the run is cancelled), `3` waiting for human input (answer it in the Approvals Inbox), and `64` for invalid invocations. `--workspace` applies when a file is first published; `--revision` applies to stored ids. Workflow v2 documents still require operator authentication and are rejected. No flag accepts a credential: nodes resolve `api_key_env` names at execution time. `tests/studio_phase35_cli_smoke.py` runs `guardrail`, `web_extract`, `cache`, `data_table`, `notify`, and `media` headlessly. In the editor, **Copy CLI** (toolbar and `Cmd/Ctrl+K`) saves the workflow and copies its command.
 
@@ -1515,3 +1515,36 @@ What still cannot be a join, each said in the report:
 - **Two connections into the same input**: an input takes one; the second is dropped.
 - **A connection that comes back from a node after the Merge** (a loop): dropped, because a workflow here has no cycles. Use a `loop` node.
 - **Compare Datasets** stays a placeholder; `compare_lists` compares two lists of one payload.
+
+## Phase 82: run up to a node
+
+While building a workflow you want to see what one node produces without sending the email three nodes later. A run can now stop after a node:
+
+- **In the editor.** **Execute step** in the node editor, the ▶ button that shows on a node, and **Run Up To Selected Node** in `Cmd/Ctrl+K` save the workflow and run it up to that node. The status line says `Run #N submitted, up to <node>: the nodes after it do not run.` **Execute workflow** still runs everything. This is a change: before Phase 82 **Execute step** and ▶ ran the whole workflow.
+- **By API.** `POST /api/runs` takes `"stop_after": "<node id>"`. A node id that is not in the revision is refused with 400. With an idempotency key, the same key with another `stop_after` is refused with 409.
+- **By CLI.** `reddington run --workflow <FILE|ID> --stop-after <NODE>`.
+
+What runs and what does not:
+
+- The node and every node that leads to it run as in any run: their permission mode, pins, retries and approvals apply, and a deactivated node on the way is still handed on.
+- Every other step is settled without running its node. It hands on what it received, the way a deactivated node does, and is recorded with the event `step.not_run`. Nothing it would have written, sent or called happens: no HTTP request, no notification, no model call, no approval request, no wait.
+- A `condition`, a `switch` or a `join` outside that part still decides, because it has no single thing to hand on; it changes nothing outside the run. The branch it does not take is skipped as usual. The same holds for the fixture preview node `mcp_pure`.
+- The run ends `succeeded` when the node did. Its `output` is the output of that node only.
+
+What the run says about it:
+
+```json
+{"id": 12, "state": "succeeded", "stop_after": "first",
+ "output": {"first": {"order": 7, "stage": "first"}},
+ "steps": [
+   {"node_id": "first", "state": "succeeded", "output": {"order": 7, "stage": "first"}},
+   {"node_id": "told", "state": "succeeded", "not_run": true, "output": {"order": 7, "stage": "first"}}
+ ]}
+```
+
+`stop_after` and `not_run` are left out of a run that ran everything, so the view of every other run is unchanged. The timeline carries the same `not_run` flag; node telemetry and the canvas show these nodes as `skipped`, and the live canvas does not mark them green.
+
+A replay (`POST /api/runs/{id}/replay`) stops after the same node. So does a replay from the dead-letter queue, whole or from the failed node; it uses the workflow as it is now, and is refused with 409 and the reason when that node is no longer in it.
+
+Only a run started through `POST /api/runs`, the CLI or a replay can stop after a node. Webhooks, schedules, published apps, channels, routines and subworkflows always run everything.
+

@@ -75,6 +75,7 @@ fn start(store: &mut SqliteStore, workflow_id: &str, now: i64) -> i64 {
     store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: workflow_id.into(),
                 revision: None,
                 idempotency_key: None,

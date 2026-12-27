@@ -44,6 +44,7 @@ fn queue(store: &mut SqliteStore, input: Value, now: i64) -> i64 {
     store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "conditional".into(),
                 input: input.as_object().unwrap().clone(),
                 idempotency_key: None,
@@ -87,6 +88,7 @@ fn conditions_migrate_v21_runs_of_both_legacy_versions_without_changes() {
     let v2 = store
         .submit_mcp(
             StartRun {
+                stop_after: None,
                 workflow_id,
                 ..admission(None)
             },

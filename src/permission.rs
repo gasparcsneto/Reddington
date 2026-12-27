@@ -551,6 +551,10 @@ fn planned_output(node: &Node, mut input: Payload) -> Result<Payload> {
 
 pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
     let workflow = load_workflow(tx, run)?;
+    // What a run asked to stop after one node runs: that node and what leads
+    // to it.
+    let scope = crate::workflow_stop_after::target(tx, run)?
+        .map(|node| crate::workflow_stop_after::scope(&workflow, &node));
     for _ in 0..workflow.nodes.len().saturating_mul(2).max(1) {
         let ready = {
             let mut statement = tx.prepare(
@@ -574,6 +578,26 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
             // about it: it is not planned, approved or handed to a worker.
             if node.disabled && crate::workflow_disabled::can_deactivate(node.kind) {
                 crate::workflow_disabled::settle_step(tx, run, &node_id, parent.as_deref(), now)?;
+                planned = true;
+                break;
+            }
+            // A step outside what the run was asked for hands on what it
+            // received, like a deactivated one. A condition, a switch or a
+            // join has no single thing to hand on: it still decides, which
+            // changes nothing outside the run.
+            if scope
+                .as_ref()
+                .is_some_and(|scope| !scope.contains(&node_id))
+                && crate::workflow_disabled::can_deactivate(node.kind)
+            {
+                crate::workflow_disabled::hand_on(
+                    tx,
+                    run,
+                    &node_id,
+                    parent.as_deref(),
+                    crate::workflow_stop_after::NOT_RUN,
+                    now,
+                )?;
                 planned = true;
                 break;
             }

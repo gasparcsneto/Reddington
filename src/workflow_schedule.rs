@@ -308,6 +308,7 @@ fn process_due(
         .into_iter()
         .collect();
         let request = StartRun {
+            stop_after: None,
             workflow_id: workflow.clone(),
             input,
             idempotency_key: None,

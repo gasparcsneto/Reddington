@@ -95,6 +95,7 @@ fn compare_plan_dry_run_persists_resolved_candidates_without_side_effects() {
     let admission = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "plan-arena".into(),
                 input: json!({"prompt":"hello"}).as_object().unwrap().clone(),
                 idempotency_key: None,
@@ -146,6 +147,7 @@ fn compare_live_run_records_candidates_and_winner_pick() {
     let admission = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "live-arena".into(),
                 input: json!({"prompt":"hello arena"}).as_object().unwrap().clone(),
                 idempotency_key: None,
@@ -194,6 +196,7 @@ fn compare_redacts_secret_material_from_persisted_summaries() {
     let admission = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "secret-arena".into(),
                 input: json!({"prompt":"hello"}).as_object().unwrap().clone(),
                 idempotency_key: None,

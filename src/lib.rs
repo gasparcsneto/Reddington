@@ -100,6 +100,7 @@ pub mod workflow_preflight;
 pub mod workflow_resilience;
 pub mod workflow_router;
 pub mod workflow_schedule;
+pub mod workflow_stop_after;
 pub mod workflow_subworkflow;
 pub mod workflow_switch;
 pub mod workflow_tests;

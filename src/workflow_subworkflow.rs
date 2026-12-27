@@ -356,6 +356,7 @@ impl SqliteStore {
                 return Err(Error::Capacity);
             }
             let request = crate::model::StartRun {
+                stop_after: None,
                 workflow_id: binding.workflow_id.clone(),
                 input: mapped.clone(),
                 idempotency_key: None,

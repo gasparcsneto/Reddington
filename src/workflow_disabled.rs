@@ -51,10 +51,24 @@ pub(crate) fn settle_step(
     parent: Option<&str>,
     now: i64,
 ) -> Result<()> {
+    hand_on(tx, run, node_id, parent, "step.deactivated", now)
+}
+
+/// Settles a ready step with what it received, without running its node, and
+/// records why as an event of `kind` on the step. A deactivated node is one
+/// reason; a step outside what a run was asked for (`stop_after`) is another.
+pub(crate) fn hand_on(
+    tx: &Transaction<'_>,
+    run: i64,
+    node_id: &str,
+    parent: Option<&str>,
+    kind: &str,
+    now: i64,
+) -> Result<()> {
     crate::workflow_resilience::mark_started(tx, run, node_id, now)?;
     match received(tx, run, parent)? {
         Some(input) => {
-            event(tx, run, Some(node_id), "step.deactivated", now)?;
+            event(tx, run, Some(node_id), kind, now)?;
             finish_step(tx, run, node_id, &input, now)
         }
         // What the node before it wrote cannot be read: this run fails here.
@@ -64,7 +78,7 @@ pub(crate) fn settle_step(
                 tx,
                 run,
                 node_id,
-                "invalid_output: the input of a deactivated node cannot be read",
+                "invalid_output: the input of a step that is not run cannot be read",
                 now,
             )?;
             crate::workflow_resilience::refresh_run_telemetry(tx, run, now)

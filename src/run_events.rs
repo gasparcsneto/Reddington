@@ -51,6 +51,8 @@ pub fn live_type(kind: &str) -> &'static str {
         | "step.human_responded" => "approval_resolved",
         "step.succeeded" | "step.planned" | "step.continued" | "step.error_routed"
         | "step.skipped" | "step.pinned" | "step.deactivated" => "node_completed",
+        // Outside what the run was asked for: nothing ran at this node.
+        "step.not_run" => "node_not_run",
         "step.dead_letter" => "node_failed",
         "run.succeeded" | "run.dead_letter" | "run.cancelled" => "run_completed",
         _ => "run_event",
@@ -65,6 +67,7 @@ pub fn live_status(kind: &str) -> &'static str {
         "approval_required" => "awaiting_approval",
         "approval_resolved" => "approved",
         "node_completed" => "ok",
+        "node_not_run" => "not_run",
         "node_failed" => "error",
         "run_completed" => "completed",
         _ => "running",
@@ -272,6 +275,9 @@ mod tests {
         assert_eq!(live_type("step.permission_approved"), "approval_resolved");
         assert_eq!(live_type("step.succeeded"), "node_completed");
         assert_eq!(live_type("step.dead_letter"), "node_failed");
+        // A step outside what the run was asked for is not shown as run.
+        assert_eq!(live_type("step.not_run"), "node_not_run");
+        assert_eq!(live_status("step.not_run"), "not_run");
         assert_eq!(live_type("run.succeeded"), "run_completed");
         assert_eq!(live_status("step.approval_required"), "awaiting_approval");
     }

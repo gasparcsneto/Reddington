@@ -132,6 +132,24 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of running up to a node (Phase 82)
+- The nodes that lead to the chosen node run again on every such run; their
+  output from an earlier run is not reused. Pin a node to keep its output.
+- A step that is not run is stored as `succeeded` with the flag `not_run`,
+  and counts as a succeeded step where steps are counted. The run itself is
+  an ordinary run in the history, in analytics and in budgets.
+- A condition, switch, join or `mcp_pure` preview outside the part that runs
+  still decides its branch.
+- The request is not part of the workflow: it cannot be set on a webhook, a
+  schedule, a published app or a subworkflow node.
+- One node per run: no "run only this node" with the input of an earlier run,
+  and no run from a node onwards.
+- In the split view the canvas zoom controls can lie over a node after
+  **Fit**; the ▶ button of that node cannot be clicked until the editor view
+  is chosen again. Seen in the browser check, not fixed (layout).
+- Checked in a headless browser by hand (12 of 12 checks); no browser test
+  for it runs in CI.
+
 ### Limits of the converted Merge node (Phase 81)
 - The join hands on each branch's payload under `inputs`; it does not append,
   combine by key or choose a branch as n8n's Merge modes do. Steps after it

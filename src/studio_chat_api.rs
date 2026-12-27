@@ -310,6 +310,7 @@ async fn execute_workflow_turn(
         move |store| {
             store.submit(
                 StartRun {
+                    stop_after: None,
                     workflow_id,
                     input,
                     idempotency_key: None,
@@ -588,6 +589,7 @@ async fn stream_workflow_turn(
     let admission = db(store.clone(), move |store| {
         store.submit(
             StartRun {
+                stop_after: None,
                 workflow_id,
                 input,
                 idempotency_key: None,

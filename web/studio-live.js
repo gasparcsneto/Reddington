@@ -5,6 +5,7 @@ const LIVE_TYPES = new Set([
   'approval_required',
   'approval_resolved',
   'node_completed',
+  'node_not_run',
   'node_failed',
   'run_completed',
 ])
@@ -191,8 +192,10 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
   }
 
   function applyLiveEvent(event) {
-    const status = event.status || statusFromKind(event.kind)
-    if (event.node_id && status) state.live[event.node_id] = status
+    // `run.stop_after` names the node a run stops after: nothing happened at it yet.
+    const status = event.kind === 'run.stop_after' ? null : event.status || statusFromKind(event.kind)
+    // A node the run did not run stays unmarked, whatever its step records next.
+    if (event.node_id && status && state.live[event.node_id] !== 'not_run') state.live[event.node_id] = status
     paintLive()
     if (event.type === 'approval_required' || event.type === 'approval_resolved' || event.type === 'run_completed' || event.kind === 'step.permission_approved' || event.kind === 'step.approval_required') {
       refreshApprovals().catch(() => {})

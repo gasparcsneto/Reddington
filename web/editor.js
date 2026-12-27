@@ -458,6 +458,16 @@ n8nShell({
   views,
   commit: () => storeInspector(),
   message,
+  runUpTo: action(async nodeId => {
+    // One at a time: a second click while the first is being sent starts nothing.
+    if (state.runningUpTo) return
+    state.runningUpTo = true
+    try {
+      await executeWorkflow(nodeId)
+    } finally {
+      state.runningUpTo = false
+    }
+  }),
 })
 studioHealth = systemHealth({ request, message })
 mapper = expressionPicker({
@@ -3799,6 +3809,10 @@ async function collectPaletteItems() {
   const catalog = explorer.catalog() ?? {}
   const items = [
     { group: 'Actions', title: 'Run Live', hint: 'Save and execute the current workflow', keywords: ['run', 'execute'], run: () => executeWorkflow() },
+    { group: 'Actions', title: 'Run Up To Selected Node', hint: 'Save and execute the selected node and what leads to it; nothing after it runs', keywords: ['run', 'execute', 'step', 'partial', 'until'], run: () => {
+      if (!selectedNode()) throw new Error('Select a node to run up to.')
+      return executeWorkflow(selectedNode().id)
+    } },
     { group: 'Actions', title: 'Run Plan Preview', hint: 'Dry-run plan with zero side effects', keywords: ['plan', 'preview'], run: () => previewPlan() },
     { group: 'Actions', title: 'Auto-Layout', hint: 'Place nodes left to right', keywords: ['layout'], run: () => ergonomics.autoLayout() },
     { group: 'Actions', title: 'Fit to View', hint: 'Frame the graph on the canvas', keywords: ['fit', 'zoom'], run: () => { byId('fit-view')?.click() } },
@@ -4838,7 +4852,9 @@ async function refreshPermissionApprovals(runId) {
     list.append(item)
   }
 }
-async function executeWorkflow() {
+// Runs the workflow. With `stopAfter`, a node id, the run goes up to that
+// node: it and what leads to it run, and nothing after it or beside it.
+async function executeWorkflow(stopAfter) {
   const input = object(byId('input').value, 'Run input', workflowJson)
   const attachments = files?.attachmentIds?.() ?? []
   if (attachments.length) {
@@ -4851,13 +4867,14 @@ async function executeWorkflow() {
     if (views.mode() === 'canvas') views.apply('split')
     return
   }
-  const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input })
+  const upTo = stopAfter && state.doc.nodes.some(node => node.id === stopAfter) ? stopAfter : null
+  const queued = await request('/api/runs', { workflow_id: state.doc.id, revision: state.revision, input, ...(upTo ? { stop_after: upTo } : {}) })
   if (views.mode() === 'canvas') views.apply('split')
   await watch(queued.run_id)
   await refreshPermissionApprovals(queued.run_id)
   await renderDelegationTraces(queued.run_id)
   await renderWorkspacePanels()
-  message(`Run #${queued.run_id} submitted.`)
+  message(upTo ? `Run #${queued.run_id} submitted, up to ${upTo}: the nodes after it do not run.` : `Run #${queued.run_id} submitted.`)
 }
 byId('run').onclick = action(async () => {
   const button = byId('run')

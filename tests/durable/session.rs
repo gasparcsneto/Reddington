@@ -242,6 +242,7 @@ fn checkpoint_nodes_save_and_plan_without_mutating() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "ckpt-save".into(),
                 revision: None,
                 idempotency_key: None,
@@ -272,6 +273,7 @@ fn checkpoint_nodes_save_and_plan_without_mutating() {
         store
             .submit(
                 StartRun {
+                    stop_after: None,
                     workflow_id: "ckpt-plan".into(),
                     revision: None,
                     idempotency_key: None,
@@ -288,6 +290,7 @@ fn checkpoint_nodes_save_and_plan_without_mutating() {
     let preview_run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "ckpt-preview".into(),
                 revision: None,
                 idempotency_key: None,
@@ -319,6 +322,7 @@ fn side_chat_stays_isolated_and_promotes_to_memory() {
     let run = store
         .submit(
             StartRun {
+                stop_after: None,
                 workflow_id: "ckpt-chat".into(),
                 revision: None,
                 idempotency_key: None,
