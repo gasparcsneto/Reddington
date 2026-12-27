@@ -41,6 +41,9 @@ pub struct Policy {
     pub audit_ms: Option<i64>,
     /// The input and outputs of runs, by when the run ended.
     pub run_ms: Option<i64>,
+    /// The input and outputs of runs, by how many runs ended after it:
+    /// the runs that ended last, this many, keep theirs.
+    pub run_count: Option<u64>,
 }
 
 impl Policy {
@@ -51,6 +54,7 @@ impl Policy {
             trace_ms: ms(trace),
             audit_ms: ms(audit),
             run_ms: None,
+            run_count: None,
         }
     }
 
@@ -60,14 +64,22 @@ impl Policy {
         self
     }
 
+    /// The same policy with a number of ended runs whose content is kept.
+    pub fn with_run_count(mut self, runs: Option<u64>) -> Self {
+        self.run_count = runs;
+        self
+    }
+
     pub fn is_off(&self) -> bool {
         self.chat_ms.is_none()
             && self.trace_ms.is_none()
             && self.audit_ms.is_none()
             && self.run_ms.is_none()
+            && self.run_count.is_none()
     }
 
-    /// The policy as shown in `/api/system/health`: days, or `null` for "kept for ever".
+    /// The policy as shown in `/api/system/health`: days (and a number of
+    /// runs), or `null` for "kept for ever".
     pub fn days(&self) -> serde_json::Value {
         let days = |ms: Option<i64>| ms.map(|ms| ms / DAY_MS);
         json!({
@@ -75,6 +87,7 @@ impl Policy {
             "trace_days": days(self.trace_ms),
             "audit_days": days(self.audit_ms),
             "run_days": days(self.run_ms),
+            "run_count": self.run_count,
         })
     }
 }
@@ -333,14 +346,18 @@ impl SqliteStore {
         // Runs keep their row: what a pass counts for them is runs whose
         // content it removed.
         let mut progress = None;
-        if let Some(keep) = policy.run_ms {
-            let pass = crate::run_expiry::expire(
-                &self.connection,
-                self.run_expiry,
-                now,
-                now - keep,
-                batch,
-            )?;
+        // A run is due when it is past the keep time or over the count,
+        // whichever is set; with both, whichever comes first.
+        let by_age = policy.run_ms.map(|keep| now - keep);
+        let by_count = match policy.run_count {
+            Some(runs) => crate::run_expiry::count_cutoff(&self.connection, runs)?,
+            None => None,
+        };
+        if policy.run_ms.is_some() || policy.run_count.is_some() {
+            // With neither bound reached (fewer runs than the count), nothing ended before this.
+            let cutoff = by_age.max(by_count).unwrap_or(i64::MIN);
+            let pass =
+                crate::run_expiry::expire(&self.connection, self.run_expiry, now, cutoff, batch)?;
             for workspace in pass.workspaces {
                 *purged.rows.entry("runs").or_default() += 1;
                 *by_workspace
