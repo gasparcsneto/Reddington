@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) const SCHEMA_VERSION: i64 = 46;
 const _: () = assert!(SCHEMA_VERSION > crate::workflow_cache::SCHEMA_VERSION);
 
-const MAX_TABLES: i64 = 64;
+pub(crate) const MAX_TABLES: i64 = 64;
 const MAX_ROWS: i64 = 5_000;
 const MAX_COLUMNS: usize = 32;
 const MAX_NAME: usize = 64;
@@ -103,6 +103,18 @@ pub struct CreateTableRequest {
     pub description: String,
     #[serde(default)]
     pub columns: Vec<TableColumn>,
+}
+
+impl CreateTableRequest {
+    pub(crate) fn validate_definition(&self) -> Result<()> {
+        if !valid_table_name(&self.name) {
+            return Err(Error::Invalid(
+                "table name must be 1 to 64 letters, digits, hyphen, or underscore".into(),
+            ));
+        }
+        validate_description(&self.description)?;
+        validate_columns(&self.columns)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -458,13 +470,7 @@ impl SqliteStore {
     ) -> Result<WorkspaceTable> {
         let workspace_id = resolve_workspace_id(request.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
-        if !valid_table_name(&request.name) {
-            return Err(Error::Invalid(
-                "table name must be 1 to 64 letters, digits, hyphen, or underscore".into(),
-            ));
-        }
-        validate_description(&request.description)?;
-        validate_columns(&request.columns)?;
+        request.validate_definition()?;
         let count: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM workspace_tables WHERE workspace_id=?1",
             [&workspace_id],

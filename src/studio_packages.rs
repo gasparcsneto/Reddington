@@ -8,7 +8,7 @@ use crate::model::{Error, Result, valid_id, valid_text};
 use crate::ports::WorkflowStore;
 use crate::sqlite::SqliteStore;
 use crate::workspace_bundle::{ImportMode, ImportRequest, assert_secret_hygiene};
-use crate::workspace_tables::{CreateTableRequest, TableColumn};
+use crate::workspace_tables::{CreateTableRequest, MAX_TABLES, TableColumn};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -236,6 +236,55 @@ fn list<'a>(package: &'a Value, pointer: &str) -> &'a [Value] {
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Validate all table definitions to be created before any package writes.
+/// Existing tables retain their schema and rows. Duplicate package names
+/// are ambiguous even when they refer to an existing local table.
+fn plan_package_tables(
+    package: &Value,
+    workspace_id: &str,
+    existing: &BTreeSet<&str>,
+) -> Result<(Vec<CreateTableRequest>, usize)> {
+    if package
+        .pointer("/contents/data_tables")
+        .is_some_and(|tables| !tables.is_array())
+    {
+        return Err(Error::Invalid(
+            "package data_tables must be an array".into(),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut create = Vec::new();
+    let mut kept = 0;
+    for table in list(package, "/contents/data_tables") {
+        let name = text(table, "name");
+        if !seen.insert(name) {
+            return Err(Error::Invalid(format!(
+                "duplicate package table name {name}"
+            )));
+        }
+        if existing.contains(name) {
+            kept += 1;
+            continue;
+        }
+        let columns: Vec<TableColumn> = serde_json::from_value(table["columns"].clone())
+            .map_err(|_| Error::Invalid(format!("invalid columns for table {name}")))?;
+        let request = CreateTableRequest {
+            workspace_id: Some(workspace_id.to_owned()),
+            name: name.to_owned(),
+            description: text(table, "description").to_owned(),
+            columns,
+        };
+        request.validate_definition()?;
+        create.push(request);
+    }
+    if !create.is_empty() && existing.len() + create.len() > MAX_TABLES as usize {
+        return Err(Error::Invalid(
+            "workspaces support at most 64 data tables".into(),
+        ));
+    }
+    Ok((create, kept))
 }
 
 /// Checks a package's shape, integrity and secret hygiene.
@@ -733,6 +782,11 @@ impl SqliteStore {
             "variables": variables,
             "skills": list(package, "/contents/skills"),
         });
+        // Check table definitions and cumulative capacity in both dry run
+        // and apply, before the bundle can write anything.
+        let existing = self.list_workspace_tables(Some(&workspace_id))?;
+        let names = existing.iter().map(|table| table.name.as_str()).collect();
+        let (tables, kept) = plan_package_tables(package, &workspace_id, &names)?;
         let summary = self.import_workspace_bundle(
             &workspace_id,
             ImportRequest {
@@ -745,26 +799,11 @@ impl SqliteStore {
         )?;
         let mut summary =
             serde_json::to_value(summary).map_err(|error| Error::Storage(error.to_string()))?;
-        // Table schemas: created when absent; a table that exists keeps its columns and rows.
-        let existing = self.list_workspace_tables(Some(&workspace_id))?;
-        let (mut created, mut kept) = (0, 0);
-        for table in list(package, "/contents/data_tables") {
-            let name = text(table, "name");
-            if existing.iter().any(|local| local.name == name) {
-                kept += 1;
-                continue;
+        let created = tables.len();
+        if !request.dry_run {
+            for table in &tables {
+                self.create_workspace_table(table)?;
             }
-            let columns: Vec<TableColumn> = serde_json::from_value(table["columns"].clone())
-                .map_err(|_| Error::Invalid(format!("invalid columns for table {name}")))?;
-            if !request.dry_run {
-                self.create_workspace_table(&CreateTableRequest {
-                    workspace_id: Some(workspace_id.clone()),
-                    name: name.to_owned(),
-                    description: text(table, "description").to_owned(),
-                    columns,
-                })?;
-            }
-            created += 1;
         }
         if created > 0 {
             summary["created"]["data_tables"] = json!(created);
@@ -951,6 +990,25 @@ mod tests {
         let mut wrong = good;
         wrong["format"] = json!("something.else");
         assert!(validate(&wrong).is_err());
+    }
+
+    #[test]
+    fn package_table_plan_validates_before_writes() {
+        let mut package = package();
+        let existing = BTreeSet::from(["kept"]);
+        let table = json!({"name":"new", "columns":[{"name":"value", "type":"number"}]});
+        package["contents"]["data_tables"] = json!([table.clone()]);
+        let (planned, kept) = plan_package_tables(&package, "default", &existing).unwrap();
+        assert_eq!(planned.len(), 1);
+        assert_eq!(kept, 0);
+        package["contents"]["data_tables"] = json!([table.clone(), table]);
+        assert!(plan_package_tables(&package, "default", &existing).is_err());
+        package["contents"]["data_tables"] = json!([{"name":"bad table", "columns":[]}]);
+        assert!(plan_package_tables(&package, "default", &existing).is_err());
+        package["contents"]["data_tables"] = json!([{"name":"kept", "columns":null}]);
+        let (planned, kept) = plan_package_tables(&package, "default", &existing).unwrap();
+        assert!(planned.is_empty());
+        assert_eq!(kept, 1);
     }
 
     #[test]
