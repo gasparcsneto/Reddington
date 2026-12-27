@@ -205,7 +205,7 @@ def main():
                 connector_check(base, peer_url)
                 took = parallel_loop(base)
                 self_check(base, database)
-            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 67
+            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 68
     finally:
         peer.shutdown()
     print(json.dumps({"studio_phase68_real_answers": "passed", "loop_seconds": took}))

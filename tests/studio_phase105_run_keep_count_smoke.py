@@ -148,7 +148,7 @@ def main():
                 wait_expired(database, runs, "the run past its days did not expire under a wide count")
                 assert protection(base)["retention"]["run_days"] == 30 and protection(base)["retention"]["run_count"] == 50
                 assert call(base, f"/api/runs/{sixth}")["input"] == {"secret": "PRIVATE-5"}
-            assert query(database, "PRAGMA user_version")[0][0] == 67
+            assert query(database, "PRAGMA user_version")[0][0] == 68
             for name in ("REDDINGTON_RETAIN_RUN_COUNT", "REDDINGTON_RETAIN_RUN_DAYS"):
                 os.environ.pop(name, None)
             bad_counts_stop_the_start(binary, tmp)

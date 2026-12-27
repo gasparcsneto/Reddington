@@ -211,6 +211,7 @@ struct AdmittedMessage {
     content: String,
     attachments: Value,
     harness: Option<HarnessAdmission>,
+    receipt: bool,
 }
 
 /// Reserve a harness thread before storing its next user message. Both this
@@ -219,6 +220,7 @@ async fn admit_user_message(
     store: Store,
     id: &str,
     draft: ChatMessageDraft,
+    streaming: bool,
 ) -> ApiResult<AdmittedMessage> {
     let id = id.to_owned();
     let attachments = draft.attachments.unwrap_or_else(|| json!([]));
@@ -249,25 +251,33 @@ async fn admit_user_message(
             }),
             None => None,
         };
-        let user = store.insert_chat_message(
-            &id,
-            ChatMessageInsert {
-                role: "user".into(),
-                content: content.clone(),
-                provider_id: session.provider_id.clone(),
-                model_id: session.model_id.clone(),
-                run_id: None,
-                trace_nodes: Vec::new(),
-                attachments: attachments.clone(),
-            },
-        )?;
-        store.maybe_autotitle_chat_session(&id, &content)?;
+        let insert = ChatMessageInsert {
+            role: "user".into(),
+            content: content.clone(),
+            provider_id: session.provider_id.clone(),
+            model_id: session.model_id.clone(),
+            run_id: None,
+            trace_nodes: Vec::new(),
+            attachments: attachments.clone(),
+        };
+        let tracked = harness
+            .as_ref()
+            .filter(|admission| streaming && admission.provider.enabled);
+        let receipt = tracked.is_some();
+        let user = if let Some(admission) = tracked {
+            store.insert_harness_user_message(&id, insert, &admission.provider.id)?
+        } else {
+            let user = store.insert_chat_message(&id, insert)?;
+            store.maybe_autotitle_chat_session(&id, &content)?;
+            user
+        };
         Ok(AdmittedMessage {
             session,
             user,
             content,
             attachments,
             harness,
+            receipt,
         })
     })
     .await
@@ -294,7 +304,8 @@ async fn post_message(
         content,
         attachments,
         harness,
-    } = admit_user_message(store.clone(), &id, draft).await?;
+        ..
+    } = admit_user_message(store.clone(), &id, draft, false).await?;
 
     let (reply, run_id, traces, provider_id, model_id) = if let Some(admission) = &harness {
         (
@@ -520,8 +531,8 @@ struct StreamedTurn {
     provider_id: Option<String>,
     model_id: Option<String>,
     cancelled: bool,
-    /// A harness wrote the reply: it is scrubbed when stored, not refused.
-    harness: bool,
+    /// An actual ACP attempt, with a scrubbed reply and terminal receipt.
+    harness: Option<reddington::harness_turns::Outcome>,
 }
 
 fn forward(sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
@@ -560,7 +571,7 @@ async fn stream_model_turn(
                 provider_id: Some(provider.id.clone()),
                 model_id: session.model_id.clone(),
                 cancelled: false,
-                harness: false,
+                harness: None,
             });
         }
         // A provider disabled or edited after admission must not silently
@@ -615,7 +626,7 @@ async fn stream_model_turn(
             provider_id: Some(provider.id.clone()),
             model_id: session.model_id.clone(),
             cancelled: finished.cancelled,
-            harness: true,
+            harness: Some(finished.outcome),
         });
     }
     let (request, provider_id, model_id) =
@@ -630,7 +641,7 @@ async fn stream_model_turn(
                     provider_id,
                     model_id,
                     cancelled: false,
-                    harness: false,
+                    harness: None,
                 });
             }
         };
@@ -660,7 +671,7 @@ async fn stream_model_turn(
         provider_id: Some(provider_id),
         model_id: Some(model_id),
         cancelled,
-        harness: false,
+        harness: None,
     })
 }
 
@@ -736,7 +747,7 @@ async fn stream_workflow_turn(
         provider_id: None,
         model_id: None,
         cancelled,
-        harness: false,
+        harness: None,
     })
 }
 
@@ -768,7 +779,9 @@ async fn stream_message(
         content,
         attachments,
         harness,
-    } = admit_user_message(store.clone(), &id, draft).await?;
+        receipt,
+    } = admit_user_message(store.clone(), &id, draft, true).await?;
+    let user_message_id = user.id.clone();
     let mut handle = token_streams::register();
     let (sender, receiver) = mpsc::channel(1024);
     crate::spawn_as_caller(async move {
@@ -799,11 +812,22 @@ async fn stream_message(
             )
             .await
         };
+        use reddington::harness_turns::Outcome;
+        let settle_session = id.clone();
+        let settle_user = user_message_id.clone();
         let stored = match turn {
             Ok(turn) => {
                 let cancelled = turn.cancelled;
-                db(store, move |store| {
+                db(store.clone(), move |store| {
                     let assistant = if turn.cancelled && turn.reply.is_empty() {
+                        if let Some(outcome) = turn.harness {
+                            store.finish_harness_turn_without_reply(
+                                &id,
+                                &user_message_id,
+                                outcome,
+                                now_ms(),
+                            )?;
+                        }
                         None
                     } else {
                         let insert = ChatMessageInsert {
@@ -815,8 +839,13 @@ async fn stream_message(
                             trace_nodes: turn.traces,
                             attachments: json!([]),
                         };
-                        Some(if turn.harness {
-                            store.insert_harness_reply(&id, insert)?
+                        Some(if let Some(outcome) = turn.harness {
+                            store.finish_harness_turn_with_reply(
+                                &id,
+                                &user_message_id,
+                                insert,
+                                outcome,
+                            )?
                         } else {
                             store.insert_chat_reply(&id, insert)?
                         })
@@ -833,6 +862,19 @@ async fn stream_message(
             }
             Err(error) => Err(error),
         };
+        if receipt && stored.is_err() {
+            // Setup/dispatch or storage failed. If the reply transaction did
+            // not already settle it, end the receipt; never fabricate a reply.
+            let _ = db(store, move |store| {
+                store.finish_harness_turn_without_reply(
+                    &settle_session,
+                    &settle_user,
+                    Outcome::Failed,
+                    now_ms(),
+                )
+            })
+            .await;
+        }
         let last = match stored {
             Ok(payload) => token_streams::event("done", payload),
             Err(error) => token_streams::event("error", json!({"message": error.0.to_string()})),

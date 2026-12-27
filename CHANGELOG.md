@@ -7,9 +7,12 @@ owner's approval (see `AGENTS.md`).
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an
-earlier schema stay valid and run unchanged. SQLite `user_version` is 67.
+earlier schema stay valid and run unchanged. SQLite `user_version` is 68.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Durable ACP turn receipts (Phase 115)
+- Record actual streaming ACP admission with the user message, and terminal state with the scrubbed reply; fence one running receipt per thread. A per-database Studio authority lock fences startup recovery (workers are unaffected). Startup marks interrupted attempts and resets their ambiguous resume identifiers, without replaying. Chat deletion cascades receipts. Harness state shows the last receipt and flags interrupted turns. SQLite user_version 68; no detached execution or event replay yet.
 
 ### Reserve ACP turns before admitting messages (Phase 114)
 - A harness turn reserves its thread before the user row is inserted, with a snapshot of its ACP provider. Concurrent sends and mutations receive 409 while the turn is active; chat sandbox maintenance shares the reservation. The caller's audit context is preserved, and the turn releases after reply persistence rather than waiting for SSE delivery. No durable queue or background-turn semantics, workflow schema, SQLite or dependency change.

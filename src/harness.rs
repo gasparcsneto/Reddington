@@ -1447,6 +1447,24 @@ impl SqliteStore {
         self.insert_chat_message_scrubbed(session_id, insert)
     }
 
+    /// Store the scrubbed ACP reply and end its receipt in the same transaction.
+    pub fn finish_harness_turn_with_reply(
+        &mut self,
+        session_id: &str,
+        user_message_id: &str,
+        mut insert: ChatMessageInsert,
+        outcome: crate::harness_turns::Outcome,
+    ) -> Result<ChatMessage> {
+        insert.role = "assistant".into();
+        insert.content = scrub(&insert.content, crate::studio_chat::MAX_CONTENT);
+        if insert.content.trim().is_empty() {
+            insert.content = "(the harness ended the turn without text)".into();
+        }
+        self.insert_chat_message_with(session_id, insert, |tx, id, now| {
+            crate::harness_turns::finish(tx, session_id, user_message_id, Some(id), outcome, now)
+        })
+    }
+
     /// Sandboxes of chat threads that are gone, or that nobody used since
     /// `before`; also drops harness state whose thread is gone.
     pub fn stale_chat_sandboxes(&mut self, before: i64, limit: u32) -> Result<Vec<SandboxRow>> {
