@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Workflow preflight refuses ACP providers (Phase 85)
+- The workflow preflight marks an enabled ACP provider referenced by an active workflow node as a failure, not as a callable model. Disabled providers still fail and disabled nodes remain excluded. Direct chat harnesses are unchanged.
+- Preflight also checks the default and rule providers of routers inside loop nodes. No provider is contacted; no schema or database change.
+
 ### n8n AI nodes are converted (Phase 84)
 - The n8n converter turns an AI Agent, a Basic LLM Chain and OpenAI's "message a model" node into an `llm` node: prompt, system message (at the start of the prompt) and the field n8n wrote the reply to (`output`, `text`, `content`). Before, every AI node was a placeholder.
 - The model, tool and memory nodes n8n connects under an AI node are read with it and no longer arrive as loose steps; the report lists them under `attached`. The model's name picks a provider here that serves the same model; otherwise the built-in `llama-local` stands in and the report says so. Tools and memory are reported, not carried over.

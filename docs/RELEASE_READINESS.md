@@ -270,7 +270,8 @@ are not the result of a call carry `simulated: true`. Still open:
 ### Recorded in Phase 74 and not fixed
 - Preflight does not call a provider to see whether it answers: it warns when
   the provider has no address, and a provider with an address that is down
-  still passes.
+  still passes. Phase 85 rejects ACP workflow provider references statically;
+  direct harness chat is unchanged.
 - A note of an agent's memory whose embedding failed three times is not tried
   again until the note is edited; the semantic search says the index is
   incomplete.

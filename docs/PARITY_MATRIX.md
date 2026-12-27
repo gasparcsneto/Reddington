@@ -132,7 +132,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Instance roles | Has | `src/access_roles.rs` | owner, editor, viewer; no custom roles |
 | Projects, project roles, sharing `[paid in n8n]` | Partial | `src/studio_workspaces.rs` | Workspaces isolate resources; roles are per instance, not per workspace or workflow |
 | 2FA, SSO (SAML, OIDC, LDAP), SCIM, secret vaults, end-user credentials, security and node policies, log streaming (mostly `[paid in n8n]`) | Missing | — | Searched `totp`, `saml`, `oidc`, `scim`, `syslog`; the audit log (`src/studio_audit.rs`) exports CSV/JSON only |
-| Security audit reports | Partial | `src/studio_system.rs`, `src/workflow_preflight.rs` | Self-check and preflight; no risk reports |
+| Security audit reports | Partial | `src/studio_system.rs`, `src/workflow_preflight.rs` | Self-check and preflight (Phase 85: rejects ACP workflow provider references and checks nested loop-router defaults and rules); no risk reports |
 | SSRF protection and hardening switches | Has | `src/workflow_http.rs`, `src/workflow_web_extract.rs` | Private hosts refused unless allowed |
 
 ### 6. Data

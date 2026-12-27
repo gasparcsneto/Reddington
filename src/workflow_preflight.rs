@@ -373,9 +373,17 @@ fn check_providers(
                             ),
                             "Enable the provider in Model Providers or pick another one for this node.",
                         ));
-                    } else if provider.kind != crate::model_providers::ProviderKind::Acp
-                        && !crate::agent_profiles::can_dispatch(provider)
-                    {
+                    } else if provider.kind == crate::model_providers::ProviderKind::Acp {
+                        checks.push(fail(
+                            "provider_acp_unsupported",
+                            Some(node.id.clone()),
+                            format!(
+                                "ACP provider {} cannot execute workflow node {}.",
+                                provider.id, node.id
+                            ),
+                            "Use a non-ACP model provider in the workflow. ACP harnesses run in direct chat sessions.",
+                        ));
+                    } else if !crate::agent_profiles::can_dispatch(provider) {
                         // Nothing answers at this provider: the step gets a
                         // stand-in reply marked `simulated`, or fails. The
                         // check used to pass without a word.
@@ -620,6 +628,12 @@ fn referenced_providers(node: &Node) -> Vec<String> {
         }
         if let Some(router) = &binding.router {
             ids.extend(router.provider_chain.iter().cloned());
+            if let Some(provider_id) = &router.default_provider_id {
+                ids.push(provider_id.clone());
+            }
+            for rule in &router.rules {
+                ids.push(rule.provider_id.clone());
+            }
         }
     }
     ids.sort();
@@ -1088,5 +1102,66 @@ fn check(
         node_id,
         message: message.into(),
         remediation: remediation.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model_providers::ProviderDraft;
+    use serde_json::json;
+
+    #[test]
+    fn nested_router_references_include_default_and_rules() {
+        let node: Node = serde_json::from_value(json!({
+            "id": "loop", "kind": "loop",
+            "loop": {
+                "items_path": "items", "action_kind": "router",
+                "router": {
+                    "strategy": "content_route",
+                    "provider_chain": ["chain-model"],
+                    "default_provider_id": "fallback-model",
+                    "rules": [{"pattern": "hello", "provider_id": "rule-model"}]
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            referenced_providers(&node),
+            ["chain-model", "fallback-model", "rule-model"]
+        );
+    }
+
+    #[test]
+    fn workflow_preflight_refuses_acp_but_skips_disabled_nodes() {
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let draft: ProviderDraft = serde_json::from_value(json!({
+            "id": "test-harness", "name": "Test harness", "kind": "acp",
+            "classification": "standard", "locality": "local",
+            "model_id": "harness", "enabled": true
+        }))
+        .unwrap();
+        store.create_model_provider(draft, "test", 1).unwrap();
+        let mut graph: Workflow = serde_json::from_value(json!({
+            "schema_version": 32, "id": "test-graph", "name": "Test graph",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "ask", "kind": "llm",
+                 "model": {"provider_id": "test-harness", "prompt": "Hello"}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "ask", "to_port": "main"}]
+        }))
+        .unwrap();
+        let mut checks = Vec::new();
+        check_providers(&store, &graph, &mut checks).unwrap();
+        assert!(checks.iter().any(|check| {
+            check.code == "provider_acp_unsupported"
+                && check.severity == "fail"
+                && check.node_id.as_deref() == Some("ask")
+        }));
+        graph.nodes[1].disabled = true;
+        checks.clear();
+        check_providers(&store, &graph, &mut checks).unwrap();
+        assert!(checks.is_empty());
     }
 }
