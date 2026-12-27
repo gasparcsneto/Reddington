@@ -250,7 +250,9 @@ fn plan_package_tables(
         .pointer("/contents/data_tables")
         .is_some_and(|tables| !tables.is_array())
     {
-        return Err(Error::Invalid("package data_tables must be an array".into()));
+        return Err(Error::Invalid(
+            "package data_tables must be an array".into(),
+        ));
     }
     let mut seen = BTreeSet::new();
     let mut create = Vec::new();
@@ -258,7 +260,9 @@ fn plan_package_tables(
     for table in list(package, "/contents/data_tables") {
         let name = text(table, "name");
         if !seen.insert(name) {
-            return Err(Error::Invalid(format!("duplicate package table name {name}")));
+            return Err(Error::Invalid(format!(
+                "duplicate package table name {name}"
+            )));
         }
         if existing.contains(name) {
             kept += 1;
@@ -999,11 +1003,9 @@ mod tests {
         assert_eq!(kept, 0);
         package["contents"]["data_tables"] = json!([table.clone(), table]);
         assert!(plan_package_tables(&package, "default", &existing).is_err());
-        package["contents"]["data_tables"] =
-            json!([{"name":"bad table", "columns":[]}]);
+        package["contents"]["data_tables"] = json!([{"name":"bad table", "columns":[]}]);
         assert!(plan_package_tables(&package, "default", &existing).is_err());
-        package["contents"]["data_tables"] =
-            json!([{"name":"kept", "columns":null}]);
+        package["contents"]["data_tables"] = json!([{"name":"kept", "columns":null}]);
         let (planned, kept) = plan_package_tables(&package, "default", &existing).unwrap();
         assert!(planned.is_empty());
         assert_eq!(kept, 1);
