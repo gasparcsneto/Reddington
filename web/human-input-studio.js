@@ -167,16 +167,29 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
   function renderInbox() {
     const host = byId('human-tasks-inbox-list')
     if (!host) return
-    host.replaceChildren()
     if (!state.tasks.length) {
+      host.replaceChildren()
       const empty = document.createElement('li')
       empty.className = 'approvals-empty'
       empty.textContent = 'No pending human input forms.'
       host.append(empty)
       return
     }
-    for (const task of state.tasks) {
-      host.append(formCard(task, 'inbox'))
+    syncCards(host, state.tasks, 'inbox')
+  }
+
+  // Shows a card for each of these tasks and leaves a card that is already there as it is.
+  // Every run event used to rebuild the forms, wiping what somebody was typing in one.
+  function syncCards(host, tasks, hostKind) {
+    const wanted = new Set(tasks.map(task => String(task.id)))
+    const shown = new Set()
+    for (const child of [...host.children]) {
+      const id = child.dataset?.taskId
+      if (id && wanted.has(id) && !shown.has(id)) shown.add(id)
+      else child.remove()
+    }
+    for (const task of tasks) {
+      if (!shown.has(String(task.id))) host.append(formCard(task, hostKind))
     }
   }
 
@@ -184,10 +197,9 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
     for (const id of ['human-input-form-inspector', 'human-input-form-chat', 'human-input-form-output']) {
       const host = byId(id)
       if (!host) continue
-      host.replaceChildren()
       const tasks = pendingForRun(run)
       host.hidden = tasks.length === 0
-      for (const task of tasks) host.append(formCard(task, id))
+      syncCards(host, tasks, id)
     }
   }
 

@@ -54,7 +54,9 @@ class Phase68ContractTests(unittest.TestCase):
         self.assertNotIn("kinds.len() != 28", system)
         self.assertIn("serde_json::from_value::<crate::model::NodeKind>", system)
         self.assertIn('timed("helper_scripts", validate_helpers)', system)
-        self.assertIn("|| !missing_helpers().is_empty()", system)
+        # Missing helpers still make health degraded; since Phase 72 they are named as the reason.
+        self.assertIn("let missing = missing_helpers();\n    if !missing.is_empty() {", system)
+        self.assertIn('"helper scripts are missing: {}"', system)
 
     def test_a_create_call_with_no_clear_answer_is_not_a_refusal(self):
         rental = read("src/compute_rental.rs")

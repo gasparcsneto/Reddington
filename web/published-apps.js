@@ -159,6 +159,8 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     setStatus(`Published ${saved.title} at /app/${saved.slug}`)
     message?.(`Published ${saved.title} as /app/${saved.slug}.`)
     await refresh()
+    // The list of published workflows, if it is the one on screen, shows the new one.
+    if (state.host?.isConnected && state.intro?.isConnected) paintExplorer(state.host)
     return saved
   }
 
@@ -175,6 +177,8 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     intro.className = 'explorer-empty'
     intro.textContent = 'Published workflows expose /api/run/{slug}, /v1/chat/completions, and /app/{slug}.'
     host.append(intro)
+    state.host = host
+    state.intro = intro
     if (!state.apps.length) {
       const empty = document.createElement('p')
       empty.className = 'explorer-empty'
@@ -222,9 +226,12 @@ export function publishedApps({ request, scoped = path => path, message, getWork
           await unpublish(app.workflow_id)
           renderExplorer(host)
         } catch (error) {
+          // There is no status line in this list: the reason used to be shown nowhere.
           if (explorerStatus) {
             explorerStatus.textContent = error.message
             explorerStatus.dataset.error = 'true'
+          } else {
+            message?.(error.message, true)
           }
         }
       }

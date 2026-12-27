@@ -1348,3 +1348,13 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **Import a spec** (`POST /api/integrations/import-spec`): send `base_url` when the spec gives its server as a path or not at all and is pasted rather than downloaded.
 - **Dead-letter queue**: a replay that takes longer than 16 s shows "still running"; the entry is marked replayed when the run succeeds.
 - **Harness chat**: text may appear a word later than it is written, because the end of the text is held back while it could be the start of a secret.
+
+## Phase 72 fixes from the review of the whole codebase, part 10: health, counts and checkpoints
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **System Health**: the Status row names what is wrong ("no worker is alive and 3 step(s) are waiting to run"), and the Providers row shows how many can be called. `GET /api/system/health` carries the same in `issues` and `providers.callable`.
+- **Analytics**: per-provider calls and latency now include every candidate of every `compare` node, and skipped nodes are not counted. Numbers for the same history differ from before.
+- **Checkpoint node**: it stores a cut and redacted copy of what the run carries, and at the limit of 512 checkpoints it replaces its own oldest one (`checkpoint_replaced`).
+- **Publishing**: `POST /api/workflows?workspace_id=<unknown>` answers 404 and stores nothing.
+- **Backups**: `reddington backup` works on a destination without hard links.

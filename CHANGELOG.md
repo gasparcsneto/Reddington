@@ -11,6 +11,19 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fixes from a review of the whole codebase, part 10: health, counts and checkpoints (Phase 72)
+- **System health says why it is degraded.** `GET /api/system/health` has an `issues` list, and `status` is `ok` only when it is empty. With steps waiting and no worker alive it used to stay `ok`; it is now `degraded` with "no worker is alive and N step(s) are waiting to run". `providers.callable` counts the providers that are enabled and can be called.
+- **Analytics count each call.** A `compare` node's candidates were counted once per provider for the whole history, and only for a provider with no other call, while the winner was counted again with the time all candidates took. Each candidate of each comparison is now one call. A node on a branch that was not taken is no longer counted as an invocation.
+- **A checkpoint node no longer fails a run because of what the run carries.** A prompt longer than 4,096 bytes, with a carriage return, or with text that reads as a credential made the step fail. The summary is cut to size and what is stored is redacted.
+- **A checkpoint node at the limit replaces its own oldest checkpoint.** At 512 checkpoints every run through a checkpoint node failed. The node now replaces the oldest one it made itself (`checkpoint_replaced` in its output) and never one made by a person or another node.
+- **Model spend of a step whose settling write failed is kept.** It was stored only when the step was dropped; a settle that failed (a lease that had passed on, a busy database) lost it, and the run's ceilings did not see it.
+- **Publishing into a workspace that does not exist stores nothing.** The workflow was saved in the default workspace and the request answered 404.
+- **A workflow's audit history stays with the workflow.** Saving a revision from another workspace moved the history there.
+- **Backups on file systems without hard links.** `reddington backup` failed on FAT, exFAT and some network shares. The copy is now written to a file created as new; a file already at the destination is still never replaced.
+- **Explorer lists.** The credential list shows a saved profile and drops a deleted one at once; an "Unpublish" that fails says why; publishing redraws the published list when it is on screen.
+- **Pending human-input forms keep what is typed.** Every event of a run rebuilt the forms, wiping a half-written answer. A form that is already shown is left as it is.
+- **Workspace tables.** With the create form shown in the Explorer and in the drawer, the drawer's form answered "Enter a table name." because the first form's fields were read. Opening the drawer also replaced whichever Explorer tab was open with the table list.
+
 ### Fixes from a review of the whole codebase, part 9: helpers, imports and the chat panel (Phase 71)
 - **Passwords in addresses are refused when a workflow is saved.** An `http` or `web_extract` node with `https://user:password@host/` was stored with the workflow and refused only when the step ran. It is now refused at save.
 - **An `@` after the host is part of the address.** `https://medium.com/@author` and `?email=a@b.c` were refused as "credentials".

@@ -139,7 +139,7 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
         File::open(&temporary)
             .and_then(|file| file.sync_all())
             .map_err(io)?;
-        fs::hard_link(&temporary, destination).map_err(io)?;
+        place(&temporary, destination, |from, to| fs::hard_link(from, to))?;
         #[cfg(unix)]
         File::open(parent)
             .and_then(|dir| dir.sync_all())
@@ -153,5 +153,81 @@ pub fn create(source: &Path, destination: &Path) -> Result<BackupReport> {
             Ok(report)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Puts the finished copy at its destination without ever replacing a file
+/// that is there. A hard link does that in one step; a file system without
+/// them (FAT, exFAT, some network shares) used to mean no backup at all, and
+/// now gets a file created as new and written in full.
+fn place(
+    temporary: &Path,
+    destination: &Path,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
+    match link(temporary, destination) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(io(error)),
+        Err(_) => {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut target = options.open(destination).map_err(io)?;
+            let copied = File::open(temporary)
+                .and_then(|mut source| std::io::copy(&mut source, &mut target))
+                .and_then(|_| target.sync_all());
+            if let Err(error) = copied {
+                drop(target);
+                let _ = fs::remove_file(destination);
+                return Err(io(error));
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let folder = std::env::temp_dir().join(format!("reddington-place-{name}-{stamp}"));
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_copy_is_placed_where_links_are_not_supported() {
+        let folder = scratch("copy");
+        let (from, to) = (folder.join("made"), folder.join("kept"));
+        fs::write(&from, b"backup bytes").unwrap();
+        let unsupported =
+            |_: &Path, _: &Path| Err(std::io::Error::other("links are not supported"));
+        place(&from, &to, unsupported).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"backup bytes");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_there_is_never_replaced() {
+        let folder = scratch("keep");
+        let (from, to) = (folder.join("made"), folder.join("kept"));
+        fs::write(&from, b"new").unwrap();
+        fs::write(&to, b"older backup").unwrap();
+        // With links, and without them.
+        assert!(place(&from, &to, |from, to| fs::hard_link(from, to)).is_err());
+        let unsupported =
+            |_: &Path, _: &Path| Err(std::io::Error::other("links are not supported"));
+        assert!(place(&from, &to, unsupported).is_err());
+        assert_eq!(fs::read(&to).unwrap(), b"older backup");
+        fs::remove_dir_all(folder).unwrap();
     }
 }

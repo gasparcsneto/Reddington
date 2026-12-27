@@ -59,10 +59,13 @@ export function tablesManager({ request, scoped, message }) {
     return typeof value === 'string' ? value : JSON.stringify(value)
   }
 
-  async function createTable() {
-    const name = byId('tables-create-name')?.value.trim()
-    const description = byId('tables-create-description')?.value.trim() ?? ''
-    const columnsText = byId('tables-create-columns')?.value.trim() || 'title, url, summary'
+  // The form is drawn in the Explorer and in the drawer at once: each reads its own fields.
+  // Reading them by id took the first form's, so the other one answered "Enter a table name."
+  async function createTable(form) {
+    const field = name => (form?.querySelector(`[data-field="${name}"]`) ?? byId(`tables-create-${name}`))?.value.trim()
+    const name = field('name')
+    const description = field('description') ?? ''
+    const columnsText = field('columns') || 'title, url, summary'
     if (!name) throw new Error('Enter a table name.')
     const columns = columnsText.split(',').map(item => item.trim()).filter(Boolean).map(column => ({ name: column, type: 'string' }))
     await request(scoped('/api/tables'), { name, description, columns })
@@ -110,14 +113,14 @@ export function tablesManager({ request, scoped, message }) {
     const create = document.createElement('form')
     create.className = 'tables-create'
     create.innerHTML = `
-      <label>Table name <input id="tables-create-name" maxlength="64" placeholder="research_crm"></label>
-      <label>Description <input id="tables-create-description" maxlength="240" placeholder="Research CRM"></label>
-      <label>Columns <input id="tables-create-columns" placeholder="title, url, summary"></label>
+      <label>Table name <input id="tables-create-name" data-field="name" maxlength="64" placeholder="research_crm"></label>
+      <label>Description <input id="tables-create-description" data-field="description" maxlength="240" placeholder="Research CRM"></label>
+      <label>Columns <input id="tables-create-columns" data-field="columns" placeholder="title, url, summary"></label>
       <button type="submit">Create table</button>
     `
     create.addEventListener('submit', (event) => {
       event.preventDefault()
-      createTable().catch(error => message(error.message, true))
+      createTable(create).catch(error => message(error.message, true))
     })
     host.append(create)
   }
@@ -338,8 +341,10 @@ export function tablesManager({ request, scoped, message }) {
     if (drawer) drawer.hidden = false
     await refresh()
     renderDrawer()
+    // The Explorer is redrawn only when it is showing the tables: opening the drawer used to
+    // replace whichever Explorer tab was open with the table list.
     const explorer = byId('explorer-list')
-    if (explorer) renderExplorer(explorer)
+    if (explorer?.querySelector('.tables-manager')) renderExplorer(explorer)
   }
 
   function close() {

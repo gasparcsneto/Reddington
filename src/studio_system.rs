@@ -65,6 +65,8 @@ pub struct NodeKindCatalog {
 #[derive(Clone, Debug, Serialize)]
 pub struct ProviderCounts {
     pub total: i64,
+    /// Enabled, with an address a call can be sent to.
+    pub callable: i64,
     pub standard: i64,
     pub abliterated: i64,
     pub local: i64,
@@ -101,6 +103,8 @@ pub struct EnvStatus {
 #[derive(Clone, Debug, Serialize)]
 pub struct SystemHealth {
     pub status: String,
+    /// Why the status is not `ok`, one sentence each. Empty when it is.
+    pub issues: Vec<String>,
     pub schema_version: u32,
     pub studio_phase: u32,
     pub node_kinds: Vec<String>,
@@ -148,13 +152,44 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
     };
     let templates_count = workflow_resilience::templates().len();
     let kinds = node_kinds();
-    let degraded = !database.ok
-        || runtime.python_version == "unavailable"
-        || !runtime.rust_binary_present
-        || !missing_helpers().is_empty()
-        || templates_count == 0;
+    let queue = store.queue_health(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as i64)
+            .unwrap_or(0),
+    )?;
+    let mut issues = Vec::new();
+    if !database.ok {
+        issues.push("the database did not answer".to_owned());
+    }
+    if runtime.python_version == "unavailable" {
+        issues
+            .push("python3 is not on the server: model, HTTP and MCP calls cannot run".to_owned());
+    }
+    if !runtime.rust_binary_present {
+        issues.push("the server's own binary is not where it was started from".to_owned());
+    }
+    let missing = missing_helpers();
+    if !missing.is_empty() {
+        issues.push(format!(
+            "helper scripts are missing: {}",
+            missing.join(", ")
+        ));
+    }
+    if templates_count == 0 {
+        issues.push("no starter template is valid".to_owned());
+    }
+    // Work is waiting and nothing can take it. The status used to stay `ok`
+    // with every worker dead.
+    let waiting = queue["ready_steps"].as_i64().unwrap_or(0);
+    if queue["workers_alive"].as_i64() == Some(0) && waiting > 0 {
+        issues.push(format!(
+            "no worker is alive and {waiting} step(s) are waiting to run"
+        ));
+    }
     let report = SystemHealth {
-        status: if degraded { "degraded" } else { "ok" }.into(),
+        status: if issues.is_empty() { "ok" } else { "degraded" }.into(),
+        issues,
         schema_version: WORKFLOW_SCHEMA,
         studio_phase: STUDIO_PHASE,
         node_kind_count: kinds.len(),
@@ -163,12 +198,7 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
         providers,
         database,
         runtime,
-        queue: store.queue_health(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis() as i64)
-                .unwrap_or(0),
-        )?,
+        queue,
         protection: {
             let mut protection = crate::ops_guard::snapshot();
             protection["relay"] = store.run_token_relay_health()?;
@@ -368,6 +398,10 @@ fn provider_counts(store: &SqliteStore) -> Result<ProviderCounts> {
     let providers = store.list_model_providers()?;
     Ok(ProviderCounts {
         total: providers.len() as i64,
+        callable: providers
+            .iter()
+            .filter(|item| item.enabled && crate::agent_profiles::can_dispatch(item))
+            .count() as i64,
         standard: providers
             .iter()
             .filter(|item| item.classification == Classification::Standard)
