@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 68.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Edit and reorder ACP prompts before admission (Phase 119)
+- Waiting prompt text can be edited only by the original actor with retained authority. Owners can reorder waiting items; editors can reorder adjacent items of their own. Starting items are fenced. The chat exposes edit/move controls only where permitted. No steering, durable queue, migration or dependency change.
+
 ### Explicit FIFO of ACP follow-up prompts (Phase 118)
 - When a background ACP turn is active, queue bounded text prompts for ordinary detached admission in FIFO order. Pending entries block overtaking and thread/sandbox changes; cancellation and original-login revocation are enforced. Queue state is process-local; the actual turn receipt is durable. No automatic retry, restart replay, reorder/edit, steering, schema or dependency change.
 

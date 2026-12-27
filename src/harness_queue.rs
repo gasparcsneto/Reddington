@@ -32,7 +32,9 @@ pub(super) fn routes() -> Router<Store> {
         )
         .route(
             "/api/chat/sessions/{id}/harness/queue/{item}",
-            delete(cancel),
+            delete(cancel)
+                .patch(edit)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
         )
 }
 
@@ -107,14 +109,92 @@ impl ThreadQueue {
         self.items = kept;
     }
 
+    fn can_edit(&self, index: usize, actor: &str, role: StudioRole) -> bool {
+        self.items.get(index).is_some_and(|item| {
+            role >= StudioRole::Editor
+                && !item.starting
+                && item.access.active()
+                && item.actor.0 == actor
+        })
+    }
+
+    fn can_move(&self, index: usize, target: usize, actor: &str, role: StudioRole) -> bool {
+        self.items
+            .get(index)
+            .zip(self.items.get(target))
+            .is_some_and(|(item, neighbor)| {
+                !item.starting
+                    && !neighbor.starting
+                    && item.access.active()
+                    && (role == StudioRole::Owner
+                        || (role == StudioRole::Editor
+                            && item.actor.0 == actor
+                            && neighbor.actor.0 == actor))
+            })
+    }
+
+    fn update(
+        &mut self,
+        index: usize,
+        actor: &str,
+        role: StudioRole,
+        change: QueueChange,
+    ) -> Result<(), Error> {
+        let item = self.items.get(index).ok_or(Error::NotFound)?;
+        if item.starting {
+            return Err(Error::Conflict(
+                "this queued prompt is being admitted".into(),
+            ));
+        }
+        if !item.access.active() {
+            return Err(Error::Conflict(
+                "the queued prompt's original login is no longer active".into(),
+            ));
+        }
+        match change {
+            QueueChange::Content(content) => {
+                // An owner may cancel/reorder another person's item, never
+                // replace what will execute under that person's authority.
+                if !self.can_edit(index, actor, role) {
+                    return Err(Error::Forbidden);
+                }
+                self.items[index].content = content;
+            }
+            QueueChange::Move(direction) => {
+                let target = direction.target(index, self.items.len()).ok_or_else(|| {
+                    Error::Conflict("the queued prompt is already at that end".into())
+                })?;
+                if self.items[target].starting {
+                    return Err(Error::Conflict(
+                        "the adjacent queued prompt is being admitted".into(),
+                    ));
+                }
+                if !self.can_move(index, target, actor, role) {
+                    return Err(Error::Forbidden);
+                }
+                self.items.swap(index, target);
+            }
+        }
+        self.touched_ms = now_ms();
+        Ok(())
+    }
+
     fn view(&self, access: &Access) -> Value {
         let role = access.studio_role();
         json!({
-            "items": self.items.iter().map(|item| {
+            "items": self.items.iter().enumerate().map(|(index, item)| {
                 let mut value = item.view();
                 value["can_cancel"] = json!(!item.starting && access.active()
                     && (role == Some(StudioRole::Owner)
                         || (role == Some(StudioRole::Editor) && access.actor() == item.actor.0)));
+                if let Some(role) = role.filter(|_| access.active()) {
+                    let actor = access.actor();
+                    value["can_edit"] = json!(self.can_edit(index, actor, role));
+                    value["can_move_up"] = json!(Direction::Up.target(index, self.items.len())
+                        .is_some_and(|target| self.can_move(index, target, actor, role)));
+                    value["can_move_down"] = json!(Direction::Down.target(index, self.items.len())
+                        .is_some_and(|target| self.can_move(index, target, actor, role)));
+                }
                 value
             }).collect::<Vec<_>>(),
             "recent": self.recent,
@@ -366,6 +446,78 @@ async fn read(
     .map(Json)
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Direction {
+    Up,
+    Down,
+}
+
+impl Direction {
+    fn target(self, index: usize, len: usize) -> Option<usize> {
+        match self {
+            Self::Up => index.checked_sub(1),
+            Self::Down => index.checked_add(1).filter(|target| *target < len),
+        }
+    }
+}
+
+enum QueueChange {
+    Content(String),
+    Move(Direction),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditBody {
+    content: Option<String>,
+    #[serde(rename = "move")]
+    direction: Option<Direction>,
+}
+
+impl EditBody {
+    fn change(self) -> Result<QueueChange, Error> {
+        match (self.content, self.direction) {
+            (Some(content), None) if valid_prompt(content.trim()) => {
+                Ok(QueueChange::Content(content.trim().to_owned()))
+            }
+            (None, Some(direction)) => Ok(QueueChange::Move(direction)),
+            _ => Err(Error::Invalid(
+                "provide one valid queued prompt or one move (up/down)".into(),
+            )),
+        }
+    }
+}
+
+async fn edit(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((thread, id)): Path<(String, String)>,
+    Json(body): Json<EditBody>,
+) -> ApiResult<Json<Value>> {
+    let actor = operator(&access, &identity)?;
+    let role = access.studio_role().ok_or(Error::Forbidden)?;
+    let change = body.change()?;
+    db(store, move |store| {
+        store.chat_session(&thread)?;
+        if !access.active() {
+            return Err(Error::Forbidden);
+        }
+        let mut queues = queues().lock().unwrap();
+        let queue = queues.get_mut(&thread).ok_or(Error::NotFound)?;
+        let index = queue
+            .items
+            .iter()
+            .position(|item| item.id == id)
+            .ok_or(Error::NotFound)?;
+        queue.update(index, &actor, role, change)?;
+        Ok(queue.view(&access))
+    })
+    .await
+    .map(Json)
+}
+
 async fn cancel(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
@@ -408,6 +560,89 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn queue_edits_never_change_another_origin_or_displace_a_starting_item() {
+        let revoked = Arc::new(AtomicBool::new(false));
+        let make = |id: &str, actor: &str| Claim {
+            id: id.into(),
+            content: "original".into(),
+            access: Access::for_test(revoked.clone()),
+            actor: (actor.into(), "editor".into()),
+            provider_id: "provider".into(),
+            harness_id: "fixture".into(),
+            permission_mode: "manual".into(),
+            created_ms: 1,
+            starting: false,
+        };
+        let mut queue = ThreadQueue::default();
+        queue.items.extend([
+            make("one", "owner"),
+            make("two", "editor"),
+            make("three", "editor"),
+        ]);
+        assert!(
+            queue
+                .update(
+                    1,
+                    "owner",
+                    StudioRole::Owner,
+                    QueueChange::Content("other".into())
+                )
+                .is_err()
+        );
+        assert!(
+            queue
+                .update(
+                    1,
+                    "editor",
+                    StudioRole::Editor,
+                    QueueChange::Move(Direction::Up)
+                )
+                .is_err()
+        );
+        queue
+            .update(
+                2,
+                "editor",
+                StudioRole::Editor,
+                QueueChange::Move(Direction::Up),
+            )
+            .unwrap();
+        assert_eq!(queue.items[1].id, "three");
+        queue
+            .update(
+                1,
+                "editor",
+                StudioRole::Editor,
+                QueueChange::Content("changed".into()),
+            )
+            .unwrap();
+        assert_eq!(queue.items[1].content, "changed");
+        assert_eq!(queue.items[1].actor.0, "editor");
+        queue.items[0].starting = true;
+        assert!(
+            queue
+                .update(
+                    1,
+                    "owner",
+                    StudioRole::Owner,
+                    QueueChange::Move(Direction::Up)
+                )
+                .is_err()
+        );
+        assert_eq!(queue.items[0].id, "one");
+        queue.items[0].starting = false;
+        queue
+            .update(
+                1,
+                "owner",
+                StudioRole::Owner,
+                QueueChange::Move(Direction::Up),
+            )
+            .unwrap();
+        assert_eq!(queue.items[0].id, "three");
+    }
 
     #[test]
     fn bounded_fifo_prunes_revocation_and_rejects_overtaking() {
