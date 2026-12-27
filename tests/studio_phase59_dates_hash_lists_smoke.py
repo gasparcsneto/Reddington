@@ -216,7 +216,7 @@ def gating(base):
     bad = [
         dict(operation="date_format", output_field="out"),
         dict(operation="date_format", value_path=path),
-        dict(operation="date_format", value_path=path, output_field="out", utc_offset="America/Recife"),
+        dict(operation="date_format", value_path=path, output_field="out", utc_offset="Nowhere/Missing"),
         dict(operation="date_format", value_path=path, output_field="out", format="y" * 65),
         dict(operation="date_add", value_path=path, output_field="out", unit="day"),
         dict(operation="date_add", value_path=path, output_field="out", amount=1.5, unit="day"),

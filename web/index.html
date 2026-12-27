@@ -1927,8 +1927,8 @@
           <input id="transform-format" maxlength="64" spellcheck="false" placeholder="dd/MM/yyyy HH:mm">
           <small>yyyy MM dd HH mm ss SSS, MMMM, EEEE, hh a, ZZ. Put words between 'single quotes'.</small>
         </label>
-        <label for="transform-utc-offset" data-transform-ops="date_now date_format date_add date_extract date_round">UTC offset (empty: as written)
-          <input id="transform-utc-offset" maxlength="6" spellcheck="false" placeholder="-03:00">
+        <label for="transform-utc-offset" data-transform-ops="date_now date_format date_add date_extract date_round">UTC offset or time zone (empty: as written)
+          <input id="transform-utc-offset" maxlength="64" spellcheck="false" list="trigger-timezones" placeholder="-03:00 or America/Sao_Paulo">
           <small>A fixed offset. Zone names and daylight saving are not understood.</small>
         </label>
         <label for="transform-algorithm" data-transform-ops="hash">Algorithm

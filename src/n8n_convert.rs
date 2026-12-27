@@ -1433,9 +1433,20 @@ fn convert_node(
             }
         }
         "dateTime" => match date_operation(parameters) {
-            Some(binding) => {
+            Some(mut binding) => {
+                // The workflow's own time zone, where this system knows it.
+                // A difference between two dates does not depend on one.
+                let zoned = zone.filter(|zone| {
+                    binding["operation"] != json!("date_diff")
+                        && crate::schedule_zone::zone(zone).is_ok()
+                });
+                if let Some(zone) = zoned {
+                    binding["utc_offset"] = json!(zone);
+                }
                 let piece = transform(id, short, binding, &mut notes);
-                if !piece.placeholder {
+                if !piece.placeholder && zoned.is_some() {
+                    notes.add("dates are read in the time zone of the n8n workflow");
+                } else if !piece.placeholder {
                     notes.add(ZONE_NOTE);
                 }
                 piece
@@ -2988,5 +2999,52 @@ mod tests {
             Some("America/Sao_Paulo"),
         );
         assert_eq!(schedule, json!("@every 15m"));
+    }
+
+    #[test]
+    fn a_date_step_keeps_the_time_zone_of_its_workflow() {
+        let dated = |parameters: Value, zone: Option<&str>| {
+            let mut source = export(
+                vec![
+                    n8n("manualTrigger", "Go", json!({})),
+                    n8n("dateTime", "When", parameters),
+                ],
+                vec![wire("Go", &[&["When"]])],
+            );
+            if let Some(zone) = zone {
+                source["settings"] = json!({ "timezone": zone });
+            }
+            let converted = convert_n8n(&source).unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            (
+                find(&converted, "when")["transform"].clone(),
+                reasons(&converted),
+            )
+        };
+        let format =
+            json!({"operation": "formatDate", "date": "={{ $json.at }}", "format": "yyyy-MM-dd"});
+        let (binding, noted) = dated(format.clone(), Some("America/Sao_Paulo"));
+        assert_eq!(binding["utc_offset"], json!("America/Sao_Paulo"));
+        assert!(
+            noted.contains("in the time zone of the n8n workflow"),
+            "{noted}"
+        );
+        assert!(!noted.contains("no time zone is applied"), "{noted}");
+        for zone in [None, Some("DEFAULT"), Some("Nowhere/Missing")] {
+            let (binding, noted) = dated(format.clone(), zone);
+            assert!(binding.get("utc_offset").is_none(), "{zone:?}");
+            assert!(noted.contains("no time zone is applied"), "{zone:?}");
+        }
+        // The time between two dates is the same in every zone.
+        let between = json!({"operation": "getTimeBetweenDates", "startDate": "={{ $json.a }}",
+            "endDate": "={{ $json.b }}", "units": ["day"]});
+        let (binding, _) = dated(between, Some("America/Sao_Paulo"));
+        assert_eq!(binding["operation"], json!("date_diff"));
+        assert!(binding.get("utc_offset").is_none());
     }
 }

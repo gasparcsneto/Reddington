@@ -11,6 +11,12 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Date operations in a time zone (Phase 79)
+- The **UTC offset** field of the transform node's date operations (`utc_offset` on `date_now`, `date_format`, `date_add`, `date_extract`, `date_round`) also takes a zone name such as `America/Sao_Paulo`, read from the system's time zone database like a schedule's zone. The offset is then the zone's at the date in question, daylight time included.
+- In a zone, adding days, weeks, months or years keeps the time of day on the zone's clock across a change of clock; adding hours or less is exactly that long; rounding goes to the start of the unit on the zone's clock. A time the clock skips moves ahead by the skip.
+- The n8n converter writes the n8n workflow's time zone into converted Date & Time steps where this system knows the zone.
+- A fixed offset reads as before, and `date_diff` is unchanged. A zone name the system does not have is refused at save with the reason (before, every zone name was refused). No schema change, no SQLite migration, no new dependency.
+
 ### Schedules in a time zone, with names and shortcuts (Phase 78)
 - **Time zone.** A cron line can be read on the clock of a zone: `TZ=America/Sao_Paulo 0 9 * * MON-FRI` (also `CRON_TZ=`). The zone is a name of the operating system's time zone database (`/usr/share/zoneinfo`), a fixed offset (`-03:00`) or `UTC`. Nothing is bundled and there is no new dependency: where the system has no database, a zone name is refused at save with the reason and an offset still works. The Docker image now installs `tzdata`.
 - **Clock changes.** A time of day follows the zone through daylight-time changes. A time the clock skips runs once, at the change; a time the clock shows twice runs the first time only. A line whose hour or minute starts with `*` follows the hours that pass: every hour is every real hour.
