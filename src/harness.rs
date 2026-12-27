@@ -1066,6 +1066,13 @@ async fn drive(
     let mut waiting: FuturesUnordered<Answer> = FuturesUnordered::new();
     let mut started: Vec<(String, Instant)> = Vec::new();
     let mut asked = 0u32;
+    // Permission ids carry the moment the turn began. Numbered from 1 in
+    // every turn, a card left open from an earlier turn answered whatever
+    // this turn asked first.
+    let turn_mark = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
     // Set once the turn is being stopped: the harness gets a moment to say so itself.
     let mut stopping: Option<Instant> = None;
     loop {
@@ -1130,7 +1137,7 @@ async fn drive(
                             decide(mode, request.tool.kind.as_deref())
                         };
                         asked += 1;
-                        let request_id = format!("perm-{asked}");
+                        let request_id = format!("perm-{turn_mark:x}-{asked}");
                         let answer = match decision {
                             Decision::Ask if asked <= 200 => ask(&request_id, &request),
                             _ => None,

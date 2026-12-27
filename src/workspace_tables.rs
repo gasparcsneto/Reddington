@@ -298,43 +298,66 @@ const TABLE_SELECT: &str = "SELECT t.id, t.workspace_id, t.name, t.description, 
 
 const ROW_SELECT: &str = "SELECT id, table_id, workspace_id, row_key, row_json, created_at, updated_at FROM workspace_table_rows";
 
-fn csv_escape(value: &str) -> String {
+/// One CSV cell. A cell a spreadsheet would run as a formula (it starts
+/// with `=`, `+`, `-`, `@`, a tab or a carriage return and is not a plain
+/// number) gets a leading apostrophe, which spreadsheets show as text: rows
+/// come from webhooks and models, and the file is opened by a person.
+pub fn csv_escape(value: &str) -> String {
+    let formula =
+        value.starts_with(['=', '+', '-', '@', '\t', '\r']) && value.trim().parse::<f64>().is_err();
+    let value = if formula {
+        format!("'{value}")
+    } else {
+        value.to_owned()
+    };
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
-        value.to_owned()
+        value
     }
 }
 
 pub fn rows_to_csv(table: &WorkspaceTable, rows: &[WorkspaceTableRow]) -> String {
-    let mut headers = vec!["id".to_string(), "row_key".to_string()];
+    // The first two columns are the row's own id and key. A table column
+    // that is itself called `id` or `row_key` used to be left out, its
+    // values replaced by those: it is exported under `<name> (column)`.
+    const OWN: [&str; 2] = ["id", "row_key"];
+    let mut fields: Vec<String> = Vec::new();
     for column in &table.columns {
-        if !headers.iter().any(|name| name == &column.name) {
-            headers.push(column.name.clone());
+        if !fields.contains(&column.name) {
+            fields.push(column.name.clone());
         }
     }
     for row in rows {
         for key in row.row.keys() {
-            if !headers.iter().any(|name| name == key) {
-                headers.push(key.clone());
+            if !fields.contains(key) {
+                fields.push(key.clone());
             }
         }
     }
-    let mut output = headers
+    let label = |field: &String| {
+        if OWN.contains(&field.as_str()) {
+            format!("{field} (column)")
+        } else {
+            field.clone()
+        }
+    };
+    let mut output = OWN
         .iter()
-        .map(|name| csv_escape(name))
+        .map(|name| (*name).to_owned())
+        .chain(fields.iter().map(label))
+        .map(|name| csv_escape(&name))
         .collect::<Vec<_>>()
         .join(",");
     output.push('\n');
     for row in rows {
-        let mut values = Vec::with_capacity(headers.len());
-        for header in &headers {
-            let value = match header.as_str() {
-                "id" => row.id.clone(),
-                "row_key" => row.row_key.clone().unwrap_or_default(),
-                other => row.row.get(other).map(stringify).unwrap_or_default(),
-            };
-            values.push(csv_escape(&value));
+        let mut values = Vec::with_capacity(fields.len() + OWN.len());
+        values.push(csv_escape(&row.id));
+        values.push(csv_escape(row.row_key.as_deref().unwrap_or_default()));
+        for field in &fields {
+            values.push(csv_escape(
+                &row.row.get(field).map(stringify).unwrap_or_default(),
+            ));
         }
         output.push_str(&values.join(","));
         output.push('\n');
@@ -766,4 +789,58 @@ pub fn row_payload(row: &WorkspaceTableRow) -> Value {
     object.insert("created_at".into(), json!(row.created_at));
     object.insert("updated_at".into(), json!(row.updated_at));
     Value::Object(object)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_keeps_columns_named_like_the_rows_own_and_disarms_formulas() {
+        let table = WorkspaceTable {
+            id: "t".into(),
+            workspace_id: "w".into(),
+            name: "T".into(),
+            description: String::new(),
+            columns: vec![
+                TableColumn {
+                    name: "id".into(),
+                    r#type: "string".into(),
+                },
+                TableColumn {
+                    name: "note".into(),
+                    r#type: "string".into(),
+                },
+            ],
+            row_count: 1,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let row = |fields: Value| WorkspaceTableRow {
+            id: "row-1".into(),
+            table_id: "t".into(),
+            workspace_id: "w".into(),
+            row_key: None,
+            row: fields.as_object().cloned().unwrap(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let csv = rows_to_csv(
+            &table,
+            &[row(
+                serde_json::json!({"id": "customer-7", "note": "=HYPERLINK(\"http://x\")", "delta": -5}),
+            )],
+        );
+        let mut lines = csv.lines();
+        assert_eq!(lines.next(), Some("id,row_key,id (column),note,delta"));
+        // The column called `id` is there, the formula is text, the number is a number.
+        assert_eq!(
+            lines.next(),
+            Some("row-1,,customer-7,\"'=HYPERLINK(\"\"http://x\"\")\",-5")
+        );
+        assert_eq!(csv_escape("+1 555 0100"), "'+1 555 0100");
+        assert_eq!(csv_escape("@handle"), "'@handle");
+        assert_eq!(csv_escape("-12.5"), "-12.5");
+        assert_eq!(csv_escape("plain"), "plain");
+    }
 }

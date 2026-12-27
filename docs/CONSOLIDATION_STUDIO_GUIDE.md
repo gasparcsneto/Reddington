@@ -1320,3 +1320,14 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **Connector Check** contacts the server. A stdio connector is started for the check, exactly as a workflow step would start it.
 - **Loop mode `parallel`** with an LLM or router action sends up to four items at once. Use `sequential` for a provider that allows one request at a time.
 - **Self-check** has a fifth line, `helper_scripts`.
+
+## Phase 69 fixes from the review of the whole codebase, part 7: imports and switches
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Importing a workspace bundle** is checked as a whole before anything is written. The error names the part that is wrong; fix the bundle and import again. This is a rehearsal, not one database transaction: a disk failure in the middle of the writing pass can still leave a partial import.
+- **Variables** in a bundle update the workspace's variable with the same key, whatever its id.
+- **The Filesystem MCP preset** needs a command with a folder, for example `npx -y @modelcontextprotocol/server-filesystem /srv/shared`. Do not expose the folder that holds the Reddington database.
+- **CSV files** from tables and the audit log mark formula-looking cells with a leading apostrophe. A program that reads the CSV back sees that apostrophe; use the JSON export for machine use.
+- **Eval runs** keep going when the tab is closed; reload the suite to see the result.
+- **Rolling a skill back** does not switch it on or off.

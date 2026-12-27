@@ -694,6 +694,19 @@ impl SqliteStore {
         })
     }
 
+    /// Runs are carried out by the server that admitted them. One still
+    /// "running" when a server starts belonged to a server that is gone:
+    /// it is closed as failed, with what it had.
+    pub fn fail_interrupted_eval_runs(&mut self, now: i64) -> Result<usize> {
+        let tx = self.write()?;
+        let closed = tx.execute(
+            "UPDATE eval_runs SET status='failed',completed_at=?1 WHERE status IN ('queued','running')",
+            [now],
+        )?;
+        tx.commit()?;
+        Ok(closed)
+    }
+
     pub fn finish_eval_run(
         &mut self,
         run_id: &str,

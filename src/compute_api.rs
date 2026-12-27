@@ -105,7 +105,7 @@ fn audit(
         session.id.to_string(),
         session.host_id.clone(),
     );
-    tokio::spawn(async move {
+    crate::spawn_as_caller(async move {
         let _ = db(store, move |store| {
             // The audit table knows no compute entity: it is recorded on its workspace.
             store.record_audit(

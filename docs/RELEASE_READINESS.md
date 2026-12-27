@@ -120,6 +120,20 @@ are not the result of a call carry `simulated: true`. Still open:
 - **Human input.** Pending forms are rebuilt on every run event, which can
   reset a form somebody is filling in.
 
+### Found by the review of the engine and not fixed
+
+- **Imports are rehearsed, not transactional.** A workspace bundle is checked
+  by a pass that writes nothing before it is written (Phase 69), but its parts
+  are still separate transactions: a storage failure in the middle leaves a
+  partial import. The package import (`.reddington.json`) was not re-examined.
+- **Private-address checks and the connection use separate DNS lookups** in the
+  HTTP and web-extract helpers, so a name that changes its answer between the
+  two is not caught.
+- **Routine permission mode** is applied by republishing the workflow and is not
+  applied to a routine pinned to a revision.
+- **Step output limit of 64 KiB** is easy to exceed with `web_extract` on
+  non-ASCII pages; the step fails instead of trimming.
+
 ## Measured runtime figures
 
 Measured once with `tests/runtime_benchmark.py` on a release build

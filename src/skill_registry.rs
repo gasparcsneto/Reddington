@@ -412,12 +412,15 @@ impl SqliteStore {
         if !valid_id(id) {
             return Err(Error::Invalid("invalid skill id".into()));
         }
-        let changed = self
-            .connection
-            .execute("DELETE FROM studio_skills WHERE id=?1", [id])?;
+        let tx = self.write()?;
+        let changed = tx.execute("DELETE FROM studio_skills WHERE id=?1", [id])?;
         if changed != 1 {
             return Err(Error::NotFound);
         }
+        // Its history goes with it: left behind, a new skill given the same
+        // id could be rolled back to the deleted one's text.
+        tx.execute("DELETE FROM studio_skill_versions WHERE skill_id=?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 

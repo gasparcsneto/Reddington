@@ -61,7 +61,10 @@ class Phase55ContractTests(unittest.TestCase):
         # The create call is made by the task an approval starts, or by the janitor resuming one.
         self.assertEqual(api.count("rental::create("), 1)
         self.assertIn("rental::create(", body(api, "async fn start("))
-        self.assertEqual(api.count("tokio::spawn(drive("), 2)
+        # One by the approval (under the approver's name), one by the janitor.
+        self.assertEqual(api.count("crate::spawn_as_caller(drive("), 1)
+        self.assertEqual(api.count("tokio::spawn(drive("), 1)
+        self.assertEqual(api.count("drive("), 3)
         for name in ("agent_runtime.rs", "agent_tools.rs"):
             text = source(name)
             for needle in ("approve_compute_rental", "compute_rental::create", "start_compute_rental"):

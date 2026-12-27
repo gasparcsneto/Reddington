@@ -6,8 +6,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::eval_suites::{
-    EvalRun, EvalRunRequest, EvalSuite, EvalSuiteDraft, case_result, dispatch_request,
-    summarize_run,
+    EvalRun, EvalRunRequest, EvalSuite, EvalSuiteDraft, PreparedEvalRun, case_result,
+    dispatch_request, summarize_run,
 };
 use reddington::model::Error;
 use reddington::workflow_model;
@@ -121,6 +121,14 @@ async fn run_suite(
         store.prepare_eval_run(&id, request, now_ms())
     })
     .await?;
+    // The run goes on if the browser goes away: tied to the request, a closed
+    // tab left the run "running" for ever.
+    let work = crate::spawn_as_caller(evaluate(store, prepared));
+    work.await
+        .map_err(|_| Error::Storage("the evaluation run was interrupted".into()))?
+}
+
+async fn evaluate(store: Store, prepared: PreparedEvalRun) -> ApiResult<Json<EvalRun>> {
     let mut results = Vec::new();
     for case in &prepared.cases {
         for target in &prepared.targets {

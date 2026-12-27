@@ -296,11 +296,19 @@ pub fn parse_inbound(channel: &str, body: &Value) -> Inbound {
             if event.get("bot_id").is_some() || event.get("subtype").is_some() {
                 return Inbound::Ignored("bot or system message");
             }
+            // A mention in a channel arrives twice, as `message` and as
+            // `app_mention`, under two event ids: the message's own identity
+            // (channel and timestamp) is what tells them, and Slack's
+            // retries, apart from a new message.
+            let own = match (scalar(event.get("channel")), scalar(event.get("ts"))) {
+                (Some(channel), Some(ts)) => Some(format!("{channel}:{ts}")),
+                _ => None,
+            };
             message(
                 scalar(event.get("channel")),
                 scalar(event.get("user")),
                 event.get("text").and_then(Value::as_str),
-                scalar(body.get("event_id")).or_else(|| scalar(event.get("ts"))),
+                own.or_else(|| scalar(body.get("event_id"))),
                 scalar(event.get("thread_ts")).or_else(|| scalar(event.get("ts"))),
             )
         }
@@ -1171,9 +1179,15 @@ mod tests {
                 peer: "C1".into(),
                 sender: "U1".into(),
                 text: "ping".into(),
-                external_id: Some("Ev1".into()),
+                external_id: Some("C1:17.5".into()),
                 thread: Some("17.5".into())
             }
+        );
+        // The same message as a mention, under another event id, is the same message.
+        let mention = json!({"type": "event_callback", "event_id": "Ev2", "event": {"type": "app_mention", "channel": "C1", "user": "U1", "text": "ping", "ts": "17.5"}});
+        assert_eq!(
+            parse_inbound("slack", &slack),
+            parse_inbound("slack", &mention)
         );
         let echo = json!({"type": "event_callback", "event": {"type": "message", "channel": "C1", "bot_id": "B1", "text": "pong"}});
         assert_eq!(

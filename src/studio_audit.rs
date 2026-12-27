@@ -168,13 +168,9 @@ fn read_event(row: &Row<'_>) -> rusqlite::Result<AuditEvent> {
     })
 }
 
-fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_owned()
-    }
-}
+// Names and summaries in the log come from what people and imports typed:
+// the same guard against spreadsheet formulas as table exports.
+use crate::workspace_tables::csv_escape;
 
 pub fn events_to_csv(events: &[AuditEvent]) -> String {
     let mut out = String::from(
