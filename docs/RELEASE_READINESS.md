@@ -208,6 +208,25 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of the OpenAPI document (Phase 152)
+- It covers 24 operations a program uses, not the whole API. The Studio's
+  own routes are not described.
+- A workflow is described by its outer shape; the fields of each node kind
+  are not in it, so a client generated from it cannot check a workflow
+  before sending it.
+- Streams (`stream: true`, MCP is plain JSON) are described as text, not
+  event by event.
+- The test checks that what the document says is true of the server, with
+  a small checker of its own for the part of JSON Schema the document
+  uses. It does not check that the server answers nothing else. An
+  outside validator (openapi-spec-validator 0.9.0) accepted the file once,
+  by hand; it is not run in CI, and no client was generated from it.
+- 24 of the 116 answers it lists are not provoked by the test (a full
+  queue, the test gate, a run past its keep time, a run longer than the
+  wait, a member with no role of the Studio).
+- `info.version` is the crate's version, `0.1.0`: the document is not
+  versioned apart from the server.
+
 ### Limits of the responses route (Phase 151)
 - Text in, one text message out. No images, files or audio; no tool calls
   of the caller's own, no `function_call` items in the output, no

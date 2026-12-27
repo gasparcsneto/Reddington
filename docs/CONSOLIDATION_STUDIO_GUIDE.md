@@ -825,6 +825,34 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 152: an OpenAPI document of the API
+
+`GET /api/openapi.json` describes the routes a script or another service calls, as an OpenAPI 3.1 document. It is the file `src/openapi.json` of the repository, built into the binary, so a server describes the version it is.
+
+```bash
+curl -sS http://127.0.0.1:3217/api/openapi.json -o reddington-openapi.json
+# with sign-in on: -H "Authorization: Bearer $REDDINGTON_API_KEY"
+```
+
+In the Studio: **Publish** dialog, **Download OpenAPI**.
+
+What it covers:
+
+| Group | Operations |
+| --- | --- |
+| Access | `POST /api/session`, `GET /api/access` |
+| Workflows | `GET`/`POST /api/workflows`, `GET /api/workflows/{id}` |
+| Runs | `POST /api/runs`, `GET /api/runs/{id}`, `GET /api/workflows/{id}/runs`, `GET /api/runs/{id}/events`, `POST /api/runs/{id}/cancel`, `POST /api/runs/{id}/replay` |
+| Publications | `GET /api/published`, `GET`/`POST`/`DELETE /api/workflows/{id}/publish` |
+| Published workflows | `POST /api/run/{slug}`, `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/responses`, `POST /mcp`, `POST /mcp/{slug}` |
+| System | `GET /api/system/health`, `GET /api/system/metrics`, `GET /api/openapi.json` |
+
+Two keys are named in it. `studio` is a session token or an API key (Phase 107), needed only with sign-in on. `publication` is the key of one publication, when it has one.
+
+How it is kept true: `tests/studio_phase152_openapi_smoke.py` calls every operation on a running server. An answer whose status the document does not list for that operation, or whose body does not fit the schema given for that status, fails the test; so does a status the document lists that the test never sees, unless the test names it with the reason. A route changed without the document, or the document without the route, fails CI.
+
+What it is not: a list of every route. The Studio uses many more (the editor, chat, arena, integrations, tables, files, triggers); those are not described and may change with the editor. A workflow document is described by its outer shape only (`id`, `name`, `nodes`, `edges`): what each of the node kinds carries is in the node editor and in **Export JSON**, not in this file. The bodies of the server-sent streams are given as text.
+
 ## Phase 151: `POST /v1/responses` for published workflows
 
 A published workflow already answers `POST /v1/chat/completions`. Newer OpenAI clients and agent frameworks speak the Responses API instead; this is the same run asked for and answered in that shape. Nothing is switched on: a publication answers both, under the same key (`auth_env_var`).
