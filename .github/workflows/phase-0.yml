@@ -201,6 +201,7 @@ jobs:
           python3 tests/studio_phase77_node_state_smoke.py
           python3 tests/studio_phase78_schedule_zone_smoke.py
           python3 tests/studio_phase79_date_zone_smoke.py
+          python3 tests/studio_phase80_condition_tests_smoke.py
           python3 tests/model_provider_api_smoke.py
           python3 tests/session_api_smoke.py
           python3 tests/workspace_api_smoke.py

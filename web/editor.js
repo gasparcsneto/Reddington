@@ -1362,10 +1362,14 @@ function renderInspector() {
   fields.disabled = !isSet
   byId('set-fields-control').hidden = !isSet
   byId('condition-fields').hidden = !condition
-  byId('condition-path').value = condition ? JSON.stringify(condition.path) : ''
+  const grouped = GROUP_TESTS.has(condition?.op)
+  byId('condition-path-control').hidden = grouped
+  byId('condition-path').value = condition && !grouped ? JSON.stringify(condition.path) : ''
   byId('condition-op').value = condition?.op ?? 'exists'
-  byId('condition-literal-control').hidden = !condition || condition.op === 'exists'
-  byId('condition-literal').value = condition && condition.op !== 'exists' ? JSON.stringify(condition.value) : ''
+  byId('condition-literal-control').hidden = !condition || grouped || BARE_TESTS.has(condition.op)
+  byId('condition-literal').value = condition && 'value' in condition ? JSON.stringify(condition.value) : ''
+  byId('condition-tests-control').hidden = !grouped
+  byId('condition-tests').value = grouped ? JSON.stringify(condition.tests, null, 2) : ''
   byId('wait-control').hidden = selected?.kind !== 'wait'
   byId('wait-duration').value = selected?.wait_ms ?? ''
   byId('batch-fields').hidden = selected?.kind !== 'batch'
@@ -1869,30 +1873,81 @@ function readKeyPath(text, invalidJson) {
   return path
 }
 
+// The comparisons of a condition node. The first four are as old as the
+// node; the others, and several tests at once, need schema 32.
+const FIRST_TESTS = new Set(['exists', 'eq', 'gt', 'lt'])
+const BARE_TESTS = new Set(['exists', 'missing', 'empty', 'not_empty'])
+const WHOLE_TESTS = new Set(['gt', 'gte', 'lt', 'lte'])
+const TEXT_TESTS = new Set(['starts_with', 'ends_with', 'matches'])
+const VALUE_TESTS = new Set(['eq', 'ne', 'contains', 'not_contains'])
+const GROUP_TESTS = new Set(['all', 'any'])
+const CONDITION_TESTS_SCHEMA = 32
+const MAX_CONDITION_TESTS = 16
+
+// One test, checked the way the server checks it.
+function conditionTest(op, path, value, label = 'Comparison') {
+  if (BARE_TESTS.has(op)) return { op, path }
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value).length : 0
+  const integer = Number.isSafeInteger(value) && !Object.is(value, -0)
+  if (WHOLE_TESTS.has(op)) {
+    if (!integer) throw new Error(label + ': enter an exact JSON integer for this comparison.')
+  } else if (TEXT_TESTS.has(op)) {
+    if (typeof value !== 'string' || !bytes || bytes > 256) throw new Error(label + ': enter a text of 1 to 256 UTF-8 bytes, in JSON quotes.')
+  } else if (VALUE_TESTS.has(op)) {
+    const comparable = value === null || typeof value === 'boolean' || typeof value === 'string' && bytes <= 256 || integer
+    if (!comparable) throw new Error(label + ': compare with null, a boolean, text up to 256 UTF-8 bytes, or an exact integer.')
+  } else {
+    throw new Error(label + ': unknown comparison `' + op + '`.')
+  }
+  return { op, path, value }
+}
+
+function conditionLiteral(source) {
+  try {
+    const value = JSON.parse(source)
+    // 1.0 and 1e2 are not written as exact integers.
+    return typeof value === 'number' && !/^-?(0|[1-9]\d*)$/.test(source.trim()) ? Number.NaN : value
+  } catch {
+    throw new Error('Enter a comparison value in JSON.')
+  }
+}
+
+function conditionTests(source) {
+  let tests
+  try {
+    tests = JSON.parse(source)
+  } catch {
+    throw new Error('Enter the tests as a JSON list.')
+  }
+  if (!Array.isArray(tests) || !tests.length || tests.length > MAX_CONDITION_TESTS) {
+    throw new Error('Enter 1 to ' + MAX_CONDITION_TESTS + ' tests.')
+  }
+  return tests.map((test, index) => {
+    const label = 'Test ' + (index + 1)
+    if (!test || typeof test !== 'object' || Array.isArray(test)) throw new Error(label + ': write it as {"op": …, "path": […], "value": …}.')
+    if (GROUP_TESTS.has(test.op)) throw new Error(label + ': a test is one comparison, not a group of tests.')
+    const extra = Object.keys(test).filter(key => !['op', 'path', 'value'].includes(key))
+    if (extra.length) throw new Error(label + ': unknown field `' + extra[0] + '`.')
+    const path = readKeyPath(JSON.stringify(test.path ?? null), label + ': enter the field path as a JSON list of keys.')
+    if (BARE_TESTS.has(test.op) && 'value' in test) throw new Error(label + ': this comparison takes no value.')
+    return conditionTest(test.op, path, test.value, label)
+  })
+}
+
 function storePredicate() {
   const node = selectedNode()
   if (node?.kind !== 'condition') return
-  const path = readKeyPath(byId('condition-path').value, 'Enter the field path as a JSON list of keys.')
-  const bytes = new TextEncoder()
   const op = byId('condition-op').value
-  const predicate = { op, path }
-  if (op !== 'exists') {
-    const source = byId('condition-literal').value.trim()
-    let value
-    try {
-      value = JSON.parse(source)
-    } catch {
-      throw new Error('Enter a comparison value in JSON.')
-    }
-    const integer = /^-?(0|[1-9]\d*)$/.test(source) && Number.isSafeInteger(value) && !Object.is(value, -0)
-    const comparable = value === null || typeof value === 'boolean' || typeof value === 'string' && bytes.encode(value).length <= 256
-    if (!integer && (op !== 'eq' || !comparable)) {
-      throw new Error(op === 'eq' ? 'Equals accepts null, a boolean, text up to 256 UTF-8 bytes, or an exact integer.' : 'Enter an exact JSON integer for this comparison.')
-    }
-    predicate.value = value
-  }
+  const predicate = GROUP_TESTS.has(op)
+    ? { op, tests: conditionTests(byId('condition-tests').value) }
+    : conditionTest(
+        op,
+        readKeyPath(byId('condition-path').value, 'Enter the field path as a JSON list of keys.'),
+        BARE_TESTS.has(op) ? undefined : conditionLiteral(byId('condition-literal').value.trim()),
+      )
   if (JSON.stringify(predicate) !== JSON.stringify(node.predicate)) {
     node.predicate = predicate
+    if (!FIRST_TESTS.has(op)) bumpSchema(CONDITION_TESTS_SCHEMA)
     markDirty()
   }
 }
@@ -3312,10 +3367,30 @@ byId('condition-literal').onchange = action(storePredicate)
 byId('wait-duration').onchange = action(storeWait)
 byId('batch-path').onchange = action(storeBatch)
 byId('batch-size').onchange = action(storeBatch)
+byId('condition-tests').onchange = action(storePredicate)
 byId('condition-op').onchange = action(() => {
   const op = byId('condition-op').value
-  byId('condition-literal-control').hidden = op === 'exists'
-  byId('condition-literal').value = op === 'eq' ? 'true' : '0'
+  const grouped = GROUP_TESTS.has(op)
+  const before = selectedNode()?.predicate
+  byId('condition-path-control').hidden = grouped
+  byId('condition-tests-control').hidden = !grouped
+  byId('condition-literal-control').hidden = grouped || BARE_TESTS.has(op)
+  if (grouped && !byId('condition-tests').value.trim()) {
+    // A group starts from the test the node had.
+    const first = before && !GROUP_TESTS.has(before.op) ? before : { op: 'exists', path: ['value'] }
+    byId('condition-tests').value = JSON.stringify([first], null, 2)
+  }
+  if (!grouped && !byId('condition-path').value.trim()) {
+    byId('condition-path').value = JSON.stringify(before?.tests?.[0]?.path ?? ['value'])
+  }
+  if (!grouped && !BARE_TESTS.has(op)) {
+    // Keep what is written where the new comparison can read it.
+    try {
+      conditionTest(op, ['value'], conditionLiteral(byId('condition-literal').value.trim()))
+    } catch {
+      byId('condition-literal').value = WHOLE_TESTS.has(op) ? '0' : op === 'eq' || op === 'ne' ? 'true' : '"text"'
+    }
+  }
   storePredicate()
 })
 for (const id of ['mcp-node-text', 'mcp-node-limit']) {

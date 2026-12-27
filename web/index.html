@@ -1697,19 +1697,35 @@
         <textarea id="fields" rows="7" spellcheck="false"></textarea>
       </label>
       <div id="condition-fields" hidden>
-        <label for="condition-path">Field path (JSON list)
+        <label id="condition-path-control" for="condition-path">Field path (JSON list)
           <input id="condition-path" spellcheck="false" autocomplete="off">
         </label>
         <label for="condition-op"><span id="condition-op-label">Comparison</span>
           <select id="condition-op" aria-labelledby="condition-op-label">
             <option value="exists">Exists</option>
+            <option value="missing">Does not exist</option>
             <option value="eq">Equals</option>
+            <option value="ne">Does not equal</option>
             <option value="gt">Greater than</option>
+            <option value="gte">At least</option>
             <option value="lt">Less than</option>
+            <option value="lte">At most</option>
+            <option value="contains">Contains</option>
+            <option value="not_contains">Does not contain</option>
+            <option value="starts_with">Starts with</option>
+            <option value="ends_with">Ends with</option>
+            <option value="matches">Matches pattern (* and ?)</option>
+            <option value="empty">Is empty</option>
+            <option value="not_empty">Is not empty</option>
+            <option value="all">All of several tests</option>
+            <option value="any">Any of several tests</option>
           </select>
         </label>
         <label id="condition-literal-control" for="condition-literal" hidden>Compare with (JSON)
           <input id="condition-literal" spellcheck="false" autocomplete="off">
+        </label>
+        <label id="condition-tests-control" for="condition-tests" hidden>Tests (JSON list, 1–16, each with op, path and value)
+          <textarea id="condition-tests" rows="8" spellcheck="false" autocomplete="off"></textarea>
         </label>
       </div>
       <label id="wait-control" for="wait-duration" hidden>Wait duration (milliseconds)

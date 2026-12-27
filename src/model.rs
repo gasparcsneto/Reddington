@@ -220,7 +220,7 @@ pub fn valid_id(value: &str) -> bool {
 }
 
 /// The newest workflow schema this runtime reads. Older documents stay valid.
-pub const MAX_SCHEMA: u32 = 31;
+pub const MAX_SCHEMA: u32 = 32;
 
 /// Makes a step's output fit what a step may hand on, by cutting the fields
 /// named in `order`, most expendable first: a text is cut from its end, a
@@ -518,6 +518,13 @@ impl Workflow {
                 (NodeKind::Condition, None, None, Some(predicate), None, None)
                     if expected_version >= 3 =>
                 {
+                    if predicate.min_schema() > self.schema_version {
+                        return Err(Error::Invalid(format!(
+                            "node `{}`: this comparison requires workflow schema_version {}",
+                            node.id,
+                            predicate.min_schema()
+                        )));
+                    }
                     predicate.validate()?;
                 }
                 (NodeKind::Wait, None, None, None, Some(duration), None)
@@ -1489,5 +1496,38 @@ mod tests {
         fixed.insert("text".into(), serde_json::json!("t".repeat(10)));
         fit_payload(&mut fixed, &["text"]);
         assert!(validate_payload(&fixed).is_err());
+    }
+
+    #[test]
+    fn the_later_condition_tests_need_their_schema() {
+        let workflow = |schema: u32, predicate: Value| {
+            serde_json::from_value::<Workflow>(json!({
+                "schema_version": schema, "id": "tests", "name": "tests",
+                "nodes": [
+                    { "id": "start", "kind": "trigger", "trigger": { "trigger_type": "manual" } },
+                    { "id": "check", "kind": "condition", "predicate": predicate },
+                ],
+                "edges": [{ "from": "start", "from_port": "main", "to": "check", "to_port": "main" }],
+            }))
+            .unwrap()
+            .validate_manual()
+        };
+        let old = json!({ "op": "eq", "path": ["a"], "value": 1 });
+        let later = json!({ "op": "ne", "path": ["a"], "value": 1 });
+        let group = json!({ "op": "all", "tests": [old.clone()] });
+        let newest = crate::workflow_conditions::TESTS_VERSION;
+        assert!(workflow(newest - 1, old.clone()).is_ok());
+        assert!(workflow(newest, old).is_ok());
+        for predicate in [later, group] {
+            let refused = workflow(newest - 1, predicate.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains(&format!("requires workflow schema_version {newest}")),
+                "{refused}"
+            );
+            assert!(workflow(newest, predicate).is_ok());
+        }
+        assert!(workflow(newest, json!({ "op": "all", "tests": [] })).is_err());
     }
 }
