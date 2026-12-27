@@ -124,6 +124,8 @@ pub struct SqliteStore {
     pub(crate) step_spend: Option<crate::run_limits::StepSpend>,
     /// Where this process's passes over runs past their keep time stand.
     pub(crate) run_expiry: crate::run_expiry::Progress,
+    /// Which workflows set a keep time of their own, and where its passes stand.
+    pub(crate) workflow_run_keep: crate::workflow_run_keep::Progress,
     /// The ceilings of the revisions that had an open run, as the passes over
     /// overdue runs last read them. A revision never changes.
     pub(crate) run_time_limits:
@@ -394,6 +396,7 @@ impl SqliteStore {
             announces_streams: false,
             step_spend: None,
             run_expiry: crate::run_expiry::Progress::default(),
+            workflow_run_keep: crate::workflow_run_keep::Progress::default(),
             run_time_limits: std::collections::HashMap::new(),
         })
     }

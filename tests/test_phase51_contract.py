@@ -14,11 +14,18 @@ class Phase51ContractTests(unittest.TestCase):
             self.assertRegex(defaults, rf"{field}: None")
         retention = (ROOT / "src" / "history_retention.rs").read_text()
         purge = retention[retention.index("pub fn purge_history("):]
-        # With no keep time the call returns before touching the store.
-        self.assertLess(purge.index("policy.is_off()"), purge.index("self.connection"))
+        # With no keep time, of the instance or of a workflow (Phase 108), the
+        # call reads which workflows ask for one and returns before it writes
+        # or takes a lock.
+        outer = purge[:purge.index("fn purge_history_in_transaction(")]
+        self.assertLess(outer.index("crate::workflow_run_keep::refresh("), outer.index("policy.is_off()"))
+        self.assertLess(outer.index("policy.is_off()"), outer.index('execute_batch("BEGIN IMMEDIATE")'))
+        self.assertLess(outer.index("policy.is_off()"), outer.index("secure_delete"))
+        self.assertLess(outer.index("return Ok(Purged::default());", outer.index("policy.is_off()")),
+                        outer.index('execute_batch("BEGIN IMMEDIATE")'))
         janitor = (ROOT / "src" / "token_streams.rs").read_text()
         janitor = janitor[janitor.index("pub(crate) async fn janitor("):]
-        self.assertRegex(janitor, r"if !policy\.is_off\(\)\s*\{[^}]*purge_history")
+        self.assertIn("s.purge_history(now_ms(), &policy, ops_guard::HISTORY_BATCH_ROWS)", janitor)
         # The example environment does not switch it on.
         env = (ROOT / ".env.example").read_text()
         for line in env.splitlines():

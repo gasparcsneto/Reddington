@@ -7,6 +7,13 @@ const FIELDS = [
   { key: 'max_steps', id: 'run-limit-steps', whole: true, label: 'Max steps' },
   { key: 'max_seconds', id: 'run-limit-seconds', whole: true, label: 'Max seconds' },
 ]
+// How long a run keeps what it carried, where the workflow asks for less
+// than the instance keeps: minutes after the run ended.
+const KEEP_FIELDS = [
+  { key: 'success_minutes', id: 'run-keep-success', label: 'Keep run data after success' },
+  { key: 'failure_minutes', id: 'run-keep-failure', label: 'Keep run data after failure' },
+]
+export const MAX_KEEP_MINUTES = 5256000
 const STOPPED = {
   run_limit_tokens: 'token ceiling',
   run_limit_cost: 'cost ceiling',
@@ -50,6 +57,42 @@ export function runLimits({ request, getWorkflow, markDirty }) {
       element.value = limits[field.key] ?? ''
       element.setCustomValidity('')
     }
+    const keep = getWorkflow?.()?.run_keep ?? {}
+    for (const field of KEEP_FIELDS) {
+      const element = input(field)
+      if (!element) continue
+      element.value = keep[field.key] ?? ''
+      element.setCustomValidity('')
+    }
+  }
+
+  // Reads the two keep times. An empty input leaves those runs to the instance.
+  function readKeep() {
+    const keep = {}
+    for (const field of KEEP_FIELDS) {
+      const element = input(field)
+      if (!element) continue
+      const text = element.value.trim()
+      element.setCustomValidity('')
+      if (!text) continue
+      const value = Number(text)
+      if (!Number.isInteger(value) || value < 1 || value > MAX_KEEP_MINUTES) {
+        const problem = field.label + ' must be whole minutes from 1 to ' + MAX_KEEP_MINUTES + ', or empty to keep it as long as the instance does.'
+        element.setCustomValidity(problem)
+        throw new Error(problem)
+      }
+      keep[field.key] = value
+    }
+    return keep
+  }
+
+  // Copies the keep times into the workflow document; an unchanged setting is not an edit.
+  function storeKeep(workflow, keep) {
+    if (!KEEP_FIELDS.some(field => input(field))) return
+    if (JSON.stringify(keep) === JSON.stringify(workflow.run_keep ?? {})) return
+    if (Object.keys(keep).length) workflow.run_keep = keep
+    else delete workflow.run_keep
+    markDirty?.()
   }
 
   // Reads the four inputs. An empty input is no ceiling; anything else must be a valid one.
@@ -79,6 +122,8 @@ export function runLimits({ request, getWorkflow, markDirty }) {
     const workflow = getWorkflow?.()
     if (!workflow || !FIELDS.some(field => input(field))) return
     const limits = read()
+    // Both groups are read before either is stored: an invalid input stops the save with nothing changed.
+    storeKeep(workflow, readKeep())
     const before = JSON.stringify(workflow.limits ?? {})
     if (JSON.stringify(limits) === before) return
     if (Object.keys(limits).length) workflow.limits = limits
@@ -102,7 +147,7 @@ export function runLimits({ request, getWorkflow, markDirty }) {
     }
   }
 
-  for (const field of FIELDS) {
+  for (const field of [...FIELDS, ...KEEP_FIELDS]) {
     input(field)?.addEventListener('change', () => {
       try {
         store()

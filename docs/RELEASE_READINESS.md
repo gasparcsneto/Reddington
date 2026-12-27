@@ -208,6 +208,32 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of a workflow's keep time (Phase 108)
+- The least is one minute, and the run is still listed afterwards: this
+  is not n8n's "do not save", which leaves no trace of the execution.
+- The content is there until the janitor's next pass after the minute,
+  and the removal is the one of the instance's keep time: overwritten
+  pages in the live database, nothing said about backups or snapshots
+  (see Phase 50 and Phase 100).
+- A setting does not reach back. To remove the content of runs that ended
+  before it was saved, use the instance's keep time.
+- The dead-letter queue keeps its own copy of a failed run's input, to
+  replay from. An open entry holds it until someone resolves it; a
+  resolved one goes with the instance's trace keep time, if one is set.
+  `failure_minutes` does not reach it.
+- No setting per trigger or per manual run, and no setting for chat
+  messages, trigger history or notifications that mention the run; those
+  follow the instance's keep times.
+- A manual run from the editor is a run like any other: with a short
+  setting its outputs disappear from the canvas view after the minutes.
+- The look reads every run of a workflow that has a setting about once an
+  hour and the recent ones each pass. Its query, run on its own at
+  200,000 runs of one workflow, took 45 ms and 165 ms. Not measured
+  inside a serving process, beyond that size, nor with many workflows
+  that each have a setting.
+- A process that starts looks at every run of those workflows once; with
+  workers in processes of their own, only the server's janitor does this.
+
 ### Limits of API keys (Phase 107)
 - A key's scope is a role, editor or viewer. There is no scope per
   resource or per workflow: an editor key can do everything an editor can,
