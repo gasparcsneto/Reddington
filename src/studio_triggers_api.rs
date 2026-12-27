@@ -17,10 +17,12 @@ use reddington::studio_triggers::{
     history_filters, outputs_from_run, parse_body, parse_query, query_limit,
     query_workspace_optional, raw_body, sanitize_headers, schedule_payload,
 };
+use reddington::webhook_listen::{Listeners, Listening, Received};
 use reddington::webhook_options::{WebhookAuth, WebhookOptions};
 use reddington::webhook_response::{Reply, ResponseMode, reply_from};
 use serde_json::{Value, json};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -50,20 +52,58 @@ pub fn management_routes() -> Router<Store> {
             "/api/triggers/{id}/test",
             post(test_trigger).layer(DefaultBodyLimit::max(64 * 1024)),
         )
+        .route(
+            "/api/triggers/{id}/listen",
+            get(listening)
+                .post(listen)
+                .delete(stop_listening)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/api/runs/history", get(run_history))
 }
 
 pub fn public_routes() -> Router<Store> {
-    Router::new().route(
-        "/api/webhooks/{*webhook_path}",
-        get(deliver)
-            .post(deliver)
-            .put(deliver)
-            .patch(deliver)
-            .delete(deliver)
-            .options(preflight)
-            .layer(DefaultBodyLimit::max(64 * 1024)),
-    )
+    Router::new()
+        .route(
+            "/api/webhooks/{*webhook_path}",
+            get(deliver)
+                .post(deliver)
+                .put(deliver)
+                .patch(deliver)
+                .delete(deliver)
+                .options(preflight)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        // The test URL of the same triggers (`webhook_listen::TEST_PREFIX`):
+        // one call, while an editor listens.
+        .route(
+            "/api/webhook-tests/{*webhook_path}",
+            get(deliver_test)
+                .post(deliver_test)
+                .put(deliver_test)
+                .patch(deliver_test)
+                .delete(deliver_test)
+                .options(preflight)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+}
+
+/// The triggers an editor listens on for a test call. Kept in this process.
+fn listeners() -> MutexGuard<'static, Listeners> {
+    static LISTENERS: OnceLock<Mutex<Listeners>> = OnceLock::new();
+    LISTENERS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The run a webhook's answer belongs to, for the handler that listens.
+#[derive(Clone, Copy)]
+struct RunStarted(i64);
+
+fn with_run(mut response: Response, run_id: i64) -> Response {
+    response.extensions_mut().insert(RunStarted(run_id));
+    response
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
@@ -247,6 +287,53 @@ async fn run_history(
     ))
 }
 
+/// Starts listening for one test call on a webhook trigger.
+async fn listen(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Listening>> {
+    operator(&access, &identity)?;
+    let registration = db(store, {
+        let id = id.clone();
+        move |store| store.trigger_registration(&id)
+    })
+    .await?;
+    let path = registration
+        .webhook_path
+        .as_deref()
+        .filter(|_| registration.trigger_type == "webhook")
+        .ok_or_else(|| Error::Invalid("only a webhook trigger takes a test call".into()))?;
+    Ok(Json(listeners().listen(&id, path, now_ms())?))
+}
+
+async fn listening(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Listening>> {
+    operator(&access, &identity)?;
+    // A trigger that is not there is not found, whatever was listened for.
+    db(store, {
+        let id = id.clone();
+        move |store| store.trigger_registration(&id)
+    })
+    .await?;
+    Ok(Json(listeners().shown(&id, now_ms())))
+}
+
+async fn stop_listening(
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    operator(&access, &identity)?;
+    listeners().stop(&id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn test_trigger(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
@@ -299,7 +386,47 @@ async fn deliver(
     } else {
         body
     };
-    deliver_webhook(store, webhook_path, method, query, headers, caller, body).await
+    deliver_webhook(
+        store,
+        webhook_path,
+        method,
+        query,
+        headers,
+        caller,
+        body,
+        false,
+    )
+    .await
+}
+
+/// A call to a trigger's test URL: admitted as a live call is, then taken
+/// only if an editor is listening for it.
+async fn deliver_test(
+    State(store): State<Store>,
+    Path(webhook_path): Path<String>,
+    RawQuery(query): RawQuery,
+    method: Method,
+    extensions: Extensions,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let caller = Caller::of(&extensions);
+    let body = if method == Method::GET {
+        Bytes::new()
+    } else {
+        body
+    };
+    deliver_webhook(
+        store,
+        webhook_path,
+        method,
+        query,
+        headers,
+        caller,
+        body,
+        true,
+    )
+    .await
 }
 
 /// Where a call came from, as far as the connection and the guard tell.
@@ -417,6 +544,7 @@ async fn preflight(
     with_origin(response, allow)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn deliver_webhook(
     store: Store,
     webhook_path: String,
@@ -425,6 +553,7 @@ async fn deliver_webhook(
     headers: HeaderMap,
     caller: Caller,
     body: Bytes,
+    test: bool,
 ) -> Response {
     let path = webhook_path.trim_matches('/').to_owned();
     let (registration, options, allow) = match admitted(&store, &path, &headers, caller).await {
@@ -441,6 +570,7 @@ async fn deliver_webhook(
         body,
         registration,
         options,
+        test,
     )
     .await;
     with_origin(response, allow)
@@ -457,8 +587,11 @@ async fn deliver_admitted(
     body: Bytes,
     registration: TriggerRegistration,
     options: WebhookOptions,
+    test: bool,
 ) -> Response {
-    if !registration.enabled {
+    // A test call is taken while the trigger is paused too: that is when a
+    // workflow is still being built. It is taken only while an editor listens.
+    if !registration.enabled && !test {
         let _ = record_rejected(store, registration, "trigger is paused", None).await;
         return json_error(StatusCode::CONFLICT, "paused", "Trigger is paused");
     }
@@ -511,24 +644,32 @@ async fn deliver_admitted(
                 .map(|text| (name.as_str().to_owned(), text.to_owned()))
         })
         .collect::<Vec<_>>();
+    let method_name = method.as_str().to_owned();
+    let sanitized = sanitize_headers(&header_pairs);
+    let query_map = parse_query(query.as_deref());
+    let body_value = if options.raw_body {
+        raw_body(&body)
+    } else {
+        parse_body(&body)
+    };
+    // What an editor who listens is shown: what the workflow is handed,
+    // so without the headers that carry a credential.
+    let shown = test.then(|| (sanitized.clone(), query_map.clone(), body_value.clone()));
     let prepared = {
         let path = path.clone();
-        let method_name = method.as_str().to_owned();
-        let sanitized = sanitize_headers(&header_pairs);
-        let query_map = parse_query(query.as_deref());
-        let body_value = if options.raw_body {
-            raw_body(&body)
-        } else {
-            parse_body(&body)
-        };
+        let method_name = method_name.clone();
         db(store.clone(), move |store| {
-            let mut prepared = store.prepare_webhook_fire(
-                &path,
-                &method_name,
-                sanitized,
-                query_map,
-                body_value,
-            )?;
+            let mut prepared = if test {
+                store.prepare_webhook_test_call(
+                    &path,
+                    &method_name,
+                    sanitized,
+                    query_map,
+                    body_value,
+                )?
+            } else {
+                store.prepare_webhook_fire(&path, &method_name, sanitized, query_map, body_value)?
+            };
             if let Some(claims) = claims {
                 attach_claims(&mut prepared.input, claims);
             }
@@ -537,14 +678,51 @@ async fn deliver_admitted(
         .await
     };
     match prepared {
-        Ok(prepared) => match prepared.response_mode {
-            ResponseMode::RunSummary => match execute_prepared(store, prepared, true).await {
-                Ok(result) => Json(result).into_response(),
-                Err(error) => error.into_response(),
-            },
-            ResponseMode::Immediately => answer_at_once(store, prepared).await,
-            ResponseMode::RespondNode => answer_from_step(store, prepared).await,
-        },
+        Ok(mut prepared) => {
+            // The one call a listening editor waits for is taken here, after
+            // the caller has passed every check a live call passes.
+            let listened = match shown {
+                Some((headers, query, body)) => {
+                    let trigger_id = prepared.registration.id.clone();
+                    let now = now_ms();
+                    let received = Received {
+                        at_ms: now,
+                        method: method_name,
+                        headers,
+                        query,
+                        body,
+                        run_id: None,
+                        answered: None,
+                    };
+                    if !listeners().take(&trigger_id, received, now) {
+                        return json_error(
+                            StatusCode::NOT_FOUND,
+                            "not_listening",
+                            "Nobody is listening for a test call on this webhook",
+                        );
+                    }
+                    prepared.preview = format!("test call · {}", prepared.preview);
+                    Some(trigger_id)
+                }
+                None => None,
+            };
+            let response = match prepared.response_mode {
+                ResponseMode::RunSummary => match execute_prepared(store, prepared, true).await {
+                    Ok(result) => {
+                        let run_id = result.run_id;
+                        with_run(Json(result).into_response(), run_id)
+                    }
+                    Err(error) => error.into_response(),
+                },
+                ResponseMode::Immediately => answer_at_once(store, prepared).await,
+                ResponseMode::RespondNode => answer_from_step(store, prepared).await,
+            };
+            if let Some(trigger_id) = listened {
+                let run_id = response.extensions().get::<RunStarted>().map(|run| run.0);
+                listeners().settle(&trigger_id, run_id, response.status().as_u16());
+            }
+            response
+        }
         Err(error) => {
             if matches!(error.0, Error::Conflict(_)) {
                 return json_error(StatusCode::CONFLICT, "paused", "Trigger is paused");
@@ -575,7 +753,7 @@ async fn answer_at_once(store: Store, prepared: PreparedFire) -> Response {
         "trigger_type": prepared.registration.trigger_type,
     });
     follow(store, prepared, run_id, started);
-    (StatusCode::ACCEPTED, Json(body)).into_response()
+    with_run((StatusCode::ACCEPTED, Json(body)).into_response(), run_id)
 }
 
 /// The reply of the first `respond` step that has finished, in document order.
@@ -613,6 +791,10 @@ async fn answer_from_step(store: Store, prepared: PreparedFire) -> Response {
         Ok(queued) => queued,
         Err(error) => return error.into_response(),
     };
+    with_run(step_answer(store, prepared, run_id, started).await, run_id)
+}
+
+async fn step_answer(store: Store, prepared: PreparedFire, run_id: i64, started: i64) -> Response {
     let asked = Instant::now();
     let deadline = asked + RUN_TIMEOUT;
     loop {

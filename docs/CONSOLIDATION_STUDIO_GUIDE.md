@@ -825,6 +825,37 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 153: listening for a test call on a webhook
+
+A webhook trigger has two addresses: the live one, `/api/webhooks/{path}`, and a test one, `/api/webhook-tests/{path}`. The test one is closed until you ask for a call.
+
+In the Studio: open the trigger, **Listen for a test call**. The test URL appears with a countdown of two minutes. Point the other service at it (or `curl` it) once:
+
+```bash
+curl -sS -X POST http://127.0.0.1:3217/api/webhook-tests/orders/new \
+  -H 'Content-Type: application/json' -d '{"order": 7}'
+```
+
+The editor then shows what arrived (method, headers, query, body), the run it started, and the status the caller was answered with. The body is copied to **Test payload JSON**, so **Test Fire** repeats it while you change the workflow.
+
+| | Live URL | Test URL |
+| --- | --- | --- |
+| Answers | whenever the trigger is active | only while an editor listens, one call |
+| Paused trigger | `409` | taken, while listening |
+| Method, secret or sign-in, allowed addresses and origins, body limit | checked | checked the same way, before the call is taken |
+| Not listening | — | `404` `not_listening` |
+| Runs the workflow | yes | yes: a real run, marked `test call · ` in the trigger's history |
+
+By API, for a script that drives the editor's side:
+
+```bash
+curl -sS -X POST   http://127.0.0.1:3217/api/triggers/$TRIGGER_ID/listen -d '{}'   # start; answers the test path and when it ends
+curl -sS           http://127.0.0.1:3217/api/triggers/$TRIGGER_ID/listen           # idle | listening | received | expired
+curl -sS -X DELETE http://127.0.0.1:3217/api/triggers/$TRIGGER_ID/listen           # stop
+```
+
+Limits to know: what is listened for lives in the memory of the server that was asked (a restart forgets it; several servers do not share it); the run is real, so a workflow that sends mail or writes a table does so on a test call; what is shown leaves out the headers that carry a credential, as the workflow never gets them; 32 triggers listen at once, and what arrived stays readable for ten minutes.
+
 ## Phase 152: an OpenAPI document of the API
 
 `GET /api/openapi.json` describes the routes a script or another service calls, as an OpenAPI 3.1 document. It is the file `src/openapi.json` of the repository, built into the binary, so a server describes the version it is.

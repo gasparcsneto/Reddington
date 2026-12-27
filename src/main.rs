@@ -296,6 +296,7 @@ fn parse_public_hosts(raw: Option<&str>) -> Result<Vec<String>, String> {
 /// what it is. The Studio and its own API are not among them.
 fn inbound_path(path: &str) -> bool {
     path.starts_with("/api/webhooks/")
+        || path.starts_with(reddington::webhook_listen::TEST_PREFIX)
         || path.starts_with("/hooks/routines/")
         || path.starts_with("/api/run/")
         || path.starts_with("/mcp/")
@@ -349,7 +350,9 @@ pub(crate) struct ForeignOrigin;
 /// The paths the Studio's trigger webhooks answer on: the one handler that
 /// reads `ForeignOrigin`. Anything else under the prefix is another handler's.
 fn trigger_webhook_path(path: &str) -> bool {
-    path.starts_with("/api/webhooks/") && !path.starts_with(workflow_webhook_http::DELIVERY_PREFIX)
+    (path.starts_with("/api/webhooks/")
+        && !path.starts_with(workflow_webhook_http::DELIVERY_PREFIX))
+        || path.starts_with(reddington::webhook_listen::TEST_PREFIX)
 }
 
 /// A trigger webhook call that fails the guard for its origin alone.
@@ -377,7 +380,11 @@ async fn local_guard(mut request: Request, next: Next) -> Response {
     let dynamic = request.uri().path().starts_with("/api/");
     // A webhook can answer with a page its workflow wrote: that page gets an
     // origin of its own and runs nothing, so it cannot act as the Studio.
-    let webhook = request.uri().path().starts_with("/api/webhooks/");
+    let webhook = request.uri().path().starts_with("/api/webhooks/")
+        || request
+            .uri()
+            .path()
+            .starts_with(reddington::webhook_listen::TEST_PREFIX);
     let mut response = next.run(request).await;
     if dynamic {
         response
@@ -3976,6 +3983,7 @@ mod tests {
         for path in [
             "/api/webhooks/orders/new",
             "/api/webhooks/local/v1/abc",
+            "/api/webhook-tests/orders/new",
             "/hooks/routines/daily",
             "/api/run/my-app",
             "/mcp/my-app",
@@ -4001,6 +4009,7 @@ mod tests {
             "/api/integrations/oauth/connections",
             "/api/files/upload",
             "/api/webhooks",
+            "/api/webhook-tests",
             "/application",
             // Every published workflow at once is the Studio's own API.
             "/mcp",
@@ -4022,6 +4031,7 @@ mod tests {
         };
         let page = call("127.0.0.1:7070", Some("https://app.example"));
         assert!(foreign_webhook_call(&page, "/api/webhooks/orders/new"));
+        assert!(foreign_webhook_call(&page, "/api/webhook-tests/orders/new"));
         // The local workflow webhooks, and every other route, stay shut to it.
         for path in [
             "/api/webhooks/local/v1/abc",
