@@ -132,8 +132,49 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   function syncSendButton() {
     const button = byId('cloudroom-send')
     if (!button) return
-    button.textContent = state.streaming ? 'Stop' : 'Send Thread'
-    button.dataset.streaming = String(Boolean(state.streaming))
+    const running = Boolean(state.streaming || state.harness?.background_stream)
+    button.textContent = running ? 'Stop' : 'Send Thread'
+    button.dataset.streaming = String(running)
+  }
+
+  // When a background turn is opened from a new tab/reload, the persisted
+  // transcript and pending permissions are authoritative. This is status
+  // polling, not token replay: the complete reply arrives when it is stored.
+  let followTimer = null
+  let followThread = null
+  function scheduleBackgroundPoll() {
+    if (followTimer !== null) {
+      clearTimeout(followTimer)
+      followTimer = null
+    }
+    const thread = state.activeId
+    if (state.harness?.background_stream) followThread = thread
+    if (followThread !== thread || !state.harness?.running) {
+      followThread = null
+      return
+    }
+    if (state.streaming?.sessionId === thread) return
+    followTimer = setTimeout(async () => {
+      followTimer = null
+      try {
+        const latest = await request(`/api/chat/sessions/${thread}/harness`, undefined, 'GET')
+        if (state.activeId !== thread || state.streaming?.sessionId === thread) return
+        state.harness = latest
+        if (!latest.running) {
+          followThread = null
+          await refresh()
+        } else {
+          fillModeControls()
+          renderMessages()
+          syncSendButton()
+          scheduleBackgroundPoll()
+        }
+      } catch {
+        // If this login is revoked, polling cannot keep it alive.
+        // A subsequent explicit refresh can recover with a valid login.
+        followThread = null
+      }
+    }, 1000)
   }
 
   function appendLive(role, content, keep = true) {
@@ -179,6 +220,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       await refresh()
       return result
     }
+    const background = isHarness(currentSession())
     const turn = streams.session()
     turn.sessionId = state.activeId
     turn.nodes = []
@@ -189,7 +231,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     let failure = null
     try {
       await streams.events(`${path}/stream`, {
-        payload: { content: text, attachments },
+        payload: { content: text, attachments, ...(background ? { background: true } : {}) },
         signal: turn.signal,
         onEvent(name, data) {
           if (name === 'start') {
@@ -220,7 +262,10 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     }
     if (failure) {
       // Nothing reached the thread: the caller puts the text back in the box.
-      failure.unsent = !live && !result
+      // A detached request that lost its response may already be running.
+      // Never imply it is safe to resend just because its start frame was lost.
+      const refused = [400, 401, 403, 404, 409, 413, 422].includes(failure.status)
+      failure.unsent = !live && !result && (!background || refused)
       throw failure
     }
     if (result?.cancelled) message('Chat reply stopped.')
@@ -434,9 +479,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   // A request of the running harness that this thread's mode leaves to a person.
-  function askLeave(card) {
-    // The thread that asked, not whichever is open when the button is pressed.
-    const sessionId = state.streaming?.sessionId ?? state.activeId
+  function permissionArticle(card, sessionId) {
     const article = document.createElement('article')
     article.className = 'cloudroom-message cloudroom-permission'
     article.dataset.request = card.request_id
@@ -457,7 +500,12 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       }
       article.append(button)
     }
-    showLive(article)
+    return article
+  }
+
+  function askLeave(card) {
+    // The thread that asked, not whichever is open when the button is pressed.
+    showLive(permissionArticle(card, state.streaming?.sessionId ?? state.activeId))
   }
 
   function settleLeave(resolved) {
@@ -532,6 +580,14 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     if (turn?.sessionId === state.activeId && turn.nodes.length) {
       host.querySelector('.explorer-empty')?.remove()
       host.append(...turn.nodes)
+    } else if (state.harness?.background_stream) {
+      const status = document.createElement('p')
+      status.className = 'explorer-empty'
+      status.textContent = 'Harness running in the background. The reply will appear here when finished.'
+      host.append(status)
+      for (const card of state.harness.pending ?? []) {
+        host.append(permissionArticle(card, state.activeId))
+      }
     }
     host.scrollTop = host.scrollHeight
   }
@@ -544,6 +600,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     renderThreads()
     fillModeControls()
     renderMessages()
+    syncSendButton()
+    scheduleBackgroundPoll()
     const title = byId('cloudroom-thread-title')
     if (title) title.textContent = currentSession()?.title ?? 'No thread selected'
   }
@@ -594,6 +652,16 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       }).catch(error => message(error.message, true))
     })
     byId('cloudroom-send')?.addEventListener('click', async () => {
+      const backgroundStream = state.harness?.background_stream
+      if (backgroundStream && state.streaming?.sessionId !== state.activeId) {
+        try {
+          await request(`/api/streams/${backgroundStream}/cancel`, {}, 'POST')
+          message('Harness stop requested.')
+        } catch (error) {
+          message(error.message, true)
+        }
+        return
+      }
       if (state.streaming) {
         state.streaming.stop()
         return

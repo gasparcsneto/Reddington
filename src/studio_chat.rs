@@ -171,6 +171,9 @@ pub struct ChatMessageDraft {
     pub content: String,
     #[serde(default)]
     pub attachments: Option<Value>,
+    /// Explicitly requested for a streamed ACP turn only.
+    #[serde(default)]
+    pub background: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

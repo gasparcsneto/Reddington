@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 pub fn routes() -> Router<Store> {
@@ -53,9 +54,22 @@ struct Waiting {
     answer: oneshot::Sender<bool>,
 }
 
+#[derive(Clone)]
+struct Live {
+    stream_id: String,
+    owner: Access,
+    background: bool,
+}
+
+#[derive(Default)]
+struct Active {
+    waiting: HashMap<String, Waiting>,
+    live: Option<Live>,
+}
+
 /// The turns in flight, by chat thread. One thread runs one turn at a time.
-fn turns() -> &'static Mutex<HashMap<String, HashMap<String, Waiting>>> {
-    static TURNS: OnceLock<Mutex<HashMap<String, HashMap<String, Waiting>>>> = OnceLock::new();
+fn turns() -> &'static Mutex<HashMap<String, Active>> {
+    static TURNS: OnceLock<Mutex<HashMap<String, Active>>> = OnceLock::new();
     TURNS.get_or_init(Default::default)
 }
 
@@ -66,7 +80,10 @@ pub(crate) fn running(key: &str) -> bool {
 }
 
 /// The claim on a thread for the length of a turn.
-pub(crate) struct Turn(String);
+pub(crate) struct Turn {
+    thread: String,
+    live: Option<Live>,
+}
 
 impl Turn {
     pub(crate) fn claim(thread: &str) -> Result<Turn, Error> {
@@ -76,12 +93,61 @@ impl Turn {
                 "a harness turn is already running in this thread; stop it or wait for it".into(),
             ));
         }
-        turns.insert(thread.to_owned(), HashMap::new());
-        Ok(Turn(thread.to_owned()))
+        turns.insert(thread.to_owned(), Active::default());
+        Ok(Turn {
+            thread: thread.to_owned(),
+            live: None,
+        })
     }
 
     fn matches(&self, thread: &str) -> bool {
-        self.0 == thread
+        self.thread == thread
+    }
+
+    /// Keep the original login alive as the authority, not the SSE subscriber.
+    /// No login token or stream identifier goes in the durable receipt.
+    pub(crate) fn attach(&mut self, stream_id: &str, owner: Access, background: bool) {
+        let live = Live {
+            stream_id: stream_id.to_owned(),
+            owner,
+            background,
+        };
+        if let Some(active) = turns().lock().unwrap().get_mut(&self.thread) {
+            active.live = Some(live.clone());
+            self.live = Some(live);
+        }
+    }
+
+    fn authorized(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.owner.active())
+    }
+
+    fn background(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.background)
+    }
+
+    fn check_ready(&self, sender: &mpsc::Sender<SseEvent>, handle: &StreamHandle) -> Result<(), Error> {
+        if !self.authorized() {
+            return Err(Error::Forbidden);
+        }
+        if handle.is_cancelled() || (!self.background() && sender.is_closed()) {
+            return Err(Error::Conflict("the harness turn was stopped before launch".into()));
+        }
+        Ok(())
+    }
+
+    async fn wait_revocation(&self) {
+        while self.authorized() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    async fn stop_requested(&self, sender: &mpsc::Sender<SseEvent>, handle: &mut StreamHandle) {
+        tokio::select! {
+            _ = handle.cancelled() => {}
+            _ = self.wait_revocation() => {}
+            _ = sender.closed(), if !self.background() => {}
+        }
     }
 }
 
@@ -98,7 +164,7 @@ pub(crate) fn maintenance(key: &str) -> Result<Option<Turn>, Error> {
 impl Drop for Turn {
     fn drop(&mut self) {
         // Requests nobody answered end with the turn.
-        turns().lock().unwrap().remove(&self.0);
+        turns().lock().unwrap().remove(&self.thread);
     }
 }
 
@@ -172,6 +238,7 @@ async fn prepare_project(
     definition: &Definition,
     sender: &mpsc::Sender<SseEvent>,
     handle: &mut StreamHandle,
+    reservation: &Turn,
 ) -> ApiResult<Option<std::path::PathBuf>> {
     let key = sandboxed.key.clone();
     let (existing, row) = db(store.clone(), move |store| {
@@ -204,12 +271,11 @@ async fn prepare_project(
         "notice",
         json!({"message":"Preparing the thread's Git project."}),
     );
-    let prepared = harness_git::initialize(sandboxed, seed, async {
-        tokio::select! {
-            _ = handle.cancelled() => {}
-            _ = sender.closed() => {}
-        }
-    })
+    let prepared = harness_git::initialize(
+        sandboxed,
+        seed,
+        reservation.stop_requested(sender, handle),
+    )
     .await;
     let (stopped, bytes, over) = tokio::task::spawn_blocking({
         let sandboxed = sandboxed.clone();
@@ -315,8 +381,10 @@ pub(crate) async fn stream_turn(
     if prompt.len() > harness::MAX_PROMPT {
         return Err(Error::Invalid("the message is too large for a harness turn".into()).into());
     }
+    reservation.check_ready(sender, handle)?;
     let (sandboxed, guard) = place(&store, &session.workspace_id, &session.id).await?;
-    let project = prepare_project(&store, &sandboxed, definition, sender, handle).await?;
+    reservation.check_ready(sender, handle)?;
+    let project = prepare_project(&store, &sandboxed, definition, sender, handle, reservation).await?;
     let thread = db(store.clone(), {
         let (id, harness_id) = (session.id.clone(), definition.id.clone());
         move |store| store.open_harness_thread(&id, &harness_id, now_ms())
@@ -340,6 +408,7 @@ pub(crate) async fn stream_turn(
     }
     forward(sender, "harness", announcement);
     let thread_id = session.id.clone();
+    reservation.check_ready(sender, handle)?;
     let ended = harness::turn(
         TurnInput {
             definition,
@@ -367,7 +436,7 @@ pub(crate) async fn stream_turn(
                 by,
             } => {
                 if let Some(waiting) = turns().lock().unwrap().get_mut(&thread_id) {
-                    waiting.remove(&request_id);
+                    waiting.waiting.remove(&request_id);
                 }
                 forward(
                     sender,
@@ -378,13 +447,14 @@ pub(crate) async fn stream_turn(
             Event::Notice(message) => forward(sender, "notice", json!({ "message": message })),
         },
         |request_id, request| {
-            // Nobody is watching a closed stream: the request is refused.
-            if sender.is_closed() {
+            // Detached requests remain pending for a returning operator, but
+            // a revoked origin login can never obtain a new permission.
+            if !reservation.authorized() || (!reservation.background() && sender.is_closed()) {
                 return None;
             }
             let (answer, answered) = oneshot::channel();
             let mut turns = turns().lock().unwrap();
-            turns.get_mut(&thread_id)?.insert(
+            turns.get_mut(&thread_id)?.waiting.insert(
                 request_id.to_owned(),
                 Waiting {
                     card: card(request_id, request),
@@ -393,12 +463,7 @@ pub(crate) async fn stream_turn(
             );
             Some(answered)
         },
-        async {
-            tokio::select! {
-                _ = handle.cancelled() => {}
-                _ = sender.closed() => {}
-            }
-        },
+        reservation.stop_requested(sender, handle),
     )
     .await;
     // Whatever the turn left running dies before the sandbox's lock is released.
@@ -520,17 +585,19 @@ async fn state(
         }
     })
     .await?;
-    let pending: Vec<Value> = turns()
-        .lock()
-        .unwrap()
-        .get(&session.id)
-        .map(|waiting| {
-            waiting
-                .values()
-                .map(|waiting| waiting.card.clone())
-                .collect()
-        })
-        .unwrap_or_default();
+    let (running, pending, background_stream) = {
+        let turns = turns().lock().unwrap();
+        let active = turns.get(&session.id);
+        let live = active.and_then(|active| active.live.as_ref());
+        let pending: Vec<Value> = active
+            .filter(|_| live.is_some_and(|live| live.owner.active()))
+            .map(|active| active.waiting.values().map(|waiting| waiting.card.clone()).collect())
+            .unwrap_or_default();
+        let background_stream = live
+            .filter(|live| live.background && live.owner.active())
+            .map(|live| live.stream_id.clone());
+        (active.is_some(), pending, background_stream)
+    };
     let mut response = json!({
         "harness": definition.map(|definition| {
             let mut info = json!({
@@ -545,7 +612,7 @@ async fn state(
         }),
         "permission_mode": thread.as_ref().map_or("manual", |thread| thread.permission_mode.as_str()),
         "thread": thread,
-        "running": running(&session.id),
+        "running": running,
         "pending": pending,
         "sandbox": sandboxed.map(|row| json!({ "level": row.level, "bytes": row.bytes, "over_quota": row.over_quota })),
         "isolation": { "offered": sandbox::offered(), "require": harness::required() },
@@ -558,6 +625,9 @@ async fn state(
     }
     if let Some(receipt) = last_turn {
         response["last_turn"] = json!(receipt);
+    }
+    if let Some(stream_id) = background_stream {
+        response["background_stream"] = json!(stream_id);
     }
     Ok(Json(response))
 }
@@ -629,12 +699,14 @@ async fn answer(
     Json(body): Json<AnswerBody>,
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
-    let waiting = turns()
-        .lock()
-        .unwrap()
-        .get_mut(&id)
-        .and_then(|waiting| waiting.remove(&request_id))
-        .ok_or(Error::NotFound)?;
+    let waiting = {
+        let mut turns = turns().lock().unwrap();
+        let active = turns.get_mut(&id).ok_or(Error::NotFound)?;
+        if !active.live.as_ref().is_some_and(|live| live.owner.active()) {
+            return Err(Error::NotFound.into());
+        }
+        active.waiting.remove(&request_id).ok_or(Error::NotFound)?
+    };
     // A turn that ended meanwhile no longer listens: the answer changes nothing.
     let delivered = waiting.answer.send(body.allow).is_ok();
     Ok(Json(
@@ -670,6 +742,34 @@ pub(crate) async fn sweep(store: &Store) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn detached_turn_keeps_its_origin_authority_after_disconnect() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let revoked = Arc::new(AtomicBool::new(false));
+        let mut turn = Turn::claim("chat-0000000000000116").unwrap();
+        let mut handle = token_streams::register();
+        turn.attach(&handle.id, Access::for_test(revoked.clone()), true);
+        let (sender, receiver) = mpsc::channel(1);
+        drop(receiver);
+        assert!(turn.check_ready(&sender, &handle).is_ok());
+        assert!(tokio::time::timeout(
+            Duration::from_millis(30),
+            turn.stop_requested(&sender, &mut handle),
+        )
+        .await
+        .is_err());
+        revoked.store(true, Ordering::SeqCst);
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            turn.stop_requested(&sender, &mut handle),
+        )
+        .await
+        .unwrap();
+        assert!(!turn.authorized());
+    }
 
     #[test]
     fn turns_and_chat_maintenance_share_one_reservation() {
