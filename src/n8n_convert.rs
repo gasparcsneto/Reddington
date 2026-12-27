@@ -1426,16 +1426,64 @@ fn node(
     zone: Option<&str>,
     pending: &mut Vec<Value>,
 ) -> Option<Piece> {
-    let piece = convert_node(kind, id, source, zone, pending)?;
+    let mut piece = convert_node(kind, id, source, zone, pending)?;
     if piece
         .nodes
         .iter()
         .any(|node| node.to_string().contains("{{$now"))
     {
         let name = source.get("name").and_then(Value::as_str).unwrap_or(id);
-        pending.push(json!({ "node": name, "type": kind, "reason": CLOCK_NOTE }));
+        // The workflow's own time zone, where this system knows it.
+        let zoned = zone.filter(|zone| {
+            zone.len() <= 64
+                && !zone.contains(['"', '\\', '|', '{', '}'])
+                && crate::schedule_zone::zone(zone).is_ok()
+        });
+        let reason = match zoned {
+            Some(zone) => {
+                piece
+                    .nodes
+                    .iter_mut()
+                    .for_each(|node| on_the_clock_of(node, zone));
+                "`$now` is read in the time zone of the n8n workflow (`date_in`)"
+            }
+            None => CLOCK_NOTE,
+        };
+        pending.push(json!({ "node": name, "type": kind, "reason": reason }));
     }
     Some(piece)
+}
+
+/// Puts `date_in` after every `$now` in the texts of a converted node, so
+/// that the clock is read in `zone` as n8n read it. A token that already has
+/// as many functions as a token may have is left as it is.
+fn on_the_clock_of(value: &mut Value, zone: &str) {
+    match value {
+        Value::String(text) if text.contains("{{$now") => {
+            let mut written = String::with_capacity(text.len() + 32);
+            let mut rest = text.as_str();
+            while let Some(start) = rest.find("{{$now") {
+                let (before, token) = rest.split_at(start + "{{$now".len());
+                written.push_str(before);
+                let end = token.find("}}").unwrap_or(token.len());
+                let calls = token[..end].matches(" | ").count();
+                let whole = token.starts_with("}}") || token.starts_with(" | ");
+                if whole && calls < crate::expression_filters::MAX_CALLS {
+                    written.push_str(&format!(" | date_in: \"{zone}\""));
+                }
+                rest = token;
+            }
+            written.push_str(rest);
+            *text = written;
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| on_the_clock_of(item, zone)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| on_the_clock_of(field, zone)),
+        _ => {}
+    }
 }
 
 fn convert_node(
@@ -3536,5 +3584,75 @@ mod tests {
         assert_eq!(find(&twice, "merge")["inputs"], json!(["input1", "input2"]));
         assert_eq!(find(&twice, "alone")["kind"], json!("set"));
         assert_eq!(port(&twice, "go", "alone").as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn the_clock_is_read_in_the_time_zone_of_the_workflow() {
+        let stamped = |zone: Option<&str>| {
+            let mut source = export(
+                vec![
+                    n8n("manualTrigger", "Go", json!({})),
+                    n8n(
+                        "set",
+                        "Card",
+                        json!({"assignments": {"assignments": [
+                            {"name": "day", "value": "={{ $now.toFormat('yyyy-MM-dd') }}"},
+                            {"name": "sent", "value": "=Sent {{ $now }} to {{ $json.email }}, again {{ $now }}"}]}}),
+                    ),
+                ],
+                vec![wire("Go", &[&["Card"]])],
+            );
+            if let Some(zone) = zone {
+                source["settings"] = json!({ "timezone": zone });
+            }
+            let converted = convert_n8n(&source).unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            let templates = converted["workflow"]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|node| node["transform"]["template"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            (templates, reasons(&converted))
+        };
+        let (templates, noted) = stamped(Some("America/Sao_Paulo"));
+        assert_eq!(
+            templates,
+            [
+                "{{$now | date_in: \"America/Sao_Paulo\" | date: \"yyyy-MM-dd\"}}",
+                "Sent {{$now | date_in: \"America/Sao_Paulo\"}} to {{input.email}}, again {{$now | date_in: \"America/Sao_Paulo\"}}",
+            ]
+        );
+        assert!(
+            noted.contains("read in the time zone of the n8n workflow"),
+            "{noted}"
+        );
+        assert!(!noted.contains("written in UTC here"), "{noted}");
+        // A zone this system does not know, or one that could not be written
+        // inside a token, leaves the clock in UTC and says so.
+        for zone in [
+            None,
+            Some("DEFAULT"),
+            Some("Nowhere/Missing"),
+            Some("UTC\" | upper"),
+        ] {
+            let (templates, noted) = stamped(zone);
+            assert_eq!(templates[0], "{{$now | date: \"yyyy-MM-dd\"}}", "{zone:?}");
+            assert!(noted.contains("written in UTC here"), "{zone:?}");
+        }
+        // A token that is already full is left alone rather than broken.
+        let mut full = json!({"a": "{{$now | upper | upper | upper | upper | upper | upper | upper | upper}} {{$nowhere}}"});
+        on_the_clock_of(&mut full, "UTC");
+        assert_eq!(
+            full["a"],
+            json!(
+                "{{$now | upper | upper | upper | upper | upper | upper | upper | upper}} {{$nowhere}}"
+            )
+        );
     }
 }

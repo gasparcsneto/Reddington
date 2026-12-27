@@ -132,6 +132,16 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of date functions in a time zone (Phase 83)
+- The zone is written in each token; there is no workflow-wide or
+  instance-wide zone for expressions, and `{{$today}}` is always the UTC day.
+- `date` has no zone of its own: put `date_in` before it.
+- `date_diff` and the transform node's difference still take no zone.
+- A zone name needs the operating system's time zone database, as schedules
+  do; where it is missing, the token stays in the text as written.
+- The converter adds `date_in` only after `$now`; a date that n8n read from a
+  field in the workflow's zone is not touched.
+
 ### Limits of running up to a node (Phase 82)
 - The nodes that lead to the chosen node run again on every such run; their
   output from an earlier run is not reused. Pin a node to keep its output.
@@ -177,7 +187,8 @@ are not the result of a call carry `simulated: true`. Still open:
 - `date_diff` does not take a zone: months and years between two dates are
   counted in the start date's own offset, so across a change of clock a
   difference can be one unit short of what the zone's calendar says.
-- `{{$now}}`, `{{$today}}` and the date functions of expressions stay in UTC.
+- `{{$now}}` and `{{$today}}` stay in UTC; since Phase 83 the function
+  `date_in` reads a moment on a zone's clock.
 - "Nearest" rounding compares distances before the result is put back on the
   zone's clock: within an hour of a change of clock it can pick the other side.
 - A date text without an offset is still read as UTC, not as a time on the

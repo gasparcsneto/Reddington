@@ -1187,7 +1187,7 @@ What to check after importing:
 - **Lists.** n8n passes many items from node to node; Reddington passes one payload, and a list is one of its fields. Converted list steps point at a field named `items`: change **List path** to the field that holds your list.
 - **The webhook's payload.** n8n puts the request under `body`, `query` and `headers`. Here the fields of a JSON body are at the top of the payload and the rest is under `webhook`.
 - **Secrets.** Nothing shaped like a credential is copied, and no header that carries one. Attach a credential profile; for an HMAC step, put the secret in an environment variable of the server and write its name in **Key variable** (the converter writes `N8N_HMAC_KEY`).
-- **Time.** A schedule (since Phase 78) and a date step (since Phase 79) keep the n8n workflow's time zone, where this system knows the zone; `$now` in an expression stays in UTC.
+- **Time.** A schedule (since Phase 78), a date step (since Phase 79) and `$now` in an expression (since Phase 83, written as `$now | date_in: "<zone>"`) keep the n8n workflow's time zone, where this system knows the zone; otherwise `$now` stays in UTC and the report says so.
 - **Text comparisons** are exact; n8n's "ignore case" option is reported.
 - **Every node has one incoming connection.** A second connection into a node is dropped and reported; use a `join` node to bring branches together. A Merge node is converted into one (see Phase 81), and its output is not n8n's: the next step has to be pointed at `inputs`.
 
@@ -1230,6 +1230,7 @@ In the node editor, click **{x}** beside a field to open **Map Data**. Pick a fi
 | Number | `number` | `{{input.text \| number \| plus: 1}}` | a text read as a number |
 | Date | `date: "format"` | `{{input.created \| date: "dd/MM/yyyy"}}` | `09/03/2026` |
 | Date | `date_add: amount, "unit"` | `{{$now \| date_add: 7, "day" \| date: "yyyy-MM-dd"}}` | a week from now |
+| Date | `date_in: "zone"` (Phase 83) | `{{$now \| date_in: "America/Sao_Paulo" \| date: "HH:mm"}}` | the time in São Paulo now |
 
 Also new:
 
@@ -1547,4 +1548,22 @@ What the run says about it:
 A replay (`POST /api/runs/{id}/replay`) stops after the same node. So does a replay from the dead-letter queue, whole or from the failed node; it uses the workflow as it is now, and is refused with 409 and the reason when that node is no longer in it.
 
 Only a run started through `POST /api/runs`, the CLI or a replay can stop after a node. Webhooks, schedules, published apps, channels, routines and subworkflows always run everything.
+
+## Phase 83: date functions of expressions in a time zone
+
+`{{$now}}` and the date functions of a template token worked in UTC only, so "today" or "09:00" in a message was the UTC day and hour. Two additions, both in the **Date** group of the expression picker:
+
+| Function | Example | Result |
+| --- | --- | --- |
+| `date_in: "zone"` | `{{input.created \| date_in: "America/Sao_Paulo"}}` | the same moment on that zone's clock: `2026-03-09T11:05:00-03:00` for `2026-03-09T14:05:00Z` |
+| `date_add: amount, "unit", "zone"` | `{{input.due \| date_add: 1, "day", "America/New_York"}}` | the date moved on that zone's clock |
+
+- The zone is an offset (`-03:00`) or a zone name of the system's time zone database (`America/Sao_Paulo`), as in the date operations of the transform node.
+- What follows `date_in` keeps that clock: `{{$now | date_in: "America/Sao_Paulo" | date: "yyyy-MM-dd"}}` is today's date in São Paulo, which between 21:00 and midnight there is not the UTC date `{{$today}}` gives.
+- `date_add` with a zone follows the rule of the transform node: seconds, minutes and hours are exactly that long; a day or more keeps the time of day on the zone's clock, also across a change of clock (so one day can be 23 or 25 hours).
+- A zone the machine does not know is not guessed: the function does not apply and the token stays in the text as written, like any function that does not apply.
+
+`{{$now}}` and `{{$today}}` themselves are unchanged and stay in UTC. There is no setting that moves every expression of a workflow to a zone; the zone is written where it is wanted.
+
+The n8n converter writes `date_in` with the zone of the n8n workflow's settings after every `$now` it converts (`{{ $now.toFormat('HH:mm') }}` becomes `{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`), where this system knows the zone, and reports it. Without a zone it knows, `$now` stays in UTC and the report says so, as before.
 

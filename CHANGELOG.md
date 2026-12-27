@@ -11,6 +11,11 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Date functions of expressions in a time zone (Phase 83)
+- New expression function `date_in: "zone"`: the same moment on the clock of a time zone or offset (`{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`). `date_add` takes a zone as a third value and then keeps the time of day on that zone's clock across a change of clock. 34 functions.
+- The n8n converter writes `date_in` with the n8n workflow's time zone after every `$now`, where this system knows the zone. Before, a converted `$now` was always UTC.
+- `{{$now}}` and `{{$today}}` are unchanged (UTC). An unknown zone leaves the token as written. No schema or SQLite change, no new dependency.
+
 ### Run up to a node (Phase 82)
 - A run can stop after one node: `stop_after` in `POST /api/runs`, `--stop-after NODE` in `reddington run`. That node and every node that leads to it run; every other step is settled without running, flagged `not_run`, and writes, sends and calls nothing. The run's `output` is the node's own.
 - **Behaviour change:** **Execute step** in the node editor and the ▶ button on a node now run up to that node. Before, both ran the whole workflow. **Execute workflow** is unchanged; **Run Up To Selected Node** is in `Cmd/Ctrl+K`.

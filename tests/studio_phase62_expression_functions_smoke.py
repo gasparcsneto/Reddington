@@ -24,7 +24,7 @@ ORDER = {
 def catalog(base):
     listed = call(base, "/api/expressions/functions")
     names = [item["name"] for item in listed["functions"]]
-    assert len(names) == 33 and len(set(names)) == 33, names
+    assert len(names) == 34 and len(set(names)) == 34, names  # 33 in Phase 62, date_in since Phase 83
     assert {item["group"] for item in listed["functions"]} == {"Text", "List", "Number", "Date"}
     for expected in ["upper", "default", "length", "join", "pluck", "sum", "round", "date", "date_add", "url_encode"]:
         assert expected in names, expected
