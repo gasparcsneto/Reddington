@@ -121,7 +121,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   }
 
   function selectedGraphNode() {
-    return document.querySelector('.graph-node[aria-pressed="true"]')
+    return document.querySelector('.graph-node[data-primary-selected="true"]')
   }
 
   async function refreshEditorPanes() {
@@ -277,6 +277,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       }
 
       element.addEventListener('dblclick', (event) => {
+        if (event.shiftKey || event.metaKey || event.ctrlKey) return
         event.preventDefault()
         openEditor()
       })
@@ -350,7 +351,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       const node = event.target.closest('.graph-node')
       if (!node || event.target.closest('.node-leaf-add, .node-hover-actions')) return
       requestAnimationFrame(() => {
-        if (event.detail >= 2) openEditor()
+        if (event.detail >= 2 && !event.shiftKey && !event.metaKey && !event.ctrlKey) openEditor()
       })
     })
 

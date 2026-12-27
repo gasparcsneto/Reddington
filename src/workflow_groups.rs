@@ -93,3 +93,44 @@ pub fn validate_workflow(workflow: &Workflow) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn moving_multiple_nodes_uses_existing_position_fields() {
+        let original = json!({
+            "schema_version": 3,
+            "id": "move",
+            "name": "Move",
+            "nodes": [
+                {"id": "start", "kind": "manual", "position": {"x": 80, "y": 160}},
+                {"id": "alpha", "kind": "set", "fields": {"a": 1}, "position": {"x": 360, "y": 160}},
+                {"id": "beta", "kind": "set", "fields": {"b": 2}, "position": {"x": 640, "y": 160}}
+            ],
+            "edges": [
+                {"from": "start", "from_port": "main", "to": "alpha"},
+                {"from": "alpha", "from_port": "main", "to": "beta"}
+            ]
+        });
+        let mut moved = original.clone();
+        moved["nodes"][1]["position"] = json!({"x": 408, "y": 192});
+        moved["nodes"][2]["position"] = json!({"x": 688, "y": 192});
+        let workflow: Workflow = serde_json::from_value(moved).unwrap();
+        workflow.validate_manual().unwrap();
+        let saved = serde_json::to_value(workflow).unwrap();
+        assert_eq!(saved["schema_version"], 3);
+        assert_eq!(
+            saved["nodes"][0]["position"],
+            original["nodes"][0]["position"]
+        );
+        assert_eq!(saved["nodes"][1]["position"], json!({"x": 408, "y": 192}));
+        assert_eq!(saved["nodes"][2]["position"], json!({"x": 688, "y": 192}));
+        assert_eq!(saved["edges"][0]["from"], "start");
+        assert_eq!(saved["edges"][0]["to"], "alpha");
+        assert_eq!(saved["edges"][1]["from"], "alpha");
+        assert_eq!(saved["edges"][1]["to"], "beta");
+    }
+}
