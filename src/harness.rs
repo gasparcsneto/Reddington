@@ -47,6 +47,7 @@ const MAX_TOOLS: usize = 200;
 pub const MAX_PROMPT: usize = 64 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(60);
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
+const WRITE_GRACE: Duration = Duration::from_secs(2);
 const REDACTED: &str = "[redacted]";
 
 fn default_turn() -> u64 {
@@ -797,18 +798,38 @@ struct Peer {
     stdin: ChildStdin,
     lines: Lines,
     next_id: u64,
+    write_deadline: Instant,
+    write_failed: bool,
+}
+
+fn write_until(now: Instant, deadline: Instant) -> Instant {
+    deadline.min(now + WRITE_GRACE)
 }
 
 impl Peer {
     async fn send(&mut self, message: Value) -> std::result::Result<(), String> {
-        self.stdin
-            .write_all(frame(message).as_bytes())
-            .await
-            .map_err(|_| "the harness stopped reading".to_owned())?;
-        self.stdin
-            .flush()
-            .await
-            .map_err(|_| "the harness stopped reading".to_owned())
+        // A partial JSON frame cannot be resumed or retried safely. A peer
+        // that no longer reads must not hold a sandbox or turn indefinitely.
+        if self.write_failed {
+            return Err("the harness stopped reading".into());
+        }
+        let now = Instant::now();
+        let until = write_until(now, self.write_deadline);
+        if until <= now {
+            self.write_failed = true;
+            return Err("the harness reached its write deadline".into());
+        }
+        let bytes = frame(message);
+        let sent = tokio::time::timeout_at(until, async {
+            self.stdin.write_all(bytes.as_bytes()).await?;
+            self.stdin.flush().await
+        })
+        .await;
+        if !matches!(sent, Ok(Ok(()))) {
+            self.write_failed = true;
+            return Err("the harness stopped reading within the write limit".into());
+        }
+        Ok(())
     }
 
     async fn request(&mut self, method: &str, params: Value) -> std::result::Result<u64, String> {
@@ -974,6 +995,7 @@ pub async fn turn(
         }
     }
     let secrets = Secrets::new(given);
+    let deadline = Instant::now() + Duration::from_secs(definition.turn_seconds);
     let mut child = command
         .spawn()
         .map_err(|_| Error::Invalid("the harness could not be started".into()))?;
@@ -986,13 +1008,14 @@ pub async fn turn(
             total: 0,
         },
         next_id: 0,
+        write_deadline: deadline,
+        write_failed: false,
     };
     let cwd = input
         .project
         .unwrap_or(&input.session.dir)
         .to_string_lossy()
         .into_owned();
-    let deadline = Instant::now() + Duration::from_secs(definition.turn_seconds);
     let mut end = TurnEnd {
         reply: String::new(),
         tools: Vec::new(),
@@ -1004,7 +1027,7 @@ pub async fn turn(
     };
     tokio::pin!(cancelled);
     let opened = tokio::select! {
-        opened = tokio::time::timeout(HANDSHAKE, handshake(&mut peer, &input, &cwd)) => Some(
+        opened = tokio::time::timeout_at(deadline.min(Instant::now() + HANDSHAKE), handshake(&mut peer, &input, &cwd)) => Some(
             opened.unwrap_or_else(|_| Err("the harness did not start a session in time".into())),
         ),
         _ = &mut cancelled => None,
@@ -1020,7 +1043,13 @@ pub async fn turn(
             Some(session)
         }
         Some(Err(failure)) => {
-            end.failure = Some(secrets.hide(&failure));
+            if Instant::now() >= deadline {
+                end.stop_reason = "timeout".into();
+                end.failure =
+                    Some("the turn reached this harness's time limit during session setup".into());
+            } else {
+                end.failure = Some(secrets.hide(&failure));
+            }
             None
         }
         None => {
@@ -1050,8 +1079,18 @@ pub async fn turn(
         )
         .await;
         if let Err(failure) = running {
-            end.failure = Some(secrets.hide(&failure));
+            if Instant::now() >= deadline && !end.cancelled && end.stop_reason == "failed" {
+                end.stop_reason = "timeout".into();
+            }
+            // Preserve the time-limit reason if stopping was already underway.
+            if end.failure.is_none() {
+                end.failure = Some(secrets.hide(&failure));
+            }
         }
+    }
+    if peer.write_failed {
+        // A partial frame leaves the remote session state ambiguous.
+        end.acp_session_id = None;
     }
     // Nothing of the turn outlives it: the process, then its whole group.
     let _ = child.start_kill();
@@ -1304,7 +1343,9 @@ async fn drive_turn(
             _ = &mut cancelled, if stopping.is_none() => {
                 end.cancelled = true;
                 end.stop_reason = "cancelled".into();
-                stopping = Some(Instant::now() + CANCEL_GRACE);
+                let grace = Instant::now() + CANCEL_GRACE;
+                stopping = Some(grace);
+                peer.write_deadline = grace;
                 peer.send(json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } })).await?;
             }
             _ = tokio::time::sleep_until(limit) => {
@@ -1313,7 +1354,9 @@ async fn drive_turn(
                     None => {
                         end.stop_reason = "timeout".into();
                         end.failure = Some("the turn reached this harness's time limit".into());
-                        stopping = Some(Instant::now() + CANCEL_GRACE);
+                        let grace = Instant::now() + CANCEL_GRACE;
+                        stopping = Some(grace);
+                        peer.write_deadline = grace;
                         peer.send(json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } })).await?;
                     }
                 }
@@ -1491,6 +1534,20 @@ impl SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_never_extend_the_turn_deadline_or_their_own_limit() {
+        let now = Instant::now();
+        assert_eq!(
+            write_until(now, now + Duration::from_millis(10)),
+            now + Duration::from_millis(10)
+        );
+        assert_eq!(
+            write_until(now, now + Duration::from_secs(60)),
+            now + WRITE_GRACE
+        );
+        assert_eq!(write_until(now, now), now);
+    }
 
     fn definition() -> Definition {
         serde_json::from_value(json!({

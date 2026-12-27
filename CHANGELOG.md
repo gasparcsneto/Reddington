@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 69.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### ACP negotiation and write deadlines (Phase 121)
+- The operator-defined ACP turn duration also bounds process negotiation, and every protocol write is limited by the remaining deadline and a two-second write cap. Cancellation has its existing two-second grace, with bounded writes. A partial/failed frame poisons the transport and clears the ambiguous resume ID; a real receipt reports failure and the thread can start a new turn. No change to Hermes's separate ACP path, schema, dependencies or isolation gates.
+
 ### Bounded terminal ACP event metadata (Phase 120)
 - Persist a safe projection of the available live event suffix atomically with the terminal ACP receipt and its reply, when present. Only event sequence/type and boolean session/permission outcomes are retained; no event text, IDs, permission options, thought text or native snapshots. Chat can inspect archived metadata after restart. At most 1024 windows, 128 events per window; eviction does not affect receipts or replies. No live-crash archive or process continuation. SQLite user_version 69.
 
