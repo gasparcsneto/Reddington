@@ -825,6 +825,29 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 108: a workflow's own keep time for run data
+
+The instance can bound how long any run keeps what it carried, by age (Phase 100) and by count (Phase 105). Some workflows need less than the instance gives: one that handles personal data on its happy path and should hold it for minutes, or one whose successful runs are of no interest while its failures are worth a week.
+
+| Field of the workflow | In the editor (`•••` menu) | Applies to |
+| --- | --- | --- |
+| `run_keep.success_minutes` | Keep run data after success (min) | runs that ended `succeeded` |
+| `run_keep.failure_minutes` | Keep run data after failure (min) | runs that ended any other way: failed (dead-letter), cancelled, stopped at a ceiling |
+
+Each is optional, from 1 to 5,256,000 minutes (ten years). An empty field leaves those runs to the instance.
+
+- **What a run loses** is what a run past the instance's keep time loses, by the same code (`src/run_expiry.rs`): its input, the output and failure of every step, and the copies other tables hold. The run stays listed with its state, times, token counts and cost; it carries a `run.expired` event; a replay of it is refused with the reason.
+- **Whichever comes first.** With `REDDINGTON_RETAIN_RUN_DAYS` or `REDDINGTON_RETAIN_RUN_COUNT` set as well, a run loses its content at the first bound it passes. A workflow cannot ask for more than the instance gives.
+- **Judged by its revision.** A run is held to the setting of the revision it ran with. Saving a setting never removes the content of runs that ended before it was saved; removing a setting does not spare the runs that ran with it.
+- **When.** On the janitor's timer (`REDDINGTON_JANITOR_SECS`, 30 seconds by default), also while the server is idle: a run goes between its minute and one janitor interval after it.
+- **Left alone**, as by the instance's keep time: a run that has not ended, a sub-workflow's run while its parent has not ended, a failed run that is not in the dead-letter queue yet. The dead-letter queue keeps its own copy of the input, so a failed run can still be replayed from the queue after its `failure_minutes`.
+- **Recorded.** A pass that removes anything writes one audit entry per workspace, in the transaction that removes; `runs_by_workflow_setting` says how many of its runs went by a workflow's setting. If the entry cannot be written, no run changes.
+- **Nothing stored.** The settings are read from the revisions and the progress of the passes is in memory, as for the instance's keep time. A pass first looks (plain reads) and only takes the write lock when a run is due.
+
+Measured (the look's query run on its own in this container, against a database of 400,000 runs, 200,000 of them of the one workflow with a setting): about 45 ms per pass, and about 165 ms for the look at every run of that workflow that happens once in 120 passes. It grows with the runs of the workflows that have a setting, not with the runs of the instance.
+
+Compared with n8n: n8n has "Save successful / failed production executions" per workflow, and an execution that is not saved is not listed at all. Here the run is always listed and what it carried goes after the minutes asked for, one at the least. The n8n import converts "do not save" to one minute and says so in its report.
+
 ## Phase 107: API keys for programs
 
 A person signs in and gets a session of 30 minutes. A program that calls the API every few seconds, or once a night, should not hold a person's token or sign in again each time. With sign-in configured, an owner can give it a key of its own.
@@ -846,7 +869,7 @@ scrape_configs:
     authorization:
       credentials_file: /etc/prometheus/reddington.key
     static_configs:
-      - targets: ["127.0.0.1:8080"]
+      - targets: ["127.0.0.1:3217"]
 ```
 
 - **What is stored.** The sign-in file gains one entry per key: its name, its role, the SHA-256 of the key, and `api_key` with when it was made and when it ends. The key is 256 random bits, shown in the terminal where it was made and nowhere else. Nothing about keys is in SQLite; no API call creates or returns one.
