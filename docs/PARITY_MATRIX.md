@@ -91,7 +91,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Polling and persistent-connection triggers; auto-unpublish after crashes; multi-main high availability and S3/Azure storage `[paid in n8n]` | Missing | — | |
 | Queue mode (Redis, workers, PostgreSQL) | Partial | `src/queue_workers.rs` | Worker pool and `reddington worker` processes over one SQLite file; one host |
 | Worker concurrency; durable scheduler | Has | `src/queue_workers.rs`, `src/workflow_schedule.rs` | `REDDINGTON_WORKERS` 1–16; misfire policy skip or coalesce |
-| Timeouts; choice of saved executions; pruning | Partial | `src/run_cli.rs`, `src/history_retention.rs` | Per-node timeouts and CLI `--timeout`; Phase 103: workflow timeout as `limits.max_seconds` (`src/run_limits.rs`), waits included; keep times for chat, traces, audit; Phase 100: `REDDINGTON_RETAIN_RUN_DAYS` removes the input and outputs of ended runs past their age (`src/run_expiry.rs`; the run stays listed, off by default); no keep-by-count, no save options per workflow or outcome |
+| Timeouts; choice of saved executions; pruning | Partial | `src/run_cli.rs`, `src/history_retention.rs` | Per-node timeouts and CLI `--timeout`; Phase 103: workflow timeout as `limits.max_seconds` (`src/run_limits.rs`), waits included; keep times for chat, traces, audit; Phase 100: `REDDINGTON_RETAIN_RUN_DAYS` removes the input and outputs of ended runs past their age (`src/run_expiry.rs`; the run stays listed, off by default); Phase 105: `REDDINGTON_RETAIN_RUN_COUNT` does the same for runs over a count of the newest; no save options per workflow or outcome, no count per workflow |
 | Streaming responses | Partial | `src/token_streams.rs` | SSE in Studio and chat; published API and webhooks reply once |
 | Task runners (isolated code execution) | Partial | `studio/code_sandbox.py` | AST-checked Python child with a timeout; not an OS sandbox |
 | Execution limits per period `[paid in n8n]` | Partial | `src/run_limits.rs`, `src/studio_budget.rs` | Per-run ceilings are enforced; the monthly workspace budget only reports status |
@@ -416,7 +416,7 @@ Sizes: S = days, M = one phase, L = several phases.
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
 11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102)
-12. Housekeeping: keep-by-count of runs, save options, custom execution data, Prometheus metrics, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103)
+12. Housekeeping: save options, custom execution data, Prometheus metrics, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103), run keep count (Phase 105)
 13. Git work: branch or worktree per agent session, repo sync (Cloudroom) — L
 14. Session teleport and enrolment of other machines (Cloudroom) — L
 15. Localhost previews and published static sites (Cloudroom) — L

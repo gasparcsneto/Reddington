@@ -1,5 +1,9 @@
 //! The keep time of runs: what a run that ended long ago still holds.
 //!
+//! There are two bounds, each off unless set: an age (days since the run
+//! ended) and a count (the runs that ended last, that many, keep their
+//! content). A run past either is treated the same way.
+//!
 //! A run past its keep time is not deleted. Its row, its steps and its
 //! events stay, so the run is still listed with its state, its times, its
 //! token counts and its cost, and budgets and analytics count it as before.
@@ -37,6 +41,30 @@ const DUE: &str = "SELECT r.id, COALESCE(w.workspace_id, 'default'), r.finished_
             OR EXISTS(SELECT 1 FROM dlq_entries d WHERE d.run_id=r.id)
             OR EXISTS(SELECT 1 FROM dlq_removed_runs d WHERE d.run_id=r.id))
      ORDER BY r.finished_ms, r.id LIMIT ?2";
+
+/// The end time of the oldest of the `?1 + 1` runs that ended last.
+const OLDEST_KEPT: &str = "SELECT finished_ms FROM runs WHERE finished_ms IS NOT NULL
+     ORDER BY finished_ms DESC, id DESC LIMIT 1 OFFSET ?1";
+
+/// The end time before which a run is over the count: that of the oldest
+/// of the `keep` runs that ended last. `None` while no more than `keep`
+/// runs have ended.
+///
+/// Every run that ended counts, whatever its state and whether or not it
+/// still has its content, a sub-workflow's run included. Runs that ended in
+/// the same millisecond as the oldest kept one are kept with it, so a pass
+/// never takes one of the `keep` newest.
+pub(crate) fn count_cutoff(connection: &Connection, keep: u64) -> Result<Option<i64>> {
+    // A count of none keeps nothing back by count: there is no such setting, and no cutoff for it.
+    let Some(skip) = keep.checked_sub(1) else {
+        return Ok(None);
+    };
+    let skip = i64::try_from(skip).unwrap_or(i64::MAX);
+    Ok(connection
+        .prepare_cached(OLDEST_KEPT)?
+        .query_row([skip], |row| row.get(0))
+        .optional()?)
+}
 
 /// What is removed for one run. Every statement is a constant of this
 /// module and takes the run as `?1`.

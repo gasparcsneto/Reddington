@@ -69,7 +69,7 @@ class Phase100ContractTests(unittest.TestCase):
         # A continued run (Phase 86) hides Replay too; the two conditions stand side by side.
         self.assertIn("byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after) || expired", editor)
         self.assertIn("${expired ? ' · data removed' : ''}", editor)
-        self.assertIn("part('run data', retention.run_days)", read("web/system-health.js"))
+        self.assertIn("Number.isInteger(retention.run_days)", read("web/system-health.js"))
 
     def test_wiring(self):
         self.assertIn("python3 tests/studio_phase100_run_keep_time_smoke.py", read(".github/workflows/phase-0.yml"))

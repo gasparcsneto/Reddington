@@ -96,6 +96,13 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A keep count for run data (Phase 105)
+- `REDDINGTON_RETAIN_RUN_COUNT` (1 to 10,000,000, off by default): the runs that ended last, that many, keep their input and outputs. An older run is treated as a run past `REDDINGTON_RETAIN_RUN_DAYS` (Phase 100): it stays listed with its state, times and steps, loses what it carried, and can no longer be replayed.
+- With both set, a run loses its content at whichever comes first.
+- Every run that ended counts, a sub-workflow's run included. A run that has not ended is neither counted nor taken.
+- `protection.retention` in `/api/system/health` and the audit entry of a retention pass gain `run_count`; the System Health panel shows it.
+- No schema or SQLite change.
+
 ### Pagination in the HTTP node (Phase 104)
 - An HTTP node can ask for page after page in one step: `http.pagination`, and a **Pagination** block in the node's parameters. Five ways an API names its next page: a page number or an offset in a query parameter, a cursor from the response, the next address in the response, or the `Link` header. GET and POST only.
 - The step hands on `items` (of all pages), `pages`, `page_stop` and `more`. It stops at an empty page, when no next page is named, at `max_pages` (1 to 50, default 10), at a response that is not 2xx, or when the items no longer fit a step's output.
