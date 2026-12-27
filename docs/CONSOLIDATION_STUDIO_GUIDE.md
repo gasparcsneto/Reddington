@@ -825,6 +825,43 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 106: metrics for a monitoring system
+
+No schema change and no SQLite change. The page is written by `src/metrics.rs`.
+
+`GET /api/system/metrics` answers with what System Health shows, as numbers in the Prometheus text format (`text/plain; version=0.0.4`). System Health has a link to it.
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: reddington
+    metrics_path: /api/system/metrics
+    static_configs:
+      - targets: ["127.0.0.1:3217"]
+```
+
+| Family | Type | What it counts |
+| --- | --- | --- |
+| `reddington_info{version,workflow_schema}` | gauge | always 1 |
+| `reddington_process_start_time_seconds`, `reddington_process_resident_memory_bytes` | gauge | this process (memory on Linux only) |
+| `reddington_runs{state}` | gauge | runs in the database by state; a state with no run has no line |
+| `reddington_queue_steps{state}` | gauge | steps `ready`, `running`, `waiting` |
+| `reddington_queue_open_runs`, `reddington_queue_workers{state}`, `reddington_queue_peak_concurrency` | gauge | runs not ended; workers `configured`, `alive`, `busy` |
+| `reddington_queue_claims_total`, `reddington_queue_lease_recoveries_total` | counter | since the database was created |
+| `reddington_dead_letter_entries{status}` | gauge | `open`, `replayed`, `dismissed`, each from zero |
+| `reddington_run_model_calls_total`, `reddington_run_model_tokens_total{direction}`, `reddington_run_model_cost_usd_total` | counter | model use of workflow runs, from the ledger the run ceilings read |
+| `reddington_guard_events_total{event}` | counter | the counters of `protection.counters`, for this process since it started |
+| `reddington_stream_relay_rows`, `reddington_stream_relay_bytes`, `reddington_streams{what}` | gauge | live model text waiting in the database and held in memory |
+| `reddington_database_bytes` | gauge | the database file and its write-ahead log |
+
+- **Access** is that of System Health. With no sign-in configured, the page answers as the rest of the API does. With sign-in, it needs a session (`Authorization: Bearer <session token>` from `POST /api/session`), of any role.
+- **No names chosen by users.** The labels are `state`, `status`, `direction`, `event`, `what`, `version` and `workflow_schema`, with values from the code and the run states. There is no label per workflow, workspace or provider, so the number of series stays the same however much the instance is used.
+- **No content.** No input, output, prompt, address, credential or name of an environment variable is on the page.
+- Counters that come from the database (`reddington_queue_*_total`, `reddington_run_model_*_total`) survive a restart; `reddington_guard_events_total` starts from zero with the process, which Prometheus reads as a counter reset.
+- With workers in processes of their own, the page is served by the server process: the database numbers cover the whole instance, the process numbers and guard counters are the server's.
+
+Compared with n8n: n8n serves `/metrics` without sign-in when `N8N_METRICS=true`, with optional labels per workflow and node type. Here the page is always there, under the sign-in of the instance, and has no label per workflow.
+
 ## Phase 105: a keep count for run data
 
 No schema change and no SQLite change. The rule is in `src/run_expiry.rs`, beside the keep time in days.

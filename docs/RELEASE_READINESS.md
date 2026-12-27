@@ -208,6 +208,23 @@ are not the result of a call carry `simulated: true`. Still open:
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of the metrics page (Phase 106)
+- With sign-in on, the page needs a session token, and a session lasts one
+  hour. There is no long-lived read-only key for a monitoring system yet,
+  so a scraper has to sign in again each hour.
+- No numbers per workflow, workspace or provider, and no histograms of
+  run or step duration.
+- Model use covers workflow runs only: direct chat, the Arena and agents
+  outside a run are not in these counters.
+- `reddington_guard_events_total` and the process numbers are those of the
+  process that serves the page; a separate worker process has its own and
+  they are not on the page.
+- Each read counts runs by state over an index and sums the spend ledger.
+  Measured on a database of 200,000 runs and 200,000 ledger rows (this
+  container, warm cache): 60 to 100 ms per read. Not measured beyond that.
+- The format was checked by a strict reader written for the smoke test,
+  not by a running Prometheus.
+
 ### Limits of the run keep count (Phase 105)
 - The count is for the whole instance. There is no count per workflow or
   per workspace, so one busy workflow can push the data of a quiet one out.
