@@ -64,6 +64,13 @@ Each phase landed as one pull request with its own smoke test in
 - An option the reader does not know is refused by name; HEAD, multipart forms (`-F`), files (`@file`) and Windows `cmd` quoting are not imported.
 - No schema or SQLite change.
 
+### The published completions route streams the answer as it is written (Phase 102)
+- `stream: true` on `POST /v1/chat/completions` sends the text of a published workflow while its model writes it, when the workflow ends in one `llm` node that writes `reply`. Before, the whole answer came in one frame when the run ended.
+- Only whole words are sent, redacted as the stored answer is: a key the model writes never leaves in pieces. When the run ends the stored answer decides; the stream ends with `stop` only if what was sent is how that answer reads, and with the error `answer_changed` otherwise (a second attempt of the node that said something else).
+- Every other workflow (a node after the model node, another output field, an output schema, a condition, a switch, an error branch) answers in one frame at the end, as before.
+- **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
+- Works with a separate worker process too. No schema or SQLite change.
+
 ### Date functions of expressions in a time zone (Phase 83)
 - New expression function `date_in: "zone"`: the same moment on the clock of a time zone or offset (`{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`). `date_add` takes a zone as a third value and then keeps the time of day on that zone's clock across a change of clock. 34 functions.
 - The n8n converter writes `date_in` with the n8n workflow's time zone after every `$now`, where this system knows the zone. Before, a converted `$now` was always UTC.
