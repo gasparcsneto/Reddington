@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::agent_tools;
 use reddington::harness::{self, Definition, Event, Mode, PermissionRequest, TurnInput};
+use reddington::harness_git;
 use reddington::model::Error;
 use reddington::model_providers::{ModelProvider, ProviderKind};
 use reddington::sandbox::{self, Session};
@@ -149,6 +150,72 @@ async fn place(
     Ok((session, guard))
 }
 
+/// Prepares an optional operator-approved Git seed while the sandbox's
+/// lock is held. The database records the identity before any file writes.
+async fn prepare_project(
+    store: &Store,
+    sandboxed: &Session,
+    definition: &Definition,
+    sender: &mpsc::Sender<SseEvent>,
+    handle: &mut StreamHandle,
+) -> ApiResult<Option<std::path::PathBuf>> {
+    let key = sandboxed.key.clone();
+    let (existing, row) = db(store.clone(), move |store| {
+        Ok((store.chat_git_project(&key)?, store.sandbox(&key)?))
+    })
+    .await?;
+    let Some(seed) = &definition.repository else {
+        if existing.is_some() {
+            return Err(Error::Conflict("this sandbox has a Git project; remove it before changing the harness repository configuration".into()).into());
+        }
+        return Ok(None);
+    };
+    if sandboxed.level == sandbox::Level::None || row.level != sandboxed.level.as_str() {
+        return Err(Error::Conflict("the Git thread project needs a sandbox created with user isolation; remove the sandbox before retrying".into()).into());
+    }
+    if let Some(existing) = existing {
+        if existing.harness_id != definition.id || existing.commit != seed.commit || !existing.ready {
+            return Err(Error::Conflict("the Git project configuration changed or its preparation failed; remove the sandbox before retrying".into()).into());
+        }
+        return Ok(Some(harness_git::check_ready(sandboxed)?));
+    }
+    db(store.clone(), {
+        let (key, id, seed) = (sandboxed.key.clone(), definition.id.clone(), seed.clone());
+        move |store| store.start_chat_git_project(&key, &id, &seed)
+    }).await?;
+    forward(sender, "notice", json!({"message":"Preparing the thread's Git project."}));
+    let prepared = harness_git::initialize(sandboxed, seed, async {
+        tokio::select! {
+            _ = handle.cancelled() => {}
+            _ = sender.closed() => {}
+        }
+    }).await;
+    let (stopped, bytes, over) = tokio::task::spawn_blocking({
+        let sandboxed = sandboxed.clone();
+        move || {
+            let stopped = sandbox::stop_processes(&sandboxed);
+            let (bytes, over) = sandbox::measure(&sandboxed);
+            (stopped, bytes, over)
+        }
+    }).await.map_err(|_| Error::Invalid("Git sandbox task failed".into()))?;
+    db(store.clone(), {
+        let key = sandboxed.key.clone();
+        move |store| store.measure_sandbox(&key, bytes, over, now_ms())
+    }).await?;
+    if !stopped {
+        return Err(Error::Conflict("the Git setup left processes running; remove the sandbox before retrying".into()).into());
+    }
+    prepared?;
+    if over {
+        return Err(Error::Invalid(OVER_ALLOWANCE.into()).into());
+    }
+    db(store.clone(), {
+        let key = sandboxed.key.clone();
+        move |store| store.finish_chat_git_project(&key)
+    }).await?;
+    Ok(Some(harness_git::check_ready(sandboxed)?))
+}
+
 /// What the thread shows of a finished turn.
 pub(crate) struct Finished {
     pub reply: String,
@@ -214,6 +281,8 @@ pub(crate) async fn stream_turn(
         return Err(Error::Invalid("the message is too large for a harness turn".into()).into());
     }
     let turn = Turn::claim(&session.id)?;
+    let (sandboxed, guard) = place(&store, &session.workspace_id, &session.id).await?;
+    let project = prepare_project(&store, &sandboxed, definition, sender, handle).await?;
     let thread = db(store.clone(), {
         let (id, harness_id) = (session.id.clone(), definition.id.clone());
         move |store| store.open_harness_thread(&id, &harness_id, now_ms())
@@ -226,7 +295,6 @@ pub(crate) async fn stream_turn(
     .await?;
     let context = context(session, &history);
     let mode = Mode::parse(&thread.permission_mode).unwrap_or(Mode::Manual);
-    let (sandboxed, guard) = place(&store, &session.workspace_id, &session.id).await?;
     forward(
         sender,
         "harness",
@@ -235,6 +303,7 @@ pub(crate) async fn stream_turn(
             "name": definition.name,
             "isolation": sandboxed.level,
             "permission_mode": mode,
+            "git_branch": project.as_ref().and_then(|_| harness_git::branch(&session.id).ok()),
         }),
     );
     let thread_id = session.id.clone();
@@ -242,6 +311,7 @@ pub(crate) async fn stream_turn(
         TurnInput {
             definition,
             session: &sandboxed,
+            project: project.as_deref(),
             resume: thread.acp_session_id.as_deref(),
             prompt: &prompt,
             context: Some(&context),
@@ -301,7 +371,6 @@ pub(crate) async fn stream_turn(
     // Whatever the turn left running dies before the sandbox's lock is released.
     let key = sandboxed.key.clone();
     let measured = tokio::task::spawn_blocking(move || {
-        let _guard = guard;
         sandbox::stop_processes(&sandboxed);
         sandbox::measure(&sandboxed)
     })
@@ -312,7 +381,6 @@ pub(crate) async fn stream_turn(
         })
         .await;
     }
-    drop(turn);
     let ended = ended?;
     let _ = db(store, {
         let id = session.id.clone();
@@ -320,6 +388,9 @@ pub(crate) async fn stream_turn(
         move |store| store.record_harness_turn(&id, resumable.as_deref(), &reason, now_ms())
     })
     .await;
+    // The resumable session is recorded before discard can take the lock.
+    drop(guard);
+    drop(turn);
     let mut reply = ended.reply;
     if let Some(failure) = &ended.failure {
         let note = format!("[the harness stopped: {failure}]");
@@ -394,9 +465,9 @@ async fn state(
     let definition = provider
         .as_ref()
         .and_then(|provider| harness_of(provider).ok());
-    let (thread, sandboxed) = db(store, {
+    let (thread, sandboxed, project) = db(store, {
         let id = session.id.clone();
-        move |store| Ok((store.harness_thread(&id)?, store.sandbox(&id).ok()))
+        move |store| Ok((store.harness_thread(&id)?, store.sandbox(&id).ok(), store.chat_git_project(&id)?))
     })
     .await?;
     let pending: Vec<Value> = turns()
@@ -415,11 +486,13 @@ async fn state(
             "id": definition.id,
             "name": definition.name,
             "available": definition.available(),
+            "git_project": definition.repository.is_some(),
         })),
         "permission_mode": thread.as_ref().map_or("manual", |thread| thread.permission_mode.as_str()),
         "thread": thread,
         "running": running(&session.id),
         "pending": pending,
+        "git_project": project.map(|project| json!({"state": if project.ready { "ready" } else { "preparation_failed_or_running" }, "branch": harness_git::branch(&session.id).ok()})),
         "sandbox": sandboxed.map(|row| json!({ "level": row.level, "bytes": row.bytes, "over_quota": row.over_quota })),
         "isolation": { "offered": sandbox::offered(), "require": harness::required() },
     })))

@@ -463,10 +463,20 @@ impl SqliteStore {
 
     /// Forgets a session whose folder is gone, freeing its slot and user id.
     pub fn forget_sandbox(&mut self, key: &str) -> Result<bool> {
-        Ok(self
-            .connection
-            .execute("DELETE FROM agent_sandboxes WHERE session_key=?1", [key])?
-            > 0)
+        let tx = self.write()?;
+        // A deleted Git project has lost the cwd of its ACP session. Clear
+        // that resumable id in the same transaction as freeing the sandbox;
+        // the Git preparation row is removed by its foreign key.
+        tx.execute(
+            "UPDATE chat_harness_sessions SET acp_session_id=NULL
+             WHERE session_id=?1 AND EXISTS(
+                 SELECT 1 FROM chat_git_projects WHERE session_key=?1
+             )",
+            [key],
+        )?;
+        let removed = tx.execute("DELETE FROM agent_sandboxes WHERE session_key=?1", [key])? > 0;
+        tx.commit()?;
+        Ok(removed)
     }
 }
 

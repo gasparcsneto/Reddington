@@ -9,6 +9,7 @@
 //! the variables it is given: the web API only starts a turn with a harness
 //! the file defines. The pinned Hermes route (`integrations/acp_operator.py`)
 //! is not touched by this module.
+use crate::harness_git;
 use crate::model::{Error, Result, valid_id};
 use crate::model_providers::contains_secret_material;
 use crate::sandbox::{self, Level, SandboxRow, Session};
@@ -65,6 +66,9 @@ pub struct Definition {
     pub env: Vec<String>,
     #[serde(default = "default_turn")]
     pub turn_seconds: u64,
+    /// Optional operator-approved local Git bundle; never supplied by a browser.
+    #[serde(default)]
+    pub repository: Option<harness_git::Seed>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +126,9 @@ impl Definition {
                 "harness `{}` needs turn_seconds from 10 to 1800",
                 self.id
             ));
+        }
+        if let Some(repository) = &self.repository {
+            repository.validate()?;
         }
         Ok(())
     }
@@ -273,6 +280,7 @@ pub fn snapshot() -> Value {
                 "available": harness.available(),
                 "env": env,
                 "turn_seconds": harness.turn_seconds,
+                "git_project": harness.repository.is_some(),
             })
         })
         .collect();
@@ -718,6 +726,8 @@ pub enum Event {
 pub struct TurnInput<'a> {
     pub definition: &'a Definition,
     pub session: &'a Session,
+    /// Optional independent Git project under the sandbox root.
+    pub project: Option<&'a std::path::Path>,
     /// The harness's own session id from the thread's earlier turn.
     pub resume: Option<&'a str>,
     /// What the person wrote now.
@@ -918,7 +928,7 @@ pub async fn turn(
         )));
     }
     let mut given = Vec::new();
-    let script = format!(
+    let program = format!(
         "exec {}",
         definition
             .command
@@ -927,6 +937,14 @@ pub async fn turn(
             .collect::<Vec<_>>()
             .join(" ")
     );
+    // The initial cwd is the sandbox root: its namespace launcher may need
+    // to rebind it under private /tmp. Only after privileges are dropped do
+    // we enter the validated project directory; HOME remains the root.
+    let script = if input.project.is_some() {
+        format!("cd project && {program}")
+    } else {
+        program
+    };
     // CPU time is counted across the harness's threads: twice the wall time is generous.
     let (program, line) =
         sandbox::command_line(input.session, &script, definition.turn_seconds * 2);
@@ -966,7 +984,7 @@ pub async fn turn(
         },
         next_id: 0,
     };
-    let cwd = input.session.dir.to_string_lossy().into_owned();
+    let cwd = input.project.unwrap_or(&input.session.dir).to_string_lossy().into_owned();
     let deadline = Instant::now() + Duration::from_secs(definition.turn_seconds);
     let mut end = TurnEnd {
         reply: String::new(),

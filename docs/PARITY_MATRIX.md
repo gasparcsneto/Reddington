@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 91 | 19 | 56 | 13 | 3 | 0 |
-| Cloudroom | 59 | 5 | 30 | 20 | 4 | 0 |
-| Hermes Agent | 90 | 19 | 39 | 29 | 2 | 1 |
-| Total | 240 | 43 | 125 | 62 | 9 | 1 |
+| Cloudroom | 59 | 5 | 31 | 19 | 4 | 0 |
+| Hermes Agent | 90 | 19 | 40 | 28 | 2 | 1 |
+| Total | 240 | 43 | 127 | 60 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -177,7 +177,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | --- | --- | --- | --- |
 | Runs coding harnesses as their own CLIs (Claude Code, Codex, Pi, OpenCode, Cursor, others) | Partial | `src/harness.rs`, `src/harness_api.rs` | Phase 56: any ACP harness the operator defines runs as a chat thread, streaming, with tool pills and permission cards. Only a stand-in was run: no real harness was installed, and none ships in the image |
 | Isolated sandbox per session (own Linux user, cgroup) | Partial | `src/sandbox.rs`, `src/harness_api.rs` | A sandbox per run for the agent's tools and per chat thread for its harness: own folder, own Linux user and namespaces where the server is root. No cgroup (memory, CPU share) |
-| Git branch and worktree per session; setup and teardown scripts | Missing | — | Searched `worktree` |
+| Git branch and worktree per session; setup and teardown scripts | Partial | `src/harness_git.rs`, `src/harness_api.rs`, `tests/studio_phase113_git_threads_smoke.py` | Phase 113: opt-in operator-approved local Git bundle and pinned SHA, independent repository and branch per ACP thread, no shared worktree metadata; real Git with a stand-in peer only; no remote sync, setup/teardown scripts or real harness verification |
 | Recording of each harness's native session (journal, snapshots) | Partial | `src/studio_chat.rs`, `src/harness.rs` | The thread stores the reply and its tool calls, and the harness reopens its own session (`session/load`); no journal or snapshots of the harness's native history |
 | Teleport of a running session between computer and cloud | Missing | — | Reddington prepares target handoff metadata (`src/session_checkpoints.rs`); Phase 86 (`src/workflow_checkpoint_resume.rs`) continues a deliberately stopped linear workflow locally on its pinned revision, not a running harness or provider transfer |
 | Live event stream that resumes by sequence | Has | `src/studio_live_api.rs` | SSE with `Last-Event-ID` |
@@ -417,7 +417,7 @@ Sizes: S = days, M = one phase, L = several phases.
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
 11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102)
 12. Housekeeping: save options, custom execution data, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103), run keep count (Phase 105), Prometheus metrics at `/api/system/metrics` (Phase 106; no long-lived key for a scraper under sign-in)
-13. Git work: branch or worktree per agent session, repo sync (Cloudroom) — L
+13. Git work: branch or worktree per agent session, repo sync (Cloudroom) — L. Phase 113: independent local seeded repositories in isolated ACP threads; repository sync and setup/teardown scripts remain missing
 14. Session teleport and enrolment of other machines (Cloudroom) — L
 15. Localhost previews and published static sites (Cloudroom) — L
 

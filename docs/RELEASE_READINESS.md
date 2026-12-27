@@ -539,3 +539,8 @@ Needs the owner:
 
 ### Limits of the native task list (Phase 112)
 - Task state is agent-reported planning data scoped to a single tool-loop attempt. It is not an externally verified completion, cross-run memory, or a durable task queue. Normal tool traces remain available; a new attempt starts empty.
+
+### Phase 113: Git-seeded thread projects
+
+- Qualification target: root Linux runner, real local Git, two distinct sandbox users and independent repositories seeded from an operator-reviewed bundle; the ACP peer is a fixture. Reopening retains the first thread's local commit; the second starts on the approved commit. Wrong commit, writable seed, replaced project directory and sandbox removal are exercised by the new smoke.
+- Operator must provide a root-owned canonical bundle path outside writable directories/mounts, no secrets in the seed, and a full commit SHA. No remote connectivity, automatic Git push, setup or teardown scripts, real external harness credentials, memory cgroup or production deployment is qualified by this phase. The previous Hermes and multi-host PostgreSQL gates remain separate.

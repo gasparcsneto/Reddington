@@ -269,7 +269,7 @@ def main():
             assert health["node_kind_count"] == 28, health
         connection = sqlite3.connect(database)
         try:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 66
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 67
         finally:
             connection.close()
     print(json.dumps({"studio_phase61_n8n_convert": "passed"}))

@@ -399,8 +399,12 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     leave.hidden = !harness
     leave.parentElement.hidden = !harness
     leave.value = state.harness?.permission_mode ?? 'manual'
+    const project = state.harness?.git_project
+    const seeded = harness && state.harness?.harness?.git_project
+    leave.parentElement.firstChild.textContent = seeded ? 'Harness · Git' : 'Harness'
+    const git = seeded ? (project ? `; Git ${project.branch ?? ''}: ${project.state}` : '; Git project will be prepared on first turn') : ''
     leave.title = harness && state.harness
-      ? `Runs in this thread's sandbox (isolation: ${state.harness.isolation?.offered ?? 'unknown'})`
+      ? `Runs in this thread's sandbox (isolation: ${state.harness.isolation?.offered ?? 'unknown'})${git}`
       : ''
   }
 
