@@ -240,18 +240,25 @@ fn explicit_child_threads_are_empty_bounded_and_keep_the_workspace() {
             "id": id, "name": id, "kind": "acp", "classification": "standard",
             "locality": "local", "model_id": "coding", "harness": "fixture",
             "enabled": true
-        })).unwrap();
+        }))
+        .unwrap();
         store.create_model_provider(draft, "owner", 1).unwrap();
     }
-    let parent = store.create_chat_session(ChatSessionDraft {
-        title: Some("Parent".into()),
-        provider_id: Some("child-acp-one".into()),
-        system_prompt: Some("Private persona".into()),
-        pinned: Some(true),
-        ..ChatSessionDraft::default()
-    }).unwrap();
-    store.insert_chat_message(&parent.id, reply("Parent context")).unwrap();
-    let child = store.create_harness_child_thread(&parent.id, "child-acp-two", "Child").unwrap();
+    let parent = store
+        .create_chat_session(ChatSessionDraft {
+            title: Some("Parent".into()),
+            provider_id: Some("child-acp-one".into()),
+            system_prompt: Some("Private persona".into()),
+            pinned: Some(true),
+            ..ChatSessionDraft::default()
+        })
+        .unwrap();
+    store
+        .insert_chat_message(&parent.id, reply("Parent context"))
+        .unwrap();
+    let child = store
+        .create_harness_child_thread(&parent.id, "child-acp-two", "Child")
+        .unwrap();
     assert_eq!(child.parent_session_id.as_deref(), Some(parent.id.as_str()));
     assert_eq!(child.workspace_id, parent.workspace_id);
     assert_eq!(child.provider_id.as_deref(), Some("child-acp-two"));
@@ -260,10 +267,20 @@ fn explicit_child_threads_are_empty_bounded_and_keep_the_workspace() {
     assert!(child.forked_from_message_id.is_none());
     assert!(store.list_chat_messages(&child.id).unwrap().is_empty());
     assert!(store.harness_thread(&child.id).unwrap().is_none());
-    assert!(store.create_harness_child_thread(&child.id, "child-acp-one", "Nested").is_err());
-    assert!(store.create_harness_child_thread(&parent.id, "llama-local", "Not ACP").is_err());
+    assert!(
+        store
+            .create_harness_child_thread(&child.id, "child-acp-one", "Nested")
+            .is_err()
+    );
+    assert!(
+        store
+            .create_harness_child_thread(&parent.id, "llama-local", "Not ACP")
+            .is_err()
+    );
     for _ in 0..7 {
-        store.create_harness_child_thread(&parent.id, "child-acp-one", "Child").unwrap();
+        store
+            .create_harness_child_thread(&parent.id, "child-acp-one", "Child")
+            .unwrap();
     }
     assert_eq!(store.harness_child_threads(&parent.id).unwrap().len(), 8);
     assert!(matches!(

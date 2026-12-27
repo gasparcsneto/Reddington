@@ -712,9 +712,13 @@ impl SqliteStore {
     ) -> Result<ChatSession> {
         let source = load_session(self, parent)?;
         if source.parent_session_id.is_some() {
-            return Err(Error::Invalid("child threads must be created from a root thread".into()));
+            return Err(Error::Invalid(
+                "child threads must be created from a root thread".into(),
+            ));
         }
-        let parent_provider = source.provider_id.as_deref()
+        let parent_provider = source
+            .provider_id
+            .as_deref()
             .filter(|_| source.mode == "direct_model")
             .ok_or_else(|| Error::Invalid("parent must use an ACP provider".into()))?;
         for provider in [parent_provider, provider_id] {
@@ -736,7 +740,9 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         if count >= 8 {
-            return Err(Error::Conflict("this root already has eight child threads".into()));
+            return Err(Error::Conflict(
+                "this root already has eight child threads".into(),
+            ));
         }
         let id = new_id(&tx, "chat")?;
         tx.execute(

@@ -721,21 +721,29 @@ async fn children(
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
     let threads = db(store, move |store| {
-        store.harness_child_threads(&id)?.into_iter().map(|child| {
-            let last = store.last_harness_turn(&child.id)?;
-            Ok((child, last.map(|receipt| receipt.state)))
-        }).collect::<Result<Vec<_>, Error>>()
-    }).await?;
-    let children: Vec<Value> = threads.into_iter().map(|(child, last)| {
-        let active = running(&child.id);
-        json!({
-            "id": child.id,
-            "title": child.title,
-            "provider_id": child.provider_id,
-            "running": active,
-            "last_turn_state": last,
+        store
+            .harness_child_threads(&id)?
+            .into_iter()
+            .map(|child| {
+                let last = store.last_harness_turn(&child.id)?;
+                Ok((child, last.map(|receipt| receipt.state)))
+            })
+            .collect::<Result<Vec<_>, Error>>()
+    })
+    .await?;
+    let children: Vec<Value> = threads
+        .into_iter()
+        .map(|(child, last)| {
+            let active = running(&child.id);
+            json!({
+                "id": child.id,
+                "title": child.title,
+                "provider_id": child.provider_id,
+                "running": active,
+                "last_turn_state": last,
+            })
         })
-    }).collect();
+        .collect();
     Ok(Json(json!({ "children": children })))
 }
 
@@ -749,7 +757,9 @@ async fn create_child(
     operator(&access, &identity)?;
     let created = db(store, move |store| {
         let parent = store.chat_session(&id)?;
-        let parent_provider = parent.provider_id.as_deref()
+        let parent_provider = parent
+            .provider_id
+            .as_deref()
             .ok_or_else(|| Error::Invalid("parent must use an ACP provider".into()))?;
         for provider_id in [parent_provider, body.provider_id.as_str()] {
             let provider = store.model_provider(provider_id)?;
