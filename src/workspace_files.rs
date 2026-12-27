@@ -433,7 +433,10 @@ fn extract_pdf_text(bytes: &[u8]) -> String {
 }
 
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() >= 24 && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+    if bytes.len() >= 29
+        && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a])
+        && &bytes[8..16] == b"\0\0\0\rIHDR"
+    {
         let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
         let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
         return Some((width, height));
@@ -442,7 +445,7 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+    if bytes.len() >= 13 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
         let width = u16::from_le_bytes(bytes[6..8].try_into().ok()?) as u32;
         let height = u16::from_le_bytes(bytes[8..10].try_into().ok()?) as u32;
         return Some((width, height));
@@ -469,6 +472,9 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             break;
         }
         let length = u16::from_be_bytes([bytes[index + 2], bytes[index + 3]]) as usize;
+        if length < 2 || index + 2 + length > bytes.len() {
+            break;
+        }
         if matches!(
             marker,
             0xc0 | 0xc1
@@ -483,14 +489,12 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
                 | 0xcd
                 | 0xce
                 | 0xcf
-        ) && index + 8 < bytes.len()
+        ) && length >= 8
+            && index + 8 < bytes.len()
         {
             let height = u16::from_be_bytes([bytes[index + 5], bytes[index + 6]]) as u32;
             let width = u16::from_be_bytes([bytes[index + 7], bytes[index + 8]]) as u32;
             return Some((width, height));
-        }
-        if length < 2 {
-            break;
         }
         index += 2 + length;
     }
@@ -498,7 +502,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 30 || !bytes.starts_with(b"RIFF") || &bytes[8..12] != b"WEBP" {
+    if bytes.len() < 25 || !bytes.starts_with(b"RIFF") || &bytes[8..12] != b"WEBP" {
         return None;
     }
     if &bytes[12..16] == b"VP8X" && bytes.len() >= 30 {
@@ -506,12 +510,12 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         let height = 1 + u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]);
         return Some((width, height));
     }
-    if &bytes[12..16] == b"VP8 " && bytes.len() >= 30 {
+    if &bytes[12..16] == b"VP8 " && bytes.len() >= 30 && bytes[23..26] == [0x9d, 0x01, 0x2a] {
         let width = u16::from_le_bytes([bytes[26], bytes[27]]) as u32 & 0x3fff;
         let height = u16::from_le_bytes([bytes[28], bytes[29]]) as u32 & 0x3fff;
         return Some((width, height));
     }
-    if &bytes[12..16] == b"VP8L" && bytes.len() >= 25 {
+    if &bytes[12..16] == b"VP8L" && bytes[20] == 0x2f {
         let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
         let width = (bits & 0x3fff) + 1;
         let height = ((bits >> 14) & 0x3fff) + 1;
@@ -520,18 +524,17 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// Recognize a supported raster header consistent with its MIME. This is
+/// not a complete decoder or proof of model-provider support.
 pub fn image_dimensions(bytes: &[u8], mime: &str) -> Option<(u32, u32)> {
-    png_dimensions(bytes)
-        .or_else(|| jpeg_dimensions(bytes))
-        .or_else(|| gif_dimensions(bytes))
-        .or_else(|| webp_dimensions(bytes))
-        .or_else(|| {
-            if mime.contains("png") {
-                png_dimensions(bytes)
-            } else {
-                None
-            }
-        })
+    match mime {
+        "image/png" => png_dimensions(bytes),
+        "image/jpeg" | "image/jpg" => jpeg_dimensions(bytes),
+        "image/gif" => gif_dimensions(bytes),
+        "image/webp" => webp_dimensions(bytes),
+        _ => None,
+    }
+    .filter(|(width, height)| *width > 0 && *height > 0)
 }
 
 pub struct Extraction {
@@ -544,7 +547,8 @@ pub fn extract_bytes(filename: &str, mime: &str, bytes: &[u8]) -> Extraction {
     let kind = classify_kind(filename, mime).to_owned();
     let ext = extension_of(filename);
     if kind == "image" {
-        let (width, height) = image_dimensions(bytes, mime).unwrap_or((0, 0));
+        let dimensions = image_dimensions(bytes, mime);
+        let (width, height) = dimensions.unwrap_or((0, 0));
         let text = format!(
             "Image {filename} ({mime}, {} bytes, {width}x{height})",
             bytes.len()
@@ -556,7 +560,8 @@ pub fn extract_bytes(filename: &str, mime: &str, bytes: &[u8]) -> Extraction {
                 "height": height,
                 "mime_type": mime,
                 "size_bytes": bytes.len(),
-                "vision_ready": true
+                "vision_ready": dimensions.is_some(),
+                "image_validation": if dimensions.is_some() { "header_only" } else { "unrecognized" }
             }),
             kind,
         };
@@ -679,6 +684,16 @@ fn safe_join(root: &Path, relpath: &str) -> Result<PathBuf> {
 
 fn row_file(row: &Row<'_>) -> rusqlite::Result<WorkspaceFile> {
     let meta_json: String = row.get(9)?;
+    let kind: String = row.get(7)?;
+    let mut extracted_meta: Value = serde_json::from_str(&meta_json).unwrap_or(json!({}));
+    // Legacy metadata asserted readiness from name/MIME alone; check bytes on use.
+    if kind == "image" && extracted_meta.get("image_validation").is_none() {
+        if !extracted_meta.is_object() {
+            extracted_meta = json!({});
+        }
+        extracted_meta["vision_ready"] = json!(false);
+        extracted_meta["image_validation"] = json!("not_checked");
+    }
     Ok(WorkspaceFile {
         id: row.get(0)?,
         workspace_id: row.get(1)?,
@@ -687,9 +702,9 @@ fn row_file(row: &Row<'_>) -> rusqlite::Result<WorkspaceFile> {
         mime_type: row.get(4)?,
         size_bytes: row.get(5)?,
         sha256: row.get(6)?,
-        kind: row.get(7)?,
+        kind,
         extracted_text: row.get(8)?,
-        extracted_meta: serde_json::from_str(&meta_json).unwrap_or(json!({})),
+        extracted_meta,
         created_at: row.get(10)?,
     })
 }
@@ -1075,6 +1090,14 @@ mod tests {
         png.extend_from_slice(&3u32.to_be_bytes());
         png.extend_from_slice(&[8, 2, 0, 0, 0]);
         assert_eq!(png_dimensions(&png), Some((2, 3)));
+        assert_eq!(image_dimensions(&png, "image/png"), Some((2, 3)));
+        assert_eq!(image_dimensions(&png, "image/jpeg"), None);
+        assert_eq!(image_dimensions(b"plain text", "image/png"), None);
+        let extracted = extract_bytes("bad.png", "image/png", b"plain text");
+        assert_eq!(extracted.meta["vision_ready"], json!(false));
+        assert_eq!(extracted.meta["image_validation"], json!("unrecognized"));
+        png[16..20].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(image_dimensions(&png, "image/png"), None);
     }
 
     #[test]

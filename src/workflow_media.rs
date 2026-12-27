@@ -154,15 +154,16 @@ fn records_from_file(file: &WorkspaceFile) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
-fn vision_block(file: &WorkspaceFile) -> Value {
+fn vision_block(file: &WorkspaceFile, dimensions: (u32, u32)) -> Value {
     json!({
         "type": "image_url",
         "file_id": file.id,
         "filename": file.filename,
         "mime_type": file.mime_type,
         "size_bytes": file.size_bytes,
-        "width": file.extracted_meta.get("width").cloned().unwrap_or(json!(0)),
-        "height": file.extracted_meta.get("height").cloned().unwrap_or(json!(0)),
+        "width": dimensions.0,
+        "height": dimensions.1,
+        "image_validation": "header_only",
         "image_url": { "url": format!("reddington-file://{}", file.id) }
     })
 }
@@ -183,7 +184,28 @@ pub fn apply_media(
         .map(ToOwned::to_owned)
         .or_else(|| attachment_file_id(input))
         .ok_or_else(|| Error::Invalid("media node requires a file_id or run attachment".into()))?;
-    let file = store.workspace_file(&file_id, Some(workspace_id))?;
+    let mut file = store.workspace_file(&file_id, Some(workspace_id))?;
+    let dimensions = if file.kind == "image" {
+        let (_, bytes) = store.workspace_file_bytes(&file_id, Some(workspace_id))?;
+        let detected = crate::workspace_files::image_dimensions(&bytes, &file.mime_type);
+        let (width, height) = detected.unwrap_or((0, 0));
+        file.extracted_meta["width"] = json!(width);
+        file.extracted_meta["height"] = json!(height);
+        file.extracted_meta["vision_ready"] = json!(detected.is_some());
+        file.extracted_meta["image_validation"] = json!(if detected.is_some() {
+            "header_only"
+        } else {
+            "unrecognized"
+        });
+        detected
+    } else {
+        None
+    };
+    if binding.mode == MediaMode::VisionPayload && dimensions.is_none() {
+        return Err(Error::Invalid(
+            "vision payload requires a supported image header matching its MIME type".into(),
+        ));
+    }
     let text = truncate(&file.extracted_text, binding.max_chars);
     let records = records_from_file(&file);
     let mut ingested = Value::Null;
@@ -201,14 +223,17 @@ pub fn apply_media(
     output.insert("text".into(), Value::String(text.clone()));
     output.insert("records".into(), records);
     output.insert("meta".into(), file.extracted_meta.clone());
-    output.insert("vision_block".into(), vision_block(&file));
+    output.insert(
+        "vision_block".into(),
+        dimensions.map_or(Value::Null, |size| vision_block(&file, size)),
+    );
     output.insert("ingested_doc_id".into(), ingested);
     output.insert("media_mode".into(), json!(binding.mode.as_str()));
     let own_prompt = !output.contains_key("prompt");
     if own_prompt {
         output.insert("prompt".into(), Value::String(text.clone()));
     }
-    if file.kind == "image" {
+    if dimensions.is_some() {
         output.insert(
             "attachments".into(),
             json!([{ "file_id": file.id, "kind": "image" }]),
@@ -498,13 +523,25 @@ pub fn multimodal_context_in(
     for file_id in collect_file_ids(input) {
         if let Ok(file) = store.workspace_file(&file_id, workspace_id) {
             if file.kind == "image" {
-                if let Ok(uri) = store.workspace_file_data_uri(&file.id, Some(&file.workspace_id)) {
-                    images.push(uri);
+                if let Ok((_, bytes)) =
+                    store.workspace_file_bytes(&file.id, Some(&file.workspace_id))
+                    && crate::workspace_files::image_dimensions(&bytes, &file.mime_type).is_some()
+                {
+                    images.push(format!(
+                        "data:{};base64,{}",
+                        file.mime_type,
+                        crate::workspace_files::encode_base64(&bytes)
+                    ));
+                    texts.push(format!(
+                        "Attached image {} ({}, {} bytes).",
+                        file.filename, file.mime_type, file.size_bytes
+                    ));
+                } else {
+                    texts.push(format!(
+                        "Image attachment {} was not sent: missing bytes or unsupported/mismatched image header.",
+                        file.filename
+                    ));
                 }
-                texts.push(format!(
-                    "Attached image {} ({}, {} bytes).",
-                    file.filename, file.mime_type, file.size_bytes
-                ));
             } else if !file.extracted_text.trim().is_empty() {
                 texts.push(format!(
                     "Attached document {}:\n{}",
