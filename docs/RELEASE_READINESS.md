@@ -678,3 +678,22 @@ receipt and transcript remain authoritative. No schema or dependency change.
 The real-server smoke exercises FIFO, actual user/reply rows, cancelled and
 revoked prompts, competing direct send and mode change, and queue cleanup
 against the stand-in ACP peer, not a real provider account.
+
+## Phase 119 — Edit and reorder waiting ACP prompts
+
+The queue item route accepts `PATCH` with exactly one of
+`{ "content": "new text" }` or `{ "move": "up" }` / `{ "move": "down" }`.
+Text is checked by the same bounded prompt validator as enqueue. Only the
+original actor with a still-active original login may edit the prompt; an
+owner cannot change a prompt that will execute under someone else's
+authority. An editor can swap adjacent waiting items belonging to that editor;
+an owner can reorder any waiting items. No one may change or move an item
+being admitted, displace another item that is being admitted, or move beyond
+the queue ends. The existing lock serializes updates with the driver's claim,
+so a changed item is not admitted under a stale copy. Provider, origin,
+permission mode and creation IDs are unchanged. The queue exposes per-item
+capability flags used by the chat's edit and move controls. The real-server
+smoke proves the changed order and text in the actual admitted messages
+and refuses cross-actor edits and unfair editor moves. Only a stand-in ACP
+peer, not a real harness account; no persistence, steering, schema or dependency
+change.

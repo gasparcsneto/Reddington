@@ -675,6 +675,32 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       const body = document.createElement('p')
       body.textContent = item.content
       article.append(heading, body)
+      const update = async (change) => {
+        try {
+          await request(`/api/chat/sessions/${thread}/harness/queue/${item.id}`, change, 'PATCH')
+          await refresh()
+        } catch (error) {
+          message(error.message, true)
+        }
+      }
+      if (item.can_edit) {
+        const edit = document.createElement('button')
+        edit.type = 'button'
+        edit.textContent = 'Edit queued prompt'
+        edit.onclick = () => {
+          const content = window.prompt('Edit queued prompt', item.content)
+          if (content !== null) update({ content })
+        }
+        article.append(edit)
+      }
+      for (const [allowed, label, move] of [[item.can_move_up, 'Move up', 'up'], [item.can_move_down, 'Move down', 'down']]) {
+        if (!allowed) continue
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = label
+        button.onclick = () => update({ move })
+        article.append(button)
+      }
       if (item.can_cancel) {
         const cancel = document.createElement('button')
         cancel.type = 'button'
