@@ -85,6 +85,8 @@ are not the result of a call carry `simulated: true`. Still open:
   not token by token.
 - **MCP presets** for Slack and Postgres were made startable in Phase 70, against
   a stand-in server: the reference servers themselves were not run.
+- **MCP v2 preview (H-P1 reviewed in Phase 87)**: intentionally limited to the authenticated, pinned pure fixture by ADR 0006; general MCP calls use `mcp_tool`. Do not broaden the legacy approval gate or claim arbitrary MCP dispatch through it.
+- **Routine memory summaries (A-P5 fixed in Phase 87)**: read/search and actual successful mutation receipts are distinguished; arbitrary output and simulated or restored steps do not prove an update. Failed steps may have uncertain effects and this summary is not an exhaustive audit of agent tools.
 - **Checkpoints**: Phase 86 adds a real local continuation for a succeeded, explicitly stopped linear workflow checkpoint, without repeating its prefix. Teleport and handoff prepare metadata; provider/harness migration, complex frontiers, portable restoration and cumulative budgets are not implemented.
 - **GPU rental, create call with no clear answer**: the person is told to look
   in the provider's console; the rental is still booked `failed` at $0 and does

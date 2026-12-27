@@ -110,7 +110,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Agent tool sub-nodes | Partial | `src/agent_tools.rs` | 16 native tools plus MCP; no workflow-as-tool, sub-agent, calculator or search tools |
 | Tool approval and send-and-wait through chat apps | Partial | `src/approvals_inbox.rs` | In-app Approvals Inbox per node; nothing over Slack, Telegram or e-mail |
 | Guardrails node | Partial | `src/workflow_guardrail.rs` | PII, secrets, keywords, custom regex; no jailbreak, NSFW or topical checks |
-| MCP client (node, agent tool, registry) | Partial | `src/workflow_mcp_tool.rs`, `src/mcp_connectors.rs` | stdio and streamable HTTP with bearer; no automatic OAuth client registration; presets not verified |
+| MCP client (node, agent tool, registry) | Partial | `src/workflow_mcp_tool.rs`, `src/mcp_connectors.rs` | stdio and streamable HTTP with bearer; no automatic OAuth client registration; presets not verified. The older `mcp_pure` v2 preview is intentionally fixture-only (ADR 0006), not a general connector |
 | MCP server (per workflow, instance, custom bundles) | Missing | — | Searched `mcp-serve`, server-side `tools/list`; `src/mcp_catalog.rs` only serves a pinned snapshot |
 | Standalone agents with budgets, skills, collections, versions | Partial | `src/agent_profiles.rs`, `src/skill_registry.rs` | Profiles with routines, goals, memory, skills; no draft/published versions, no sub-agents, no per-agent budget |
 | Agent channels | Partial | `src/channel_gateways.rs` | Telegram, Slack, WhatsApp (Evolution), Discord relay; text only; never run against the real services |
@@ -221,7 +221,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | ask-user-question | Partial | `src/workflow_human_input.rs` | Form node on the canvas; an agent cannot ask mid-turn |
-| automations (Loops on a schedule or webhook, with review) and create-loop | Has | `src/workspace_routines.rs`, `src/studio_triggers.rs` | Runs workflows, not harness threads; the generator can set a schedule trigger from a prompt |
+| automations (Loops on a schedule or webhook, with review) and create-loop | Has | `src/workspace_routines.rs`, `src/studio_triggers.rs` | Runs workflows, not harness threads; the generator can set a schedule trigger from a prompt. Phase 87 routine history distinguishes actual memory reads from confirmed mutations |
 | auto-compact, director, drafts, scheduled-send | Missing | — | |
 | computer-use | Missing | — | |
 | File panes: monaco-editor, pdf-preview, editor-3d, video-review, inline-vis | Missing | — | Code node has a plain text editor |

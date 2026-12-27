@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Report actual routine memory effects (Phase 87)
+- Routine history distinguishes executed memory reads/searches from confirmed writes/deletions using the pinned workflow revision and its actual completed steps. It no longer interprets arbitrary leaf payload fields as proof of a mutation. Planned, pinned, disabled and restored steps do not count; no schema change.
+- Review H-P1: the authenticated v2 MCP preview is intentionally a fixture, as specified by ADR 0006; general connector calls belong to `mcp_tool`. No change to the legacy gate.
+
 ### Continue a stopped workflow checkpoint (Phase 86)
 - In a single active linear workflow, execute up to a checkpoint node and continue the remaining nodes from its original revision. The verified prefix's outputs are restored atomically and marked not run/restored, without repeating side effects. New gates and permissions still apply; each checkpoint admits at most one continuation.
 - Teleport now explicitly prepares handoff metadata; requesting its former `resume: true` is refused rather than silently restarting from the root. The resume action in the shared Checkpoints explorer continues a verified local workflow, not a harness, provider switch or portable session.

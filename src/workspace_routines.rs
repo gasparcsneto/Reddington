@@ -581,7 +581,8 @@ impl SqliteStore {
                 "succeeded" | "failed" | "cancelled" | "dead_letter"
             ) {
                 let duration = view.finished_ms.unwrap_or(now).saturating_sub(created_ms);
-                let summary = summarize_run(&view);
+                let pinned = WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?;
+                let summary = summarize_run(&view, &pinned.workflow);
                 self.connection.execute(
                     "UPDATE workspace_routine_runs
                      SET status=?2, duration_ms=?3, summary=?4, finished_ms=?5
@@ -693,7 +694,43 @@ fn next_due(trigger: &TriggerBinding, enabled: bool, now: i64) -> Result<Option<
     Ok(Some(next_fire_ms(expression, now)?))
 }
 
-fn summarize_run(view: &crate::model::RunView) -> String {
+fn memory_effects(workflow: &Workflow, steps: &[crate::model::StepView]) -> (bool, bool) {
+    use crate::workflow_nodes::MemoryOp;
+    let mut read = false;
+    let mut updated = false;
+    for step in steps {
+        if step.state != "succeeded" || step.attempt == 0 || step.not_run || step.restored {
+            continue;
+        }
+        let Some(node) = workflow.node(&step.node_id) else {
+            continue;
+        };
+        if node.disabled
+            || crate::workflow_pin::is_pinned(node)
+            || crate::permission::is_plan(crate::permission::effective_mode(workflow, node))
+        {
+            continue;
+        }
+        let (Some(binding), Some(output)) = (&node.memory, &step.output) else {
+            continue;
+        };
+        if node.kind != crate::model::NodeKind::Memory {
+            continue;
+        }
+        match binding.operation {
+            MemoryOp::Read | MemoryOp::Search => read = true,
+            MemoryOp::Write => {
+                updated |= output.get("memory_written").and_then(Value::as_bool) == Some(true);
+            }
+            MemoryOp::Delete => {
+                updated |= output.get("memory_deleted").and_then(Value::as_bool) == Some(true);
+            }
+        }
+    }
+    (read, updated)
+}
+
+fn summarize_run(view: &crate::model::RunView, workflow: &Workflow) -> String {
     let mut parts = vec![format!("run {} {}", view.id, view.state)];
     if let Some(reply) = view
         .output
@@ -702,11 +739,11 @@ fn summarize_run(view: &crate::model::RunView) -> String {
     {
         parts.push(format!("delegation: {reply}"));
     }
-    if view.output.values().any(|payload| {
-        payload.contains_key("memory_written")
-            || payload.contains_key("memory_hits")
-            || payload.contains_key("memory_value")
-    }) {
+    let (read, updated) = memory_effects(workflow, &view.steps);
+    if read {
+        parts.push("memory read".into());
+    }
+    if updated {
         parts.push("memory updated".into());
     }
     redact_summary(&parts.join(" · "))
@@ -737,5 +774,30 @@ fn redact_summary(value: &str) -> String {
         "[redacted]".into()
     } else {
         value.chars().take(2_048).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summaries_classify_only_executed_memory_operations() {
+        let graph: Workflow = serde_json::from_value(json!({
+            "id":"routine", "name":"Routine", "schema_version":32,
+            "nodes":[{"id":"read", "kind":"memory", "memory":{"operation":"read", "namespace":"notes", "key":"a"}},
+                {"id":"write", "kind":"memory", "memory":{"operation":"write", "namespace":"notes", "key":"a", "value":"hello"}}],
+            "edges":[]
+        })).unwrap();
+        let mut step: crate::model::StepView = serde_json::from_value(json!({
+            "node_id":"read", "state":"succeeded", "attempt":1,
+            "output":{"memory_written":true, "memory_value":"hello"}, "failure":null
+        }))
+        .unwrap();
+        assert_eq!(memory_effects(&graph, &[step.clone()]), (true, false));
+        step.node_id = "write".into();
+        assert_eq!(memory_effects(&graph, &[step.clone()]), (false, true));
+        step.restored = true;
+        assert_eq!(memory_effects(&graph, &[step]), (false, false));
     }
 }
