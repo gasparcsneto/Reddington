@@ -1171,6 +1171,7 @@ The summary line reads `7 of 10 nodes converted · 1 kept as placeholders · 2 n
 | If | `condition` (`true` / `false` branches kept); a single `contains` test becomes a `switch` with one rule. Since Phase 80, several tests joined by AND or OR, and "starts with", "ends with", "is empty", "is not empty", stay on one `condition` |
 | Switch (rules) | `switch`, one branch per rule plus the fallback |
 | Merge | `join`, one input per connected input of the Merge (since Phase 81); with fewer than two connected inputs, a pass-through |
+| AI Agent, Basic LLM Chain, OpenAI "message a model" (since Phase 84) | `llm`, with the model connected under the node read for its provider; tools and memory are reported, not carried over |
 | Sort, Limit, Remove Duplicates, Summarize, Split Out, Filter | `transform` list operations |
 | Date & Time | `transform` date operations |
 | Crypto | `hash` (SHA-256/384/512, plain or HMAC) and `uuid` |
@@ -1566,4 +1567,21 @@ Only a run started through `POST /api/runs`, the CLI or a replay can stop after 
 `{{$now}}` and `{{$today}}` themselves are unchanged and stay in UTC. There is no setting that moves every expression of a workflow to a zone; the zone is written where it is wanted.
 
 The n8n converter writes `date_in` with the zone of the n8n workflow's settings after every `$now` it converts (`{{ $now.toFormat('HH:mm') }}` becomes `{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`), where this system knows the zone, and reports it. Without a zone it knows, `$now` stays in UTC and the report says so, as before.
+
+## Phase 84: n8n AI nodes are converted
+
+The n8n converter kept every AI node as a placeholder, and the model, tool and memory nodes connected under it arrived as loose steps in the flow. Now:
+
+- An **AI Agent**, a **Basic LLM Chain** and OpenAI's **message a model** node become an `llm` node. Other AI nodes (retrieval chains, vector stores, summarization, image and audio operations) stay placeholders, and the report says so.
+- **The prompt** is the text written on the node, with its expressions converted like any other field. A node that takes its prompt from the chat gets `{{input.prompt}}` when the workflow starts with a chat trigger, because a chat thread and a published app send the message as `prompt` here; otherwise the field n8n itself would read (`chatInput`, or `input` / `chat_input` for older versions of the chain).
+- **The system message** (the agent's, the chain's system messages, the `system` messages of the OpenAI node) is written at the start of the prompt. Assistant and extra user messages are left out and reported.
+- **The reply** is written where n8n wrote it, so the steps after it still find it: `output` for the agent, `text` for the chain, `content` for the OpenAI node (n8n: `message.content`).
+- **What was connected under the node** is read with it and has no step of its own; the report lists these nodes under `attached`.
+  - *Model*: its model name picks the provider. If a provider here that is switched on serves that same model id, it is written. Otherwise the built-in `llama-local` is written as a place-holder and the report says to pick the provider on the node.
+  - *Tools*: an `llm` node calls no tools. The report names them; use an `agent` node whose profile has them.
+  - *Memory*: not carried over. A chat thread keeps its own history; a `memory` node stores values.
+- **A provider can be chosen for all AI nodes**: the select **AI nodes: …** in **Explorer → Integrations → Convert an n8n workflow**, or `"model_provider_id"` in `POST /api/integrations/n8n/convert`. A provider that does not exist is refused with 400.
+- A **Chat Trigger** becomes a manual trigger, with a note on how to chat with the workflow.
+
+A prompt this converter cannot read (JavaScript in the expression), an empty one, or one longer than 4,096 characters with its system message leaves the node a placeholder, with the reason. A key pasted into a prompt is not written into the workflow. Model options (temperature, maximum tokens) are not carried over: they belong to the provider here. The workflow is imported in plan mode, as before.
 

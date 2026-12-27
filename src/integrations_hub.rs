@@ -1732,6 +1732,7 @@ pub fn validate_manifest(manifest: &Value) -> Result<Value> {
 // ---------------------------------------------------------------------------
 
 pub use crate::n8n_convert::convert_n8n;
+pub use crate::n8n_convert::{Models as N8nModels, convert_n8n_with};
 
 // ---------------------------------------------------------------------------
 // Store

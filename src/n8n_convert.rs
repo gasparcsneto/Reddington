@@ -14,6 +14,10 @@ use crate::workflow_transform::{FLOW_VERSION, TransformOp};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "n8n_convert_ai.rs"]
+mod ai;
+pub use ai::{Models, PLACE_PROVIDER};
+
 /// The schema a conversion without newer features is written in.
 const BASE_SCHEMA: u32 = 26;
 const MAX_JOIN_INPUTS: usize = 8;
@@ -1516,7 +1520,11 @@ fn convert_node(
             notes.add("n8n ran this workflow when another one failed; here name it as the error workflow of that one, and it starts with a manual trigger");
             Piece::one(manual())
         }
-        "cron" | "chatTrigger" | "formTrigger" => {
+        "chatTrigger" => {
+            notes.add("chat trigger converted to a manual trigger; pick the workflow in a chat thread or publish it as an app to chat with it. The message arrives as `prompt` here (n8n: `chatInput`)");
+            Piece::one(manual())
+        }
+        "cron" | "formTrigger" => {
             notes.add("trigger converted to a manual trigger; recreate the webhook or schedule in the Trigger Inspector");
             Piece::one(manual())
         }
@@ -1604,7 +1612,7 @@ fn convert_node(
             keep_placeholder(id, short)
         }
         _ if kind.contains("langchain") => {
-            notes.add("AI node kept as a pass-through; pick a provider on an llm or agent node");
+            notes.add("AI node kept as a pass-through: only the AI Agent, the Basic LLM Chain and OpenAI's message-a-model node are converted; rebuild it with an llm or agent node");
             keep_placeholder(id, short)
         }
         _ => {
@@ -1773,6 +1781,11 @@ fn settle_joins(
 /// Best-effort conversion of an exported n8n workflow. Returns the workflow
 /// document plus a report of mapped nodes and what still needs attention.
 pub fn convert_n8n(source: &Value) -> Result<Value> {
+    convert_n8n_with(source, &Models::default())
+}
+
+/// `convert_n8n`, with the model providers its AI nodes may point at.
+pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
     let nodes = source
         .get("nodes")
         .and_then(Value::as_array)
@@ -1794,6 +1807,15 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
     let mut has_parent = BTreeSet::new();
     let mut dropped = BTreeSet::new();
     let mut placeholders = 0;
+    // What n8n connected under its AI nodes (a model, tools, a memory) is
+    // read with the node it belongs to and has no place of its own.
+    let attached = ai::Attached::read(source, nodes);
+    let mut folded = BTreeSet::new();
+    let chat = nodes.iter().any(|node| {
+        node.get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.ends_with(".chatTrigger"))
+    });
     for (index, source_node) in nodes.iter().enumerate() {
         let original = source_node
             .get("name")
@@ -1807,7 +1829,24 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
         if taken.contains(&id) {
             id = format!("{}-{index}", id.chars().take(56).collect::<String>());
         }
-        let Some(piece) = node(kind, &id, source_node, zone, &mut pending) else {
+        if attached.is_sub(original) {
+            dropped.insert(original.to_owned());
+            folded.insert(original.to_owned());
+            continue;
+        }
+        let piece = match ai::convert(
+            kind,
+            &id,
+            source_node,
+            &attached,
+            models,
+            chat,
+            &mut pending,
+        ) {
+            Some(piece) => Some(piece),
+            None => node(kind, &id, source_node, zone, &mut pending),
+        };
+        let Some(piece) = piece else {
             dropped.insert(original.to_owned());
             continue;
         };
@@ -1982,7 +2021,8 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
             "converted": mapped.len() - placeholders,
             "placeholders": placeholders,
             "pending": pending,
-            "dropped": dropped,
+            "dropped": dropped.difference(&folded).collect::<Vec<_>>(),
+            "attached": folded,
             "valid": validation.is_ok(),
             "validation_error": validation.err(),
             "note": "Best-effort conversion: review every pending item. The workflow is imported in plan mode.",
@@ -3654,5 +3694,279 @@ mod tests {
                 "{{$now | upper | upper | upper | upper | upper | upper | upper | upper}} {{$nowhere}}"
             )
         );
+    }
+
+    fn ai(kind: &str, name: &str, parameters: Value) -> Value {
+        json!({ "name": name, "type": format!("@n8n/n8n-nodes-langchain.{kind}"), "parameters": parameters })
+    }
+
+    /// A connection from a node under an AI node to that node.
+    fn under(from: &str, kind: &str, parent: &str) -> (String, Value) {
+        let mut outputs = Map::new();
+        outputs.insert(
+            kind.to_owned(),
+            json!([[{ "node": parent, "type": kind, "index": 0 }]]),
+        );
+        (from.to_owned(), Value::Object(outputs))
+    }
+
+    fn chat_agent() -> Value {
+        export(
+            vec![
+                ai("chatTrigger", "Chat", json!({})),
+                ai(
+                    "agent",
+                    "Helper",
+                    json!({"promptType": "auto", "options": {"systemMessage": "You answer about orders."}}),
+                ),
+                ai(
+                    "lmChatOpenAi",
+                    "OpenAI Chat Model",
+                    json!({"model": {"__rl": true, "value": "gpt-4o-mini", "mode": "list"}}),
+                ),
+                ai("toolHttpRequest", "Look up order", json!({})),
+                ai("memoryBufferWindow", "Window", json!({})),
+                n8n(
+                    "set",
+                    "Answer",
+                    json!({"assignments": {"assignments": [{"name": "answer", "value": "={{ $json.output }}"}]}}),
+                ),
+            ],
+            vec![
+                wire("Chat", &[&["Helper"]]),
+                wire("Helper", &[&["Answer"]]),
+                under("OpenAI Chat Model", "ai_languageModel", "Helper"),
+                under("Look up order", "ai_tool", "Helper"),
+                under("Window", "ai_memory", "Helper"),
+            ],
+        )
+    }
+
+    #[test]
+    fn an_agent_with_what_is_connected_under_it_becomes_an_llm_node() {
+        let converted = convert_n8n(&chat_agent()).unwrap();
+        let report = &converted["report"];
+        assert_eq!(report["valid"], json!(true), "{report}");
+        assert_eq!(report["placeholders"], json!(0), "{report}");
+        // The model, the tool and the memory are read with the agent.
+        assert_eq!(
+            report["attached"],
+            json!(["Look up order", "OpenAI Chat Model", "Window"])
+        );
+        assert_eq!(report["dropped"], json!([]));
+        assert_eq!(report["mapped"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            find(&converted, "helper"),
+            &json!({"id": "helper", "kind": "llm", "model": {
+                "provider_id": "llama-local",
+                "prompt": "You answer about orders.\n\n{{input.prompt}}",
+                "output_field": "output"}})
+        );
+        assert!(edge(&converted, "chat", "main", "helper"));
+        assert!(edge(&converted, "helper", "main", "answer"));
+        assert_eq!(converted["workflow"]["nodes"].as_array().unwrap().len(), 3);
+        // The step after it still finds the reply where n8n wrote it.
+        assert_eq!(
+            find(&converted, "answer")["transform"]["template"],
+            json!("{{input.output}}")
+        );
+        let noted = reasons(&converted);
+        for expected in [
+            "n8n used the model `gpt-4o-mini` (lmChatOpenAi); no provider here serves it: `llama-local` was written as its place",
+            "the system message was written at the start of the prompt",
+            "the reply is written to `output`, where n8n wrote it",
+            "1 tool(s) connected in n8n (Look up order) are not called by an llm node",
+            "the chat memory connected in n8n is not carried over",
+            "The message arrives as `prompt` here (n8n: `chatInput`)",
+        ] {
+            assert!(noted.contains(expected), "{expected}: {noted}");
+        }
+
+        // A provider here that serves the model is written; one asked for wins.
+        let known = Models {
+            chosen: None,
+            known: vec![
+                ("local".into(), "llama3".into()),
+                ("openai-main".into(), "gpt-4o-mini".into()),
+            ],
+        };
+        let matched = convert_n8n_with(&chat_agent(), &known).unwrap();
+        assert_eq!(
+            find(&matched, "helper")["model"]["provider_id"],
+            json!("openai-main")
+        );
+        assert!(
+            reasons(&matched)
+                .contains("the provider `openai-main`, which serves that model here, was written")
+        );
+        let asked = Models {
+            chosen: Some("local".into()),
+            ..known
+        };
+        let chosen = convert_n8n_with(&chat_agent(), &asked).unwrap();
+        assert_eq!(
+            find(&chosen, "helper")["model"]["provider_id"],
+            json!("local")
+        );
+        assert!(reasons(&chosen).contains("the provider `local` was written, as asked"));
+    }
+
+    #[test]
+    fn chains_and_model_messages_are_read_and_the_rest_says_why_not() {
+        let one = |node: Value, wires: Vec<(String, Value)>, more: Vec<Value>| {
+            let mut nodes = vec![n8n("manualTrigger", "Go", json!({})), node];
+            nodes.extend(more);
+            let mut all = vec![wire("Go", &[&["Ask"]])];
+            all.extend(wires);
+            let converted = convert_n8n(&export(nodes, all)).unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            (find(&converted, "ask").clone(), reasons(&converted))
+        };
+        // A chain: its own prompt, its system messages first, the reply in `text`.
+        let (chain, noted) = one(
+            ai(
+                "chainLlm",
+                "Ask",
+                json!({"promptType": "define", "text": "=Summarise {{ $json.text }}",
+                    "messages": {"messageValues": [
+                        {"message": "Be brief."},
+                        {"type": "AIMessagePromptTemplate", "message": "Sure."}]}}),
+            ),
+            vec![under("Model", "ai_languageModel", "Ask")],
+            vec![ai(
+                "lmChatOllama",
+                "Model",
+                json!({"model": "llama3.2:latest"}),
+            )],
+        );
+        assert_eq!(
+            chain["model"],
+            json!({"provider_id": "llama-local", "prompt": "Be brief.\n\nSummarise {{input.text}}", "output_field": "text"})
+        );
+        assert!(
+            noted.contains("`llama3.2:latest` (lmChatOllama)"),
+            "{noted}"
+        );
+        assert!(
+            noted.contains("a message of the chain was left out"),
+            "{noted}"
+        );
+        // An agent outside a chat, taking its prompt from the item, as older exports do.
+        let (agent, noted) = one(
+            ai("agent", "Ask", json!({"text": "={{ $json.question }}"})),
+            vec![],
+            vec![],
+        );
+        assert_eq!(agent["model"]["prompt"], json!("{{input.question}}"));
+        assert!(noted.contains("no model was connected in n8n"), "{noted}");
+        let (agent, _) = one(
+            ai("agent", "Ask", json!({"promptType": "auto"})),
+            vec![],
+            vec![],
+        );
+        assert_eq!(agent["model"]["prompt"], json!("{{input.chatInput}}"));
+        let (agent, _) = one(
+            ai("agent", "Ask", json!({"promptType": "guardrails"})),
+            vec![],
+            vec![],
+        );
+        assert_eq!(agent["model"]["prompt"], json!("{{input.guardrailsInput}}"));
+        // An export leaves out the prompt n8n fills in by itself, and its
+        // name changed with the version of the chain.
+        for (version, field) in [
+            (1.0, "input"),
+            (1.2, "chat_input"),
+            (1.3, "chatInput"),
+            (1.7, "chatInput"),
+        ] {
+            let mut chain = ai("chainLlm", "Ask", json!({}));
+            chain["typeVersion"] = json!(version);
+            let (chain, _) = one(chain, vec![], vec![]);
+            assert_eq!(
+                chain["model"]["prompt"],
+                json!(format!("{{{{input.{field}}}}}")),
+                "{version}"
+            );
+        }
+        // OpenAI's own node names its model itself.
+        let (message, noted) = one(
+            ai(
+                "openAi",
+                "Ask",
+                json!({"modelId": {"value": "gpt-4o"}, "messages": {"values": [
+                    {"role": "system", "content": "Answer in Portuguese."},
+                    {"content": "=Translate {{ $json.text }}"},
+                    {"role": "assistant", "content": "Claro."}]}}),
+            ),
+            vec![],
+            vec![],
+        );
+        assert_eq!(
+            message["model"],
+            json!({"provider_id": "llama-local", "prompt": "Answer in Portuguese.\n\nTranslate {{input.text}}", "output_field": "content"})
+        );
+        assert!(
+            noted.contains("`gpt-4o` (openAi)")
+                && noted.contains("n8n had it under `message.content`"),
+            "{noted}"
+        );
+
+        // What is not written says why.
+        for (node, reason) in [
+            (
+                ai(
+                    "agent",
+                    "Ask",
+                    json!({"promptType": "define", "text": "={{ $json.a + $json.b }}"}),
+                ),
+                "its prompt is empty or an expression this converter does not read",
+            ),
+            (
+                ai("agent", "Ask", json!({"promptType": "define"})),
+                "its prompt is empty or an expression this converter does not read",
+            ),
+            (
+                ai(
+                    "agent",
+                    "Ask",
+                    json!({"promptType": "define", "text": "x".repeat(5_000)}),
+                ),
+                "longer than the 4,096 characters",
+            ),
+            (
+                ai(
+                    "openAi",
+                    "Ask",
+                    json!({"resource": "image", "operation": "generate"}),
+                ),
+                "only the AI Agent, the Basic LLM Chain and OpenAI's message-a-model node are converted",
+            ),
+            (
+                ai("chainRetrievalQa", "Ask", json!({})),
+                "only the AI Agent, the Basic LLM Chain and OpenAI's message-a-model node are converted",
+            ),
+        ] {
+            let (kept, noted) = one(node, vec![], vec![]);
+            assert_eq!(kept["kind"], json!("set"), "{reason}");
+            assert!(noted.contains(reason), "{reason}: {noted}");
+        }
+        // A key pasted into a prompt is not written into the workflow.
+        let key = format!("sk-{}", "a1B2".repeat(12));
+        let (kept, noted) = one(
+            ai(
+                "agent",
+                "Ask",
+                json!({"promptType": "define", "text": format!("Use {key}")}),
+            ),
+            vec![],
+            vec![],
+        );
+        assert_eq!(kept["kind"], json!("set"));
+        assert!(!noted.contains(&key) && !kept.to_string().contains(&key));
     }
 }

@@ -227,10 +227,20 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
   function n8nSection() {
     const source = element('textarea', { rows: '4', spellcheck: 'false', placeholder: 'Paste an exported n8n workflow JSON' })
     const report = element('ul', { class: 'hub-list' })
+    // The provider written on converted AI nodes: by default the one here that serves the model n8n used.
+    const provider = element('select', { 'data-n8n-provider': 'true', title: 'Model provider for the AI nodes of the export' }, [
+      element('option', { value: '', text: 'AI nodes: the provider that serves the same model' }),
+    ])
+    request('/api/model-providers', undefined, 'GET').then(providers => {
+      for (const item of providers.filter(item => item.enabled)) {
+        provider.append(element('option', { value: item.id, text: `AI nodes: ${item.name} (${item.model_id})` }))
+      }
+    }).catch(() => {})
     const convert = save => button(save ? 'Import as workflow' : 'Preview conversion', async () => {
-      const done = await request(scoped('/api/integrations/n8n/convert'), { workflow: JSON.parse(source.value), save })
+      const asked = provider.value ? { model_provider_id: provider.value } : {}
+      const done = await request(scoped('/api/integrations/n8n/convert'), { workflow: JSON.parse(source.value), save, ...asked })
       report.replaceChildren(
-        element('li', { class: 'hub-meta', 'data-n8n-summary': 'true', text: `${done.report.converted} of ${done.report.source_nodes} nodes converted · ${done.report.placeholders} kept as placeholders · ${done.report.dropped.length} notes left out · ${done.report.pending.length} to review` }),
+        element('li', { class: 'hub-meta', 'data-n8n-summary': 'true', text: `${done.report.converted} of ${done.report.source_nodes} nodes converted · ${done.report.placeholders} kept as placeholders · ${done.report.dropped.length} notes left out · ${(done.report.attached ?? []).length ? `${done.report.attached.length} read with their AI node · ` : ''}${done.report.pending.length} to review` }),
         ...done.report.pending.map(item => row(item.node, item.reason)),
       )
       if (done.saved) {
@@ -238,7 +248,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
         await onOpenWorkflow?.(done.saved.workflow_id)
       }
     })
-    return section('Convert an n8n workflow', 'Best-effort: unmapped nodes become placeholders and are listed for review.', [source, convert(false), convert(true), report])
+    return section('Convert an n8n workflow', 'Best-effort: unmapped nodes become placeholders and are listed for review.', [source, provider, convert(false), convert(true), report])
   }
 
   function channelSection(channels) {

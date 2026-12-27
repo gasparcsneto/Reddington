@@ -26,7 +26,9 @@ class Phase61ContractTests(unittest.TestCase):
             self.assertRegex(body_of(converter, signature), r"\bfits\b", signature)
         self.assertIn("parse_schedule(&expression).is_ok()", body_of(converter, "fn schedule_expression("))
         # The whole workflow is validated again before it is reported as valid.
-        self.assertIn(".validate_manual()", body_of(converter, "pub fn convert_n8n("))
+        # Since Phase 84 the body is `convert_n8n_with`; `convert_n8n` calls it.
+        self.assertIn("convert_n8n_with(source, &Models::default())", body_of(converter, "pub fn convert_n8n("))
+        self.assertIn(".validate_manual()", body_of(converter, "pub fn convert_n8n_with("))
 
     def test_the_converter_copies_no_credential(self):
         converter = read("src/n8n_convert.rs")
@@ -73,7 +75,7 @@ class Phase61ContractTests(unittest.TestCase):
         page = read("web/integrations-hub.js")
         for part in ("done.report.converted", "done.report.placeholders", "done.report.dropped.length"):
             self.assertIn(part, page)
-        report = body_of(read("src/n8n_convert.rs"), "pub fn convert_n8n(")
+        report = body_of(read("src/n8n_convert.rs"), "pub fn convert_n8n_with(")
         for key in ('"converted": mapped.len() - placeholders', '"placeholders": placeholders'):
             self.assertIn(key, report)
 

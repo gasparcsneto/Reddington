@@ -132,6 +132,24 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of converted n8n AI nodes (Phase 84)
+- An AI Agent becomes an `llm` node, which calls the model once and calls no
+  tools: the tools n8n connected are named in the report and have to be put
+  on an `agent` node's profile by hand.
+- Chat memory, output parsers, retrievers, vector stores and embeddings are
+  not carried over. Only the AI Agent, the Basic LLM Chain and OpenAI's
+  "message a model" node are converted.
+- A provider is picked only by an exact match of the model id; `llama-local`
+  as a stand-in will not answer unless a local model server is running.
+- Model options (temperature, maximum tokens, JSON output) are not carried.
+- The system message is the start of the prompt, not a separate system role.
+- Other fields that read `chatInput` after a chat trigger are not rewritten
+  to `prompt`.
+- Parameter names were checked against n8n's node descriptions at the commit
+  named in the parity matrix and against exports written by hand, not
+  against a running n8n. Checked in a headless browser by hand (8 of 8
+  checks); no browser test for it runs in CI.
+
 ### Limits of date functions in a time zone (Phase 83)
 - The zone is written in each token; there is no workflow-wide or
   instance-wide zone for expressions, and `{{$today}}` is always the UTC day.
