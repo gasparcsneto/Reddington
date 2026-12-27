@@ -165,7 +165,7 @@
   <dialog id="publish-workflow" class="publish-workflow" aria-labelledby="publish-workflow-title">
     <form id="publish-workflow-form">
       <h2 id="publish-workflow-title">Publish Workflow</h2>
-      <p>Expose this saved workflow as a standalone runner, REST webhook, and OpenAI-compatible model. Secrets are referenced only through <code>auth_env_var</code>.</p>
+      <p>Expose this saved workflow as a standalone runner, REST webhook, OpenAI-compatible model and MCP tool. Secrets are referenced only through <code>auth_env_var</code>.</p>
       <label for="publish-slug">Slug
         <input id="publish-slug" maxlength="64" required spellcheck="false" placeholder="rag-qa">
       </label>
@@ -209,6 +209,11 @@
           <button id="publish-copy-chat" type="button">Copy</button>
         </div>
         <pre id="publish-curl-chat"></pre>
+        <div class="output-header">
+          <strong>MCP tool · POST /mcp/{slug}</strong>
+          <button id="publish-copy-mcp" type="button">Copy</button>
+        </div>
+        <pre id="publish-mcp-entry"></pre>
       </div>
     </form>
   </dialog>
