@@ -115,6 +115,10 @@ def prompt(session, text, turn):
     words = last.split()
     if "CONTEXT?" in last:
         say(session, "context:yes " if "Earlier in this conversation:" in text else "context:no ")
+    if "PREVIEW-WINDOW-SMALL" in words or "PREVIEW-WINDOW-LARGE" in words:
+        count = 24 if "PREVIEW-WINDOW-SMALL" in words else 220
+        for index in range(count):
+            say(session, f"preview piece {index:03d} " + "sample " * 3)
     if "USE-TOOL" in last:
         tool(session, "t-exec", "Run the tests \x1b[31mnow", "execute",
              lambda: Path("made-by-tool.txt").write_text("the tool ran\n"))

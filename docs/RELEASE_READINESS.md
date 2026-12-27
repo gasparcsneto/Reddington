@@ -661,3 +661,24 @@ steering, restart continuation, real harness account or new service. Tested
 with a stand-in ACP peer on the real Studio server, disconnecting the client
 while permission is pending, approving through another request, stopping and
 revoking the original login. No schema, migration or dependency change.
+
+## Phase 117 — Bounded replay of active ACP events
+
+Opted-in background ACP turns expose a bounded in-memory event window at
+`GET /api/chat/sessions/{id}/harness/events?stream_id=…&after=0`. The caller must
+have ordinary Studio chat read access and the matching still-authorized turn;
+the stream ID is a fence, not authentication. Each retained event has a
+sequence; `next` is the high-water cursor and `gap` explicitly reports a missing
+prefix. A cursor ahead of the turn is invalid, another stream or ended turn
+is not found. Only 64 simultaneous windows are allocated, each at most 128
+serialized events and 64 KiB of accounted event bytes (not a process memory
+limit). If no window can be allocated, background execution remains available
+and its status reports replay unavailable. Source events are the same scrubbed
+events sent to the existing SSE client. No event contents are written to SQLite
+or telemetry. A reconnected Studio polls the window, renders a bounded live
+text preview, shows gaps, and continues to use current permission cards and
+the final transcript rather than replayed permissions. Window data disappears
+when the reservation ends (including server restart). No terminal history
+replay, native harness journal, queue, new dependency or schema change.
+The real-server smoke uses a stand-in ACP peer to test a reconnect, monotonic
+cursor, expired and wrong-turn refusal, eviction and settled transcript.

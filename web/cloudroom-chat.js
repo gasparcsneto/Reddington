@@ -137,11 +137,44 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     button.dataset.streaming = String(running)
   }
 
-  // When a background turn is opened from a new tab/reload, the persisted
-  // transcript and pending permissions are authoritative. This is status
-  // polling, not token replay: the complete reply arrives when it is stored.
+  // A returning tab can tail the bounded live event window. The final
+  // transcript and current permission cards remain authoritative.
   let followTimer = null
   let followThread = null
+  let recent = null
+
+  async function replayBackground(thread, latest) {
+    const stream = latest.background_stream
+    if (!stream || !latest.event_replay) {
+      recent = null
+      return
+    }
+    if (recent?.stream !== stream || recent.thread !== thread) {
+      recent = { stream, thread, after: 0, text: '', gap: false }
+    }
+    const cursor = recent
+    const query = new URLSearchParams({ stream_id: stream, after: String(cursor.after) })
+    try {
+      const page = await request(`/api/chat/sessions/${thread}/harness/events?${query}`, undefined, 'GET')
+      if (recent !== cursor || state.activeId !== thread || state.harness?.background_stream !== stream || page.stream_id !== stream) return
+      if (page.gap) {
+        cursor.gap = true
+        cursor.text = ''
+      }
+      for (const event of page.events ?? []) {
+        if (event.sequence <= cursor.after || event.name !== 'token') continue
+        cursor.text += event.data.delta ?? ''
+      }
+      cursor.after = page.next
+      if (cursor.text.length > 65536) {
+        cursor.text = cursor.text.slice(-65536)
+        cursor.gap = true
+      }
+    } catch {
+      // A turn may finish between the status and event request. The next
+      // poll will retrieve its authoritative stored transcript.
+    }
+  }
   function scheduleBackgroundPoll() {
     if (followTimer !== null) {
       clearTimeout(followTimer)
@@ -151,6 +184,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     if (state.harness?.background_stream) followThread = thread
     if (followThread !== thread || !state.harness?.running) {
       followThread = null
+      recent = null
       return
     }
     if (state.streaming?.sessionId === thread) return
@@ -164,6 +198,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
           followThread = null
           await refresh()
         } else {
+          await replayBackground(thread, latest)
+          if (state.activeId !== thread || state.streaming?.sessionId === thread) return
           fillModeControls()
           renderMessages()
           syncSendButton()
@@ -585,6 +621,25 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       status.className = 'explorer-empty'
       status.textContent = 'Harness running in the background. The reply will appear here when finished.'
       host.append(status)
+      if (recent?.stream === state.harness.background_stream && recent.thread === state.activeId) {
+        if (recent.gap) {
+          const gap = document.createElement('p')
+          gap.className = 'explorer-empty'
+          gap.textContent = 'Earlier live events are no longer available. The final transcript will replace this preview.'
+          host.append(gap)
+        }
+        if (recent.text) {
+          const article = document.createElement('article')
+          article.className = 'cloudroom-message cloudroom-message-assistant'
+          article.dataset.reconnected = 'true'
+          const heading = document.createElement('strong')
+          heading.textContent = 'assistant · live preview'
+          const body = document.createElement('p')
+          body.textContent = recent.text
+          article.append(heading, body)
+          host.append(article)
+        }
+      }
       for (const card of state.harness.pending ?? []) {
         host.append(permissionArticle(card, state.activeId))
       }
