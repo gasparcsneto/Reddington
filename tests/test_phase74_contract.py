@@ -20,9 +20,9 @@ class Phase74ContractTests(unittest.TestCase):
 
     def test_preflight_warns_of_a_provider_with_no_address(self):
         preflight = read("src/workflow_preflight.rs")
-        self.assertIn("&& !crate::agent_profiles::can_dispatch(provider)", preflight)
+        self.assertIn("} else if !crate::agent_profiles::can_dispatch(provider) {", preflight)
         self.assertIn('"provider_not_callable",', preflight)
-        warning = preflight[preflight.index("} else if provider.kind != crate::model_providers::ProviderKind::Acp"):]
+        warning = preflight[preflight.index("} else if !crate::agent_profiles::can_dispatch(provider)"):]
         self.assertLess(warning.index('"warn",'), warning.index('"provider_not_callable",'))
 
     def test_one_model_does_not_drop_the_import(self):

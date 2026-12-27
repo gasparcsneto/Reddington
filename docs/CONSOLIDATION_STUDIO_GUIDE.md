@@ -1585,3 +1585,11 @@ The n8n converter kept every AI node as a placeholder, and the model, tool and m
 
 A prompt this converter cannot read (JavaScript in the expression), an empty one, or one longer than 4,096 characters with its system message leaves the node a placeholder, with the reason. A key pasted into a prompt is not written into the workflow. Model options (temperature, maximum tokens) are not carried over: they belong to the provider here. The workflow is imported in plan mode, as before.
 
+
+## Phase 85: workflow preflight refuses ACP providers
+
+An enabled ACP provider is valid for direct harness chat, but is not callable by a workflow model node. Preflight now returns a failed check with code `provider_acp_unsupported` and the affected node ID. A disabled provider still returns `provider_disabled`; a deactivated workflow node is excluded. Defaults and rules of a router nested inside a loop are now included in the provider references, just like standalone routers.
+
+This is a static check: it does not establish network availability or change direct harness chat, the workflow schema or SQLite. See `src/workflow_preflight.rs` and `tests/studio_phase85_preflight_acp_smoke.py`.
+
+The full Phase 0 workflow can also validate pushes to `claude/phase-*` branches before a PR is opened; it checks out the push SHA (or the PR head SHA for PR events). The existing PR checks and merge gate are unchanged.
