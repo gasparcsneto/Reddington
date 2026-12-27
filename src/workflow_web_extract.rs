@@ -118,6 +118,11 @@ impl WebExtractBinding {
                 "web_extract url is too large or contains secret material".into(),
             ));
         }
+        if crate::workflow_http::url_holds_credentials(&self.url) {
+            return Err(Error::Invalid(
+                "web_extract url must not include credentials; use a credential profile".into(),
+            ));
+        }
         if let Some(html) = &self.html_input
             && (html.len() > MAX_HTML || contains_secret_material(html))
         {

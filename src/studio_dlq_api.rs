@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 const REPLAY_TIMEOUT: Duration = Duration::from_secs(16);
+/// How long a replay that outlasted its request is watched to settle its entry.
+const REPLAY_WATCH: Duration = Duration::from_secs(6 * 60 * 60);
 
 pub fn routes() -> Router<Store> {
     Router::new()
@@ -122,19 +124,40 @@ async fn replay_dlq(
     let deadline = Instant::now() + REPLAY_TIMEOUT;
     loop {
         let view = db(store.clone(), move |store| store.run(run_id)).await?;
-        if matches!(
-            view.state.as_str(),
-            "succeeded" | "dead_letter" | "cancelled" | "failed"
-        ) || Instant::now() >= deadline
-        {
+        if terminal(&view.state) || Instant::now() >= deadline {
             break;
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
-    Ok(Json(
-        db(store, move |store| {
-            store.settle_dlq_replay(&id, run_id, now_ms())
-        })
-        .await?,
-    ))
+    let outcome = db(store.clone(), {
+        let id = id.clone();
+        move |store| store.settle_dlq_replay(&id, run_id, now_ms())
+    })
+    .await?;
+    if !terminal(&outcome.state) {
+        // The run outlasted this request. Its entry is settled when it ends:
+        // it used to be reported as failed and left open even when the run
+        // then succeeded.
+        crate::spawn_as_caller(async move {
+            let deadline = Instant::now() + REPLAY_WATCH;
+            while Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let Ok(view) = db(store.clone(), move |store| store.run(run_id)).await else {
+                    return;
+                };
+                if terminal(&view.state) {
+                    let _ = db(store, move |store| {
+                        store.settle_dlq_replay(&id, run_id, now_ms())
+                    })
+                    .await;
+                    return;
+                }
+            }
+        });
+    }
+    Ok(Json(outcome))
+}
+
+fn terminal(state: &str) -> bool {
+    matches!(state, "succeeded" | "dead_letter" | "cancelled" | "failed")
 }

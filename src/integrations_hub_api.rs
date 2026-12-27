@@ -295,17 +295,27 @@ async fn import_spec(
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     operator(&access, &identity)?;
+    // Where a spec that names its server as a path, or not at all, is served
+    // from: the `base_url` sent with it, else the address it came from.
+    let mut origin = text(&body, "base_url").map(str::to_owned);
     let spec = match (
         body.get("spec").filter(|spec| !spec.is_null()),
         text(&body, "url"),
     ) {
         (Some(spec), None) => spec.clone(),
-        (None, Some(url)) => hub::fetch_spec(url).await?,
+        (None, Some(url)) => {
+            origin = origin.or_else(|| {
+                let (scheme, rest) = url.split_once("://")?;
+                let authority = rest.split(['/', '?', '#']).next()?;
+                Some(format!("{scheme}://{authority}"))
+            });
+            hub::fetch_spec(url).await?
+        }
         _ => {
             return Err(Error::Invalid("send either `spec` (JSON or YAML) or `url`".into()).into());
         }
     };
-    let package = hub::import_spec(text(&body, "name"), &spec)?;
+    let package = hub::import_spec(text(&body, "name"), &spec, origin.as_deref())?;
     let save = body.get("save").and_then(Value::as_bool) != Some(false);
     let stored = package.clone();
     if save {

@@ -44,12 +44,22 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     const query = state.query ? `&q=${encodeURIComponent(state.query)}` : ''
     const listed = await request(scoped(`/api/chat/sessions?x=1${query}`), undefined, 'GET')
     state.sessions = listed.sessions ?? []
-    if (state.activeId && !state.sessions.some(item => item.id === state.activeId)) {
+    // A search narrows the list. The open conversation stays open even when
+    // it is not among the matches: it used to be swapped for the first match
+    // while the person was still typing.
+    const listedActive = state.sessions.some(item => item.id === state.activeId)
+    if (state.activeId && !listedActive && !state.query) {
       state.activeId = state.sessions[0]?.id ?? null
     }
     if (!state.activeId && state.sessions[0]) state.activeId = state.sessions[0].id
     if (state.activeId) {
-      state.detail = await request(`/api/chat/sessions/${state.activeId}`, undefined, 'GET')
+      const opened = state.activeId
+      state.detail = await request(`/api/chat/sessions/${opened}`, undefined, 'GET').catch(error => {
+        // Open, filtered out of the list and gone: fall back to a match.
+        if (listedActive) throw error
+        state.activeId = state.sessions[0]?.id ?? null
+        return state.activeId ? request(`/api/chat/sessions/${state.activeId}`, undefined, 'GET') : null
+      })
     } else {
       state.detail = null
     }
@@ -126,10 +136,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     button.dataset.streaming = String(Boolean(state.streaming))
   }
 
-  function appendLive(role, content) {
-    const host = byId('cloudroom-messages')
-    if (!host) return null
-    host.querySelector('.explorer-empty')?.remove()
+  function appendLive(role, content, keep = true) {
     const article = document.createElement('article')
     article.className = `cloudroom-message cloudroom-message-${role}`
     const heading = document.createElement('strong')
@@ -137,22 +144,44 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     const body = document.createElement('p')
     body.textContent = content
     article.append(heading, body)
+    showLive(article, keep)
+    return body
+  }
+
+  // Shows a node of the reply being streamed. The panel is redrawn whenever
+  // the thread list is refreshed (a search, another thread opened): the
+  // turn keeps its nodes so the redraw puts them back, and a node of a
+  // thread that is not the open one is not drawn into the open one.
+  function showLive(article, keep = true) {
+    const turn = state.streaming
+    if (turn && keep) turn.nodes.push(article)
+    if (turn && turn.sessionId !== state.activeId) return
+    const host = byId('cloudroom-messages')
+    if (!host) return
+    host.querySelector('.explorer-empty')?.remove()
     host.append(article)
     host.scrollTop = host.scrollHeight
-    return body
   }
 
   async function send(content, attachments = []) {
     const text = String(content ?? '').trim()
     if (!text) throw new Error('Enter a chat message.')
-    await ensureSession()
+    await ensureSession().catch(error => {
+      error.unsent = true
+      throw error
+    })
     const path = `/api/chat/sessions/${state.activeId}/messages`
     if (!streams) {
-      const result = await request(path, { content: text, attachments })
+      const result = await request(path, { content: text, attachments }).catch(error => {
+        error.unsent = true
+        throw error
+      })
       await refresh()
       return result
     }
     const turn = streams.session()
+    turn.sessionId = state.activeId
+    turn.nodes = []
     state.streaming = turn
     syncSendButton()
     let live = null
@@ -165,7 +194,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         onEvent(name, data) {
           if (name === 'start') {
             turn.started(data.stream_id)
-            appendLive('user', data.user.content)
+            appendLive('user', data.user.content, false)
             live = appendLive('assistant', '')
             live?.parentElement.setAttribute('data-streaming', 'true')
           }
@@ -189,7 +218,11 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       syncSendButton()
       await refresh()
     }
-    if (failure) throw failure
+    if (failure) {
+      // Nothing reached the thread: the caller puts the text back in the box.
+      failure.unsent = !live && !result
+      throw failure
+    }
     if (result?.cancelled) message('Chat reply stopped.')
     return result
   }
@@ -396,8 +429,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
 
   // A request of the running harness that this thread's mode leaves to a person.
   function askLeave(card) {
-    const host = byId('cloudroom-messages')
-    if (!host) return
+    // The thread that asked, not whichever is open when the button is pressed.
+    const sessionId = state.streaming?.sessionId ?? state.activeId
     const article = document.createElement('article')
     article.className = 'cloudroom-message cloudroom-permission'
     article.dataset.request = card.request_id
@@ -413,18 +446,19 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       button.textContent = label
       button.onclick = () => {
         article.querySelectorAll('button').forEach(item => { item.disabled = true })
-        request(`/api/chat/sessions/${state.activeId}/harness/permissions/${card.request_id}`, { allow })
+        request(`/api/chat/sessions/${sessionId}/harness/permissions/${card.request_id}`, { allow })
           .catch(error => message(error.message, true))
       }
       article.append(button)
     }
-    host.append(article)
-    host.scrollTop = host.scrollHeight
+    showLive(article)
   }
 
   function settleLeave(resolved) {
-    const article = [...(byId('cloudroom-messages')?.querySelectorAll('.cloudroom-permission') ?? [])]
-      .find(item => item.dataset.request === resolved.request_id)
+    const article = [
+      ...(state.streaming?.nodes ?? []),
+      ...(byId('cloudroom-messages')?.querySelectorAll('.cloudroom-permission') ?? []),
+    ].find(item => item.dataset.request === resolved.request_id)
     if (!article) return
     article.querySelectorAll('button').forEach(item => item.remove())
     const outcome = document.createElement('em')
@@ -442,7 +476,6 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       empty.className = 'explorer-empty'
       empty.textContent = 'Send a message to run the linked workflow or a direct model.'
       host.append(empty)
-      return
     }
     for (const item of messages) {
       const article = document.createElement('article')
@@ -487,6 +520,12 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       fork.onclick = () => forkFrom(item.id).catch(error => message(error.message, true))
       article.append(fork)
       host.append(article)
+    }
+    // The reply still being streamed into this thread is put back after a redraw.
+    const turn = state.streaming
+    if (turn?.sessionId === state.activeId && turn.nodes.length) {
+      host.querySelector('.explorer-empty')?.remove()
+      host.append(...turn.nodes)
     }
     host.scrollTop = host.scrollHeight
   }
@@ -553,11 +592,14 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         state.streaming.stop()
         return
       }
+      const box = byId('cloudroom-prompt')
+      const prompt = box?.value ?? ''
       try {
-        const prompt = byId('cloudroom-prompt')?.value ?? ''
-        if (prompt.trim() && byId('cloudroom-prompt')) byId('cloudroom-prompt').value = ''
+        if (prompt.trim() && box) box.value = ''
         await send(prompt)
       } catch (error) {
+        // A message that was never sent is not lost with the error.
+        if (error.unsent && box && !box.value) box.value = prompt
         message(error.message, true)
       }
     })

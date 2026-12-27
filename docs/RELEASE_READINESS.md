@@ -120,6 +120,15 @@ are not the result of a call carry `simulated: true`. Still open:
 - **Human input.** Pending forms are rebuilt on every run event, which can
   reset a form somebody is filling in.
 
+### Recorded in Phase 71 and not fixed
+- A dead-letter replay that outlasts its request is watched until its run ends,
+  but not across a server restart: the entry then stays open.
+- The public page of a published app uploads attachments to a protected
+  endpoint: with sign-in on, the upload fails; without it, the file lands in
+  the Default workspace. A public upload endpoint with a quota is a design
+  decision.
+- A stdio MCP server outlives its helper when the helper is killed outright.
+
 ### Found by the review of the engine and not fixed
 
 - **Imports are rehearsed, not transactional.** A workspace bundle is checked

@@ -1187,7 +1187,7 @@ fn openapi_operations(
                     "in": param.get("in").cloned().unwrap_or(Value::Null),
                     "required": param.get("required").and_then(Value::as_bool).unwrap_or(false)
                         || param.get("in").and_then(Value::as_str) == Some("path"),
-                    "description": param.get("description").cloned().unwrap_or(Value::Null),
+                    "description": prose(param.get("description").and_then(Value::as_str), skipped),
                 }));
             }
             if let Some(body) = operation.get("requestBody") {
@@ -1199,14 +1199,16 @@ fn openapi_operations(
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{method} {path}"));
-            let summary = operation
-                .get("summary")
-                .or_else(|| operation.get("description"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .chars()
-                .take(240)
-                .collect::<String>();
+            let summary = prose(
+                operation
+                    .get("summary")
+                    .or_else(|| operation.get("description"))
+                    .and_then(Value::as_str),
+                skipped,
+            )
+            .chars()
+            .take(240)
+            .collect::<String>();
             operations.push(http_operation(
                 package,
                 operations.len() + 1,
@@ -1389,9 +1391,70 @@ fn postman_operations(
     }
 }
 
+/// A description from a spec, or nothing when it reads as a credential.
+/// API documents explain their sign-in in prose ("send `Authorization:
+/// Bearer <token>`"), which cannot be told from a real key: the sentence is
+/// left out and said so, where it used to refuse the whole import.
+fn prose(text: Option<&str>, skipped: &mut Vec<String>) -> String {
+    let text = text.unwrap_or("");
+    if contains_secret_material(text) {
+        let note = "a description that reads as a credential was left out";
+        if !skipped.iter().any(|known| known == note) {
+            skipped.push(note.to_owned());
+        }
+        return String::new();
+    }
+    text.to_owned()
+}
+
+/// The address operations are sent to. A spec may give its server as a path
+/// (`/api/v3`) or not at all: then the address comes from `origin`, which is
+/// where the spec was downloaded from or the `base_url` sent with it.
+fn absolute_base(base: &str, origin: Option<&str>) -> Result<String> {
+    let base = base.trim();
+    if base.starts_with("https://") || base.starts_with("http://") {
+        return Ok(base.to_owned());
+    }
+    if !base.is_empty() && !base.starts_with('/') {
+        return Err(Error::Invalid(format!(
+            "the spec's server address `{base}` is not an http(s) address"
+        )));
+    }
+    let Some(origin) = origin.map(str::trim).filter(|origin| !origin.is_empty()) else {
+        return Err(Error::Invalid(if base.is_empty() {
+            "the spec names no server: send `base_url` with the API's address".into()
+        } else {
+            format!(
+                "the spec's server address is relative (`{base}`): send `base_url` with the API's address"
+            )
+        }));
+    };
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return Err(Error::Invalid(
+            "`base_url` must be an http(s) address".into(),
+        ));
+    };
+    if !matches!(scheme, "http" | "https") {
+        return Err(Error::Invalid(
+            "`base_url` must be an http(s) address".into(),
+        ));
+    }
+    if base.is_empty() {
+        return Ok(origin.trim_end_matches('/').to_owned());
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    Ok(format!("{scheme}://{authority}{base}"))
+}
+
+use crate::workflow_http::url_holds_credentials as holds_credentials;
+
 /// Turns an OpenAPI 3 / Swagger 2 document or a Postman collection into a
 /// package of ready-to-use `http` node operations.
-pub fn import_spec(name: Option<&str>, spec: &Value) -> Result<ImportedPackage> {
+pub fn import_spec(
+    name: Option<&str>,
+    spec: &Value,
+    origin: Option<&str>,
+) -> Result<ImportedPackage> {
     let root = decode_spec(spec)?;
     let mut skipped = Vec::new();
     let title = |fallback: &str| {
@@ -1411,11 +1474,12 @@ pub fn import_spec(name: Option<&str>, spec: &Value) -> Result<ImportedPackage> 
     let (source, name, base_url, auth, operations) = if root.get("openapi").is_some() {
         let name = title("Imported API");
         let id = slug(&name);
-        let base = root
-            .pointer("/servers/0/url")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let base = absolute_base(
+            root.pointer("/servers/0/url")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            origin,
+        )?;
         let operations = openapi_operations(&root, &id, &base, &mut skipped);
         ("openapi3", name, base, openapi_auth(&root), operations)
     } else if root.get("swagger").is_some() {
@@ -1428,7 +1492,7 @@ pub fn import_spec(name: Option<&str>, spec: &Value) -> Result<ImportedPackage> 
         let host = root.get("host").and_then(Value::as_str).unwrap_or("");
         let base_path = root.get("basePath").and_then(Value::as_str).unwrap_or("");
         let base = if host.is_empty() {
-            String::new()
+            absolute_base(base_path, origin)?
         } else {
             format!("{scheme}://{host}{base_path}")
         };
@@ -1476,6 +1540,19 @@ pub fn import_spec(name: Option<&str>, spec: &Value) -> Result<ImportedPackage> 
         operations,
         skipped,
     };
+    // A password written into an address would be stored with the package.
+    if holds_credentials(&package.base_url)
+        || package.operations.iter().any(|operation| {
+            operation
+                .pointer("/node/http/url")
+                .and_then(Value::as_str)
+                .is_some_and(holds_credentials)
+        })
+    {
+        return Err(Error::Invalid(
+            "the spec's addresses hold a user name or password: remove them and use a credential profile".into(),
+        ));
+    }
     if contains_secret_material(&serde_json::to_string(&package.operations).unwrap_or_default()) {
         return Err(Error::Invalid(
             "spec contains secret material; remove example credentials and retry".into(),
@@ -1952,7 +2029,7 @@ paths:
 
     #[test]
     fn openapi_yaml_becomes_http_node_operations() {
-        let package = import_spec(None, &json!(PETSTORE_YAML)).unwrap();
+        let package = import_spec(None, &json!(PETSTORE_YAML), None).unwrap();
         assert_eq!(
             (package.id.as_str(), package.source.as_str()),
             ("pet-store", "openapi3")
@@ -2004,7 +2081,7 @@ paths:
             "basePath": "/v2", "schemes": ["https"], "securityDefinitions": {"basic": {"type": "basic"}},
             "paths": {"/orders": {"post": {"operationId": "createOrder", "parameters": [
                 {"in": "body", "name": "body", "schema": {"properties": {"sku": {}, "qty": {}}}}]}}}});
-        let package = import_spec(Some("Legacy API"), &swagger).unwrap();
+        let package = import_spec(Some("Legacy API"), &swagger, None).unwrap();
         assert_eq!(
             (package.source.as_str(), package.auth["type"].as_str()),
             ("swagger2", Some("basic_auth"))
@@ -2018,7 +2095,7 @@ paths:
         let postman = json!({"info": {"name": "Shop", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
             "item": [{"name": "Orders", "item": [{"name": "Get order", "request": {"method": "GET",
                 "url": {"raw": "{{baseUrl}}/orders/:orderId?expand=items", "query": [{"key": "expand", "value": "items"}]}}}]}]});
-        let package = import_spec(None, &postman).unwrap();
+        let package = import_spec(None, &postman, None).unwrap();
         assert_eq!(package.source, "postman");
         assert_eq!(package.operations[0]["name"], json!("Orders / Get order"));
         assert_eq!(
@@ -2030,8 +2107,8 @@ paths:
             json!({"expand": "{{input.expand}}"})
         );
 
-        assert!(import_spec(None, &json!({"hello": "world"})).is_err());
-        assert!(import_spec(None, &json!({"openapi": "3.0.0", "paths": {}})).is_err());
+        assert!(import_spec(None, &json!({"hello": "world"}), None).is_err());
+        assert!(import_spec(None, &json!({"openapi": "3.0.0", "paths": {}}), None).is_err());
     }
 
     #[test]
@@ -2137,5 +2214,63 @@ paths:
         assert!(yaml_scalar(&nested).is_array());
         assert_eq!(yaml_scalar("[a, [b, c]]")[0], json!("a"));
         assert_eq!(yaml_scalar("[1, 2]"), json!([1, 2]));
+    }
+
+    #[test]
+    fn a_spec_with_a_relative_or_missing_server_takes_its_address_from_the_origin() {
+        let spec = |server: Option<&str>| {
+            let mut value = json!({"openapi": "3.0.0", "info": {"title": "Relative"},
+                "paths": {"/pets": {"get": {"operationId": "listPets",
+                    "summary": "Send `Authorization: Bearer <token>` to list pets"}}}});
+            if let Some(server) = server {
+                value["servers"] = json!([{ "url": server }]);
+            }
+            value
+        };
+        let url = |package: &ImportedPackage| {
+            package.operations[0]["node"]["http"]["url"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let relative = import_spec(
+            None,
+            &spec(Some("/api/v3")),
+            Some("https://pets.example/docs/x"),
+        )
+        .unwrap();
+        assert_eq!(url(&relative), "https://pets.example/api/v3/pets");
+        let missing = import_spec(None, &spec(None), Some("https://pets.example/v2/")).unwrap();
+        assert_eq!(url(&missing), "https://pets.example/v2/pets");
+        // Without an origin the reason says what to send, in place of operations that cannot run.
+        let refused = import_spec(None, &spec(Some("/api/v3")), None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("relative") && refused.contains("base_url"),
+            "{refused}"
+        );
+        assert!(import_spec(None, &spec(None), None).is_err());
+        assert!(
+            import_spec(
+                None,
+                &spec(Some("{scheme}://x")),
+                Some("https://pets.example")
+            )
+            .is_err()
+        );
+        // The sentence about the sign-in is left out; the import is not refused for it.
+        assert_eq!(relative.operations[0]["summary"], "");
+        assert!(
+            relative
+                .skipped
+                .iter()
+                .any(|note| note.contains("reads as a credential"))
+        );
+        // A password in an address is refused.
+        let refused = import_spec(None, &spec(Some("https://user:pw@pets.example")), None)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("user name or password"), "{refused}");
     }
 }

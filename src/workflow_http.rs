@@ -102,11 +102,27 @@ pub struct PreparedHttp {
     pub allow_private_hosts: bool,
 }
 
+/// True when an address holds a user name or password before its host
+/// (`https://user:password@host/`). An `@` after the host is not one.
+pub fn url_holds_credentials(url: &str) -> bool {
+    url.split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
+        .is_some_and(|authority| authority.contains('@'))
+}
+
 impl HttpBinding {
     pub fn validate(&self) -> Result<()> {
         if !valid_text(&self.url, MAX_URL, false) || contains_secret_material(&self.url) {
             return Err(Error::Invalid(
                 "HTTP url is empty, too large, or contains secret material".into(),
+            ));
+        }
+        // Refused when the workflow is saved, not only when it runs: a
+        // password in an address would be stored with the workflow.
+        if url_holds_credentials(&self.url) {
+            return Err(Error::Invalid(
+                "HTTP url must not include credentials; use a credential profile or auth_env_var"
+                    .into(),
             ));
         }
         if self.body_json.is_some() && self.body_text.is_some() {
@@ -190,12 +206,14 @@ fn parse_host(url: &str) -> Result<(String, String)> {
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .ok_or_else(|| Error::Invalid("HTTP url must use http or https".into()))?;
-    if rest.contains('@') {
+    let hostport = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Only the part before the path can hold credentials: an `@` in a path
+    // or a query (`/@author`, `?email=a@b.c`) is part of the address.
+    if hostport.contains('@') {
         return Err(Error::Invalid(
             "HTTP url must not include credentials".into(),
         ));
     }
-    let hostport = rest.split(['/', '?', '#']).next().unwrap_or("");
     if hostport.is_empty() {
         return Err(Error::Invalid("HTTP url is missing a host".into()));
     }
@@ -632,5 +650,15 @@ mod tests {
         ] {
             assert!(!host_is_private(host), "{host}");
         }
+    }
+
+    #[test]
+    fn an_at_sign_is_refused_only_before_the_path() {
+        assert!(parse_host("https://user:pass@example.com/x").is_err());
+        assert!(parse_host("https://user@example.com").is_err());
+        let (host, _) = parse_host("https://medium.com/@author/post?email=a@b.c#@top").unwrap();
+        assert_eq!(host, "medium.com");
+        let (host, _) = parse_host("https://example.com?to=a@b.c").unwrap();
+        assert_eq!(host, "example.com");
     }
 }

@@ -163,6 +163,9 @@ export function dlqStudio({
       if (result.ok) {
         setStatus(`Replay succeeded as run ${result.run_id}.`)
         message?.(`DLQ replay succeeded for ${entry.workflow_name}.`)
+      } else if (!['dead_letter', 'cancelled', 'failed'].includes(result.state)) {
+        // Longer than this request waited: not a failure. The entry is settled when the run ends.
+        setStatus(`Run ${result.run_id} is still running; this entry is settled when it ends.`)
       } else {
         setStatus(result.error || 'Replay failed again.', true)
         message?.(result.error || 'Replay failed again.', true)

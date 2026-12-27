@@ -53,10 +53,15 @@ def fetch(url, headers, timeout_s):
     body = None
     if payload:
         try:
-            body = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            # `NaN` and `Infinity` are refused: they would be written back as invalid JSON.
+            body = json.loads(payload.decode("utf-8"), parse_constant=not_json)
+        except ValueError:
             body = None
     return {"ok": 200 <= status < 300, "status": status, "body": body}
+
+
+def not_json(name):
+    raise ValueError(f"{name} is not JSON")
 
 
 def main():
