@@ -77,6 +77,42 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     meta.textContent = entry.meta
     button.append(title, meta)
     for (const item of entry.badges ?? []) button.append(badge(item.text, item.kind))
+    if (entry.tab === 'agents' && entry.agent?.profile) {
+      const actions = document.createElement('span')
+      actions.className = 'explorer-actions'
+      const check = document.createElement('button')
+      check.type = 'button'
+      check.textContent = 'Check route'
+      check.onkeydown = event => event.stopPropagation()
+      check.onclick = async event => {
+        event.stopPropagation()
+        check.disabled = true
+        meta.textContent = 'Resolving profile defaults…'
+        try {
+          const result = await request(`/api/agent-profiles/${encodeURIComponent(entry.id)}/resolve`, {})
+          if (!button.isConnected || state.tab !== 'agents') return
+          const resolved = result.resolution
+          if (resolved.state !== 'resolved') {
+            meta.textContent = `Configuration only · unresolved: ${resolved.reason ?? 'no route'}`
+            return
+          }
+          const route = resolved.route
+          const primary = resolved.primary
+          const fallback = resolved.fallback
+          const primaryStatus = primary.configured ? 'configured' : primary.issues.join('; ')
+          const fallbackStatus = fallback
+            ? ` · fallback ${fallback.provider_id}: ${fallback.configured ? 'configured' : fallback.issues.join('; ')}`
+            : ''
+          meta.textContent = `Configuration only · ${route.provider_id} · ${route.classification}/${route.locality} · ${primaryStatus}${fallbackStatus} · ${route.permission_mode}`
+        } catch (error) {
+          if (button.isConnected && state.tab === 'agents') meta.textContent = error.message
+        } finally {
+          check.disabled = false
+        }
+      }
+      actions.append(check)
+      button.append(actions)
+    }
     if (entry.tab === 'skills' && entry.skill?.prompt_template) {
       const actions = document.createElement('span')
       actions.className = 'explorer-actions'
@@ -243,7 +279,9 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
           id: agent.id,
           kind: agent.kind === 'delegation' ? 'mcp_pure' : 'agent',
           title: agent.name,
-          meta: agent.available ? `${agent.id} · ${agent.kind.replaceAll('_', ' ')}` : `${agent.id} · unavailable`,
+          meta: agent.profile
+            ? `${agent.id} · ${agent.available ? 'enabled · route unverified' : 'disabled'}`
+            : (agent.available ? `${agent.id} · ${agent.kind.replaceAll('_', ' ')}` : `${agent.id} · unavailable`),
           badges: [{ text: agent.kind.replaceAll('_', ' '), kind: 'agent' }],
           agent,
         }))

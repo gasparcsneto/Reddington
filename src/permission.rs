@@ -158,6 +158,8 @@ pub struct NavigatorAgent {
     pub name: String,
     pub kind: String,
     pub available: bool,
+    /// True for persisted profiles, not built-in fixture agents or ACP providers.
+    pub profile: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -932,6 +934,7 @@ impl SqliteStore {
             name: "Local agent".into(),
             kind: "deterministic".into(),
             available: true,
+            profile: false,
         }];
         for provider in &providers {
             if provider.kind == crate::model_providers::ProviderKind::Acp {
@@ -940,6 +943,7 @@ impl SqliteStore {
                     name: provider.name.clone(),
                     kind: "hermes_acp".into(),
                     available: provider.enabled,
+                    profile: false,
                 });
             }
         }
@@ -948,12 +952,14 @@ impl SqliteStore {
             name: "Delegate text.uppercase".into(),
             kind: "delegation".into(),
             available: true,
+            profile: false,
         });
         agents.push(NavigatorAgent {
             id: "delegation.math.sum".into(),
             name: "Delegate math.sum".into(),
             kind: "delegation".into(),
             available: true,
+            profile: false,
         });
         if !agents.iter().any(|agent| agent.kind == "hermes_acp") {
             agents.push(NavigatorAgent {
@@ -961,6 +967,7 @@ impl SqliteStore {
                 name: "Hermes ACP".into(),
                 kind: "hermes_acp".into(),
                 available: false,
+                profile: false,
             });
         }
         for profile in self.list_agent_profiles()? {
@@ -969,6 +976,7 @@ impl SqliteStore {
                 name: profile.name,
                 kind: profile.harness,
                 available: profile.enabled,
+                profile: true,
             });
         }
         Ok(NavigatorCatalog {

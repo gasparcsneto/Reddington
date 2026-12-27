@@ -319,6 +319,27 @@ async function audit(browser) {
     return `${seen.length} tabs; drawers opened and closed: ${[...opened].join(', ') || 'none'}`.slice(0, 400)
   })
 
+  await step('agent profile route can be checked from Canvas and Chat without adding a node', async () => {
+    const profilePage = await openStudio(browser, config.base, 'profile route')
+    try {
+      for (const view of ['canvas', 'chat']) {
+        await profilePage.locator(`[data-studio-view="${view}"]`).click()
+        await profilePage.locator('[data-rail-panel="ai"]').click()
+        await explorerTab(profilePage, 'Agents')
+        const item = profilePage.locator('.explorer-item[data-tab="agents"][data-id="local-writer"]')
+        await item.getByRole('button', { name: 'Check route', exact: true }).click()
+        await profilePage.waitForFunction(() => {
+          const row = document.querySelector('.explorer-item[data-tab="agents"][data-id="local-writer"]')
+          return row?.textContent.includes('Configuration only') && row.textContent.includes('llama-local')
+        })
+        await profilePage.locator('[data-rail-panel="ai"]').click()
+      }
+      return 'shared profile route check in both views'
+    } finally {
+      await profilePage.context().close()
+    }
+  })
+
   await step('chat: a direct-model thread streams a reply', async () => {
     await page.click('[data-studio-view="chat"]')
     await page.click('#cloudroom-new-thread')
