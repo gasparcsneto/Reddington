@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 91 | 19 | 56 | 13 | 3 | 0 |
+| n8n | 91 | 19 | 57 | 12 | 3 | 0 |
 | Cloudroom | 59 | 4 | 32 | 19 | 4 | 0 |
-| Hermes Agent | 90 | 19 | 40 | 28 | 2 | 1 |
-| Total | 240 | 42 | 128 | 60 | 9 | 1 |
+| Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
+| Total | 240 | 42 | 130 | 58 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
