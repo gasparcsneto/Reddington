@@ -329,9 +329,9 @@ fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
         && path.len() <= 256
         && path.split('.').all(|part| {
             !part.is_empty()
-                && part.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
-                })
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         })
     {
         return Some(Argument::NumericInput(path.to_owned()));
@@ -639,9 +639,7 @@ fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {
             Value::String(text) => argument(text).filter(Value::is_number),
             _ => None,
         },
-        "plus" | "minus" | "times" | "divided_by" | "modulo" => {
-            arithmetic(&value, args, name)
-        }
+        "plus" | "minus" | "times" | "divided_by" | "modulo" => arithmetic(&value, args, name),
         "round" | "floor" | "ceil" => rounded(&value, args, name),
         "abs" if none => match value.as_i64() {
             Some(whole) => whole.checked_abs().map(|whole| json!(whole)),
@@ -779,7 +777,10 @@ mod tests {
         );
         assert_eq!(
             calls[1].args,
-            vec![Argument::Literal(json!("a|b")), Argument::Literal(json!("c, d"))]
+            vec![
+                Argument::Literal(json!("a|b")),
+                Argument::Literal(json!("c, d"))
+            ]
         );
         assert_eq!(
             calls[2].args,
