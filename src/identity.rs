@@ -50,10 +50,26 @@ struct Principal {
     profile: Option<String>,
 }
 
+/// What makes an entry of the sign-in file an API key: a token a program
+/// sends with every request, in place of a person signing in. Only the
+/// SHA-256 of the token is in the file, as for a person.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct KeyConfig {
+    created_ms: i64,
+    /// When the key stops working. `None`: until it is removed.
+    expires_ms: Option<i64>,
+}
+
+/// The longest an API key can be made to last.
+pub const MAX_KEY_DAYS: u64 = 3_650;
+
 #[derive(Clone)]
 struct Account {
     principal: Principal,
     verifier: DigestBytes,
+    /// `Some` for an API key, `None` for a person.
+    api_key: Option<KeyConfig>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +80,9 @@ struct AccountConfig {
     profile: Option<String>,
     token_sha256: String,
     memory_affiliation: Option<String>,
+    /// Absent in files written before API keys existed.
+    #[serde(default)]
+    api_key: Option<KeyConfig>,
 }
 
 #[derive(Clone)]
@@ -548,8 +567,19 @@ impl Identity {
             profile,
             token_sha256,
             memory_affiliation,
+            api_key,
         } in configs
         {
+            // A key acts for a program: it builds or reads, and never owns
+            // the instance, stands for an agent profile or shares memory.
+            if let Some(key) = api_key
+                && (!matches!(role, Role::Editor | Role::Viewer)
+                    || memory_affiliation.is_some()
+                    || key.created_ms < 0
+                    || key.expires_ms.is_some_and(|at| at <= key.created_ms))
+            {
+                return Err("an API key is an editor or a viewer, with an end after its start");
+            }
             let valid_scope = match role {
                 Role::Operator | Role::Editor | Role::Viewer => profile.is_none(),
                 Role::Profile => profile.as_deref().is_some_and(valid_id),
@@ -583,6 +613,7 @@ impl Identity {
                 Account {
                     principal: Principal { id, role, profile },
                     verifier,
+                    api_key,
                 },
             );
         }
@@ -607,12 +638,51 @@ impl Identity {
     }
 
     fn session(&self, key: DigestBytes) -> Option<Session> {
-        self.sessions
+        let open = self
+            .sessions
             .lock()
             .ok()?
             .get(&key)
             .filter(|session| session.active(Instant::now()))
-            .cloned()
+            .cloned();
+        // The sessions are let go of first: a key is looked up under the
+        // members, and members are always taken before sessions.
+        open.or_else(|| self.key_session(key, crate::now_ms()))
+    }
+
+    /// An API key is its own sign-in: a request that carries one opens a
+    /// session for it, as `sign_in` does for a person, and later requests
+    /// use that session until it lapses. The session never outlives the key,
+    /// and ends with it when the key is removed or changed (`adopt`).
+    fn key_session(&self, proof: DigestBytes, wall_ms: i64) -> Option<Session> {
+        // Held until the session exists, as in `sign_in`.
+        let accounts = self.accounts.read().ok()?;
+        let account = accounts.values().find(|account| {
+            account.api_key.is_some() && bool::from(proof.ct_eq(&account.verifier))
+        })?;
+        let left = match account.api_key?.expires_ms {
+            Some(at) if at <= wall_ms => return None,
+            Some(at) => Duration::from_millis((at - wall_ms) as u64).min(TTL),
+            None => TTL,
+        };
+        let mut sessions = self.sessions.lock().ok()?;
+        let now = Instant::now();
+        // Another request with the same key may have opened it meanwhile.
+        if let Some(open) = sessions.get(&proof).filter(|session| session.active(now)) {
+            return Some(open.clone());
+        }
+        let mut scope = Sha256::new();
+        scope.update(b"reddington api key scope");
+        scope.update(proof);
+        let session = Session {
+            principal: account.principal.clone(),
+            // Never used to approve anything: a key is not an owner.
+            approval_scope: scope.finalize().into(),
+            expires: now + left,
+            revoked: Arc::default(),
+        };
+        sessions.insert(proof, session.clone());
+        Some(session)
     }
 
     fn issue(&self, principal: &Principal) -> Result<String, StatusCode> {
@@ -664,6 +734,14 @@ fn bearer(headers: &HeaderMap) -> Option<DigestBytes> {
 /// sign-in token. Only the token's SHA-256 goes in the file; the token itself
 /// is shown once, to be handed to that person.
 pub fn new_member_entry(id: &str, role: &str) -> Result<serde_json::Value, String> {
+    new_entry(id, role, None)
+}
+
+fn new_entry(
+    id: &str,
+    role: &str,
+    api_key: Option<KeyConfig>,
+) -> Result<serde_json::Value, String> {
     if !valid_id(id) || matches!(id, "dispatcher" | "local-operator") {
         return Err("the member id must be 1-64 letters, digits, '-' or '_'".into());
     }
@@ -680,10 +758,12 @@ pub fn new_member_entry(id: &str, role: &str) -> Result<serde_json::Value, Strin
     for byte in Sha256::digest(token.as_bytes()) {
         write!(verifier, "{byte:02x}").expect("write to string");
     }
-    Ok(json!({
-        "token": token,
-        "entry": {"id": id, "role": role, "profile": null, "token_sha256": verifier, "memory_affiliation": null},
-    }))
+    let mut entry = json!({"id": id, "role": role, "profile": null, "token_sha256": verifier, "memory_affiliation": null});
+    // A person's entry is written as it always was, so an older server still reads the file.
+    if let Some(key) = api_key {
+        entry["api_key"] = json!(key);
+    }
+    Ok(json!({ "token": token, "entry": entry }))
 }
 
 /// Creates a member and appends it to the sign-in file (creating the file for
@@ -698,6 +778,52 @@ fn write_member_entry_at(
     id: &str,
     role: &str,
 ) -> Result<serde_json::Value, String> {
+    write_entry_at(path, id, role, None)
+}
+
+/// Creates an API key and appends it to the sign-in file, which must
+/// already have its owner. `days` is how long the key lasts; `None` is
+/// until it is removed. Returns the key, shown this once, and when it ends.
+pub fn write_key_entry(
+    id: &str,
+    role: &str,
+    days: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    write_key_entry_at(&auth_path()?, id, role, days, crate::now_ms())
+}
+
+fn write_key_entry_at(
+    path: &FilePath,
+    id: &str,
+    role: &str,
+    days: Option<u64>,
+    now_ms: i64,
+) -> Result<serde_json::Value, String> {
+    if !matches!(role, "editor" | "viewer") {
+        return Err("the role of an API key must be editor or viewer".into());
+    }
+    if days.is_some_and(|days| days == 0 || days > MAX_KEY_DAYS) {
+        return Err(format!("--days must be from 1 to {MAX_KEY_DAYS}"));
+    }
+    if !path.exists() {
+        return Err("create the owner first (reddington auth-entry <id> owner --write)".into());
+    }
+    let key = KeyConfig {
+        created_ms: now_ms,
+        expires_ms: days.map(|days| now_ms + days as i64 * 86_400_000),
+    };
+    let mut written = write_entry_at(path, id, role, Some(key))?;
+    written["api_key"] = json!(true);
+    written["expires_ms"] = json!(key.expires_ms);
+    Ok(written)
+}
+
+fn write_entry_at(
+    path: &FilePath,
+    id: &str,
+    role: &str,
+    api_key: Option<KeyConfig>,
+) -> Result<serde_json::Value, String> {
     // Another process may be editing the same file: read, check and write under its lock.
     let _lock = lock_auth_file(path)?;
     let mut entries: Vec<serde_json::Value> = if path.exists() {
@@ -706,7 +832,7 @@ fn write_member_entry_at(
     } else {
         Vec::new()
     };
-    let mut made = new_member_entry(id, role)?;
+    let mut made = new_entry(id, role, api_key)?;
     entries.push(made["entry"].take());
     Identity::from_accounts(parse_entries(&entries)?).map_err(|message| match message {
         "invalid or repeated principal" => format!("a member called {id} already exists"),
@@ -730,6 +856,7 @@ impl Identity {
     /// The configured principals and whether each is signed in. No verifier or token is included.
     pub fn members(&self) -> Vec<serde_json::Value> {
         let now = Instant::now();
+        let wall_ms = crate::now_ms();
         let live: HashSet<String> = self.sessions.lock().map_or_else(
             |_| HashSet::new(),
             |sessions| {
@@ -748,12 +875,21 @@ impl Identity {
             .values()
             .map(|account| {
                 let principal = &account.principal;
-                json!({
+                let mut member = json!({
                     "id": principal.id,
                     "role": studio_role(principal.role).map_or("profile", StudioRole::as_str),
                     "profile": principal.profile,
                     "signed_in": live.contains(&principal.id),
-                })
+                });
+                // For a key, `signed_in` reads as "used in the last half hour".
+                if let Some(key) = account.api_key {
+                    member["api_key"] = json!({
+                        "created_ms": key.created_ms,
+                        "expires_ms": key.expires_ms,
+                        "expired": key.expires_ms.is_some_and(|at| at <= wall_ms),
+                    });
+                }
+                member
             })
             .collect();
         members.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
@@ -776,7 +912,9 @@ impl Identity {
             .read()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let account = accounts.get(id).ok_or(StatusCode::UNAUTHORIZED)?;
-        if !bool::from(proof.ct_eq(&account.verifier)) {
+        // A key is sent with each request; it does not sign in, and the
+        // answer does not say that the name is a key.
+        if account.api_key.is_some() || !bool::from(proof.ct_eq(&account.verifier)) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let token = self.issue(&account.principal)?;
@@ -853,7 +991,8 @@ impl Identity {
                 None => change.removed.push(id.clone()),
                 Some(next)
                     if next.principal.role != account.principal.role
-                        || next.verifier != account.verifier =>
+                        || next.verifier != account.verifier
+                        || next.api_key != account.api_key =>
                 {
                     change.changed.push(id.clone());
                 }
@@ -977,6 +1116,9 @@ impl Identity {
         let from_role = shown(&entries[index]["role"]);
         let to_role = match role {
             Some(role) => {
+                if !entries[index]["api_key"].is_null() && !matches!(role, "editor" | "viewer") {
+                    return Err("an API key can be an editor or a viewer, not an owner".into());
+                }
                 entries[index]["role"] = json!(stored_role(role)?);
                 Some(shown(&entries[index]["role"]))
             }
@@ -1174,6 +1316,7 @@ mod tests {
             profile: None,
             token_sha256: verifier,
             memory_affiliation: None,
+            api_key: None,
         }
     }
 
@@ -1923,5 +2066,247 @@ mod tests {
             identity.with_live_memory_access(&owner, "notes", || panic!("access after logout")),
             Err::<(), _>(Error::Forbidden)
         );
+    }
+    fn key(id: &str, role: Role, token: &str, expires_ms: Option<i64>) -> AccountConfig {
+        AccountConfig {
+            api_key: Some(KeyConfig {
+                created_ms: 1_000,
+                expires_ms,
+            }),
+            ..member(id, role, token)
+        }
+    }
+
+    const WALL: i64 = 2_000_000;
+
+    /// A key opens its own session with its role, and does not sign in.
+    #[test]
+    fn an_api_key_is_its_own_sign_in_with_its_role() {
+        let identity = Identity::from_accounts(vec![
+            member("olga", Role::Operator, &token('a')),
+            key("ci", Role::Editor, &token('c'), None),
+            key("scraper", Role::Viewer, &token('d'), Some(WALL + 60_000)),
+        ])
+        .unwrap();
+        let proof = token_digest(&token('c')).unwrap();
+        assert_eq!(live_sessions(&identity, "ci"), 0);
+        let session = identity.key_session(proof, WALL).unwrap();
+        assert_eq!(session.principal.id, "ci");
+        assert!(session.principal.role == Role::Editor && session.active(Instant::now()));
+        // Later requests use the session that is open; there is never a second one.
+        let again = identity.key_session(proof, WALL).unwrap();
+        assert!(Arc::ptr_eq(&session.revoked, &again.revoked));
+        assert_eq!(live_sessions(&identity, "ci"), 1);
+        let access = Access(Some(session));
+        assert_eq!(access.studio_role(), Some(StudioRole::Editor));
+        assert!(access.authenticated_operator() && access.approval_scope().is_none());
+        assert!(identity.with_live_session(&access, |_| Ok(())).is_ok());
+        // The name and the key do not sign in, and the answer is that of a wrong token.
+        assert_eq!(
+            identity.sign_in("ci", &token('c')).err(),
+            Some(StatusCode::UNAUTHORIZED)
+        );
+        assert_eq!(
+            identity.sign_in("ci", &token('e')).err(),
+            Some(StatusCode::UNAUTHORIZED)
+        );
+        // A person's token opens nothing by itself, and neither does an unknown one.
+        for other in ['a', 'e'] {
+            assert!(
+                identity
+                    .key_session(token_digest(&token(other)).unwrap(), WALL)
+                    .is_none()
+            );
+        }
+        // The list says which entries are keys, and nothing about their tokens.
+        let listed = identity.members();
+        let ci = listed.iter().find(|entry| entry["id"] == "ci").unwrap();
+        assert_eq!(ci["role"], "editor");
+        assert_eq!(ci["signed_in"], true);
+        assert_eq!(ci["api_key"]["expires_ms"], json!(null));
+        assert!(listed.iter().find(|entry| entry["id"] == "olga").unwrap()["api_key"].is_null());
+        let text = serde_json::to_string(&listed).unwrap();
+        assert!(
+            !text.contains(&token('c')) && !text.contains("sha256") && !text.contains("verifier")
+        );
+    }
+
+    /// A key stops at its end: no session is opened after it, and a session
+    /// opened before it does not last past it.
+    #[test]
+    fn an_api_key_does_not_outlive_its_end() {
+        let identity = Identity::from_accounts(vec![
+            member("olga", Role::Operator, &token('a')),
+            key("scraper", Role::Viewer, &token('d'), Some(WALL + 50)),
+        ])
+        .unwrap();
+        let proof = token_digest(&token('d')).unwrap();
+        assert!(identity.key_session(proof, WALL + 50).is_none());
+        assert!(identity.key_session(proof, WALL + 9_999_999).is_none());
+        assert_eq!(live_sessions(&identity, "scraper"), 0);
+        // Fifty milliseconds before the end: a session of at most fifty milliseconds.
+        let session = identity.key_session(proof, WALL).unwrap();
+        assert!(session.expires <= Instant::now() + Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!session.active(Instant::now()));
+        assert!(identity.key_session(proof, WALL + 60).is_none());
+        // A key with no end opens sessions of the usual length, again and again.
+        let lasting = Identity::from_accounts(vec![
+            member("olga", Role::Operator, &token('a')),
+            key("ci", Role::Viewer, &token('c'), None),
+        ])
+        .unwrap();
+        let session = lasting
+            .key_session(token_digest(&token('c')).unwrap(), i64::MAX - 1)
+            .unwrap();
+        assert!(session.expires > Instant::now() + TTL - Duration::from_secs(5));
+    }
+
+    /// Removing a key, changing its role or its end closes its session
+    /// before the change returns, as for a person.
+    #[test]
+    fn a_removed_or_changed_api_key_loses_its_session_at_once() {
+        let with = |entry: Option<AccountConfig>| {
+            let mut entries = vec![member("olga", Role::Operator, &token('a'))];
+            entries.extend(entry);
+            entries
+        };
+        let proof = token_digest(&token('c')).unwrap();
+        for next in [
+            None,
+            Some(key("ci", Role::Viewer, &token('c'), None)),
+            Some(key("ci", Role::Editor, &token('c'), Some(WALL + 1))),
+            Some(member("ci", Role::Editor, &token('c'))),
+        ] {
+            let identity =
+                Identity::from_accounts(with(Some(key("ci", Role::Editor, &token('c'), None))))
+                    .unwrap();
+            let session = identity.key_session(proof, WALL).unwrap();
+            let gone = next.is_none();
+            let change = identity
+                .adopt(with(next), change("olga"), |_| Ok(()))
+                .unwrap();
+            assert_eq!(change.removed.len() + change.changed.len(), 1);
+            assert!(
+                !session.active(Instant::now()),
+                "the old session is still live"
+            );
+            assert_eq!(live_sessions(&identity, "ci"), 0);
+            assert!(
+                identity
+                    .with_live_session(&Access(Some(session)), |_| Ok(()))
+                    .is_err()
+            );
+            if gone {
+                assert!(identity.key_session(proof, WALL).is_none());
+            }
+        }
+        // The same key again is no change: the session stays.
+        let identity =
+            Identity::from_accounts(with(Some(key("ci", Role::Editor, &token('c'), None))))
+                .unwrap();
+        let session = identity.key_session(proof, WALL).unwrap();
+        let same = with(Some(key("ci", Role::Editor, &token('c'), None)));
+        assert!(
+            identity
+                .adopt(same, change("olga"), |_| Ok(()))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(session.active(Instant::now()));
+    }
+
+    /// A key never owns the instance, never stands for a profile, and its
+    /// end is after its start.
+    #[test]
+    fn an_api_key_is_an_editor_or_a_viewer() {
+        let owner = || member("olga", Role::Operator, &token('a'));
+        let refused = |entry: AccountConfig| Identity::from_accounts(vec![owner(), entry]).err();
+        let message = Some("an API key is an editor or a viewer, with an end after its start");
+        assert_eq!(
+            refused(key("root", Role::Operator, &token('c'), None)),
+            message
+        );
+        let mut profile = key("agent", Role::Profile, &token('c'), None);
+        profile.profile = Some("notes".into());
+        assert_eq!(refused(profile), message);
+        assert_eq!(
+            refused(key("old", Role::Viewer, &token('c'), Some(1_000))),
+            message
+        );
+        assert_eq!(
+            refused(key("old", Role::Viewer, &token('c'), Some(999))),
+            message
+        );
+        // A key alone is not an instance: there must be an owner who is a person.
+        assert_eq!(
+            Identity::from_accounts(vec![key("ci", Role::Editor, &token('c'), None)]).err(),
+            Some("configure at least one operator")
+        );
+        // A key and a person cannot share a token or a name.
+        assert!(refused(key("ci", Role::Editor, &token('a'), None)).is_some());
+        assert!(refused(key("olga", Role::Editor, &token('c'), None)).is_some());
+        // A file written before keys existed reads as people only.
+        let old: Vec<AccountConfig> = serde_json::from_value(json!([
+            {"id": "olga", "role": "operator", "profile": null, "token_sha256": "a".repeat(64), "memory_affiliation": null}
+        ]))
+        .unwrap();
+        assert!(old[0].api_key.is_none());
+    }
+
+    /// The command line writes a key next to the people, with only its hash.
+    #[test]
+    fn the_command_line_writes_a_key_with_only_its_hash() {
+        let folder = std::env::temp_dir().join(format!("reddington-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("members.json");
+        let _ = std::fs::remove_file(&path);
+        // There is no key before there is an owner.
+        let early = write_key_entry_at(&path, "ci", "editor", None, WALL).unwrap_err();
+        assert!(early.contains("create the owner first"), "{early}");
+        assert!(!path.exists());
+        write_member_entry_at(&path, "olga", "owner").unwrap();
+        for (role, days, why) in [
+            ("owner", None, "editor or viewer"),
+            ("operator", None, "editor or viewer"),
+            ("profile", None, "editor or viewer"),
+            ("viewer", Some(0), "--days must be from 1 to 3650"),
+            ("viewer", Some(3_651), "--days must be from 1 to 3650"),
+        ] {
+            let error = write_key_entry_at(&path, "ci", role, days, WALL).unwrap_err();
+            assert!(error.contains(why), "{error}");
+        }
+        let forever = write_key_entry_at(&path, "ci", "editor", None, WALL).unwrap();
+        let dated = write_key_entry_at(&path, "scraper", "viewer", Some(30), WALL).unwrap();
+        assert_eq!(forever["expires_ms"], json!(null));
+        assert_eq!(dated["expires_ms"], json!(WALL + 30 * 86_400_000));
+        assert_eq!(dated["api_key"], json!(true));
+        let again = write_key_entry_at(&path, "ci", "viewer", None, WALL).unwrap_err();
+        assert!(again.contains("already exists"), "{again}");
+        let stored = String::from_utf8(read_auth_file(&path).unwrap()).unwrap();
+        for written in [&forever, &dated] {
+            let secret = written["token"].as_str().unwrap();
+            assert_eq!(secret.len(), 64);
+            assert!(!stored.contains(secret), "a key was written to the file");
+        }
+        // The person's entry is written as before; the keys carry their dates.
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&stored).unwrap();
+        assert!(entries[0].get("api_key").is_none());
+        assert_eq!(
+            entries[1]["api_key"],
+            json!({"created_ms": WALL, "expires_ms": null})
+        );
+        assert_eq!(
+            entries[2]["api_key"],
+            json!({"created_ms": WALL, "expires_ms": WALL + 30 * 86_400_000})
+        );
+        // What was written is what a server loads, and the key it printed opens a session.
+        let identity = Identity::from_accounts(parse_entries(&entries).unwrap()).unwrap();
+        let proof = token_digest(dated["token"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            identity.key_session(proof, WALL + 1).unwrap().principal.id,
+            "scraper"
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }
