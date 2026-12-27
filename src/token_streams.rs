@@ -795,9 +795,18 @@ fn sweep(now: std::time::Instant) {
 pub(crate) async fn run_cancelled(store: Store, run_id: i64) {
     loop {
         tokio::time::sleep(RUN_POLL).await;
+        // A run stopped at its time ceiling was ended from outside the step, as
+        // a cancelled one was: the call in progress has nothing left to deliver.
         let cancelled = db(store.clone(), move |s| s.run(run_id))
             .await
-            .is_ok_and(|view| view.state == "cancelled");
+            .is_ok_and(|view| {
+                view.state == "cancelled"
+                    || (view.state == "dead_letter"
+                        && view.steps.iter().any(|step| {
+                            step.failure.as_deref()
+                                == Some(reddington::run_limits::LimitKind::Time.code())
+                        }))
+            });
         if cancelled {
             return;
         }

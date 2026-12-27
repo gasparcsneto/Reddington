@@ -47,6 +47,8 @@ pub struct Limits {
     pub run_max_cost_cents: Option<u64>,
     /// Step executions any one run may make. `None`: no instance ceiling.
     pub run_max_steps: Option<u64>,
+    /// Seconds any one run may take. `None`: no instance ceiling.
+    pub run_max_seconds: Option<u64>,
 }
 
 impl Default for Limits {
@@ -69,6 +71,7 @@ impl Default for Limits {
             run_max_tokens: None,
             run_max_cost_cents: None,
             run_max_steps: None,
+            run_max_seconds: None,
         }
     }
 }
@@ -94,6 +97,7 @@ pub const VARIABLES: &[(&str, u64, u64)] = &[
     ("REDDINGTON_RUN_MAX_TOKENS", 1, 10_000_000_000),
     ("REDDINGTON_RUN_MAX_COST_CENTS", 1, 100_000_000),
     ("REDDINGTON_RUN_MAX_STEPS", 1, 100_000),
+    ("REDDINGTON_RUN_MAX_SECONDS", 1, 604_800),
 ];
 
 /// Rows of one history table the janitor removes per pass. The rest wait for
@@ -135,6 +139,7 @@ impl Limits {
                 "REDDINGTON_RUN_MAX_TOKENS" => limits.run_max_tokens = Some(value),
                 "REDDINGTON_RUN_MAX_COST_CENTS" => limits.run_max_cost_cents = Some(value),
                 "REDDINGTON_RUN_MAX_STEPS" => limits.run_max_steps = Some(value),
+                "REDDINGTON_RUN_MAX_SECONDS" => limits.run_max_seconds = Some(value),
                 _ => unreachable!("every variable is handled"),
             }
         }
@@ -161,6 +166,7 @@ impl Limits {
             max_tokens: self.run_max_tokens,
             max_cost_usd: self.run_max_cost_cents.map(|cents| cents as f64 / 100.0),
             max_steps: self.run_max_steps.map(|steps| steps as u32),
+            max_seconds: self.run_max_seconds.map(|seconds| seconds as u32),
         }
     }
 }
@@ -271,6 +277,7 @@ pub fn snapshot() -> Value {
             "max_tokens": limits.run_max_tokens,
             "max_cost_cents": limits.run_max_cost_cents,
             "max_steps": limits.run_max_steps,
+            "max_seconds": limits.run_max_seconds,
         },
         "counters": counters,
     })
@@ -391,6 +398,10 @@ mod tests {
             u64::from(crate::run_limits::MAX_STEPS)
         );
         assert_eq!(
+            highest("REDDINGTON_RUN_MAX_SECONDS"),
+            u64::from(crate::run_limits::MAX_SECONDS)
+        );
+        assert_eq!(
             highest("REDDINGTON_RUN_MAX_COST_CENTS") as f64 / 100.0,
             crate::run_limits::MAX_COST_USD
         );
@@ -398,6 +409,7 @@ mod tests {
             "REDDINGTON_RUN_MAX_TOKENS" => Some("5000".into()),
             "REDDINGTON_RUN_MAX_COST_CENTS" => Some("250".into()),
             "REDDINGTON_RUN_MAX_STEPS" => Some("40".into()),
+            "REDDINGTON_RUN_MAX_SECONDS" => Some("90".into()),
             _ => None,
         })
         .unwrap()
@@ -406,6 +418,7 @@ mod tests {
             (limits.max_tokens, limits.max_cost_usd, limits.max_steps),
             (Some(5_000), Some(2.5), Some(40))
         );
+        assert_eq!(limits.max_seconds, Some(90));
         for bad in ["0", "-1", "1.5", "many"] {
             assert!(
                 Limits::from_lookup(
@@ -419,7 +432,7 @@ mod tests {
 
     #[test]
     fn every_variable_and_counter_has_a_name_in_the_snapshot() {
-        assert_eq!(VARIABLES.len(), 17);
+        assert_eq!(VARIABLES.len(), 18);
         assert_eq!(NAMES.len(), COUNTERS);
         count(Counter::JanitorPasses, 2);
         let snapshot = snapshot();

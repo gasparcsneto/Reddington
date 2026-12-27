@@ -67,6 +67,13 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A time ceiling for a run (Phase 103)
+- `limits.max_seconds` (1 to 604,800) and **Max seconds / run** in the editor: how long one run may take from when it is asked for until it ends, waits included. `REDDINGTON_RUN_MAX_SECONDS` sets it for every run; the lower value applies. Off by default.
+- A run past its time is stopped wherever it stands: at the queue, asleep in a wait node, waiting for a person, or in the middle of a step, whose call is dropped. The step carries `run_limit_time` and the run is dead-lettered like any failed run.
+- Checked once a second by the server, by `reddington worker` and by `reddington run`. The n8n converter carries `settings.executionTimeout` over.
+- A model call that is dropped because its run was cancelled or stopped at its time ceiling is now counted in the run's spend: the prompt sent, and for an `llm` node the text received by then. Before, a call in progress when a run was cancelled was not counted.
+- `protection.run_limits` in `/api/system/health` gains `max_seconds`. No schema or SQLite change.
+
 ### Date functions of expressions in a time zone (Phase 83)
 - New expression function `date_in: "zone"`: the same moment on the clock of a time zone or offset (`{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`). `date_add` takes a zone as a third value and then keeps the time of day on that zone's clock across a change of clock. 34 functions.
 - The n8n converter writes `date_in` with the n8n workflow's time zone after every `$now`, where this system knows the zone. Before, a converted `$now` was always UTC.

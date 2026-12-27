@@ -303,7 +303,15 @@ pub async fn dispatch(request: &DispatchRequest) -> std::result::Result<String, 
     if let Some(sent) = &sent {
         crate::run_limits::admit(sent).map_err(Failure::LimitExceeded)?;
     }
-    let reply = dispatch_unmetered(request).await?;
+    // Dropped while waiting: the prompt was sent, and that much is counted.
+    let mut bill = DroppedCall {
+        provider: &request.provider,
+        sent,
+        received: String::new(),
+    };
+    let reply = dispatch_unmetered(request).await;
+    let sent = bill.sent.take();
+    let reply = reply?;
     if let Some(sent) = &sent {
         crate::run_limits::charge(&request.provider, sent, &reply);
     }
@@ -376,20 +384,53 @@ pub enum StreamEnd {
 /// Providers that ignore `stream` still work: their reply arrives as one delta.
 pub async fn dispatch_stream(
     request: &DispatchRequest,
-    on_delta: impl FnMut(&str),
+    mut on_delta: impl FnMut(&str),
     cancelled: impl Future<Output = ()>,
 ) -> std::result::Result<StreamEnd, Failure> {
     let sent = metered_prompt(request);
     if let Some(sent) = &sent {
         crate::run_limits::admit(sent).map_err(Failure::LimitExceeded)?;
     }
-    let end = stream_unmetered(request, on_delta, cancelled).await?;
+    let mut bill = DroppedCall {
+        provider: &request.provider,
+        sent,
+        received: String::new(),
+    };
+    let mut noted = |delta: &str| {
+        if bill.sent.is_some() {
+            bill.received.push_str(delta);
+        }
+        on_delta(delta)
+    };
+    let end = stream_unmetered(request, &mut noted, cancelled).await;
+    // The call ended by itself: it is charged here, or, having failed, not at all.
+    let sent = bill.sent.take();
+    let end = end?;
     if let Some(sent) = &sent {
         // Text received before a cancel was paid for too.
         let (StreamEnd::Completed(text) | StreamEnd::Cancelled(text)) = &end;
         crate::run_limits::charge(&request.provider, sent, text);
     }
     Ok(end)
+}
+
+/// A call that was dropped while the model was writing, because its step was
+/// dropped (the run was cancelled or stopped at its time ceiling): the prompt
+/// was sent and text may have been received, and what is known of both is
+/// charged as the call goes. A call that ends by itself takes `sent` back and
+/// charges there.
+struct DroppedCall<'a> {
+    provider: &'a ModelProvider,
+    sent: Option<String>,
+    received: String,
+}
+
+impl Drop for DroppedCall<'_> {
+    fn drop(&mut self) {
+        if let Some(sent) = &self.sent {
+            crate::run_limits::charge(self.provider, sent, &self.received);
+        }
+    }
 }
 
 async fn stream_unmetered(
@@ -514,6 +555,66 @@ mod tests {
         assert!(prompt.contains("Summarize."));
         assert!(prompt.contains("hello world"));
         assert!(!prompt.contains("sk-"));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_is_charged_once_and_an_ended_one_not_here() {
+        use crate::run_limits::{Budget, Meter, current, with_meter};
+        let provider = local_provider();
+        let spend = with_meter(Meter::new(7, "ask", 1, Budget::default()), async {
+            // Dropped with text received: one call, prompt and text counted.
+            drop(DroppedCall {
+                provider: &provider,
+                sent: Some("a prompt of some length".into()),
+                received: "twelve chars".into(),
+            });
+            let first = current().unwrap();
+            assert_eq!(first.calls, 1);
+            assert!(first.prompt_tokens > 0 && first.completion_tokens > 0);
+            // Ended by itself: `sent` was taken back, so dropping charges nothing.
+            let mut ended = DroppedCall {
+                provider: &provider,
+                sent: Some("another prompt".into()),
+                received: "more".into(),
+            };
+            assert!(ended.sent.take().is_some());
+            drop(ended);
+            assert_eq!(current().unwrap(), first);
+            first
+        })
+        .await;
+        assert_eq!((spend.run_id, spend.node_id.as_str()), (7, "ask"));
+        // Outside a step there is no meter, and dropping is harmless.
+        drop(DroppedCall {
+            provider: &provider,
+            sent: Some("unmetered".into()),
+            received: String::new(),
+        });
+        assert!(current().is_none());
+    }
+
+    fn local_provider() -> ModelProvider {
+        ModelProvider {
+            id: "ollama".into(),
+            name: "Ollama".into(),
+            kind: ProviderKind::OpenaiCompatible,
+            classification: Classification::Abliterated,
+            locality: Locality::Local,
+            model_id: "llama3.2".into(),
+            base_url: Some("http://127.0.0.1:11434/v1".into()),
+            context_window: Some(8192),
+            api_key_env: None,
+            secret_required: false,
+            secret_configured: true,
+            enabled: true,
+            builtin: false,
+            harness: None,
+            revision: 1,
+            created_ms: 1,
+            updated_ms: 1,
+            input_cost_per_1m: 0.0,
+            output_cost_per_1m: 0.0,
+        }
     }
 
     #[test]

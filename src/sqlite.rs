@@ -124,6 +124,10 @@ pub struct SqliteStore {
     pub(crate) step_spend: Option<crate::run_limits::StepSpend>,
     /// Where this process's passes over runs past their keep time stand.
     pub(crate) run_expiry: crate::run_expiry::Progress,
+    /// The ceilings of the revisions that had an open run, as the passes over
+    /// overdue runs last read them. A revision never changes.
+    pub(crate) run_time_limits:
+        std::collections::HashMap<(String, i64), crate::run_limits::RunLimits>,
 }
 
 impl From<rusqlite::Error> for Error {
@@ -387,6 +391,7 @@ impl SqliteStore {
             announces_streams: false,
             step_spend: None,
             run_expiry: crate::run_expiry::Progress::default(),
+            run_time_limits: std::collections::HashMap::new(),
         })
     }
 
@@ -1081,24 +1086,29 @@ impl ExecutionQueue for SqliteStore {
             tx.commit()?;
             return Ok(None);
         };
-        let (workflow_id, number, _, _, _, run_input, _) = run_row(&tx, run_id)?;
+        let (workflow_id, number, _, created_ms, _, run_input, _) = run_row(&tx, run_id)?;
         let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
         let node = workflow
             .node(&node_id)
             .cloned()
             .ok_or_else(|| Error::Storage("node not in revision".into()))?;
         // A run at one of its ceilings gets no further step. Tokens and cost
-        // stop only steps that call models; the step ceiling stops any step.
+        // stop only steps that call models; the step and time ceilings stop any step.
         let limits = crate::run_limits::effective(&workflow);
         let budget = if limits.is_empty() {
             crate::run_limits::Budget::default()
         } else {
             let spent = crate::run_limits::spent(&tx, run_id)?;
-            if let Some(kind) = crate::run_limits::stops_claim(
-                &limits,
-                &spent,
-                crate::run_token_relay::streams(node.kind),
-            ) {
+            let stop = if crate::run_limits::overdue(&limits, created_ms, now) {
+                Some(crate::run_limits::LimitKind::Time)
+            } else {
+                crate::run_limits::stops_claim(
+                    &limits,
+                    &spent,
+                    crate::run_token_relay::streams(node.kind),
+                )
+            };
+            if let Some(kind) = stop {
                 stop_at_limit(&tx, run_id, &node_id, kind, now)?;
                 tx.commit()?;
                 self.refresh_delegation_traces(run_id, now)?;
@@ -1499,7 +1509,7 @@ impl SqliteStore {
 
 /// Ends a run at one of its ceilings: the step carries the ceiling's code
 /// and the run is dead-lettered, as for any failure that is not retried.
-fn stop_at_limit(
+pub(crate) fn stop_at_limit(
     tx: &Transaction<'_>,
     run: i64,
     node: &str,
