@@ -3523,6 +3523,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        [command, id, role, rest @ ..] if command == "api-key" => {
+            let days = match rest {
+                [write] if write == "--write" => Ok(None),
+                [flag, days, write] if flag == "--days" && write == "--write" => days
+                    .parse::<u64>()
+                    .map(Some)
+                    .map_err(|_| "--days takes a whole number".to_owned()),
+                _ => Err("a key is only ever written to the sign-in file: end with --write".to_owned()),
+            };
+            match days.and_then(|days| identity::write_key_entry(id, role, days)) {
+                Ok(written) => {
+                    println!("{}", serde_json::to_string_pretty(&written)?);
+                    eprintln!(
+                        "The token is shown this once and is not stored. Send it as `Authorization: Bearer <token>`. A running server takes the key in when an owner reloads the members (Studio > Audit > Members)."
+                    );
+                    return Ok(());
+                }
+                Err(message) => {
+                    eprintln!("reddington api-key <name> <editor|viewer> [--days N] --write: {message}");
+                    std::process::exit(64);
+                }
+            }
+        }
         [command, id, role] if command == "auth-entry" => {
             match identity::new_member_entry(id, role) {
                 Ok(entry) => {
