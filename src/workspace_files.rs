@@ -22,6 +22,9 @@ const MAX_FILENAME: usize = 180;
 const MAX_EXTRACTED: usize = 48_000;
 const MAX_PREVIEW: usize = 480;
 const MAX_PREVIEW_ROWS: usize = 8;
+/// The most room a file's rows take where they are stored and listed.
+const MAX_RECORD_BYTES: usize = 131_072;
+const MAX_PREVIEW_BYTES: usize = 16_384;
 const MAX_RECORDS: usize = 200;
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -752,7 +755,10 @@ impl SqliteStore {
         let created_at = now_ms();
         let sha256 = sha256_hex(bytes);
         let extracted_text = redact_secrets(&extraction.text);
-        let meta_json = serde_json::to_string(&extraction.meta)
+        // The rows are kept as the text is: with nothing that reads as a
+        // credential, and within a size. They used to be stored as found, up
+        // to the size of the file, and listed with every file.
+        let meta_json = serde_json::to_string(&stored_meta(extraction.meta))
             .map_err(|error| Error::Storage(error.to_string()))?;
         self.connection.execute(
             "INSERT INTO workspace_files (id,workspace_id,filename,safe_relpath,mime_type,size_bytes,sha256,kind,extracted_text,extracted_meta_json,created_at)
@@ -1002,6 +1008,45 @@ pub fn default_workspace() -> &'static str {
     DEFAULT_WORKSPACE
 }
 
+/// The first rows that fit in `most` bytes together.
+fn rows_within(rows: &[Value], most: usize) -> Vec<Value> {
+    let mut room = most;
+    let mut kept = Vec::new();
+    for row in rows {
+        let size = serde_json::to_vec(row).map_or(usize::MAX, |bytes| bytes.len());
+        if size > room {
+            break;
+        }
+        room -= size;
+        kept.push(row.clone());
+    }
+    kept
+}
+
+/// What is stored of a file's extracted details: redacted like its text, and
+/// with as many rows as fit. `row_count` stays the number found in the file;
+/// `records_kept` says how many are here when some were left out.
+fn stored_meta(meta: Value) -> Value {
+    let mut meta = crate::workflow_resilience::redact_output(meta);
+    let Some(fields) = meta.as_object_mut() else {
+        return meta;
+    };
+    for (name, most) in [
+        ("records", MAX_RECORD_BYTES),
+        ("preview_rows", MAX_PREVIEW_BYTES),
+    ] {
+        let Some(Value::Array(rows)) = fields.get(name) else {
+            continue;
+        };
+        let kept = rows_within(rows, most);
+        if kept.len() < rows.len() && name == "records" {
+            fields.insert("records_kept".into(), json!(kept.len()));
+        }
+        fields.insert(name.into(), Value::Array(kept));
+    }
+    meta
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,5 +1086,42 @@ mod tests {
         assert!(!readable_literal("a\u{0}\u{7}\u{1b}"));
         assert!(!readable_literal("~^|`{}[]<>#*=+"));
         assert!(!readable_literal(""));
+    }
+
+    #[test]
+    fn stored_rows_are_redacted_and_bounded() {
+        let key = "Bearer abcdefghijklmnopqrstuvwxyz012345";
+        let csv = format!(
+            "name,notes\nfirst,{key}\n{}",
+            (0..200)
+                .map(|index| format!("row{index},{}\n", "n".repeat(2_000)))
+                .collect::<String>()
+        );
+        let extraction = extract_bytes("rows.csv", "text/csv", csv.as_bytes());
+        assert_eq!(extraction.meta["records"].as_array().unwrap().len(), 200);
+        let stored = stored_meta(extraction.meta);
+        let encoded = serde_json::to_string(&stored).unwrap();
+        assert!(!encoded.contains("abcdefghijklmnopqrstuvwxyz012345"));
+        let records = stored["records"].as_array().unwrap();
+        assert!(
+            records.len() < 200 && records.len() > 50,
+            "{} of {}",
+            records.len(),
+            stored["row_count"]
+        );
+        assert_eq!(stored["records_kept"], json!(records.len()));
+        assert_eq!(stored["row_count"], json!(201));
+        assert_eq!(records[0]["name"], json!("first"));
+        assert!(
+            serde_json::to_vec(&stored["records"]).unwrap().len()
+                <= MAX_RECORD_BYTES + records.len() + 2
+        );
+        assert!(
+            serde_json::to_vec(&stored["preview_rows"]).unwrap().len() <= MAX_PREVIEW_BYTES + 16
+        );
+        // A small table is stored as found.
+        let small = extract_bytes("small.csv", "text/csv", b"name,score\nAda,10\n");
+        let whole = small.meta.clone();
+        assert_eq!(stored_meta(small.meta), whole);
     }
 }

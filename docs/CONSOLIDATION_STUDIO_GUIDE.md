@@ -1358,3 +1358,13 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **Checkpoint node**: it stores a cut and redacted copy of what the run carries, and at the limit of 512 checkpoints it replaces its own oldest one (`checkpoint_replaced`).
 - **Publishing**: `POST /api/workflows?workspace_id=<unknown>` answers 404 and stores nothing.
 - **Backups**: `reddington backup` works on a destination without hard links.
+
+## Phase 73 fixes from the review of the whole codebase, part 11: outputs that did not fit
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **`truncated` and `truncated_fields`**: a `web_extract`, `http` or `media` step whose output would not fit the 64 KiB a step hands on now succeeds with the output cut, and these two fields name what was cut. Branch on `truncated` with a `condition` node when a cut output must not go on.
+- **`web_extract`**: the form chosen in **Mode** is the one kept longest. To keep more of a long page, have the node ingest it into the knowledge base: the page is stored there at the size asked for in `max_chars`, before the output is cut.
+- **`http`**: a text response longer than 32 KiB is cut; a JSON response longer than that fails the step with "the response is larger than the 32 KiB an HTTP step reads and is JSON, which cannot be cut". Ask the API for a smaller page.
+- **`media`**: **Mode** decides what is kept when a file does not fit: the rows in `parse_table`, the text otherwise.
+- **File Vault**: a table's rows are stored up to 128 KiB; a cell that reads as a credential, or a column named `token`, `secret`, `password`, `api_key` or `authorization`, is stored as `[redacted]`.

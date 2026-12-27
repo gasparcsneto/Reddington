@@ -24,7 +24,13 @@ const MAX_URL: usize = 2_048;
 const MAX_HTML: usize = 65_536;
 const MAX_SELECTOR: usize = 80;
 const MAX_COLLECTION: usize = 32;
-const MAX_REPLY_BYTES: usize = 65_536;
+/// What the helper may answer: two texts of up to 48,000 characters and the
+/// lists. It used to be 64 KiB, less than the default size of a page that is
+/// not in ASCII, so such a page failed its step.
+const MAX_REPLY_BYTES: usize = 1_048_576;
+/// The longest link label, link address or heading handed on.
+const MAX_LABEL_CHARS: usize = 300;
+const MAX_HREF_CHARS: usize = 2_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -350,7 +356,8 @@ pub async fn dispatch(prepared: &PreparedExtract) -> std::result::Result<Value, 
     let mut output = Vec::new();
     let wait = Duration::from_secs(u64::from(prepared.timeout_s).saturating_add(2));
     let status = timeout(wait, async {
-        stdout
+        (&mut stdout)
+            .take(MAX_REPLY_BYTES as u64 + 1)
             .read_to_end(&mut output)
             .await
             .map_err(|_| Failure::Transient)?;
@@ -366,6 +373,61 @@ pub async fn dispatch(prepared: &PreparedExtract) -> std::result::Result<Value, 
         return Err(Failure::InvalidOutput);
     }
     Ok(body)
+}
+
+fn clipped(value: Option<&Value>, most: usize) -> Value {
+    json!(
+        value
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(most)
+            .collect::<String>()
+    )
+}
+
+/// A page's links with a bounded label and address each: one `data:` address
+/// or one link around a whole article used to take the output's whole room.
+fn bounded_links(extracted: &Value) -> Value {
+    let links = extracted.get("links").and_then(Value::as_array);
+    Value::Array(
+        links
+            .into_iter()
+            .flatten()
+            .filter(|link| {
+                link.get("href")
+                    .and_then(Value::as_str)
+                    .is_some_and(|href| href.chars().count() <= MAX_HREF_CHARS)
+            })
+            .map(|link| {
+                json!({
+                    "text": clipped(link.get("text"), MAX_LABEL_CHARS),
+                    "href": link.get("href").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn bounded_headings(extracted: &Value) -> Value {
+    let headings = extracted.get("headings").and_then(Value::as_array);
+    Value::Array(
+        headings
+            .into_iter()
+            .flatten()
+            .map(|heading| match heading {
+                Value::String(_) => clipped(Some(heading), MAX_LABEL_CHARS),
+                Value::Object(fields) => {
+                    let mut fields = fields.clone();
+                    if let Some(text) = fields.get("text").cloned() {
+                        fields.insert("text".into(), clipped(Some(&text), MAX_LABEL_CHARS));
+                    }
+                    Value::Object(fields)
+                }
+                other => other.clone(),
+            })
+            .collect(),
+    )
 }
 
 pub fn apply_extract(
@@ -442,17 +504,8 @@ pub fn apply_extract(
         "text".into(),
         extracted.get("text").cloned().unwrap_or_else(|| json!("")),
     );
-    output.insert(
-        "headings".into(),
-        extracted
-            .get("headings")
-            .cloned()
-            .unwrap_or_else(|| json!([])),
-    );
-    output.insert(
-        "links".into(),
-        extracted.get("links").cloned().unwrap_or_else(|| json!([])),
-    );
+    output.insert("headings".into(), bounded_headings(extracted));
+    output.insert("links".into(), bounded_links(extracted));
     output.insert(
         "link_count".into(),
         extracted
@@ -469,6 +522,15 @@ pub fn apply_extract(
     );
     output.insert("mode".into(), json!(prepared.mode.as_str()));
     output.insert("ingested_doc_id".into(), ingested);
+    // The page is cut to what a step may hand on, the form that was not asked
+    // for first. It used to fail the step: at the default size for a page not
+    // in ASCII, and for any long page from 33,000 characters up.
+    let order: &[&str] = if prepared.mode.as_str() == "text" {
+        &["markdown", "text", "links", "headings"]
+    } else {
+        &["text", "markdown", "links", "headings"]
+    };
+    crate::model::fit_payload(&mut output, order);
     crate::model::validate_payload(&output)?;
     Ok(output)
 }

@@ -219,6 +219,54 @@ pub fn valid_id(value: &str) -> bool {
 /// The newest workflow schema this runtime reads. Older documents stay valid.
 pub const MAX_SCHEMA: u32 = 29;
 
+/// Makes a step's output fit what a step may hand on, by cutting the fields
+/// named in `order`, most expendable first: a text is cut from its end, a
+/// list loses its last entries. Returns the names of the fields that were
+/// cut and notes them in the payload (`truncated`, `truncated_fields`).
+/// Anything else that is too large is left for `validate_payload` to refuse.
+pub fn fit_payload(payload: &mut Payload, order: &[&str]) -> Vec<String> {
+    // Room for the note of what was cut.
+    const NOTE: usize = 256;
+    let size =
+        |payload: &Payload| serde_json::to_vec(payload).map_or(usize::MAX, |bytes| bytes.len());
+    let mut cut = Vec::new();
+    if size(payload) <= MAX_PAYLOAD_BYTES {
+        return cut;
+    }
+    let target = MAX_PAYLOAD_BYTES - NOTE;
+    for name in order {
+        let over = size(payload).saturating_sub(target);
+        if over == 0 {
+            break;
+        }
+        match payload.get_mut(*name) {
+            Some(Value::String(text)) if !text.is_empty() => {
+                // A character never takes less room encoded than in the text.
+                let mut keep = text.len().saturating_sub(over);
+                while !text.is_char_boundary(keep) {
+                    keep -= 1;
+                }
+                text.truncate(keep);
+                cut.push((*name).to_owned());
+            }
+            Some(Value::Array(items)) if !items.is_empty() => {
+                let mut removed = 0;
+                while removed < over {
+                    let Some(item) = items.pop() else { break };
+                    removed += serde_json::to_vec(&item).map_or(0, |bytes| bytes.len()) + 1;
+                }
+                cut.push((*name).to_owned());
+            }
+            _ => {}
+        }
+    }
+    if !cut.is_empty() {
+        payload.insert("truncated".into(), Value::Bool(true));
+        payload.insert("truncated_fields".into(), serde_json::json!(cut));
+    }
+    cut
+}
+
 pub fn validate_payload(payload: &Payload) -> Result<()> {
     let encoded = serde_json::to_vec(payload).map_err(|_| Error::Invalid("invalid JSON".into()))?;
     if encoded.len() > MAX_PAYLOAD_BYTES {
@@ -1375,5 +1423,59 @@ mod tests {
         workflow.nodes[1].position = Some(Position { x: -20, y: 42 });
         assert!(workflow.validate().is_ok());
         assert_eq!(workflow.nodes[1].fields.as_ref().unwrap()["x"], json!(1));
+    }
+
+    #[test]
+    fn an_output_is_cut_where_named_until_it_fits() {
+        let mut payload = Payload::new();
+        payload.insert("kept".into(), serde_json::json!("k".repeat(20_000)));
+        payload.insert("first".into(), serde_json::json!("é".repeat(15_000)));
+        payload.insert("second".into(), serde_json::json!("\n".repeat(30_000)));
+        payload.insert("rows".into(), serde_json::json!(vec!["row"; 2_000]));
+        let whole = payload.clone();
+        // What fits is not touched.
+        let mut small = Payload::new();
+        small.insert("text".into(), serde_json::json!("short"));
+        assert!(fit_payload(&mut small, &["text"]).is_empty());
+        assert!(!small.contains_key("truncated"));
+
+        let cut = fit_payload(&mut payload, &["missing", "first", "second", "rows"]);
+        assert!(validate_payload(&payload).is_ok());
+        assert_eq!(payload["kept"], whole["kept"]);
+        assert_eq!(payload["truncated"], serde_json::json!(true));
+        assert_eq!(payload["truncated_fields"], serde_json::json!(cut));
+        // The most expendable field goes first, cut at a whole character.
+        assert_eq!(cut[0], "first");
+        let first = payload["first"].as_str().unwrap();
+        assert!(first.chars().all(|character| character == 'é'));
+        assert!(whole["first"].as_str().unwrap().starts_with(first));
+        // A later field is cut only when the earlier ones were not enough.
+        if payload["second"] == whole["second"] {
+            assert_eq!(cut, ["first"]);
+        } else {
+            assert!(first.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_list_loses_its_last_entries_and_the_rest_is_refused() {
+        let mut payload = Payload::new();
+        payload.insert(
+            "rows".into(),
+            serde_json::json!((0..20_000).collect::<Vec<u32>>()),
+        );
+        let cut = fit_payload(&mut payload, &["rows"]);
+        assert_eq!(cut, ["rows"]);
+        let rows = payload["rows"].as_array().unwrap();
+        assert!(validate_payload(&payload).is_ok());
+        assert!(!rows.is_empty() && rows.len() < 20_000);
+        assert_eq!(rows[0], 0);
+        assert_eq!(rows[rows.len() - 1], rows.len() as u64 - 1);
+        // What cannot be cut is still refused.
+        let mut fixed = Payload::new();
+        fixed.insert("fixed".into(), serde_json::json!("f".repeat(70_000)));
+        fixed.insert("text".into(), serde_json::json!("t".repeat(10)));
+        fit_payload(&mut fixed, &["text"]);
+        assert!(validate_payload(&fixed).is_err());
     }
 }

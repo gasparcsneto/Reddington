@@ -25,7 +25,9 @@ const MAX_HEADER_NAME: usize = 64;
 const MAX_HEADER_VALUE: usize = 1_024;
 const MAX_QUERY: usize = 32;
 const MAX_BODY: usize = 32_768;
-const MAX_REPLY_BYTES: usize = 65_536;
+/// What the helper may answer: the 32 KiB it reads, with room for a body whose
+/// characters are escaped, and the headers.
+const MAX_REPLY_BYTES: usize = 262_144;
 const HEADER_SUBSET: &[&str] = &[
     "content-type",
     "content-length",
@@ -406,11 +408,21 @@ pub fn apply_response(mut input: Payload, response: HttpResponse) -> Result<Payl
     input.insert("headers_subset".into(), response.headers_subset);
     input.insert("body_json_or_text".into(), response.body_json_or_text);
     input.insert("duration_ms".into(), json!(response.duration_ms));
+    if response.truncated {
+        input.insert("truncated".into(), json!(true));
+        input.insert("truncated_fields".into(), json!(["body_json_or_text"]));
+    }
     let encoded = serde_json::to_string(&input).unwrap_or_default();
     if contains_secret_material(&encoded) {
         input = redact_payload(input);
     }
-    crate::model::validate_payload(&input)?;
+    // A text body is cut to what a step may hand on together with what the
+    // run already carries; a JSON body is not, and is refused below.
+    if matches!(input.get("body_json_or_text"), Some(Value::String(_))) {
+        crate::model::fit_payload(&mut input, &["body_json_or_text"]);
+    }
+    crate::model::validate_payload(&input)
+        .map_err(|_| Error::Invalid("the response does not fit a step's output (64 KiB)".into()))?;
     Ok(input)
 }
 
@@ -432,9 +444,47 @@ pub struct HttpResponse {
     pub headers_subset: Value,
     pub body_json_or_text: Value,
     pub duration_ms: u64,
+    /// The body was longer than is read and is text cut at that length.
+    pub truncated: bool,
 }
 
+/// Why a call failed, with the reason when there is one to give.
+pub type HttpFailure = (Failure, Option<&'static str>);
+
+const TOO_LARGE: &str =
+    "the response is larger than the 32 KiB an HTTP step reads and is JSON, which cannot be cut";
+
 pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Failure> {
+    dispatch_explained(prepared)
+        .await
+        .map_err(|(failure, _)| failure)
+}
+
+/// `dispatch`, saying why when the response itself is the reason. A response
+/// that is too large is the same on the next try: it is not a passing fault.
+/// It used to be reported as one, so the request was sent again and again
+/// before the step failed with no reason given.
+pub async fn dispatch_explained(
+    prepared: &PreparedHttp,
+) -> std::result::Result<HttpResponse, HttpFailure> {
+    send(prepared).await.map_err(|failure| match failure {
+        Sent::Failed(failure) => (failure, None),
+        Sent::TooLarge => (Failure::InvalidOutput, Some(TOO_LARGE)),
+    })
+}
+
+enum Sent {
+    Failed(Failure),
+    TooLarge,
+}
+
+impl From<Failure> for Sent {
+    fn from(failure: Failure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent> {
     let started = Instant::now();
     let payload = json!({
         "method": prepared.method.as_str(),
@@ -484,7 +534,8 @@ pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpRespon
     let mut output = Vec::new();
     let wait = Duration::from_millis(prepared.timeout_ms.saturating_add(2_000));
     let status = timeout(wait, async {
-        stdout
+        (&mut stdout)
+            .take(MAX_REPLY_BYTES as u64 + 1)
             .read_to_end(&mut output)
             .await
             .map_err(|_| Failure::Transient)?;
@@ -492,12 +543,15 @@ pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpRespon
     })
     .await
     .map_err(|_| Failure::Transient)??;
-    if !status.success() || output.len() > MAX_REPLY_BYTES {
-        return Err(Failure::Transient);
+    if output.len() > MAX_REPLY_BYTES {
+        return Err(Sent::TooLarge);
     }
     let body: Value = serde_json::from_slice(&output).map_err(|_| Failure::InvalidOutput)?;
-    if body.get("ok_helper") != Some(&Value::Bool(true)) {
-        return Err(Failure::Transient);
+    if body.get("error").and_then(Value::as_str) == Some("HTTP response exceeds the size limit") {
+        return Err(Sent::TooLarge);
+    }
+    if !status.success() || body.get("ok_helper") != Some(&Value::Bool(true)) {
+        return Err(Failure::Transient.into());
     }
     let status_code = body
         .get("status")
@@ -517,6 +571,7 @@ pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpRespon
         headers_subset: redact_header_value(headers_subset),
         body_json_or_text: crate::workflow_nodes::redact_value(&body_json_or_text),
         duration_ms: started.elapsed().as_millis() as u64,
+        truncated: body.get("truncated") == Some(&Value::Bool(true)),
     })
 }
 

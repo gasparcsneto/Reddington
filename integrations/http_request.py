@@ -29,9 +29,15 @@ HEADER_SUBSET = {
 }
 
 
+def emit(answer):
+    """Writes the answer as UTF-8. Escaped to ASCII, a body in another script
+    took up to six bytes a character and no longer fitted what the runtime reads."""
+    sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+    sys.stdout.buffer.flush()
+
+
 def fail(message):
-    json.dump({"ok_helper": False, "error": message}, sys.stdout)
-    sys.stdout.write("\n")
+    emit({"ok_helper": False, "error": message})
     return 1
 
 
@@ -181,21 +187,27 @@ def main():
         response_headers = {key: value for key, value in error.headers.items()} if error.headers else {}
     except Exception:
         return fail("HTTP request failed")
-    if len(payload) > max_response:
-        return fail("HTTP response exceeds the size limit")
     content_type = response_headers.get("Content-Type") or response_headers.get("content-type")
-    json.dump(
-        {
-            "ok_helper": True,
-            "status": status,
-            "ok": 200 <= status < 300,
-            "headers_subset": redact_headers(response_headers),
-            "body_json_or_text": decode_body(payload, content_type),
-            "duration_ms": int((time.monotonic() - started) * 1000),
-        },
-        sys.stdout,
-    )
-    sys.stdout.write("\n")
+    truncated = len(payload) > max_response
+    if truncated:
+        # Half a JSON document is of no use to the next step. A page or other text is
+        # handed on cut, and says so.
+        if "json" in str(content_type or "").lower() or payload.lstrip()[:1] in (b"{", b"["):
+            return fail("HTTP response exceeds the size limit")
+        body = payload[:max_response].decode("utf-8", "ignore")
+    else:
+        body = decode_body(payload, content_type)
+    answer = {
+        "ok_helper": True,
+        "status": status,
+        "ok": 200 <= status < 300,
+        "headers_subset": redact_headers(response_headers),
+        "body_json_or_text": body,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+    }
+    if truncated:
+        answer["truncated"] = True
+    emit(answer)
     return 0
 
 
