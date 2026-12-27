@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Import a calculator-equipped n8n AI Agent (Phase 97)
+- An enabled Calculator attached via `ai_tool` to the recognized n8n AI Agent becomes one native `agent` node with only `calculator` allow-listed, retaining the prompt, provider selection and `output` field. Other tools and memory are reported but not enabled; without the recognized calculator the Phase 84 LLM mapping remains. Imports stay in plan mode. No schema or dependency change.
+
 ### Native bounded arithmetic for agents (Phase 96)
 - An opt-in `calculator` tool on the existing agent allow-list evaluates a small decimal arithmetic grammar (+, -, *, /, %, unary signs and parentheses), refusing executable syntax, nonfinite results, zero divisors, overlength and deep nesting. No filesystem or network access. The result is explicitly binary64, not exact decimal accounting. Canvas agent and chat linked to that workflow share the same implementation; direct-model chat does not gain a tool loop. No schema or dependency change.
 

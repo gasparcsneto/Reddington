@@ -481,3 +481,6 @@ Needs the owner:
 
 ### Limits of agent calculator (Phase 96)
 - Decimal arithmetic uses binary64, not exact decimal accounting; no functions or exponent notation, no code evaluation. Explicit tool allow-list, permission and iteration limits still apply. Direct-model chat is unchanged; linked workflow chat shares the canvas agent runtime. Tested against a local model stand-in.
+
+### Limits of imported calculator agents (Phase 97)
+- Only the recognized enabled Calculator sub-node attached to the recognized n8n AI Agent is mapped to a native tool. Other tools, memory and unsupported calculator syntax are not converted; the import remains in plan mode. Provider selection and downstream output field follow Phase 84. The unit tests and stand-in smoke cover a genuine native tool invocation, not execution against n8n or a real model.

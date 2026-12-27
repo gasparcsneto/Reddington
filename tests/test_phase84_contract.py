@@ -33,7 +33,9 @@ class Phase84ContractTests(unittest.TestCase):
         self.assertEqual(read("src/model_providers.rs").count('const BUILTIN_ID: &str = "llama-local";'), 1)
         self.assertIn("const MAX_PROMPT: usize = 4_096;", ai)
         self.assertIn("const MAX_PROMPT: usize = 4_096;", read("src/model_providers.rs"))
-        self.assertIn('"model": { "provider_id": provider, "prompt": prompt, "output_field": asked.output } });', ai)
+        self.assertRegex(ai, r'(?s)else\s*\{\s*json!\(\{\s*"id": id,\s*"kind": "llm",\s*"model":\s*\{\s*"provider_id": provider,\s*"prompt": prompt,\s*"output_field": asked.output\s*\}\s*\}\)')
+        self.assertIn('"output_field": asked.output, "allowed_tools": ["calculator"]', ai)
+        self.assertIn('Some("@n8n/n8n-nodes-langchain.toolCalculator")', ai)
         self.assertIn("if !fits(&node) {", ai)
         self.assertIn("let serves = |model: &str| models.known.iter().find(|(_, served)| served == model);", ai)
         for kind, output in (('"agent" => {', 'output: "output",'), ('"chainLlm" => {', 'asked.output = "text";'),
