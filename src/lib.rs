@@ -9,6 +9,7 @@ pub mod channel_gateways;
 pub mod compute;
 pub mod compute_rental;
 pub mod credential_profiles;
+pub mod curl_import;
 pub mod datetime;
 pub mod delegation;
 pub mod effects;

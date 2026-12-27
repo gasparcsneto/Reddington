@@ -797,6 +797,20 @@ Until now a run kept its input and every step's output for ever. `REDDINGTON_RET
 
 Compared with n8n: n8n prunes whole executions by age and by count, on by default. Here the keep time is off by default, goes by age only, and keeps the run's row.
 
+## Phase 101: Import cURL in the HTTP node
+
+No schema change. The reader is `src/curl_import.rs`; the page part is `web/curl-import.js`.
+
+Open an HTTP node, expand **Import cURL** at the top of its parameters, paste a command and press **Import into this node**. Method, URL, headers, query parameters, body and timeout are filled from the command; the pasted text is cleared from the page; save the workflow to keep the result.
+
+- **Credentials are not imported.** A workflow stores the name of an env var or a Credential Profile, never a key. `Authorization`, `Cookie`/`-b`, `-u`, `--oauth2-bearer`, a user and password in the address, and headers or query fields whose name or value looks like a key are left out. The block lists them by name and says what to set instead: "Auth env var" or a bearer profile for a bearer token, a basic-auth profile for `-u`, an API-key-header profile for a key header. The node's own "Auth env var" and Credential Profile are not changed by an import.
+- **What is read**: `-X`, `-H`, `-d`/`--data*`, `--data-urlencode`, `--json`, `-G`, `--url`, `--url-query`, `-A`, `-e`, `-r`, `-m`; quotes, `$'…'`, backslashes and line continuations as bash writes them; joined short options (`-sSL`). A body that is JSON is stored as JSON; form data is joined with `&` and marked `application/x-www-form-urlencoded`, as curl does.
+- **What is said and not done**: `-k` (the node always checks certificates), a private address (tick "Allow private hosts"), a long key-like part of the address (it is stored as written), `{{ }}` in the request (a node reads it as an expression), a time limit outside 100–30000 ms.
+- **What is refused or left out**: an option the reader does not know (by name), HEAD and OPTIONS, more than one address or `--next`, multipart forms (`-F`), files (`@file`, `-T`), a command in Windows `cmd` quoting, a body that holds what looks like a key.
+- **API**: `POST /api/integrations/curl/import` with `{"command": "…"}` answers `{"http", "left_out", "credential", "ignored", "notes"}`. It stores nothing and writes no audit entry; with sign-in on it needs the editor role.
+
+Compared with n8n: n8n's import keeps the `Authorization` header as a plain header parameter of the node. Here it is left out and named.
+
 ## Phase 52 run ceilings and the release gate
 
 SQLite `user_version` becomes 61 (a table for what each step spent on model calls, and two columns for the release gate); workflows stay on `schema-26`. Details and tests: section 9 of `docs/OPERATIONAL_PROTECTION.md`.

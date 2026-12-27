@@ -47,6 +47,13 @@ Each phase landed as one pull request with its own smoke test in
 - `protection.retention` in `/api/system/health` and the audit entry of a retention pass gain `run_days`.
 - No schema or SQLite change. Phases from 100 on are a second line of work running beside Phases 85 and later.
 
+### Import cURL in the HTTP node (Phase 101)
+- The parameters of an HTTP node have an **Import cURL** block: a pasted `curl` command (from an API's documentation or a browser's "Copy as cURL (bash)") fills method, address, headers, query, body and time limit.
+- A credential in the command is never imported: `Authorization`, cookies, `-u`, a user and password in the address, key-like headers and query fields are left out and named, never repeated, and the block says which Credential Profile or env var takes their place.
+- `POST /api/integrations/curl/import` (`{"command": "..."}`) answers with the binding and what was left out; it stores nothing and needs the editor role.
+- An option the reader does not know is refused by name; HEAD, multipart forms (`-F`), files (`@file`) and Windows `cmd` quoting are not imported.
+- No schema or SQLite change.
+
 ### Date functions of expressions in a time zone (Phase 83)
 - New expression function `date_in: "zone"`: the same moment on the clock of a time zone or offset (`{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`). `date_add` takes a zone as a third value and then keeps the time of day on that zone's clock across a change of clock. 34 functions.
 - The n8n converter writes `date_in` with the n8n workflow's time zone after every `$now`, where this system knows the zone. Before, a converted `$now` was always UTC.

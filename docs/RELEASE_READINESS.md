@@ -173,6 +173,24 @@ are not the result of a call carry `simulated: true`. Still open:
 - How the Studio shows such a run was checked in a headless browser by hand
   (10 of 10 checks); no browser test for it runs in CI.
 
+### Limits of Import cURL (Phase 101)
+- A key inside the path of an address (as some webhook and bot addresses
+  have) cannot be told from an identifier: it is imported with the address
+  and a note says so.
+- Which names count as a credential is a list of patterns. A harmless field
+  that matches (for example `session_count`) is left out and named; a key
+  under an unusual name with an unremarkable value is not recognised.
+- Not imported: multipart forms, files, HEAD and OPTIONS, more than one
+  request, commands in Windows `cmd` quoting (`^"`), options the reader does
+  not know. A key in the query has no Credential Profile kind to move to.
+- Repeated headers keep the last value; a query with a repeated field stays
+  in the address.
+- The command travels to the server once in the request body. It is not
+  stored or logged there, but a reverse proxy in front of the server that
+  logs bodies would see it.
+- The page part was checked in a headless browser by hand (15 of 15
+  checks); no browser test for it runs in CI.
+
 ### Limits of date functions in a time zone (Phase 83)
 - The zone is written in each token; there is no workflow-wide or
   instance-wide zone for expressions, and `{{$today}}` is always the UTC day.

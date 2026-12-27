@@ -1794,6 +1794,15 @@
         </select>
       </label>
       <section id="http-fields" hidden>
+        <details id="http-curl" class="curl-import">
+          <summary>Import cURL</summary>
+          <label for="http-curl-command">curl command
+            <textarea id="http-curl-command" rows="4" maxlength="65536" spellcheck="false" autocomplete="off" placeholder="curl https://api.example.com/items -H 'Accept: application/json'"></textarea>
+          </label>
+          <span class="field-hint">A credential in the command is not imported. It is named after the import, so you can pick a Credential Profile for it.</span>
+          <button id="http-curl-import" type="button">Import into this node</button>
+          <div id="http-curl-result" class="curl-import-result" role="status" hidden></div>
+        </details>
         <label for="http-method">Method
           <select id="http-method">
             <option value="GET">GET</option>

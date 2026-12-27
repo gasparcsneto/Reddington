@@ -98,6 +98,9 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/model-providers", Viewer, Owner),
     ("/api/mcp-connectors", Viewer, Owner),
     ("/api/integrations", Viewer, Owner),
+    // Reading a curl command into the fields of a node stores nothing and
+    // changes no configuration: it is part of building a workflow.
+    ("/api/integrations/curl", Viewer, Editor),
     ("/api/credentials", Viewer, Owner),
     ("/api/channels", Viewer, Owner),
     ("/api/workspaces", Viewer, Owner),
@@ -192,6 +195,14 @@ mod tests {
         assert_eq!(required_role("GET", "/api/channels/{id}/messages"), Viewer);
         assert_eq!(required_role("POST", "/api/channels/{id}/send"), Owner);
         assert_eq!(required_role("GET", "/api/integrations/oauth"), Viewer);
+        assert_eq!(
+            required_role("POST", "/api/integrations/curl/import"),
+            Editor
+        );
+        assert_eq!(
+            required_role("POST", "/api/integrations/n8n/convert"),
+            Owner
+        );
         assert_eq!(
             required_role("POST", "/api/integrations/oauth/{id}/authorize"),
             Owner
