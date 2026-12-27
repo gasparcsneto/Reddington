@@ -42,6 +42,7 @@ export function edgeInsert({
   defaultConfig,
   bumpForKind,
   selectNode,
+  commit,
 }) {
   const layer = document.getElementById('edge-inserts')
   const popover = document.getElementById('edge-insert-popover')
@@ -140,6 +141,8 @@ export function edgeInsert({
     const source = doc.nodes.find((node) => node.id === edge.from)
     const target = doc.nodes.find((node) => node.id === edge.to)
     if (!source || !target) return
+    // What is typed in the node editor belongs to the node selected until now.
+    try { commit?.() } catch { /* an invalid field is reported when that node is left or saved */ }
     record?.()
     let count = doc.nodes.length
     while (doc.nodes.some((node) => node.id === `step-${count}`)) count++

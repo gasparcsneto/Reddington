@@ -46,8 +46,8 @@ export function credentialProfiles({ request, scoped, message }) {
   }
 
   async function copyTemplate() {
-    const response = await fetch(scoped('/api/credentials/env-template'))
-    const text = await response.text()
+    // `request` carries the session when sign-in is on, and fails on an error instead of copying it.
+    const text = await request(scoped('/api/credentials/env-template'), undefined, 'GET', undefined, body => body)
     state.template = text
     try {
       await navigator.clipboard.writeText(text)

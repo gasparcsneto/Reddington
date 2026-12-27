@@ -65,6 +65,7 @@
           <span id="dlq-badge" class="approvals-badge" hidden>0</span>
         </button>
         <button id="toggle-profiler" type="button" aria-pressed="false">⏱ Profiler</button>
+        <button id="run-input-open" type="button" title="The JSON object Execute workflow sends to the trigger">Run input</button>
         <button id="export-workflow" type="button">Export JSON</button>
         <button id="import-workflow" type="button">Import JSON</button>
         <button id="copy-cli-command" type="button" title="Copy the headless command that runs this workflow from a terminal or CI">Copy CLI</button>
@@ -112,6 +113,22 @@
     </label>
     <div id="command-palette-results" class="command-palette-results" role="listbox" aria-label="Command palette results"></div>
     <p class="command-palette-help">Arrow keys to move · Enter to run · Esc to close</p>
+  </dialog>
+  <dialog id="workflow-io-dialog" class="publish-workflow" aria-labelledby="workflow-io-title">
+    <h2 id="workflow-io-title">Run input and workflow JSON</h2>
+    <label for="input">Run input: the JSON object <strong>Execute workflow</strong> sends to the trigger
+      <textarea id="input" rows="6" spellcheck="false">{
+  "source": "editor"
+}</textarea>
+    </label>
+    <label for="workflow-import-json">Workflow JSON bundle: <strong>Export JSON</strong> writes it here; paste one to import it
+      <textarea id="workflow-import-json" rows="8" spellcheck="false" placeholder="Paste an exported workflow bundle to import."></textarea>
+    </label>
+    <div class="chat-actions">
+      <button id="workflow-io-import" class="primary" type="button">Import this bundle</button>
+      <button id="workflow-io-close" type="button">Close</button>
+    </div>
+    <p id="workflow-io-status" role="status"></p>
   </dialog>
   <dialog id="workspace-bundle-dialog" class="publish-workflow" aria-labelledby="workspace-bundle-title">
     <h2 id="workspace-bundle-title">Import Workspace Bundle</h2>
@@ -2701,17 +2718,6 @@
         </label>
       </div>
       <button id="remove-node" type="button">Remove selected node</button>
-      <section class="initial-input">
-        <label for="workflow-import-json">Workflow JSON bundle
-          <textarea id="workflow-import-json" rows="4" spellcheck="false" placeholder="Paste an exported workflow bundle to import."></textarea>
-        </label>
-        <h2>Run input</h2>
-        <label for="input">JSON object
-          <textarea id="input" rows="6" spellcheck="false">{
-  "source": "editor"
-}</textarea>
-        </label>
-      </section>
       </div>
       </div>
       <div id="node-editor-settings" hidden>

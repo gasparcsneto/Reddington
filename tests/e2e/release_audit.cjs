@@ -44,6 +44,143 @@ async function openStudio(browser, base, label) {
   return page
 }
 
+// A page of its own on one of the two small review workflows, so these checks can edit freely.
+// `answer` is what a "leave without saving?" question gets.
+async function openReview(browser, name, answer = 'accept') {
+  const page = await openStudio(browser, config.base, `editor (${name})`)
+  page.asked = []
+  page.on('dialog', dialog => {
+    page.asked.push(dialog.message())
+    ;(answer === 'accept' ? dialog.accept() : dialog.dismiss()).catch(() => {})
+  })
+  await page.evaluate(wanted => {
+    [...document.querySelectorAll('button, li, a')].find(item => item.textContent.trim() === wanted)?.click()
+  }, name)
+  await page.waitForFunction(() => document.querySelectorAll('#nodes .graph-node').length === 3)
+  await page.evaluate(() => document.getElementById('fit-view').click())
+  return page
+}
+
+const nodeIds = page => page.evaluate(() => [...document.querySelectorAll('#nodes .graph-node')].map(node => node.dataset.node))
+// In sight: on the page with a size, and nothing else painted over its centre.
+const inSight = (page, id) => page.evaluate(wanted => {
+  const element = document.getElementById(wanted)
+  const box = element?.getBoundingClientRect()
+  if (!box || !(box.width > 0 && box.height > 0)) return false
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+  return element === top || element.contains(top)
+}, id)
+const pick = (page, name) => page.evaluate(wanted => {
+  [...document.querySelectorAll('button, li, a')].find(item => item.textContent.trim() === wanted)?.click()
+}, name)
+
+// What the review of the editor found, each as a person would meet it.
+async function editorReview(browser) {
+  await step('editor: the hover Delete of a node removes that node, and leaving unsaved edits asks first', async () => {
+    const page = await openReview(browser, 'Review flow', 'dismiss')
+    const nodes = page.locator('#nodes .graph-node')
+    await nodes.nth(1).click()
+    await nodes.nth(2).hover()
+    await nodes.nth(2).locator('.node-hover-actions button[title="Delete"]').click()
+    await page.waitForFunction(() => document.querySelectorAll('#nodes .graph-node').length === 2)
+    const left = await nodeIds(page)
+    check(left.join() === 'start,alpha', `Delete on beta while alpha was selected left ${left}`)
+    await pick(page, 'Review memory')
+    await page.waitForTimeout(400)
+    check(page.asked.some(text => /not saved/.test(text)), `no question before leaving edits: ${JSON.stringify(page.asked)}`)
+    const name = await page.inputValue('#workflow-name')
+    check(name === 'Review flow' && (await nodeIds(page)).join() === 'start,alpha', `answering no still left the workflow (${name})`)
+    await page.context().close()
+    return 'beta removed; answering no kept the edited workflow open'
+  })
+
+  await step('editor: run input and workflow JSON can be reached, typed and used', async () => {
+    const page = await openReview(browser, 'Review flow')
+    await page.click('#header-overflow-toggle')
+    await page.click('#run-input-open')
+    check(await inSight(page, 'input'), 'the run input is not in sight')
+    await page.fill('#input', '{"source": "typed-in-the-dialog"}')
+    await page.click('#workflow-io-close')
+    const started = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/runs')
+    await page.click('#run')
+    const sent = (await started).request().postDataJSON()
+    check(sent.input?.source === 'typed-in-the-dialog', `the run was sent ${JSON.stringify(sent.input)}`)
+    await page.click('#header-overflow-toggle')
+    await page.click('#export-workflow')
+    await page.waitForFunction(() => document.getElementById('workflow-io-dialog').open && document.getElementById('workflow-import-json').value.includes('"review-flow"'))
+    check(await inSight(page, 'workflow-import-json'), 'the exported bundle is not in sight')
+    const bundle = await page.inputValue('#workflow-import-json')
+    await page.fill('#workflow-import-json', bundle.replaceAll('review-flow', 'review-copy').replaceAll('Review flow', 'Review copy'))
+    await page.click('#workflow-io-import')
+    await page.waitForFunction(() => document.getElementById('workflow-name').value === 'Review copy' && !document.getElementById('workflow-io-dialog').open)
+    await page.waitForFunction(() => /Imported workflow/.test(document.getElementById('status').textContent))
+    await page.evaluate(() => { document.getElementById('workflow-import-json').value = '' })
+    await page.click('#header-overflow-toggle')
+    await page.click('#import-workflow')
+    await page.waitForFunction(() => document.getElementById('workflow-io-dialog').open)
+    await page.context().close()
+    return 'typed input sent with the run; export shown; pasted bundle imported'
+  })
+
+  await step('node editor: typed fields are kept, an invalid one is reported in sight, the menu opens above it', async () => {
+    const page = await openReview(browser, 'Review flow')
+    await page.locator('#nodes .graph-node').nth(1).dblclick()
+    await page.waitForSelector('#node-editor-modal[data-open="true"]')
+    await page.click('#header-overflow-toggle')
+    check(await inSight(page, 'export-workflow'), 'the overflow menu opens behind the node editor')
+    await page.click('#header-overflow-toggle')
+    // A field pill goes into the field being edited, where the caret is.
+    await page.fill('#fields', '{"a": 1, "next": ""}')
+    await page.evaluate(() => { const field = document.getElementById('fields'); field.focus(); field.setSelectionRange(field.value.length - 2, field.value.length - 2) })
+    await page.locator('#node-editor-input-fields button').first().click()
+    const withToken = await page.inputValue('#fields')
+    check(/"next": "\{\{[^"]*\}\}"\}$/.test(withToken), `the pill went to ${withToken}`)
+    // Set without a change event, as when the field still has the focus.
+    await page.evaluate(() => { document.getElementById('fields').value = '{"a": 1, "typed": "kept"}' })
+    await page.click('#node-editor-back')
+    await page.waitForSelector('#node-editor-modal[data-open="false"]', { state: 'attached' })
+    await page.evaluate(() => document.getElementById('auto-layout').click())
+    check((await page.inputValue('#fields')).includes('"typed": "kept"'), 'Back to canvas dropped what was typed')
+    await page.locator('#nodes .graph-node').nth(1).dblclick()
+    await page.waitForSelector('#node-editor-modal[data-open="true"]')
+    await page.evaluate(() => { document.getElementById('fields').value = '{ not json' })
+    await page.click('#node-editor-back')
+    await page.waitForFunction(() => document.getElementById('status').dataset.error === 'true')
+    const open = await page.evaluate(() => document.getElementById('node-editor-modal').dataset.open)
+    check(open === 'true' && await inSight(page, 'status'), `invalid field: editor open=${open}, status in sight=${await inSight(page, 'status')}`)
+    const hidden = await page.evaluate(() => [...document.querySelectorAll('#node-editor-modal > details, #node-editor-modal > .agent-panel')].filter(item => item.getClientRects().length).length)
+    check(hidden === 0, `${hidden} legacy panel(s) show inside the node editor`)
+    await page.context().close()
+    return 'menu above the editor; pill at the caret; typed fields kept; invalid field reported'
+  })
+
+  await step('editor: a memory node bound to a path can be left, and a node put on a connection of a new workflow saves', async () => {
+    const page = await openReview(browser, 'Review memory')
+    await page.locator('#nodes .graph-node[data-kind="memory"]').click()
+    await page.locator('#nodes .graph-node').first().click()
+    const selected = await page.evaluate(() => document.querySelector('.graph-node[aria-pressed="true"]')?.dataset.node)
+    check(selected === 'start', `the selection stayed on ${selected}: ${await page.textContent('#status')}`)
+    await page.fill('#workflow-name', 'Review memory, renamed')
+    const stored = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/workflows')
+    await page.click('#save')
+    const memory = (await stored).request().postDataJSON().workflow.nodes.find(node => node.kind === 'memory').memory
+    check(JSON.stringify(memory.value_path) === '["reply"]' && !('value' in memory), `the memory node was saved as ${JSON.stringify(memory)}`)
+    await page.click('#rail-create')
+    await page.waitForFunction(() => document.querySelectorAll('#nodes .graph-node').length === 2)
+    await page.locator('#edge-inserts button, #edge-inserts .edge-insert').first().click({ force: true })
+    await page.waitForSelector('#edge-insert-popover:not([hidden])')
+    check(await page.evaluate(() => document.getElementById('node-drawer').dataset.open !== 'true'), 'the + on a connection also opened the drawer')
+    await page.locator('#edge-insert-popover button', { hasText: /Set/ }).first().click()
+    await page.waitForFunction(() => document.querySelectorAll('#nodes .graph-node').length === 3)
+    const reply = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/workflows')
+    await page.click('#save')
+    const saved = await reply
+    check(saved.status() === 201, `saving the new workflow answered ${saved.status()}: ${await saved.text()}`)
+    await page.context().close()
+    return 'path kept; inserted node saved'
+  })
+}
+
 async function audit(browser) {
   const page = await openStudio(browser, config.base, 'studio')
 
@@ -289,6 +426,8 @@ async function audit(browser) {
       return label
     })
   }
+  await editorReview(browser)
+
   await step('phone: the Studio fits a 390 px screen without sideways scrolling', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     const phone = await context.newPage()

@@ -96,9 +96,8 @@ export function tablesManager({ request, scoped, message }) {
     params.set('format', format)
     const path = scoped(`/api/tables/${encodeURIComponent(table.id)}/rows?${params}`)
     if (format === 'csv') {
-      const response = await fetch(path)
-      if (!response.ok) throw new Error('CSV export failed.')
-      download(`${table.name}.csv`, await response.text(), 'text/csv;charset=utf-8')
+      // `request` carries the session when sign-in is on; the CSV is returned as text.
+      download(`${table.name}.csv`, await request(path, undefined, 'GET', undefined, text => text), 'text/csv;charset=utf-8')
       message('CSV export ready.')
       return
     }

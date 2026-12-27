@@ -61,7 +61,9 @@ export function workspaceBundle({ request, live, message }) {
   }
 
   async function runImport() {
-    if (!state.bundle) await previewImport()
+    const raw = byId('bundle-import-json').value.trim()
+    if (!raw) throw new Error('Paste or upload a workspace bundle first.')
+    state.bundle = parseBundle(raw)
     const summary = await request(`/api/workspaces/${workspaceId()}/bundle/import`, {
       bundle: state.bundle,
       mode: byId('bundle-import-mode').value,

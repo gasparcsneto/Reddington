@@ -248,6 +248,7 @@ export function modelArena({
   }
 
   async function voteWinner(index) {
+    if (state.streaming) throw new Error('Wait for this comparison to finish, or stop it, before picking a winner.')
     if (!state.run) throw new Error('Run the Arena before picking a winner.')
     const notes = document.getElementById('arena-notes')?.value.trim()
     state.run = await request(scoped(`/api/arena/runs/${state.run.id}/vote`), {

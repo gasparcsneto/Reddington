@@ -75,6 +75,26 @@ def flow(workflow_id, name, provider_id):
                   {"from": "ask", "from_port": "main", "to": "mark", "to_port": "main"}]}}
 
 
+def review_flows():
+    """Two small workflows the editor checks may change freely."""
+    def chain(workflow_id, name, nodes):
+        nodes = [{"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}}, *nodes]
+        for index, node in enumerate(nodes):
+            node["position"] = {"x": 80 + 280 * index, "y": 160}
+        edges = [{"from": a["id"], "from_port": "main", "to": b["id"], "to_port": "main"} for a, b in zip(nodes, nodes[1:])]
+        return {"expected_revision": None, "workflow": {
+            "schema_version": 26, "id": workflow_id, "name": name, "permission_mode": "full_access",
+            "nodes": nodes, "edges": edges}}
+    return [
+        chain("review-flow", "Review flow", [{"id": "alpha", "kind": "set", "fields": {"a": 1}},
+                                             {"id": "beta", "kind": "set", "fields": {"b": 2}}]),
+        chain("review-memory", "Review memory", [
+            {"id": "remember", "kind": "memory",
+             "memory": {"operation": "write", "namespace": "notes", "key": "k", "value_path": ["reply"]}},
+            {"id": "omega", "kind": "set", "fields": {"b": 2}}]),
+    ]
+
+
 def main():
     binary = test_binary()
     mock = ThreadingHTTPServer(("127.0.0.1", 0), Model)
@@ -102,6 +122,8 @@ def main():
                 provider(base, "audit-fast", mock_base)
                 provider(base, "audit-second", mock_base)
                 post(base, "/api/workflows", flow("audit-flow", "Audit flow", "audit-fast"))
+                for document in review_flows():
+                    post(base, "/api/workflows", document)
                 os.environ["REDDINGTON_AUTH_FILE"] = str(auth_file)
                 try:
                     with launch(binary, Path(tmp) / "team.sqlite") as auth_base:
