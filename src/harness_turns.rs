@@ -205,13 +205,15 @@ mod tests {
     #[test]
     fn receipt_is_fenced_by_the_message_and_cascades_with_it() {
         let mut connection = rusqlite::Connection::open_in_memory().unwrap();
-        connection.execute_batch(
-            "PRAGMA foreign_keys=ON;
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys=ON;
              CREATE TABLE chat_sessions(id TEXT PRIMARY KEY);
              CREATE TABLE chat_messages(id TEXT PRIMARY KEY);
              INSERT INTO chat_sessions VALUES('chat-one');
              INSERT INTO chat_messages VALUES('user-one'),('user-two'),('reply-one');",
-        ).unwrap();
+            )
+            .unwrap();
         let tx = connection.transaction().unwrap();
         migrate(&tx).unwrap();
         migrate(&tx).unwrap();
@@ -242,14 +244,18 @@ mod tests {
             .execute("DELETE FROM chat_messages WHERE id='user-one'", [])
             .unwrap();
         let rows: i64 = connection
-            .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(rows, 1);
         connection
             .execute("DELETE FROM chat_sessions WHERE id='chat-one'", [])
             .unwrap();
         let rows: i64 = connection
-            .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(rows, 0);
     }

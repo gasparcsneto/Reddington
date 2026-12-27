@@ -111,7 +111,9 @@ fn opening_a_worker_store_does_not_recover_a_live_turn_and_server_recovery_does_
     store.delete_chat_session(&session).unwrap();
     let raw = rusqlite::Connection::open(directory.0.join("ledger.sqlite")).unwrap();
     let count: i64 = raw
-        .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(count, 0);
 }
