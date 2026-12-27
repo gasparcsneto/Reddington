@@ -399,27 +399,46 @@ async fn publish(
             identity,
             access,
             move |s, authority, _| {
+                s.require_workspace(&workspace_id)?;
                 let revision = s.publish_mcp(doc, authority.fixture)?;
-                if revision.revision == 1 {
-                    s.assign_workflow_workspace(&revision.workflow.id, &workspace_id)?;
-                }
-                let _ = s.rehome_workflow_audit(&revision.workflow.id, &workspace_id);
+                home_publication(s, &revision, &workspace_id)?;
                 Ok(revision)
             },
         )
         .await?
     } else {
         db(store, move |s| {
+            // A workspace that does not exist is refused before anything is
+            // stored: the workflow used to be saved in the default workspace
+            // and the request answered "not found".
+            s.require_workspace(&workspace_id)?;
             let revision = s.publish(doc)?;
-            if revision.revision == 1 {
-                s.assign_workflow_workspace(&revision.workflow.id, &workspace_id)?;
-            }
-            let _ = s.rehome_workflow_audit(&revision.workflow.id, &workspace_id);
+            home_publication(s, &revision, &workspace_id)?;
             Ok(revision)
         })
         .await?
     };
     Ok((StatusCode::CREATED, Json(revision)))
+}
+
+/// Puts a new workflow in the workspace it was published from, and keeps its
+/// audit history with the workspace the workflow is in. A later revision saved
+/// from another workspace used to move that history there, away from the
+/// workflow.
+fn home_publication(
+    store: &mut SqliteStore,
+    revision: &model::Revision,
+    workspace_id: &str,
+) -> model::Result<()> {
+    let id = &revision.workflow.id;
+    if revision.revision == 1 {
+        store.assign_workflow_workspace(id, workspace_id)?;
+    }
+    let home = store
+        .workflow_workspace_id(id)
+        .unwrap_or_else(|_| workspace_id.to_owned());
+    let _ = store.rehome_workflow_audit(id, &home);
+    Ok(())
 }
 
 pub(crate) fn query_integer(query: Option<String>, expected: &str) -> ApiResult<Option<i64>> {
@@ -1846,18 +1865,23 @@ async fn work(store: Store, id: String) {
             }
         };
         // Dropping the step on a cancel also abandons its live text, for that attempt only.
-        let settled = tokio::select! {
-            _ = metered => true,
-            _ = token_streams::run_cancelled(store.clone(), run_id) => false,
-            _ = heartbeat(store.clone(), id.clone(), Some(leased)) => false,
-        };
-        // A step dropped before it settled still spent what its calls cost.
-        if !settled && let Some(meter) = meter {
+        tokio::select! {
+            _ = metered => {}
+            _ = token_streams::run_cancelled(store.clone(), run_id) => {}
+            _ = heartbeat(store.clone(), id.clone(), Some(leased)) => {}
+        }
+        // A step dropped before it settled still spent what its calls cost,
+        // and so did one whose settling write failed (a lease that had
+        // passed on, a busy database): that spend used to be lost. Storing
+        // it again for the same attempt replaces the row, it does not add.
+        if let Some(meter) = meter {
             let spend = meter.spend();
-            let _ = db(store.clone(), move |s| {
-                s.record_step_spend(&spend, now_ms())
-            })
-            .await;
+            if spend.calls > 0 {
+                let _ = db(store.clone(), move |s| {
+                    s.record_step_spend(&spend, now_ms())
+                })
+                .await;
+            }
         }
         last_beat = now_ms();
     }

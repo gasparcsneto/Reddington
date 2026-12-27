@@ -92,12 +92,12 @@ export function systemHealth({ request, message }) {
     if (!summary) return
     summary.replaceChildren()
     const rows = [
-      ['Status', report.status],
+      ['Status', report.issues?.length ? `${report.status}: ${report.issues.join('; ')}` : report.status],
       ['Schema', `schema-${report.schema_version}`],
       ['Studio phase', String(report.studio_phase)],
       ['Node kinds', String(report.node_kind_count ?? report.node_kinds?.length ?? 0)],
       ['Templates', String(report.templates_count ?? 0)],
-      ['Providers', `${report.providers?.total ?? 0} · ${report.providers?.standard ?? 0} standard · ${report.providers?.abliterated ?? 0} abliterated · ${report.providers?.local ?? 0} local · ${report.providers?.cloud ?? 0} cloud`],
+      ['Providers', `${report.providers?.total ?? 0} · ${report.providers?.callable ?? 0} callable · ${report.providers?.standard ?? 0} standard · ${report.providers?.abliterated ?? 0} abliterated · ${report.providers?.local ?? 0} local · ${report.providers?.cloud ?? 0} cloud`],
       ['Database', report.database?.ok ? `ok · ${report.database.size_bytes} bytes · ${report.database.tables_count} tables` : 'unavailable'],
       ['Workspaces / workflows / runs', `${report.database?.workspaces_count ?? 0} / ${report.database?.workflows_count ?? 0} / ${report.database?.runs_count ?? 0}`],
       ['Triggers / files / cache / tables', `${report.database?.triggers_count ?? 0} / ${report.database?.files_count ?? 0} / ${report.database?.cache_entries_count ?? 0} / ${report.database?.data_tables_count ?? 0}`],

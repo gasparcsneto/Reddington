@@ -399,6 +399,25 @@ fn decode_json(raw: &str) -> Value {
     serde_json::from_str(raw).unwrap_or(Value::Null)
 }
 
+/// A run's prompt as its checkpoint's summary: cut to what a summary holds,
+/// without control characters, and with nothing that reads as a credential.
+fn node_summary(prompt: &str) -> Option<String> {
+    let mut summary = String::new();
+    for character in crate::workspace_knowledge::redact_secrets(prompt.trim()).chars() {
+        if character.is_control() && character != '\n' && character != '\t' {
+            continue;
+        }
+        if summary.len() + character.len_utf8() > MAX_SUMMARY {
+            break;
+        }
+        summary.push(character);
+    }
+    (!summary.trim().is_empty()
+        && valid_text(&summary, MAX_SUMMARY, true)
+        && !contains_secret_material(&summary))
+    .then_some(summary)
+}
+
 fn redacted_json(value: Option<Value>) -> Value {
     redact_value(&value.unwrap_or_else(|| json!({})))
 }
@@ -996,6 +1015,36 @@ impl SqliteStore {
             return Ok(output);
         }
         let (provider_id, agent_profile_id) = infer_binding(workflow);
+        // A node that checkpoints on every run would fill the instance's
+        // allowance and then fail every run after that. At the limit it
+        // replaces the oldest checkpoint this same node made.
+        let held: i64 =
+            self.connection
+                .query_row("SELECT COUNT(*) FROM session_checkpoints", [], |row| {
+                    row.get(0)
+                })?;
+        if held >= MAX_CHECKPOINTS {
+            let oldest: Option<String> = self
+                .connection
+                .query_row(
+                    "SELECT c.id FROM session_checkpoints c
+                     WHERE c.workflow_id=?1 AND c.active_node_id=?2 AND c.run_id IS NOT NULL
+                       AND NOT EXISTS(SELECT 1 FROM session_checkpoints k WHERE k.parent_checkpoint_id=c.id)
+                     ORDER BY c.created_ms, c.id LIMIT 1",
+                    params![workflow.id, node.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(oldest) = oldest {
+                self.connection
+                    .execute("DELETE FROM session_checkpoints WHERE id=?1", [&oldest])?;
+                output.insert("checkpoint_replaced".into(), json!(oldest));
+            }
+        }
+        // What the run carries is stored as it can be stored: a long prompt
+        // is cut and a text that reads as a credential is redacted. Either
+        // used to fail the step.
+        let carried = redact_value(&json!(claim.input));
         let created = self.create_session_checkpoint(
             CheckpointDraft {
                 label: binding.label.clone(),
@@ -1009,14 +1058,14 @@ impl SqliteStore {
                 classification: None,
                 locality: None,
                 permission_mode: Some(crate::permission::effective_mode(workflow, node)),
-                state: Some(json!(claim.input)),
-                variables: Some(json!(claim.input)),
+                state: Some(carried.clone()),
+                variables: Some(carried),
                 memory_keys: binding.memory_keys.clone(),
                 chat_summary: claim
                     .input
                     .get("prompt")
                     .and_then(Value::as_str)
-                    .map(ToOwned::to_owned),
+                    .and_then(node_summary),
                 parent_checkpoint_id: None,
             },
             now,
@@ -1165,5 +1214,23 @@ mod tests {
         assert!(handoff.validate().is_err());
         handoff.target_classification = Some(Classification::Abliterated);
         handoff.validate().unwrap();
+    }
+
+    #[test]
+    fn a_run_prompt_becomes_a_summary_that_can_be_stored() {
+        let long = format!(
+            "{}\r\nsend Bearer abcdefghijklmnopqrstuvwxyz012345 {}",
+            "é".repeat(3_000),
+            "x".repeat(3_000)
+        );
+        let summary = node_summary(&long).expect("a summary");
+        assert!(summary.len() <= MAX_SUMMARY);
+        assert!(summary.starts_with("ééé"));
+        assert!(!summary.contains('\r'));
+        assert!(!summary.contains("abcdefghijklmnopqrstuvwxyz012345"));
+        assert!(valid_text(&summary, MAX_SUMMARY, true));
+        assert!(!contains_secret_material(&summary));
+        assert_eq!(node_summary("  \u{7} "), None);
+        assert_eq!(node_summary("plain").as_deref(), Some("plain"));
     }
 }

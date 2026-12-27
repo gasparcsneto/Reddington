@@ -248,6 +248,14 @@ impl SqliteStore {
             })?;
             for row in telemetry_rows {
                 let (kind, status, duration_ms, provider_id, model_class, output, model_id) = row?;
+                // A node on a branch that was not taken did not run.
+                if status == "skipped" {
+                    continue;
+                }
+                // A compare node's candidates are counted below, one call
+                // each: its own row would count the winner a second time,
+                // with the time all candidates took together.
+                let provider_id = provider_id.filter(|_| kind != "compare");
                 let node = node_kinds.entry(kind).or_default();
                 node.invocations += 1;
                 node.latency_sum += duration_ms;
@@ -305,17 +313,18 @@ impl SqliteStore {
                 let entry = providers
                     .entry((provider_id, model_id.clone()))
                     .or_default();
-                if entry.invocations == 0 {
-                    entry.invocations += 1;
-                    entry.latency_sum += latency_ms;
-                    if status == "ok" || status == "planned" {
-                        entry.successes += 1;
-                    }
-                    match model_class.as_deref() {
-                        Some("abliterated") => entry.abliterated += 1,
-                        Some("standard") => entry.standard += 1,
-                        _ => {}
-                    }
+                // Every candidate of every comparison was a call. Only the
+                // first used to be counted, and only for a provider with no
+                // other call.
+                entry.invocations += 1;
+                entry.latency_sum += latency_ms;
+                if status == "ok" || status == "planned" {
+                    entry.successes += 1;
+                }
+                match model_class.as_deref() {
+                    Some("abliterated") => entry.abliterated += 1,
+                    Some("standard") => entry.standard += 1,
+                    _ => {}
                 }
                 if winner == 1 {
                     entry.arena_wins += 1;

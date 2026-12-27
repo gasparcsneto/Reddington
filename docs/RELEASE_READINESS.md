@@ -94,8 +94,10 @@ are not the result of a call carry `simulated: true`. Still open:
 - **Agent panel model `deterministic-local`** records the turn and answers
   "Recorded locally: …" by design; it is named as such in the model list.
   Registered providers cannot be chosen there (the chat threads can).
-- **System health** does not look at whether any worker is alive or any model
-  provider answers; the self-check's own lines were made real in Phase 68.
+- **System health** (fixed in Phase 72 for workers): it is degraded, with the
+  reason, when steps wait and no worker is alive, and counts the providers
+  that could be called. It still does not call a model provider to see whether
+  it answers.
 - **Media node**: the modes `extract_text`, `parse_table` and `vision_payload`
   do the same thing. The Docker image installs `pdftotext` since Phase 70, but
   the image was not built in that change.
@@ -128,6 +130,20 @@ are not the result of a call carry `simulated: true`. Still open:
   the Default workspace. A public upload endpoint with a quota is a design
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
+
+### Recorded in Phase 72 and not fixed
+- A run keeps the input it was started with as it was given, a credential typed
+  into it included (`runs.input`, `steps.output`). The checkpoint node now
+  redacts what it copies; the run's own record is not changed. Do not put keys
+  in a run's input: name an environment variable instead.
+- A checkpoint node at the instance's limit of 512 replaces only the oldest
+  checkpoint that same node made. With none of its own, the step still fails.
+- Analytics count a compare candidate as a call whether or not its provider
+  answered, and count nothing for a node that was skipped; counts shown before
+  this change for the same history are different.
+- A backup placed by copying (a file system without hard links) is not placed
+  in one step: a crash during the copy can leave a partial file, which
+  `verify` refuses.
 
 ### Found by the review of the engine and not fixed
 

@@ -35,6 +35,7 @@ export function credentialProfiles({ request, scoped, message }) {
     }
     await request(scoped('/api/credentials'), payload)
     await refresh()
+    redraw(false)
     message(`Saved credential profile ${payload.name}.`)
   }
 
@@ -61,6 +62,26 @@ export function credentialProfiles({ request, scoped, message }) {
   async function removeProfile(id) {
     await request(`/api/credentials/${id}`, undefined, 'DELETE')
     await refresh()
+    redraw(true)
+  }
+
+  // Draws the list again where it is shown. It used to keep showing a profile that had just
+  // been deleted, and not the one just saved, until the tab was opened again.
+  function redraw(keepForm) {
+    const host = state.host
+    const form = byId('credential-create-form')
+    if (!host?.isConnected || !form || !host.contains(form)) return
+    const typed = keepForm
+      ? [...form.querySelectorAll('input, select')].map(field => [field.id, field.value])
+      : []
+    const open = keepForm && !form.hidden
+    renderExplorer(host)
+    for (const [id, value] of typed) {
+      const field = byId(id)
+      if (field) field.value = value
+    }
+    const drawn = byId('credential-create-form')
+    if (drawn && open) drawn.hidden = false
   }
 
   function fillInspectorSelects() {
@@ -109,6 +130,7 @@ export function credentialProfiles({ request, scoped, message }) {
   }
 
   function renderExplorer(host) {
+    state.host = host
     host.replaceChildren()
     const toolbar = document.createElement('div')
     toolbar.className = 'credential-toolbar'
