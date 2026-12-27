@@ -34,11 +34,11 @@ class Phase114Contract(unittest.TestCase):
         for begin, end in [("async fn update_session", "async fn delete_session"),
                            ("async fn delete_session", "struct HarnessAdmission")]:
             handler = body(chat, begin, end)
-            self.assertLess(handler.index("db("), handler.index("harness_api::running"))
+            self.assertLess(handler.index("db("), handler.index("harness_api::busy"))
         harness = read("src/harness_api.rs")
         mode = body(harness, "async fn set_mode", "struct AnswerBody")
-        self.assertLess(mode.index("db(store"), mode.index("running(&id)"))
-        self.assertLess(mode.index("running(&id)"), mode.index("store.set_harness_mode"))
+        self.assertLess(mode.index("db(store"), mode.index("busy(&id)"))
+        self.assertLess(mode.index("busy(&id)"), mode.index("store.set_harness_mode"))
         sandbox = read("src/sandbox_api.rs")
         self.assertGreaterEqual(sandbox.count("harness_api::maintenance("), 2)
         self.assertIn("current != expected", sandbox)

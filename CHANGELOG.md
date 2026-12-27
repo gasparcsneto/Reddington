@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 68.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Explicit FIFO of ACP follow-up prompts (Phase 118)
+- When a background ACP turn is active, queue bounded text prompts for ordinary detached admission in FIFO order. Pending entries block overtaking and thread/sandbox changes; cancellation and original-login revocation are enforced. Queue state is process-local; the actual turn receipt is durable. No automatic retry, restart replay, reorder/edit, steering, schema or dependency change.
+
 ### Bounded active ACP event replay (Phase 117)
 - Reconnecting Studio clients can read a sequenced, bounded in-memory suffix of scrubbed live ACP events for the matching background turn. Gaps are visible; the final persisted transcript remains authoritative. No disk event journal, no replay after settlement or restart, and no schema or dependency change.
 

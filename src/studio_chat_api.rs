@@ -154,7 +154,7 @@ async fn update_session(
     operator(&access, &identity)?;
     Ok(Json(
         db(store, move |store| {
-            if crate::harness_api::running(&id) {
+            if crate::harness_api::busy(&id) {
                 return Err(Error::Conflict(
                     "a harness turn is running in this thread; change the thread between turns"
                         .into(),
@@ -175,9 +175,9 @@ async fn delete_session(
     operator(&access, &identity)?;
     let thread = id.clone();
     db(store.clone(), move |store| {
-        if crate::harness_api::running(&id) {
+        if crate::harness_api::busy(&id) {
             return Err(Error::Conflict(
-                "a harness turn is running in this thread; stop it before deleting the thread"
+                "a harness turn or queued prompt is active; stop or cancel it before deleting the thread"
                     .into(),
             ));
         }
@@ -222,6 +222,7 @@ async fn admit_user_message(
     id: &str,
     draft: ChatMessageDraft,
     streaming: bool,
+    queued: Option<crate::harness_api::queue::Claim>,
 ) -> ApiResult<AdmittedMessage> {
     let id = id.to_owned();
     let background = draft.background;
@@ -234,6 +235,11 @@ async fn admit_user_message(
         if crate::harness_api::running(&id) {
             return Err(Error::Conflict(
                 "a harness turn is already running in this thread; stop it or wait for it".into(),
+            ));
+        }
+        if queued.is_none() && crate::harness_api::queue::pending(&id) {
+            return Err(Error::Conflict(
+                "this thread has queued prompts; wait or cancel them first".into(),
             ));
         }
         let session = store.chat_session(&id)?;
@@ -252,6 +258,12 @@ async fn admit_user_message(
                 "background turns require an enabled ACP provider and the streaming endpoint"
                     .into(),
             ));
+        }
+        if let Some(claim) = queued.as_ref() {
+            let mode = store
+                .harness_thread(&id)?
+                .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
+            crate::harness_api::queue::validate(&id, claim, provider.as_ref(), &mode)?;
         }
         let harness = match provider {
             Some(provider) => Some(HarnessAdmission {
@@ -315,7 +327,7 @@ async fn post_message(
         attachments,
         harness,
         ..
-    } = admit_user_message(store.clone(), &id, draft, false).await?;
+    } = admit_user_message(store.clone(), &id, draft, false, None).await?;
 
     let (reply, run_id, traces, provider_id, model_id) = if let Some(admission) = &harness {
         (
@@ -784,6 +796,35 @@ async fn stream_message(
     draft: ChatMessageDraft,
     access: Access,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    let admitted = admit_user_message(store.clone(), &id, draft, true, None).await?;
+    Ok(start_admitted(store, id, admitted, access))
+}
+
+/// Internal queue driver only: the claim is never accepted from an HTTP
+/// body. Admission still creates the ordinary user row and durable receipt.
+pub(crate) async fn launch_queued(
+    store: Store,
+    id: String,
+    claim: crate::harness_api::queue::Claim,
+) -> ApiResult<String> {
+    let access = claim.access.clone();
+    let draft = ChatMessageDraft {
+        content: claim.content.clone(),
+        attachments: None,
+        background: true,
+    };
+    let admitted = admit_user_message(store.clone(), &id, draft, true, Some(claim)).await?;
+    let user = admitted.user.id.clone();
+    drop(start_admitted(store, id, admitted, access));
+    Ok(user)
+}
+
+fn start_admitted(
+    store: Store,
+    id: String,
+    admitted: AdmittedMessage,
+    access: Access,
+) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let AdmittedMessage {
         session,
         user,
@@ -792,7 +833,7 @@ async fn stream_message(
         mut harness,
         receipt,
         background,
-    } = admit_user_message(store.clone(), &id, draft, true).await?;
+    } = admitted;
     let user_message_id = user.id.clone();
     let mut handle = token_streams::register();
     if let Some(admission) = &mut harness {
@@ -901,7 +942,7 @@ async fn stream_message(
         drop(harness);
         let _ = sender.send(last).await;
     });
-    Ok(token_streams::sse(receiver, access))
+    token_streams::sse(receiver, access)
 }
 
 async fn fork_session(

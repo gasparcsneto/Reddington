@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 91 | 19 | 57 | 12 | 3 | 0 |
-| Cloudroom | 59 | 4 | 32 | 19 | 4 | 0 |
+| Cloudroom | 59 | 4 | 33 | 18 | 4 | 0 |
 | Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
-| Total | 240 | 42 | 130 | 58 | 9 | 1 |
+| Total | 240 | 42 | 131 | 57 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -181,7 +181,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Recording of each harness's native session (journal, snapshots) | Partial | `src/studio_chat.rs`, `src/harness.rs`, `src/harness_turns.rs` | The thread stores the reply and its tool calls, and the harness reopens its own session (`session/load`); Phase 115 adds durable ACP attempt receipts and interrupted-state recovery; Phase 116 keeps opted-in turns running after browser disconnect, with pending permissions and final transcript available on return; Phase 117 provides a bounded active event window only; still no durable native-history journal or snapshots |
 | Teleport of a running session between computer and cloud | Missing | — | Reddington prepares target handoff metadata (`src/session_checkpoints.rs`); Phase 86 (`src/workflow_checkpoint_resume.rs`) continues a deliberately stopped linear workflow locally on its pinned revision, not a running harness or provider transfer |
 | Live event stream that resumes by sequence | Partial | `src/studio_live_api.rs`, `src/studio_chat_api.rs` | Live API SSE supports `Last-Event-ID`; Phase 116: opted-in ACP turns can outlive a browser connection; Phase 117: `src/harness_api.rs` exposes a bounded in-memory sequence window and gap for the matching active turn, with live text preview in `web/cloudroom-chat.js`; no event replay after settlement or restart |
-| Prompt queue while busy (edit, reorder, cancel) and steering a running turn | Missing | — | Phase 114 rejects a concurrent ACP send before writing the user message; neither queue nor steering exists yet |
+| Prompt queue while busy (edit, reorder, cancel) and steering a running turn | Partial | `src/harness_queue.rs`, `src/studio_chat_api.rs`, `web/cloudroom-chat.js` | Phase 118: bounded process-local FIFO for opted-in background ACP turns; actual admission, pending cancellation and origin revocation, no overtaking; no restart survival, edit, reorder or steering |
 | Interrupt a turn | Has | `src/token_streams.rs` | Stream cancel and run cancel stop the model call |
 | Idle sleep, wake and crash recovery of agent processes | Partial | `src/queue_workers.rs` | Steps of dead workers are reclaimed; no long-lived agent process to resume |
 | Compact, rewind, fork | Partial | `src/studio_chat.rs` | Fork from a message; no compaction, no in-place rewind |

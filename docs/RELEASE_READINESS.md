@@ -682,3 +682,30 @@ when the reservation ends (including server restart). No terminal history
 replay, native harness journal, queue, new dependency or schema change.
 The real-server smoke uses a stand-in ACP peer to test a reconnect, monotonic
 cursor, expired and wrong-turn refusal, eviction and settled transcript.
+
+## Phase 118 — FIFO of explicit ACP follow-up prompts
+
+While an opted-in background ACP turn or its queue is active, an editor or
+owner can submit a text-only follow-up at
+`POST /api/chat/sessions/{id}/harness/queue` with `{ "content": "..." }`.
+The request returns 202 with a queue ID, not a chat message or completed run.
+A single driver per thread admits prompts in order through the ordinary
+streamed ACP admission and durable receipt transaction. No ordinary send can
+overtake pending prompts; permission-mode changes, thread changes/deletion
+and chat sandbox maintenance are fenced until the queue is empty.
+The original login and audit actor remain attached to an item; expiry or
+revocation removes it before launch. Provider/harness identity and permission
+mode are checked again; an unsuccessful admission is reported, never retried
+automatically. An editor may cancel their own waiting items, an owner any
+waiting item; an item already being admitted must be stopped through its turn.
+The queue supports up to eight pending prompts of 8 KiB per thread, 64 thread
+queues, and eight recent admission/cancellation/failure records per queue;
+idle queues may be evicted. Queue text and authority live only in process
+memory, with no new persisted secrets, automatic replay, restart survival,
+attachment support, editing, reordering or steering. The Studio offers
+Queue prompt next to Stop and shows pending items and cancellation outcomes.
+An admitted item is not proof of successful execution; its ordinary turn
+receipt and transcript remain authoritative. No schema or dependency change.
+The real-server smoke exercises FIFO, actual user/reply rows, cancelled and
+revoked prompts, competing direct send and mode change, and queue cleanup
+against the stand-in ACP peer, not a real provider account.

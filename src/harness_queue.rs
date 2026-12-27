@@ -1,0 +1,449 @@
+//! Bounded, process-local FIFO of explicitly requested ACP follow-up turns.
+//! A queued prompt is not a chat message until the ordinary admission commits.
+use super::{background_running, harness_of, operator, running};
+use crate::identity::{self, Access};
+use crate::{ApiResult, Store, db, now_ms};
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::StatusCode;
+use axum::routing::{delete, get};
+use axum::{Extension, Json, Router};
+use reddington::access_roles::StudioRole;
+use reddington::model::Error;
+use reddington::model_providers::{ModelProvider, ProviderKind, contains_secret_material};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+const MAX_THREADS: usize = 64;
+const MAX_PENDING: usize = 8;
+const MAX_RECENT: usize = 8;
+const MAX_PROMPT: usize = 8 * 1024;
+
+pub(super) fn routes() -> Router<Store> {
+    Router::new()
+        .route(
+            "/api/chat/sessions/{id}/harness/queue",
+            get(read)
+                .post(enqueue)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
+            "/api/chat/sessions/{id}/harness/queue/{item}",
+            delete(cancel),
+        )
+}
+
+#[derive(Clone)]
+pub(crate) struct Claim {
+    id: String,
+    pub(crate) content: String,
+    pub(crate) access: Access,
+    actor: (String, String),
+    provider_id: String,
+    harness_id: String,
+    permission_mode: String,
+    created_ms: i64,
+    starting: bool,
+}
+
+impl Claim {
+    fn view(&self) -> Value {
+        json!({
+            "id": self.id,
+            "content": self.content,
+            "by": self.actor.0,
+            "created_ms": self.created_ms,
+            "state": if self.starting {"starting"} else {"queued"},
+        })
+    }
+}
+
+#[derive(Default)]
+struct ThreadQueue {
+    items: VecDeque<Claim>,
+    recent: VecDeque<Value>,
+    driver: bool,
+    touched_ms: i64,
+}
+
+impl ThreadQueue {
+    fn record(
+        &mut self,
+        item: &Claim,
+        state: &str,
+        message_id: Option<&str>,
+        reason: Option<&str>,
+    ) {
+        if self.recent.len() == MAX_RECENT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(json!({
+            "id": item.id,
+            "by": item.actor.0,
+            "state": state,
+            "message_id": message_id,
+            "reason": reason,
+        }));
+        self.touched_ms = now_ms();
+    }
+
+    fn prune_revoked(&mut self) {
+        let mut kept = VecDeque::new();
+        while let Some(item) = self.items.pop_front() {
+            if !item.starting && !item.access.active() {
+                self.record(
+                    &item,
+                    "cancelled",
+                    None,
+                    Some("the original login expired or was revoked"),
+                );
+            } else {
+                kept.push_back(item);
+            }
+        }
+        self.items = kept;
+    }
+
+    fn view(&self, access: &Access) -> Value {
+        let role = access.studio_role();
+        json!({
+            "items": self.items.iter().map(|item| {
+                let mut value = item.view();
+                value["can_cancel"] = json!(!item.starting && access.active()
+                    && (role == Some(StudioRole::Owner)
+                        || (role == Some(StudioRole::Editor) && access.actor() == item.actor.0)));
+                value
+            }).collect::<Vec<_>>(),
+            "recent": self.recent,
+            "driver": self.driver,
+            "capacity": MAX_PENDING,
+            "persistent": false,
+        })
+    }
+}
+
+fn queues() -> &'static Mutex<HashMap<String, ThreadQueue>> {
+    static QUEUES: OnceLock<Mutex<HashMap<String, ThreadQueue>>> = OnceLock::new();
+    QUEUES.get_or_init(Default::default)
+}
+
+pub(crate) fn pending(thread: &str) -> bool {
+    queues()
+        .lock()
+        .unwrap()
+        .get(thread)
+        .is_some_and(|queue| !queue.items.is_empty())
+}
+
+pub(super) fn view(thread: &str, access: &Access) -> Value {
+    queues().lock().unwrap().get(thread).map_or_else(
+        || ThreadQueue::default().view(access),
+        |queue| queue.view(access),
+    )
+}
+
+/// Called only for a deleted thread, after the deletion has refused pending
+/// entries. No retained queue content or authority belongs to that thread now.
+pub(super) fn forget(thread: &str) {
+    queues().lock().unwrap().remove(thread);
+}
+
+fn push(thread: &str, item: Claim) -> Result<(Value, bool), Error> {
+    let mut queues = queues().lock().unwrap();
+    if !queues.contains_key(thread) && queues.len() >= MAX_THREADS {
+        let idle = queues
+            .iter()
+            .filter(|(_, queue)| !queue.driver && queue.items.is_empty())
+            .min_by_key(|(_, queue)| queue.touched_ms)
+            .map(|(id, _)| id.clone());
+        if let Some(id) = idle {
+            queues.remove(&id);
+        } else {
+            return Err(Error::Conflict(
+                "too many active harness prompt queues".into(),
+            ));
+        }
+    }
+    let queue = queues.entry(thread.to_owned()).or_default();
+    if queue.items.len() >= MAX_PENDING {
+        return Err(Error::Conflict("this harness prompt queue is full".into()));
+    }
+    let view = item.view();
+    queue.items.push_back(item);
+    queue.touched_ms = now_ms();
+    let start = !queue.driver;
+    queue.driver = true;
+    Ok((view, start))
+}
+
+/// Admission runs under the store lock, just like an ordinary send. The
+/// queue head stays fenced through message insertion; only this internal
+/// claim may pass ahead of other queued requests.
+pub(crate) fn validate(
+    thread: &str,
+    claim: &Claim,
+    provider: Option<&ModelProvider>,
+    permission_mode: &str,
+) -> Result<(), Error> {
+    let queues = queues().lock().unwrap();
+    let first = queues.get(thread).and_then(|queue| queue.items.front());
+    if !first.is_some_and(|first| first.starting && first.id == claim.id) {
+        return Err(Error::Conflict(
+            "the queued prompt is no longer first".into(),
+        ));
+    }
+    if !claim.access.active() {
+        return Err(Error::Forbidden);
+    }
+    if !provider.is_some_and(|provider| {
+        provider.enabled
+            && provider.id == claim.provider_id
+            && provider.harness.as_deref() == Some(claim.harness_id.as_str())
+    }) || permission_mode != claim.permission_mode
+    {
+        return Err(Error::Conflict(
+            "the queued prompt's provider or permission mode changed".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// One driver per thread, not one executor per prompt. Keep the queue head
+/// present until admission succeeds or is refused. We never retry a prompt
+/// after an uncertain admission; the durable turn receipt, if any, owns it.
+async fn drain(store: Store, thread: String) {
+    loop {
+        let active = running(&thread);
+        let claim = {
+            let mut queues = queues().lock().unwrap();
+            let Some(queue) = queues.get_mut(&thread) else {
+                return;
+            };
+            queue.prune_revoked();
+            if queue.items.is_empty() {
+                queue.driver = false;
+                return;
+            }
+            if active {
+                None
+            } else {
+                let first = queue.items.front_mut().expect("nonempty queue");
+                first.starting = true;
+                Some(first.clone())
+            }
+        };
+        let Some(claim) = claim else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let result = crate::REQUEST_ACTOR
+            .scope(
+                claim.actor.clone(),
+                crate::studio_chat_api::launch_queued(store.clone(), thread.clone(), claim.clone()),
+            )
+            .await;
+        let mut queues = queues().lock().unwrap();
+        if let Some(queue) = queues.get_mut(&thread)
+            && queue
+                .items
+                .front()
+                .is_some_and(|item| item.id == claim.id && item.starting)
+        {
+            queue.items.pop_front();
+            match result {
+                Ok(message) => queue.record(&claim, "admitted", Some(&message), None),
+                Err(error) => {
+                    let (state, reason) = if matches!(error.0, Error::Forbidden) {
+                        ("cancelled", "the original login expired or was revoked")
+                    } else {
+                        (
+                            "failed",
+                            "the queued prompt was not admitted; check the thread before submitting again",
+                        )
+                    };
+                    queue.record(&claim, state, None, Some(reason));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueBody {
+    content: String,
+}
+
+fn valid_prompt(content: &str) -> bool {
+    !content.is_empty()
+        && content.len() <= MAX_PROMPT
+        && !content
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+        && !contains_secret_material(content)
+}
+
+async fn enqueue(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(thread): Path<String>,
+    Json(body): Json<QueueBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = operator(&access, &identity)?;
+    let role = access.studio_role().ok_or(Error::Forbidden)?;
+    let content = body.content.trim().to_owned();
+    if !valid_prompt(&content) {
+        return Err(Error::Invalid(
+            "queued prompt is empty, too large or contains secret material".into(),
+        )
+        .into());
+    }
+    let (queued, start) = db(store.clone(), {
+        let thread = thread.clone();
+        move |store| {
+            if !access.active() || role < StudioRole::Editor {
+                return Err(Error::Forbidden);
+            }
+            if !background_running(&thread) && !pending(&thread) {
+                return Err(Error::Conflict(
+                    "queue a prompt only while a background harness turn or its queue is active"
+                        .into(),
+                ));
+            }
+            let session = store.chat_session(&thread)?;
+            let provider = session
+                .provider_id
+                .as_ref()
+                .filter(|_| session.mode == "direct_model")
+                .and_then(|id| store.model_provider(id).ok())
+                .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
+                .ok_or_else(|| Error::Invalid("this thread has no enabled ACP provider".into()))?;
+            let definition = harness_of(&provider)?;
+            let mode = store
+                .harness_thread(&thread)?
+                .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let now = now_ms();
+            push(
+                &thread,
+                Claim {
+                    id: format!("queued-{now}-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+                    content,
+                    access,
+                    actor: (actor, role.as_str().to_owned()),
+                    provider_id: provider.id,
+                    harness_id: definition.id.clone(),
+                    permission_mode: mode,
+                    created_ms: now,
+                    starting: false,
+                },
+            )
+        }
+    })
+    .await?;
+    if start {
+        tokio::spawn(drain(store, thread));
+    }
+    Ok((StatusCode::ACCEPTED, Json(queued)))
+}
+
+async fn read(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(thread): Path<String>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    db(store, move |store| {
+        store.chat_session(&thread)?;
+        Ok(view(&thread, &access))
+    })
+    .await
+    .map(Json)
+}
+
+async fn cancel(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((thread, id)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let actor = operator(&access, &identity)?;
+    let owner = access.studio_role() == Some(StudioRole::Owner);
+    db(store, move |store| {
+        store.chat_session(&thread)?;
+        if !access.active() {
+            return Err(Error::Forbidden);
+        }
+        let mut queues = queues().lock().unwrap();
+        let queue = queues.get_mut(&thread).ok_or(Error::NotFound)?;
+        let index = queue
+            .items
+            .iter()
+            .position(|item| item.id == id)
+            .ok_or(Error::NotFound)?;
+        let item = &queue.items[index];
+        if !owner && item.actor.0 != actor {
+            return Err(Error::Forbidden);
+        }
+        if item.starting {
+            return Err(Error::Conflict(
+                "the queued prompt is being admitted; stop its turn once started".into(),
+            ));
+        }
+        let item = queue.items.remove(index).expect("matching queue item");
+        queue.record(&item, "cancelled", None, Some("cancelled before admission"));
+        Ok(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn bounded_fifo_prunes_revocation_and_rejects_overtaking() {
+        let revoked = Arc::new(AtomicBool::new(false));
+        let make = |n| Claim {
+            id: format!("item-{n}"),
+            content: "hello".into(),
+            access: Access::for_test(revoked.clone()),
+            actor: ("test-owner".into(), "owner".into()),
+            provider_id: "provider".into(),
+            harness_id: "fixture".into(),
+            permission_mode: "manual".into(),
+            created_ms: 1,
+            starting: false,
+        };
+        let thread = "chat-0000000000000118";
+        assert!(push(thread, make(0)).unwrap().1);
+        for n in 1..MAX_PENDING {
+            assert!(!push(thread, make(n)).unwrap().1);
+        }
+        assert!(push(thread, make(MAX_PENDING)).is_err());
+        assert!(pending(thread));
+        assert!(validate(thread, &make(1), None, "manual").is_err());
+        revoked.store(true, Ordering::SeqCst);
+        {
+            let mut queues = queues().lock().unwrap();
+            let queue = queues.get_mut(thread).unwrap();
+            assert_eq!(queue.items[0].id, "item-0");
+            queue.prune_revoked();
+            assert!(queue.items.is_empty());
+            assert_eq!(queue.recent.len(), MAX_PENDING);
+        }
+        forget(thread);
+        assert!(!pending(thread));
+        assert!(!valid_prompt(""));
+        assert!(!valid_prompt("a\0b"));
+        assert!(!valid_prompt(&"a".repeat(MAX_PROMPT + 1)));
+    }
+}
