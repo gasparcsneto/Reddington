@@ -850,7 +850,9 @@ mod tests {
             store.run_workspace_routine("mismatch", "manual", Payload::new(), 11),
             Err(Error::Conflict(_))
         ));
-        let history = store.list_workspace_routine_runs("mismatch", 10, 12).unwrap();
+        let history = store
+            .list_workspace_routine_runs("mismatch", 10, 12)
+            .unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].status, "blocked");
         assert!(history[0].run_id.is_none());
@@ -863,7 +865,10 @@ mod tests {
             .run_workspace_routine("matching", "manual", Payload::new(), 14)
             .unwrap();
         assert!(admitted.run_id.is_some());
-        assert_eq!(store.revision("pinned-mode", None).unwrap().revision, revision);
+        assert_eq!(
+            store.revision("pinned-mode", None).unwrap().revision,
+            revision
+        );
     }
 
     #[test]
