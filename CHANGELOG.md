@@ -20,6 +20,7 @@ Each phase landed as one pull request with its own smoke test in
 ### Keep inline media extraction previews out of the vault (Phase 93)
 - Inline media tests now use the same bounded extraction and redaction without saving a file or ingesting knowledge. Inline results are marked `preview_only`, with no reusable file id, attachment or image URL. Image preview metadata still requires a recognized MIME-matching header. Existing file-id tests, explicit uploads and workflow media execution remain unchanged.
 - Inline extraction runs off the shared store lock with at most two simultaneous previews. Excess calls are refused rather than queued. No schema change.
+- Browser qualification exposed a late Audit response overwriting Checkpoints. Audit now paints only its active tab and latest request; the browser audit deliberately delays the response across the tab switch.
 
 ### Roll back cache and table inspector previews (Phase 92)
 - Cache and data-table node test routes now use a real SQL-only transaction, rolled back after computing the result (including on failure). No rows, cache invalidations, hit counts, expiry purges or auto-created tables persist from a preview. The response reports `test_mode: preview`; explicit `apply: true` retains the legacy live behavior. The inspector always asks for a preview. Workflows, CLI and direct table/cache operations remain unchanged. Media uploads are outside the SQL-only preview scope.
@@ -76,6 +77,13 @@ Each phase landed as one pull request with its own smoke test in
 - Every other workflow (a node after the model node, another output field, an output schema, a condition, a switch, an error branch) answers in one frame at the end, as before.
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
+
+### A time ceiling for a run (Phase 103)
+- `limits.max_seconds` (1 to 604,800) and **Max seconds / run** in the editor: how long one run may take from when it is asked for until it ends, waits included. `REDDINGTON_RUN_MAX_SECONDS` sets it for every run; the lower value applies. Off by default.
+- A run past its time is stopped wherever it stands: at the queue, asleep in a wait node, waiting for a person, or in the middle of a step, whose call is dropped. The step carries `run_limit_time` and the run is dead-lettered like any failed run.
+- Checked once a second by the server, by `reddington worker` and by `reddington run`. The n8n converter carries `settings.executionTimeout` over.
+- A model call that is dropped because its run was cancelled or stopped at its time ceiling is now counted in the run's spend: the prompt sent, and for an `llm` node the text received by then. Before, a call in progress when a run was cancelled was not counted.
+- `protection.run_limits` in `/api/system/health` gains `max_seconds`. No schema or SQLite change.
 
 ### Date functions of expressions in a time zone (Phase 83)
 - New expression function `date_in: "zone"`: the same moment on the clock of a time zone or offset (`{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`). `date_add` takes a zone as a third value and then keeps the time of day on that zone's clock across a change of clock. 34 functions.

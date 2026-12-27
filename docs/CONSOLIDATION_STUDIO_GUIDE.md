@@ -825,6 +825,27 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 103: a time ceiling for a run
+
+No schema change and no SQLite change. The rule is in `src/run_limits.rs`; `limits` gains `max_seconds`.
+
+Next to the three ceilings of Phase 52, the editor has **Max seconds / run**: how long one run of the workflow may take, from when it is asked for until it ends.
+
+```json
+"limits": { "max_seconds": 900 }
+```
+
+- **What counts.** Wall-clock time since the run was admitted: time in a wait node, waiting for a person's answer or approval, a retry's pause and time in a busy queue all count. 1 to 604,800 seconds (seven days). Empty: no ceiling.
+- **What happens at the ceiling.** The run is stopped wherever it stands. A step being worked on is settled with `run_limit_time` and its call (a model, an HTTP request, a tool) is dropped; the rest of the run is cancelled, with its waits, human tasks, approval gates and sub-workflow runs. The run is dead-lettered like any failed run: it is in the dead-letter queue, its error workflow runs, and the run pill shows "stopped at time ceiling".
+- **How exact.** The check runs once a second, and a worker notices a stopped run within a third of a second: a run ends up to about a second and a half after its ceiling.
+- **For every run.** `REDDINGTON_RUN_MAX_SECONDS` sets the ceiling for all workflows; the lower of the two applies. `GET /api/runs/{id}/limits` and `protection.run_limits` in `/api/system/health` show it.
+- **Headless and separate workers.** `reddington run` and `reddington worker` check it too. `--timeout` of `reddington run` is unchanged: it cancels the run (exit code 2); the ceiling fails it (exit code 1).
+- **From n8n.** The converter carries a workflow's `settings.executionTimeout` over as `limits.max_seconds` (above seven days it is lowered and listed as pending).
+- A replay is a new run with its own clock.
+- **Spend of a dropped call.** A model call in progress when its run is stopped, or cancelled, is counted in the run's spend: the prompt that was sent and, for an `llm` node, the text received by then. For the other nodes that call models (`agent`, `crew`, `router`, `compare`, `loop`) the dropped call counts with its prompt only. Before this phase such a call was not counted at all.
+
+Compared with n8n: n8n's "Timeout Workflow" setting stops an execution after a time. Here time spent waiting counts as well, and an instance-wide ceiling cannot be raised by a workflow.
+
 ## Phase 52 run ceilings and the release gate
 
 SQLite `user_version` becomes 61 (a table for what each step spent on model calls, and two columns for the release gate); workflows stay on `schema-26`. Details and tests: section 9 of `docs/OPERATIONAL_PROTECTION.md`.

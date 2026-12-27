@@ -260,12 +260,16 @@ Cost: with no keep time set, none. With one set, each janitor pass runs one inde
 | `REDDINGTON_RUN_MAX_TOKENS` | 1–10,000,000,000 | Model tokens, prompt plus completion |
 | `REDDINGTON_RUN_MAX_COST_CENTS` | 1–100,000,000 | Estimated model cost, in US cents |
 | `REDDINGTON_RUN_MAX_STEPS` | 1–100,000 | Step executions, retries included |
+| `REDDINGTON_RUN_MAX_SECONDS` | 1–604,800 | Seconds from when the run is asked for until it ends, waits included (Phase 103; in a workflow, `limits.max_seconds`) |
 
 **Where they are enforced** (`src/run_limits.rs`). Both checks are plain arithmetic in Rust; no model is asked anything.
 
 - *At the model call.* Every call goes through `workflow_model::dispatch` or `dispatch_stream`. Inside a workflow step these ask the step's meter first. A call whose prompt would pass the token ceiling, or that comes after the cost ceiling was reached, is refused with `Failure::LimitExceeded` and never reaches the provider. The meter starts from what the run, sub-workflows included, had spent when the step was handed out.
 - *At the queue.* A step that calls models is not handed out once its run is at the token or cost ceiling; no step is handed out at the step ceiling. A step in which a call was refused settles as a stopped run whatever the node returned: an agent that falls back to a local reply, or a router that tries its next provider, cannot turn a refusal into a success. A stopped run is dead-lettered with `run_limit_tokens`, `run_limit_cost` or `run_limit_steps`; it is not retried, even on a node that retries every failure, and takes no on-error branch.
+- *A dropped call (Phase 103).* A call in progress when its step is dropped (the run was cancelled or stopped at its time ceiling) is counted as it goes: its prompt, and for an `llm` node the text received by then (`DroppedCall` in `src/workflow_model.rs`). A call that fails by itself is not counted, as before.
 - *What is stored.* What an attempt spent is written in the transaction that settles the step, fenced by the same lease check as the step itself, so an attempt that lost its lease stores nothing. A step dropped because its run was cancelled stores its spend separately.
+
+- *The time ceiling (Phase 103).* A run past `max_seconds` is handed no further step, and a check on a timer of its own (once a second, in the server, in a `reddington worker` process and in `reddington run`) stops runs that are not at the queue: a run asleep in a wait node or waiting for a person, and a run in the middle of a step. The step in hand is settled with `run_limit_time`; the worker that holds it sees the run has ended within a third of a second and drops the call, as it does for a cancelled run. Pending waits, human tasks, approval gates and sub-workflow runs are cancelled with it. The check reads the open runs through the index on their state and remembers each revision's ceiling, so with no run open it is one indexed read a second.
 
 **What the numbers are.** Tokens are the cost tracker's estimate (four characters a token) over the prompt sent and the text received, not the provider's own count. Cost uses the provider's configured rates and is zero for local providers. The ceilings are therefore exact against the estimate, not against the provider's bill.
 

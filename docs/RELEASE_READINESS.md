@@ -208,6 +208,25 @@ are not the result of a call carry `simulated: true`. Still open:
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of the time ceiling (Phase 103)
+- It is wall-clock time since the run was admitted. Time waiting for a
+  person or in a wait node counts; there is no way to exclude it.
+- A run ends up to about a second and a half after its ceiling: the check
+  runs once a second and a worker notices within a third of a second.
+- A call that is dropped is hung up on from this side. Whether the provider
+  or the remote server stops its own work is theirs to decide. The dropped
+  call is counted with its prompt and, for an `llm` node, the text received
+  by then; for `agent`, `crew`, `router`, `compare` and `loop` the text of
+  the dropped call is not counted.
+- A sub-workflow run has the ceiling of its own workflow, counted from its
+  own start; it also ends when its parent is stopped.
+- With no server, worker or `reddington run` process running, nothing is
+  checked: a run asleep in a wait node is stopped when a process starts.
+- The name `settings.executionTimeout` comes from the format of n8n exports,
+  not from a running n8n.
+- The editor field was checked in a headless browser by hand; no browser
+  test for it runs in CI.
+
 ### Limits of date functions in a time zone (Phase 83)
 - The zone is written in each token; there is no workflow-wide or
   instance-wide zone for expressions, and `{{$today}}` is always the UTC day.

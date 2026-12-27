@@ -201,7 +201,8 @@ def ceilings(base, mock_base):
         save(base, chain("p52-bad", [wrap], bad), status=status)
 
     health = call(base, "/api/system/health")
-    assert health["protection"]["run_limits"] == {"max_tokens": None, "max_cost_cents": None, "max_steps": None}
+    assert health["protection"]["run_limits"] == {"max_tokens": None, "max_cost_cents": None, "max_steps": None,
+                                                  "max_seconds": None}
     counters = health["protection"]["counters"]
     assert counters["runs_stopped_by_limit"] >= 4 and counters["model_calls_refused"] >= 2, counters
 
@@ -282,7 +283,7 @@ def instance_ceiling(binary, tmp, mock_base):
             assert view["workflow_limits"] == {"max_tokens": 5_000, "max_steps": 9}, view
             assert view["instance_limits"] == {"max_tokens": 20, "max_steps": 50}, view
             health = call(base, "/api/system/health")["protection"]["run_limits"]
-            assert health == {"max_tokens": 20, "max_cost_cents": None, "max_steps": 50}, health
+            assert health == {"max_tokens": 20, "max_cost_cents": None, "max_steps": 50, "max_seconds": None}, health
         # A value that is not a ceiling stops the start instead of silently removing the limit.
         os.environ["REDDINGTON_RUN_MAX_TOKENS"] = "plenty"
         environment = {**os.environ, "REDDINGTON_ADDR": "127.0.0.1:0",
