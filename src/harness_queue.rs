@@ -21,6 +21,8 @@ const MAX_THREADS: usize = 64;
 const MAX_PENDING: usize = 8;
 const MAX_RECENT: usize = 8;
 const MAX_PROMPT: usize = 8 * 1024;
+const CONFIG_CHANGED: &str =
+    "the queued prompt's provider revision or permission mode changed; submit it again";
 
 pub(super) fn routes() -> Router<Store> {
     Router::new()
@@ -44,14 +46,20 @@ pub(crate) struct Claim {
     pub(crate) content: String,
     pub(crate) access: Access,
     actor: (String, String),
-    provider_id: String,
-    harness_id: String,
+    // Retain the exact non-secret registry snapshot, including revision.
+    provider: ModelProvider,
     permission_mode: String,
     created_ms: i64,
     starting: bool,
 }
 
 impl Claim {
+    fn matches_configuration(&self, provider: Option<&ModelProvider>, mode: &str) -> bool {
+        provider.is_some_and(|provider| {
+            provider.enabled && provider.kind == ProviderKind::Acp && provider == &self.provider
+        }) && mode == self.permission_mode
+    }
+
     fn view(&self) -> Value {
         json!({
             "id": self.id,
@@ -278,15 +286,8 @@ pub(crate) fn validate(
     if !claim.access.active() {
         return Err(Error::Forbidden);
     }
-    if !provider.is_some_and(|provider| {
-        provider.enabled
-            && provider.id == claim.provider_id
-            && provider.harness.as_deref() == Some(claim.harness_id.as_str())
-    }) || permission_mode != claim.permission_mode
-    {
-        return Err(Error::Conflict(
-            "the queued prompt's provider or permission mode changed".into(),
-        ));
+    if !claim.matches_configuration(provider, permission_mode) {
+        return Err(Error::Conflict(CONFIG_CHANGED.into()));
     }
     Ok(())
 }
@@ -336,13 +337,17 @@ async fn drain(store: Store, thread: String) {
             match result {
                 Ok(message) => queue.record(&claim, "admitted", Some(&message), None),
                 Err(error) => {
-                    let (state, reason) = if matches!(error.0, Error::Forbidden) {
-                        ("cancelled", "the original login expired or was revoked")
-                    } else {
-                        (
+                    let (state, reason) = match &error.0 {
+                        Error::Forbidden => {
+                            ("cancelled", "the original login expired or was revoked")
+                        }
+                        Error::Conflict(reason) if reason == CONFIG_CHANGED => {
+                            ("failed", CONFIG_CHANGED)
+                        }
+                        _ => (
                             "failed",
                             "the queued prompt was not admitted; check the thread before submitting again",
-                        )
+                        ),
                     };
                     queue.record(&claim, state, None, Some(reason));
                 }
@@ -402,7 +407,7 @@ async fn enqueue(
                 .and_then(|id| store.model_provider(id).ok())
                 .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
                 .ok_or_else(|| Error::Invalid("this thread has no enabled ACP provider".into()))?;
-            let definition = harness_of(&provider)?;
+            harness_of(&provider)?;
             let mode = store
                 .harness_thread(&thread)?
                 .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
@@ -415,8 +420,7 @@ async fn enqueue(
                     content,
                     access,
                     actor: (actor, role.as_str().to_owned()),
-                    provider_id: provider.id,
-                    harness_id: definition.id.clone(),
+                    provider,
                     permission_mode: mode,
                     created_ms: now,
                     starting: false,
@@ -561,6 +565,55 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
+    fn test_provider() -> ModelProvider {
+        ModelProvider {
+            id: "provider".into(),
+            name: "Fixture".into(),
+            kind: ProviderKind::Acp,
+            classification: reddington::model_providers::Classification::Standard,
+            locality: reddington::model_providers::Locality::Local,
+            model_id: "harness".into(),
+            base_url: None,
+            context_window: None,
+            api_key_env: None,
+            secret_required: false,
+            secret_configured: false,
+            enabled: true,
+            builtin: false,
+            harness: Some("fixture".into()),
+            revision: 1,
+            created_ms: 1,
+            updated_ms: 1,
+            input_cost_per_1m: 0.0,
+            output_cost_per_1m: 0.0,
+        }
+    }
+
+    #[test]
+    fn queue_rejects_changed_provider_revision_or_identity() {
+        let claim = Claim {
+            id: "queued-test".into(),
+            content: "original".into(),
+            access: Access::for_test(Arc::new(AtomicBool::new(false))),
+            actor: ("owner".into(), "owner".into()),
+            provider: test_provider(),
+            permission_mode: "manual".into(),
+            created_ms: 1,
+            starting: true,
+        };
+        let mut current = test_provider();
+        assert!(claim.matches_configuration(Some(&current), "manual"));
+        assert!(!claim.matches_configuration(Some(&current), "auto"));
+        current.revision += 1;
+        assert!(!claim.matches_configuration(Some(&current), "manual"));
+        current = test_provider();
+        current.created_ms += 1;
+        assert!(!claim.matches_configuration(Some(&current), "manual"));
+        current = test_provider();
+        current.classification = reddington::model_providers::Classification::Abliterated;
+        assert!(!claim.matches_configuration(Some(&current), "manual"));
+    }
+
     #[test]
     fn queue_edits_never_change_another_origin_or_displace_a_starting_item() {
         let revoked = Arc::new(AtomicBool::new(false));
@@ -569,8 +622,7 @@ mod tests {
             content: "original".into(),
             access: Access::for_test(revoked.clone()),
             actor: (actor.into(), "editor".into()),
-            provider_id: "provider".into(),
-            harness_id: "fixture".into(),
+            provider: test_provider(),
             permission_mode: "manual".into(),
             created_ms: 1,
             starting: false,
@@ -652,8 +704,7 @@ mod tests {
             content: "hello".into(),
             access: Access::for_test(revoked.clone()),
             actor: ("test-owner".into(), "owner".into()),
-            provider_id: "provider".into(),
-            harness_id: "fixture".into(),
+            provider: test_provider(),
             permission_mode: "manual".into(),
             created_ms: 1,
             starting: false,

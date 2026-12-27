@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 70.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fence ACP waiting prompts to their original provider (Phase 123)
+- The process-local FIFO retains the exact non-secret provider registry snapshot, including revision, creation identity, model classification and locality. Before admission it refuses a changed/removed/recreated provider or permission mode without inserting a user message; later explicitly enqueued prompts with the new configuration may proceed in order. No automatic retry, no credential values, schema or dependency change.
+
 ### Reviewed ACP context compaction (Phase 122)
 - An idle ACP thread may apply a reviewed context summary (manually written or drafted by an explicitly chosen enabled local zero-configured-cost model). Preview is non-mutating and bounded; application fences the latest message and transactionally discards the native resume ID while preserving the transcript, sandbox and Git project. Next fresh session receives the summary plus newer message context. SQLite user_version 70. No native context mutation, live turn steering, cloud fallback or automatic compaction.
 
