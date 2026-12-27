@@ -1553,10 +1553,11 @@ fn convert_node(
         }
         "dateTime" => match date_operation(parameters) {
             Some(mut binding) => {
-                // The workflow's own time zone, where this system knows it.
-                // A difference between two dates does not depend on one.
+                // Calendar months and years depend on the workflow's zone.
+                // Elapsed seconds through weeks do not, as before.
                 let zoned = zone.filter(|zone| {
-                    binding["operation"] != json!("date_diff")
+                    (binding["operation"] != json!("date_diff")
+                        || matches!(binding["unit"].as_str(), Some("month" | "year")))
                         && crate::schedule_zone::zone(zone).is_ok()
                 });
                 if let Some(zone) = zoned {
@@ -3413,6 +3414,11 @@ mod tests {
         let (binding, _) = dated(between, Some("America/Sao_Paulo"));
         assert_eq!(binding["operation"], json!("date_diff"));
         assert!(binding.get("utc_offset").is_none());
+        let calendar = json!({"operation": "getTimeBetweenDates", "startDate": "={{ $json.a }}",
+            "endDate": "={{ $json.b }}", "units": ["month"]});
+        let (binding, _) = dated(calendar, Some("America/Sao_Paulo"));
+        assert_eq!(binding["operation"], json!("date_diff"));
+        assert_eq!(binding["utc_offset"], json!("America/Sao_Paulo"));
     }
 
     #[test]

@@ -34,9 +34,11 @@ class Phase79ContractTests(unittest.TestCase):
         self.assertIn("_ => moved.on_clock_of(zone),", shared)
         round_ = transform[transform.index("TransformOp::DateRound => {"):transform.index("TransformOp::Hash => {")]
         self.assertIn("Some(zone) => rounded.on_clock_of(&zone),", round_)
-        # A difference between two dates is counted as before.
+        # Elapsed differences stay unchanged; named calendar differences use the shared clock.
         diff = transform[transform.index("TransformOp::DateDiff => {"):transform.index("TransformOp::DateExtract =>")]
         self.assertNotIn("on_clock_of", diff)
+        self.assertIn("Some(zone) => crate::datetime::diff_in(start, end, unit, &zone),", diff)
+        self.assertIn("None => crate::datetime::diff(start, end, unit),", diff)
         moment = read("src/datetime.rs")
         settle = moment[moment.index("pub fn on_clock_of(self, zone: &Zone) -> Self {"):moment.index("/// The offset of `zone` at an instant")]
         self.assertIn("let millis = at(first.min(landed));", settle)
@@ -46,6 +48,7 @@ class Phase79ContractTests(unittest.TestCase):
         date = converter[converter.index('"dateTime" => match date_operation(parameters) {'):]
         date = date[:date.index("None => {")]
         self.assertIn('binding["operation"] != json!("date_diff")', date)
+        self.assertIn('matches!(binding["unit"].as_str(), Some("month" | "year"))', date)
         self.assertIn("crate::schedule_zone::zone(zone).is_ok()", date)
         self.assertIn('binding["utc_offset"] = json!(zone);', date)
         page = read("web/index.html")

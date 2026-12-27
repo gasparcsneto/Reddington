@@ -852,7 +852,11 @@ fn apply_value(binding: &TransformBinding, input: &Payload) -> Result<Value> {
         TransformOp::DateDiff => {
             let start = date_at(binding, input, path)?;
             let end = date_at(binding, input, binding.other_path.as_deref().unwrap_or(&[]))?;
-            crate::datetime::diff(start, end, binding.unit.unwrap_or(DateUnit::Day))
+            let unit = binding.unit.unwrap_or(DateUnit::Day);
+            match zone_of(binding) {
+                Some(zone) => crate::datetime::diff_in(start, end, unit, &zone),
+                None => crate::datetime::diff(start, end, unit),
+            }
         }
         TransformOp::DateExtract => crate::datetime::extract(
             date_at(binding, input, path)?,

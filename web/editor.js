@@ -2423,7 +2423,7 @@ function storeTransform() {
     if (operation === 'date_extract') next.part = byId('transform-part').value
     if (operation === 'date_round') next.rounding = byId('transform-rounding').value
     if (WRITES_DATE.has(operation) && optional('transform-format')) next.format = optional('transform-format')
-    if ((WRITES_DATE.has(operation) || operation === 'date_extract') && optional('transform-utc-offset')) next.utc_offset = optional('transform-utc-offset')
+    if ((WRITES_DATE.has(operation) || operation === 'date_extract' || operation === 'date_diff') && optional('transform-utc-offset')) next.utc_offset = optional('transform-utc-offset')
     if (operation === 'hash') {
       next.algorithm = byId('transform-algorithm').value
       next.encoding = byId('transform-encoding').value
