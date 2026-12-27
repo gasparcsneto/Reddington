@@ -746,7 +746,7 @@ async fn cancel(
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn test_provider() -> ModelProvider {
         ModelProvider {
