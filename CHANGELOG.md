@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Rehearse package table definitions before importing (Phase 89)
+- Package dry-run and apply share a table creation plan using the same definition validation as the direct table API. Reject malformed lists, invalid names/descriptions/columns, duplicate table names and cumulative capacity overflow before writing any bundle workflow. Existing tables retain their columns and rows. This is prevalidation, not a single atomic transaction across all package data. No schema change.
+
 ### Check image headers before preparing vision input (Phase 88)
 - File Vault reports `vision_ready` only for recognized positive-dimension raster headers matching their MIME, with `image_validation: header_only`. Older unverified metadata is labelled as such. This is not full decoding or a provider capability test.
 - The media node rejects unsupported/mismatched headers in Vision Payload mode; only recognized headers produce vision blocks. Direct chat and workflow model attachment preparation omit unrecognized images and include an explicit notice. The existing editor badges distinguish checked from unverified headers. No schema change.

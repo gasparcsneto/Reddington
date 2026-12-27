@@ -310,7 +310,7 @@ are not the result of a call carry `simulated: true`. Still open:
 - **Imports are rehearsed, not transactional.** A workspace bundle is checked
   by a pass that writes nothing before it is written (Phase 69), but its parts
   are still separate transactions: a storage failure in the middle leaves a
-  partial import. The package import (`.reddington.json`) was not re-examined.
+  partial import. Phase 89 rehearses the package's new table definitions, duplicates and cumulative capacity before the bundle writes; it does not make `.reddington.json` import transactional.
 - **Private-address checks and the connection use separate DNS lookups** in the
   HTTP and web-extract helpers, so a name that changes its answer between the
   two is not caught.
