@@ -1811,6 +1811,9 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         }
                     };
                     let mut used_fallback = false;
+                    // Set when no provider of this agent can be called at all, and the
+                    // reply is the built-in placeholder instead of a model's answer.
+                    let mut simulated = false;
                     let reply = if reddington::agent_profiles::can_dispatch(&dispatch.provider) {
                         match reddington::workflow_model::dispatch(
                             &reddington::agent_profiles::dispatch_request(&dispatch, false),
@@ -1830,10 +1833,9 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                 )
                                 .await
                             }
-                            Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
-                                &dispatch.route,
-                                &claim.input,
-                            )),
+                            // A model that was asked and failed is a failed step, to be
+                            // retried or routed, never an invented answer.
+                            Err(failure) => Err(failure),
                         }
                     } else if dispatch
                         .fallback
@@ -1841,18 +1843,12 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         .is_some_and(reddington::agent_profiles::can_dispatch)
                     {
                         used_fallback = true;
-                        match reddington::workflow_model::dispatch(
+                        reddington::workflow_model::dispatch(
                             &reddington::agent_profiles::dispatch_request(&dispatch, true),
                         )
                         .await
-                        {
-                            Ok(text) => Ok(text),
-                            Err(_) => Ok(reddington::sqlite::SqliteStore::local_agent_reply(
-                                &dispatch.route,
-                                &claim.input,
-                            )),
-                        }
                     } else {
+                        simulated = true;
                         Ok(reddington::sqlite::SqliteStore::local_agent_reply(
                             &dispatch.route,
                             &claim.input,
@@ -1900,6 +1896,11 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                     &repaired,
                                     used_fallback,
                                 )?;
+                                if simulated {
+                                    // Whatever reads this output can tell it from a model's answer.
+                                    output
+                                        .insert("simulated".into(), serde_json::Value::Bool(true));
+                                }
                                 let workflow = {
                                     let view = s.run(run_id)?;
                                     WorkflowStore::revision(
@@ -3179,6 +3180,11 @@ async fn run_crew_claim(
         }
     }
 
+    // A crew in which no member got an answer has produced nothing: the step fails,
+    // to be retried or routed, instead of handing on "could not reach provider".
+    if !transcript.is_empty() && transcript.iter().all(|item| item.status != "ok") {
+        return Err(Failure::Transient);
+    }
     let final_output = transcript
         .iter()
         .rev()

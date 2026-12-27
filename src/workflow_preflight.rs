@@ -362,6 +362,17 @@ fn check_providers(
                         ),
                         "No action needed.",
                     ));
+                    if !provider.enabled {
+                        checks.push(fail(
+                            "provider_disabled",
+                            Some(node.id.clone()),
+                            format!(
+                                "Provider {} is disabled, so node {} cannot call it.",
+                                provider.id, node.id
+                            ),
+                            "Enable the provider in Model Providers or pick another one for this node.",
+                        ));
+                    }
                     if let Some(env_name) = provider.api_key_env.as_deref() {
                         let present = secret_configured(Some(env_name));
                         if present {

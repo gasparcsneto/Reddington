@@ -72,7 +72,7 @@ TOOLS = ["fs_write", "fs_read", "compute_hosts", "compute_request", "compute_run
          "compute_push", "compute_pull"]
 
 
-def play(base, name, script, mode="full_access"):
+def play(base, name, script, mode="full_access", ran=True):
     """Runs one agent step that plays `script`; returns each tool call's result."""
     SCRIPTS[name] = script
     workflow_id = f"p54-{name}"
@@ -93,8 +93,10 @@ def play(base, name, script, mode="full_access"):
         time.sleep(0.05)
     assert run["state"] == "succeeded", run
     trace = call(base, f"/api/runs/{run_id}/agent-steps?node_id=worker")["steps"]
-    calls = [step["output_summary_json"] for step in trace if step["output_summary_json"].get("invoked") is True]
+    # Every scripted call is on the record; `ran` is whether it got as far as running.
+    calls = [step["output_summary_json"] for step in trace if "ok" in step["output_summary_json"]]
     assert len(calls) == len(script), (name, len(calls), len(script), calls)
+    assert all(item["invoked"] is ran for item in calls), (name, ran, calls)
     assert HOST_SECRET not in json.dumps([run, trace]), "the server's environment reached a run"
     return calls
 
@@ -267,7 +269,8 @@ def main():
                 assert call(base, "/api/compute?workspace_id=elsewhere") == {"hosts": [], "sessions": []}
 
                 # Outside full_access the command is refused before the host is reached.
-                calls = play(base, "careful", [tool("compute_run", host="gpu-box", command="echo no > careful.txt")], mode="auto")
+                calls = play(base, "careful", [tool("compute_run", host="gpu-box", command="echo no > careful.txt")],
+                             mode="auto", ran=False)
                 assert not calls[0]["ok"] and "full_access" in json.dumps(calls[0]), calls[0]
                 assert not (folder / "careful.txt").exists()
 

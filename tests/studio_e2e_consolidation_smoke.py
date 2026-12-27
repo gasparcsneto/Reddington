@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from server_harness import launch, test_binary
+from stand_in_model import serving
 
 WORKSPACE = "studio-e2e"
 
@@ -200,7 +201,8 @@ def main():
     os.environ["STUDIO_ABLITERATED_API_KEY"] = SECRET_VALUES[1]
     os.environ["MCP_API_KEY"] = SECRET_VALUES[2]
     with TemporaryDirectory() as directory:
-        with launch(binary, Path(directory) / "consolidation.sqlite") as base:
+        # The local provider answers from a stand-in: a candidate whose model fails has no reply.
+        with serving() as model, launch(binary, Path(directory) / "consolidation.sqlite") as base:
             created = call(
                 base,
                 "/api/workspaces",
@@ -231,7 +233,9 @@ def main():
                     "classification": "standard",
                     "locality": "cloud",
                     "model_id": "openai/gpt-4o-mini",
-                    "base_url": "https://openrouter.ai/api/v1",
+                    # A cloud endpoint that refuses the connection at once: the run gets
+                    # through on the local provider, and nothing leaves this machine.
+                    "base_url": "https://127.0.0.1:9/v1",
                     "api_key_env": "STUDIO_STANDARD_API_KEY",
                     "enabled": True,
                 },
@@ -248,7 +252,7 @@ def main():
                     "classification": "abliterated",
                     "locality": "local",
                     "model_id": "llama3.2",
-                    "base_url": "http://127.0.0.1:11434/v1",
+                    "base_url": model,
                     "api_key_env": "STUDIO_ABLITERATED_API_KEY",
                     "enabled": True,
                 },

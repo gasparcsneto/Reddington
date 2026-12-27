@@ -206,6 +206,9 @@ pub struct Invocation {
     pub ok: bool,
     pub result: Value,
     pub duration_ms: i64,
+    /// The call was turned down before anything ran: the tool is not enabled for
+    /// this agent, or the permission mode does not allow it.
+    pub refused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -659,6 +662,7 @@ mod tests {
             ok: true,
             result: json!({"content": "x"}),
             duration_ms: 1,
+            refused: false,
         };
         let next = transcript("Do it", &[call]);
         assert!(next.starts_with("Do it") && next.contains("[1] fs_read"));

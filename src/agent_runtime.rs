@@ -471,18 +471,23 @@ async fn web_fetch(arguments: &Map<String, Value>) -> Result<Value, Error> {
 }
 
 /// Runs one tool. Errors come back as text the model can react to.
+/// Whether this agent may run the tool at all, decided before anything runs.
+fn admit(context: &ToolContext, tool: &str) -> Result<(), Error> {
+    let spec = context
+        .tools
+        .iter()
+        .find(|spec| spec.id == tool)
+        .ok_or_else(|| Error::Invalid("tool is not enabled for this agent".into()))?;
+    agent_tools::permits(spec, context.mode)
+}
+
 async fn execute(
     store: &Store,
     context: &ToolContext,
     tool: &str,
     arguments: &Map<String, Value>,
 ) -> Result<Value, Error> {
-    let spec = context
-        .tools
-        .iter()
-        .find(|spec| spec.id == tool)
-        .ok_or_else(|| Error::Invalid("tool is not enabled for this agent".into()))?;
-    agent_tools::permits(spec, context.mode)?;
+    admit(context, tool)?;
     let workspace = context.workspace_id.clone();
     let agent = context.agent_id.clone();
     let author = format!("agent:{}", context.actor);
@@ -619,6 +624,7 @@ where
         }
         let started = Instant::now();
         let remaining = context.deadline.saturating_duration_since(started);
+        let refused = admit(context, &tool).is_err();
         let outcome = tokio::time::timeout(remaining, execute(store, context, &tool, &arguments))
             .await
             .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())));
@@ -632,6 +638,7 @@ where
             ok,
             result: reddington::workflow_nodes::redact_value(&result),
             duration_ms: started.elapsed().as_millis() as i64,
+            refused,
         });
         match ask(agent_tools::transcript(prompt, &calls)).await {
             Some(next) => reply = next,
