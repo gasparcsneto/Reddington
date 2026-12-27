@@ -3,7 +3,7 @@
 use crate::identity::{self, Access};
 use crate::token_streams::{self, StreamHandle};
 use crate::{ApiResult, Store, db, now_ms};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::response::sse::Event as SseEvent;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -729,12 +729,36 @@ async fn state(
     Ok(Json(response))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct EventQuery {
     stream_id: String,
-    #[serde(default)]
     after: u64,
+}
+
+fn event_query(raw: Option<&str>) -> Result<EventQuery, Error> {
+    let invalid = || {
+        Error::Invalid("expected one stream_id and optional unsigned after cursor".into())
+    };
+    let mut stream_id = None;
+    let mut after = None;
+    for pair in raw.unwrap_or_default().split('&') {
+        let (key, value) = pair.split_once('=').ok_or_else(invalid)?;
+        match key {
+            "stream_id" if stream_id.is_none() && reddington::model::valid_id(value) => {
+                stream_id = Some(value.to_owned());
+            }
+            "after" if after.is_none() => {
+                if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(invalid());
+                }
+                after = Some(value.parse::<u64>().map_err(|_| invalid())?);
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(EventQuery {
+        stream_id: stream_id.ok_or_else(invalid)?,
+        after: after.unwrap_or(0),
+    })
 }
 
 /// Only a matching live turn can be read. Stream IDs are fences, not credentials.
@@ -743,9 +767,10 @@ async fn events(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     Path(id): Path<String>,
-    Query(query): Query<EventQuery>,
+    RawQuery(raw): RawQuery,
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
+    let query = event_query(raw.as_deref())?;
     let turns = turns().lock().unwrap();
     let active = turns.get(&id).ok_or(Error::NotFound)?;
     let live = active
@@ -869,6 +894,25 @@ pub(crate) async fn sweep(store: &Store) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_cursor_query_is_strict() {
+        let query = event_query(Some("stream_id=stream-1-2&after=17")).unwrap();
+        assert_eq!(query.stream_id, "stream-1-2");
+        assert_eq!(query.after, 17);
+        assert_eq!(event_query(Some("stream_id=stream-1-2")).unwrap().after, 0);
+        for invalid in [
+            None,
+            Some("after=0"),
+            Some("stream_id=x&stream_id=y"),
+            Some("stream_id=x&after=-1"),
+            Some("stream_id=x&after=1&after=2"),
+            Some("stream_id=x&extra=1"),
+            Some("stream_id=x&after=18446744073709551616"),
+        ] {
+            assert!(event_query(invalid).is_err());
+        }
+    }
 
     #[test]
     fn bounded_event_window_reports_eviction_and_never_rewinds() {
