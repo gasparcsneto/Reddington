@@ -144,8 +144,8 @@ mod tests {
     #[test]
     fn refuses_code_names_nonfinite_and_excessive_input() {
         for expression in [
-            "", "1/0", "0%0", "NaN", "1e4", "1..2", "2(3)", "x=7", "sqrt(4)",
-            "2; id", "5,6", "1 +", "(1", "1)", "1 2", "∞",
+            "", "1/0", "0%0", "NaN", "1e4", "1..2", "2(3)", "x=7", "sqrt(4)", "2; id", "5,6",
+            "1 +", "(1", "1)", "1 2", "∞",
         ] {
             assert!(evaluate(expression).is_err(), "{expression:?}");
         }
