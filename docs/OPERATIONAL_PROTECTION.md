@@ -204,6 +204,7 @@ Phase 50 left history that never expires. Phase 51 adds keep times for the parts
 | `REDDINGTON_RETAIN_TRACE_DAYS` | 1–3650 | Agent step traces, trigger history, notifications, channel messages, closed dead-letter entries, and Arena, eval and workflow test runs |
 | `REDDINGTON_RETAIN_AUDIT_DAYS` | 1–3650 | Audit events |
 | `REDDINGTON_RETAIN_RUN_DAYS` | 1–3650 | Since Phase 100: the input and outputs of runs, that many days after the run ended. The run itself stays listed (see "Run data" below) |
+| `REDDINGTON_RETAIN_RUN_COUNT` | 1–10,000,000 | Since Phase 105: the input and outputs of runs, except for the runs that ended last, that many. Same removal as the line above; with both set, whichever comes first |
 
 Rules, all deterministic and in `src/history_retention.rs`:
 
@@ -218,6 +219,8 @@ Rules, all deterministic and in `src/history_retention.rs`:
 ### Run data (Phase 100)
 
 `REDDINGTON_RETAIN_RUN_DAYS` is a keep time for what a run carried, counted from when the run ended. It is off by default. The rules are in `src/run_expiry.rs`.
+
+Since Phase 105 there is a second bound, `REDDINGTON_RETAIN_RUN_COUNT`: the runs that ended last, that many, keep what they carried. A run over the count is removed from in the same way and by the same code as a run past its days, so everything below holds for both. Every ended run counts, with or without content; a run that has not ended is not counted.
 
 This is **removal of content, not of the run**. In the terms of section 6: the run is not logically deleted (it stays listed and can be opened), its content is physically overwritten in the live database files like every other retention delete here, and nothing is said about backups or copies made before.
 

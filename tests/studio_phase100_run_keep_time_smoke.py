@@ -159,7 +159,7 @@ def main():
                 metadata = json.loads(metadata) if isinstance(metadata, str) else metadata
                 assert metadata["removed"] == {"runs": 2}, metadata
                 assert metadata["policy"] == {"chat_days": None, "trace_days": None, "audit_days": None,
-                                              "run_days": 30}, metadata
+                                              "run_days": 30, "run_count": None}, metadata
                 assert "PRIVATE" not in json.dumps(passes)
                 state = protection(base)
                 assert state["retention"]["run_days"] == 30, state["retention"]
