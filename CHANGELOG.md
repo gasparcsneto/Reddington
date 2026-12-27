@@ -99,6 +99,13 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Pagination in the HTTP node (Phase 104)
+- An HTTP node can ask for page after page in one step: `http.pagination`, and a **Pagination** block in the node's parameters. Five ways an API names its next page: a page number or an offset in a query parameter, a cursor from the response, the next address in the response, or the `Link` header. GET and POST only.
+- The step hands on `items` (of all pages), `pages`, `page_stop` and `more`. It stops at an empty page, when no next page is named, at `max_pages` (1 to 50, default 10), at a response that is not 2xx, or when the items no longer fit a step's output.
+- Every page is asked for on the host of the first address, with the node's credential; a next page on another host fails the step and nothing is sent there. An API that names a page already read, or answers the same items twice in a row, fails the step.
+- The `Link` response header is now among the headers an HTTP step hands on, paged or not.
+- The n8n converter says that a node's pagination was not converted. No schema or SQLite change.
+
 ### A time ceiling for a run (Phase 103)
 - `limits.max_seconds` (1 to 604,800) and **Max seconds / run** in the editor: how long one run may take from when it is asked for until it ends, waits included. `REDDINGTON_RUN_MAX_SECONDS` sets it for every run; the lower value applies. Off by default.
 - A run past its time is stopped wherever it stands: at the queue, asleep in a wait node, waiting for a person, or in the middle of a step, whose call is dropped. The step carries `run_limit_time` and the run is dead-lettered like any failed run.
