@@ -341,7 +341,7 @@ def main():
             report["mixed_workers"] = mixed_workers(binary, tmp, mock_base)
             bad_limit_is_refused(binary, tmp)
             version = query(database, "PRAGMA user_version")[0][0]
-            assert version == 69, version
+            assert version == 70, version
     finally:
         mock.shutdown()
     print(json.dumps({"studio_phase50_relay_protection": "passed", **report}))

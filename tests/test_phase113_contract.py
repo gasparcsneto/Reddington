@@ -32,7 +32,7 @@ class Phase113Contract(unittest.TestCase):
         self.assertIn("crate::harness_git::migrate(&tx)?", sqlite)
         self.assertIn("UPDATE chat_harness_sessions SET acp_session_id=NULL", sandbox)
         self.assertIn("sqlite::", git)
-        self.assertIn("SQLite \x60user_version\x60 is 69.", read("CHANGELOG.md"))
+        self.assertIn("SQLite \x60user_version\x60 is 70.", read("CHANGELOG.md"))
 
     def test_root_smoke_docker_and_evidence(self):
         self.assertIn("python3 tests/studio_phase113_git_threads_smoke.py", read(".github/workflows/phase-0.yml"))

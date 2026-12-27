@@ -327,7 +327,7 @@ def main():
                 one_request_is_unchanged(base, api)
                 time_ceiling_drops_the_pages(base, api)
                 converter_says_so(base)
-            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 69
+            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 70
             # The credential is in no file of the database; its variable's name is.
             files = b"".join(path.read_bytes() for path in Path(tmp).glob("pages.sqlite*"))
             assert TOKEN.encode() not in files and b"P104_TOKEN" in files

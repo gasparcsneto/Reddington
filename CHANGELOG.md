@@ -7,9 +7,12 @@ owner's approval (see `AGENTS.md`).
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an
-earlier schema stay valid and run unchanged. SQLite `user_version` is 69.
+earlier schema stay valid and run unchanged. SQLite `user_version` is 70.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Reviewed ACP context compaction (Phase 122)
+- An idle ACP thread may apply a reviewed context summary (manually written or drafted by an explicitly chosen enabled local zero-configured-cost model). Preview is non-mutating and bounded; application fences the latest message and transactionally discards the native resume ID while preserving the transcript, sandbox and Git project. Next fresh session receives the summary plus newer message context. SQLite user_version 70. No native context mutation, live turn steering, cloud fallback or automatic compaction.
 
 ### ACP negotiation and write deadlines (Phase 121)
 - The operator-defined ACP turn duration also bounds process negotiation, and every protocol write is limited by the remaining deadline and a two-second write cap. Cancellation has its existing two-second grace, with bounded writes. A partial/failed frame poisons the transport and clears the ambiguous resume ID; a real receipt reports failure and the thread can start a new turn. No change to Hermes's separate ACP path, schema, dependencies or isolation gates.

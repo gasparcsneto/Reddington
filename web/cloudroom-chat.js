@@ -11,6 +11,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     // Harnesses this server defines, and what the active thread's harness is set to.
     harnesses: null,
     harness: null,
+    compactDraft: null,
   }
 
   function sessions() {
@@ -684,7 +685,104 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       }
     }
     renderQueue(host)
+    renderCompaction(host, messages)
     host.scrollTop = host.scrollHeight
+  }
+
+  // Secondary action inside the conversation. Preview is never applied
+  // automatically; the operator reviews or writes the summary first.
+  function renderCompaction(host, messages) {
+    if (!isHarness(currentSession()) || !messages.length || document.body.dataset.role === 'viewer') return
+    if (state.harness?.running || queueActive() || state.streaming?.sessionId === state.activeId) return
+    const thread = state.activeId
+    const latest = messages.at(-1).id
+    const current = state.harness?.compaction
+    if (state.compactDraft?.thread !== thread) {
+      state.compactDraft = { thread, anchor: latest, text: current?.summary ?? '', open: false, busy: false }
+    }
+    const draft = state.compactDraft
+    const panel = document.createElement('details')
+    panel.className = 'cloudroom-message'
+    panel.open = draft.open
+    panel.addEventListener('toggle', () => { draft.open = panel.open })
+    const title = document.createElement('summary')
+    title.textContent = current ? `Compact context · ${current.covered_messages} messages covered` : 'Compact context'
+    const source = document.createElement('select')
+    source.setAttribute('aria-label', 'Local model for summary draft')
+    for (const provider of chatProviders().filter(item => item.enabled && item.locality === 'local' && item.kind !== 'acp'
+      && !item.input_cost_per_1m && !item.output_cost_per_1m)) {
+      const option = document.createElement('option')
+      option.value = provider.id
+      option.textContent = `${provider.name} · ${provider.classification}`
+      source.append(option)
+    }
+    source.value = draft.provider ?? source.options[0]?.value ?? ''
+    source.onchange = () => { draft.provider = source.value }
+    const preview = document.createElement('button')
+    preview.type = 'button'
+    preview.textContent = 'Draft with local model'
+    const summary = document.createElement('textarea')
+    summary.rows = 5
+    summary.maxLength = 4000
+    summary.setAttribute('aria-label', 'Reviewed context summary')
+    summary.placeholder = 'Write or review a compact summary for the next fresh ACP session.'
+    summary.value = draft.text
+    const apply = document.createElement('button')
+    apply.type = 'button'
+    apply.textContent = 'Apply reviewed summary'
+    const anchor = document.createElement('button')
+    anchor.type = 'button'
+    anchor.textContent = 'Review latest messages'
+    const sync = () => {
+      source.disabled = draft.busy
+      preview.disabled = draft.busy || !source.value
+      summary.disabled = draft.busy
+      anchor.hidden = draft.anchor === latest
+      anchor.disabled = draft.busy
+      apply.disabled = draft.busy || !draft.text.trim() || draft.anchor !== latest
+    }
+    summary.oninput = () => { draft.text = summary.value; sync() }
+    source.addEventListener('change', sync)
+    anchor.onclick = () => {
+      draft.anchor = latest
+      sync()
+    }
+    preview.onclick = async () => {
+      draft.busy = true
+      draft.provider = source.value
+      sync()
+      try {
+        const result = await request(`/api/chat/sessions/${thread}/harness/compact/preview`, { provider_id: draft.provider }, 'POST')
+        draft.anchor = result.through_message_id
+        draft.text = result.summary
+        summary.value = draft.text
+      } catch (error) {
+        message(error.message, true)
+      } finally {
+        draft.busy = false
+        if (state.activeId === thread) renderMessages()
+      }
+    }
+    apply.onclick = async () => {
+      if (!window.confirm('Start a fresh ACP session on the next turn using this summary? The transcript and sandbox remain unchanged.')) return
+      draft.busy = true
+      sync()
+      try {
+        await request(`/api/chat/sessions/${thread}/harness/compact`, {
+          through_message_id: draft.anchor, summary: draft.text,
+        }, 'POST')
+        message('Reviewed context summary applied. The next ACP session starts fresh.')
+        if (state.activeId === thread) await refresh()
+      } catch (error) {
+        message(error.message, true)
+      } finally {
+        draft.busy = false
+        if (state.activeId === thread) renderMessages()
+      }
+    }
+    sync()
+    panel.append(title, source, preview, summary, anchor, apply)
+    host.append(panel)
   }
 
   function renderQueue(host) {

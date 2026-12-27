@@ -190,7 +190,7 @@ def main():
             runs = {item["id"]: item for item in call(base, "/api/evals/runs?suite_id=p69-evals")}
             assert runs["p69-orphan"]["status"] == "failed" and runs["p69-orphan"]["completed_at"], runs["p69-orphan"]
             assert runs[finished]["status"] == "completed", runs[finished]
-        assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 69
+        assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 70
     print(json.dumps({"studio_phase69_imports_safety": "passed"}))
     return 0
 

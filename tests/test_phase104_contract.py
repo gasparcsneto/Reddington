@@ -99,7 +99,7 @@ class Phase104ContractTests(unittest.TestCase):
         self.assertIn("## Phase 104: pagination in the HTTP node", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
         self.assertIn("### Limits of pagination in the HTTP node (Phase 104)", read("docs/RELEASE_READINESS.md"))
         self.assertIn("pagination is not converted", read("src/n8n_convert.rs"))
-        self.assertIn("== 69", read("tests/studio_phase104_http_pagination_smoke.py"))
+        self.assertIn("== 70", read("tests/studio_phase104_http_pagination_smoke.py"))
 
 
 if __name__ == "__main__":
