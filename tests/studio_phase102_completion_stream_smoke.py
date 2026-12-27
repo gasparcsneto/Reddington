@@ -272,7 +272,7 @@ def main():
                 other_shapes_answer_at_the_end(base)
                 second_attempt(base)
                 caller_hangs_up(base)
-            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 65
+            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 66
             # The same with the model called from a separate worker process: its text
             # crosses to the server through the database and still arrives while it is written.
             apart = Path(tmp) / "apart.sqlite"
