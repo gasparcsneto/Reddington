@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Bounded evaluation regex dialects (Phase 107)
+- Existing regex assertions keep the legacy grammar; `regex_dialect: "grouped"` opts into grouping, alternation and quantified groups. Both now use a bounded non-backtracking state-set matcher. Unsupported grouped syntax is rejected on save, and input/work limits report evaluation incomplete rather than a false nonmatch. No dependency or SQLite schema change.
+
 ### Record explicit skill activation changes (Phase 106)
 - Enable and disable commit the new state and an attributed version in one SQLite transaction. Repeating the same state does not change its timestamp or history, and a history-write failure rolls back the toggle. Rollback restores instructions only, never activation. Existing history is not reconstructed. No schema, dependency or layout change.
 
