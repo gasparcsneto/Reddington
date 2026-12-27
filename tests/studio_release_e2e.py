@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
 from server_harness import launch, test_binary
+from studio_phase86_checkpoint_resume_smoke import flow as checkpoint_flow, stopped
 
 REPLY = "hello from the audit model"
 AUDIT = Path(__file__).resolve().parent / "e2e" / "release_audit.cjs"
@@ -124,6 +125,9 @@ def main():
                 post(base, "/api/workflows", flow("audit-flow", "Audit flow", "audit-fast"))
                 for document in review_flows():
                     post(base, "/api/workflows", document)
+                post(base, "/api/workflows", {"workflow": checkpoint_flow("audit-checkpoint", manual=False),
+                                              "expected_revision": None})
+                original, checkpoint = stopped(base, "audit-checkpoint")
                 os.environ["REDDINGTON_AUTH_FILE"] = str(auth_file)
                 try:
                     with launch(binary, Path(tmp) / "team.sqlite") as auth_base:
@@ -135,6 +139,7 @@ def main():
                             "provider": "audit-fast", "secondProvider": "audit-second",
                             "packageJson": json.dumps(package), "packageNodeCount": 3,
                             "packageWorkflow": "shared-flow", "packageProvider": "partner-model",
+                            "checkpoint": checkpoint, "checkpointSource": original["id"],
                         }
                         done = subprocess.run(["node", str(AUDIT)], capture_output=True, text=True, timeout=300,
                                               env={**os.environ, "REDDINGTON_E2E": json.dumps(config)})

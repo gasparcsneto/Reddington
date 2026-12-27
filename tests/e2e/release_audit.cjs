@@ -428,6 +428,39 @@ async function audit(browser) {
   }
   await editorReview(browser)
 
+  await step('checkpoint: confirm a local continuation from the Chat explorer', async () => {
+    const resumed = await openStudio(browser, config.base, 'checkpoint')
+    try {
+      await resumed.locator('[data-studio-view="chat"]').click()
+      await explorerTab(resumed, 'Checkpoints')
+      const item = resumed.locator('.explorer-item[data-tab="checkpoints"][data-id="' + config.checkpoint + '"]')
+      check(await item.getByRole('button', { name: 'Handoff', exact: true }).isVisible(), 'handoff is not labelled')
+      const dialog = resumed.waitForEvent('dialog')
+      const clicked = item.getByRole('button', { name: 'Resume', exact: true }).click()
+      const confirmation = await dialog
+      check(confirmation.message().includes('side effects'), 'missing continuation warning')
+      const admission = resumed.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/checkpoints/' + config.checkpoint + '/resume')
+      await confirmation.accept()
+      await clicked
+      const response = await admission
+      check(response.status() === 202, 'continuation not admitted')
+      const runId = (await response.json()).run_id
+      const run = await resumed.evaluate(async id => {
+        for (let turn = 0; turn < 100; turn += 1) {
+          const result = await (await fetch('/api/runs/' + id)).json()
+          if (['succeeded', 'dead_letter', 'cancelled'].includes(result.state)) return result
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        return { state: 'timeout' }
+      }, runId)
+      check(run.state === 'succeeded' && run.replay_of === config.checkpointSource && run.resume_after === 'save', 'wrong continuation: ' + run.state)
+      check(run.steps.filter(step => step.restored).length === 3, 'restored prefix missing')
+      return 'real click, confirmed, restored three steps without running them'
+    } finally {
+      await resumed.context().close()
+    }
+  })
+
   await step('phone: the Studio fits a 390 px screen without sideways scrolling', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     const phone = await context.newPage()

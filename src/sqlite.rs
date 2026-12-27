@@ -675,6 +675,23 @@ pub(crate) fn enqueue_run(
     now: i64,
     replay_of: Option<i64>,
 ) -> Result<i64> {
+    let run_id = seed_run(tx, request, selected, input, now, replay_of)?;
+    if replay_of.is_some() {
+        event(tx, run_id, None, "run.replayed", now)?;
+    }
+    permission::settle_run(tx, run_id, now)?;
+    Ok(run_id)
+}
+
+/// Admission's database rows, before any step is settled or claimed.
+pub(crate) fn seed_run(
+    tx: &Transaction<'_>,
+    request: &StartRun,
+    selected: &Revision,
+    input: &str,
+    now: i64,
+    replay_of: Option<i64>,
+) -> Result<i64> {
     tx.execute(
         "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
          VALUES (?1,?2,?3,?4,'queued',?5,?6)",
@@ -720,10 +737,6 @@ pub(crate) fn enqueue_run(
     if let Some(node) = &request.stop_after {
         crate::workflow_stop_after::record(tx, run_id, node, now)?;
     }
-    if replay_of.is_some() {
-        event(tx, run_id, None, "run.replayed", now)?;
-    }
-    permission::settle_run(tx, run_id, now)?;
     Ok(run_id)
 }
 
@@ -803,6 +816,7 @@ impl SqliteStore {
     }
 
     fn replay_run(&mut self, id: i64, now: i64, fixture: Option<&str>) -> Result<Admission> {
+        crate::workflow_checkpoint_resume::require_not_continuation(&self.connection, id)?;
         let (workflow_id, revision, state, _, _, input, _) = run_row(&self.connection, id)?;
         if crate::workflow_human_input::run_is_open(&state) {
             return Err(Error::Conflict(
@@ -892,6 +906,8 @@ impl ExecutionQueue for SqliteStore {
         let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
         let stop_after = crate::workflow_stop_after::target(&tx, id)?;
         let not_run = crate::workflow_stop_after::not_run(&tx, id)?;
+        let resume_after = crate::workflow_checkpoint_resume::resume_after(&tx, id)?;
+        let restored = crate::workflow_checkpoint_resume::restored(&tx, id)?;
         let mut steps = Vec::new();
         let mut output = std::collections::BTreeMap::new();
         {
@@ -953,6 +969,7 @@ impl ExecutionQueue for SqliteStore {
                 }
                 steps.push(StepView {
                     not_run: not_run.contains(&node_id),
+                    restored: restored.contains(&node_id),
                     node_id,
                     state,
                     attempt,
@@ -978,6 +995,7 @@ impl ExecutionQueue for SqliteStore {
         tx.commit()?;
         Ok(RunView {
             stop_after,
+            resume_after,
             id,
             workflow_id,
             revision: number,

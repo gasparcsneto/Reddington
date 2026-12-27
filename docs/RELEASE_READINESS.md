@@ -85,8 +85,7 @@ are not the result of a call carry `simulated: true`. Still open:
   not token by token.
 - **MCP presets** for Slack and Postgres were made startable in Phase 70, against
   a stand-in server: the reference servers themselves were not run.
-- **Checkpoints**: "teleport", "handoff" and "resume" write a row; resume starts
-  a new run from the first node.
+- **Checkpoints**: Phase 86 adds a real local continuation for a succeeded, explicitly stopped linear workflow checkpoint, without repeating its prefix. Teleport and handoff prepare metadata; provider/harness migration, complex frontiers, portable restoration and cumulative budgets are not implemented.
 - **GPU rental, create call with no clear answer**: the person is told to look
   in the provider's console; the rental is still booked `failed` at $0 and does
   not count against the ceilings. A blocking "unconfirmed" state needs a schema

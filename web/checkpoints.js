@@ -30,6 +30,10 @@ export function checkpointStudio(request, scoped = path => path) {
     return result
   }
 
+  async function resume(id) {
+    return request(scoped(`/api/checkpoints/${id}/resume`), {})
+  }
+
   async function exportBundle(id) {
     return request(`/api/checkpoints/${id}/export`, undefined, 'GET')
   }
@@ -51,6 +55,7 @@ export function checkpointStudio(request, scoped = path => path) {
     fromRun,
     fromChat,
     teleport,
+    resume,
     exportBundle,
     importBundle,
     remove,

@@ -179,7 +179,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Isolated sandbox per session (own Linux user, cgroup) | Partial | `src/sandbox.rs`, `src/harness_api.rs` | A sandbox per run for the agent's tools and per chat thread for its harness: own folder, own Linux user and namespaces where the server is root. No cgroup (memory, CPU share) |
 | Git branch and worktree per session; setup and teardown scripts | Missing | — | Searched `worktree` |
 | Recording of each harness's native session (journal, snapshots) | Partial | `src/studio_chat.rs`, `src/harness.rs` | The thread stores the reply and its tool calls, and the harness reopens its own session (`session/load`); no journal or snapshots of the harness's native history |
-| Teleport of a running session between computer and cloud | Missing | — | Reddington's "teleport" (`src/session_checkpoints.rs`) restores a checkpoint onto another provider on the same instance; it is a different thing |
+| Teleport of a running session between computer and cloud | Missing | — | Reddington prepares target handoff metadata (`src/session_checkpoints.rs`); Phase 86 (`src/workflow_checkpoint_resume.rs`) continues a deliberately stopped linear workflow locally on its pinned revision, not a running harness or provider transfer |
 | Live event stream that resumes by sequence | Has | `src/studio_live_api.rs` | SSE with `Last-Event-ID` |
 | Prompt queue while busy (edit, reorder, cancel) and steering a running turn | Missing | — | Searched `queue` in `src/studio_chat.rs`, `steer` |
 | Interrupt a turn | Has | `src/token_streams.rs` | Stream cancel and run cancel stop the model call |
@@ -281,7 +281,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Interruption and turn controls (steer, queue, `/stop`, `/btw`, `/retry`, `/undo`) | Partial | `src/token_streams.rs`, `src/side_chat.rs` | Stop, Side Chat, fork; no steer, queue or retry |
 | Retries, fallback chain, outage recovery | Partial | `src/workflow_resilience.rs`, `src/workflow_router.rs` | Node retry up to 3; fallback only inside a `router` node |
 | Tool-loop guardrails and verify-on-stop | Missing | — | Only the iteration cap |
-| Checkpoints and rollback of files | Partial | `src/session_checkpoints.rs` | Session snapshots; skill and workflow versions; no file snapshots |
+| Checkpoints and rollback of files | Partial | `src/session_checkpoints.rs`, `src/workflow_checkpoint_resume.rs` | Session snapshots; Phase 86 local, revision-pinned continuation after an engine-created checkpoint in a stopped linear workflow; skill and workflow versions; no file snapshots |
 
 ### 3. Tools and toolsets
 

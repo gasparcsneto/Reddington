@@ -1388,10 +1388,11 @@ pub(crate) fn record_run_traces(
     run_id: i64,
     now: i64,
 ) -> Result<()> {
+    let restored = crate::workflow_checkpoint_resume::restored(tx, run_id)?;
     for node in workflow
         .nodes
         .iter()
-        .filter(|node| node.kind == NodeKind::Agent)
+        .filter(|node| node.kind == NodeKind::Agent && !restored.contains(&node.id))
     {
         let Ok(route) = store.resolve_agent_route(workflow, node) else {
             continue;

@@ -11,6 +11,11 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Continue a stopped workflow checkpoint (Phase 86)
+- In a single active linear workflow, execute up to a checkpoint node and continue the remaining nodes from its original revision. The verified prefix's outputs are restored atomically and marked not run/restored, without repeating side effects. New gates and permissions still apply; each checkpoint admits at most one continuation.
+- Teleport now explicitly prepares handoff metadata; requesting its former `resume: true` is refused rather than silently restarting from the root. The resume action in the shared Checkpoints explorer continues a verified local workflow, not a harness, provider switch or portable session.
+- Branched, completed, imported, forged, or budget-limited sources are refused; direct and DLQ replay of a continuation are also refused to avoid rerunning restored side effects. No schema or SQLite migration.
+
 ### Workflow preflight refuses ACP providers (Phase 85)
 - The workflow preflight marks an enabled ACP provider referenced by an active workflow node as a failure, not as a callable model. Disabled providers still fail and disabled nodes remain excluded. Direct chat harnesses are unchanged.
 - Preflight also checks the default and rule providers of routers inside loop nodes. No provider is contacted; no schema or database change.

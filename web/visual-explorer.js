@@ -35,7 +35,7 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSkillVersions, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onOpenAudit, renderAudit, onOpenIntegrations, renderIntegrations, onUsePrompt }) {
+export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onResumeCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSkillVersions, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onOpenAudit, renderAudit, onOpenIntegrations, renderIntegrations, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
@@ -122,7 +122,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
       actions.className = 'explorer-actions'
       const teleport = document.createElement('button')
       teleport.type = 'button'
-      teleport.textContent = 'Teleport'
+      teleport.textContent = 'Handoff'
       teleport.onclick = event => {
         event.stopPropagation()
         onTeleportCheckpoint?.(entry.checkpoint)
@@ -134,7 +134,18 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         event.stopPropagation()
         onExportCheckpoint?.(entry.checkpoint)
       }
-      actions.append(teleport, exportButton)
+      actions.append(teleport)
+      if (entry.checkpoint.run_id && entry.checkpoint.active_node_id && !entry.checkpoint.parent_checkpoint_id) {
+        const resume = document.createElement('button')
+        resume.type = 'button'
+        resume.textContent = 'Resume'
+        resume.onclick = event => {
+          event.stopPropagation()
+          onResumeCheckpoint?.(entry.checkpoint)
+        }
+        actions.append(resume)
+      }
+      actions.append(exportButton)
       button.append(actions)
     }
     if (entry.tab === 'workflows') {

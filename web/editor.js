@@ -167,8 +167,19 @@ const explorer = visualExplorer({
       locality: target.locality,
       label: `${checkpoint.label} → ${target.classification}/${target.locality}`,
     })
-    message(`Teleported ${checkpoint.label} to ${result.checkpoint.provider_id}.`)
+    message(`Prepared handoff for ${checkpoint.label} to ${result.checkpoint.provider_id}; no run started.`)
     await explorer.refresh()
+  },
+  onResumeCheckpoint: async (checkpoint) => {
+    if (!confirm('Continue after this checkpoint using its original workflow revision? Remaining steps can have side effects.')) return
+    try {
+      const result = await checkpoints.resume(checkpoint.id)
+      message(`Checkpoint continuation #${result.run_id}${result.reused ? ' already exists' : ' queued'}.`)
+      if (state.doc?.id === checkpoint.workflow_id) await watch(result.run_id)
+      await explorer.refresh()
+    } catch (error) {
+      message(error.message, true)
+    }
   },
   onExportCheckpoint: async (checkpoint) => {
     const bundle = await checkpoints.exportBundle(checkpoint.id)
@@ -3071,13 +3082,14 @@ function drawRun(run) {
   const pill = byId('run-state')
   pill.dataset.state = run.state
   byId('cancel-run').hidden = terminal.has(run.state)
-  byId('replay-run').hidden = !terminal.has(run.state)
-  pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}`
+  byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after)
+  pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}${run.resume_after ? ' · continued' : ''}`
   limits?.renderRun(run, pill)
   if (run.state === 'succeeded') byId('effect-run').value = run.id
   byId('result').textContent = JSON.stringify({
     output: run.output,
-    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state, batch }) => ({ node_id, state, attempt,
+    steps: run.steps.map(({ node_id, state, attempt, output, failure, chosen_port, skipped_by, wake_ms, timer_state, batch, restored }) => ({ node_id, state, attempt,
+      ...(restored ? { restored: true } : {}),
       ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
       ...(chosen_port ? { chosen_port } : {}), ...(skipped_by ? { skipped_by } : {}),
       ...(wake_ms !== undefined ? { wake_ms, timer_state } : {}),
