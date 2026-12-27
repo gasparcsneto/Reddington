@@ -102,7 +102,9 @@ def test_http(base, tokens, requests, database):
                                                "REDDINGTON_DB": str(database), "REDDINGTON_WORKER": "external"},
         capture_output=True, text=True, timeout=10, check=False,
     )
-    assert duplicate.returncode != 0 and "delegation already has an HTTP session owner" in duplicate.stderr
+    # The Studio-wide authority lock now refuses duplicate HTTP owners before
+    # the delegation-specific recovery can run. The active session stays intact.
+    assert duplicate.returncode != 0 and "Studio server owns this database" in duplicate.stderr, duplicate.stderr
     assert call(base, path, token=alpha) == value
     assert post(approved, 200) == value
     post(approved | {"argument": [1]}, 409)

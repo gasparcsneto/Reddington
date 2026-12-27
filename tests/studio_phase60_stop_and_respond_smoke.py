@@ -388,7 +388,7 @@ def surfaces(base, binary, database, tmp, stop_run):
     # No schema of the database moved, and the key typed into runs is in no failure text.
     connection = sqlite3.connect(database)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 67
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 68
         failures = " ".join(row[0] or "" for row in connection.execute("SELECT failure FROM steps"))
         failures += " ".join(row[0] or "" for row in connection.execute("SELECT error_message FROM dlq_entries"))
         assert KEY not in failures and "stopped: order A-17 has no total" in failures

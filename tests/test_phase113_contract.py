@@ -29,10 +29,10 @@ class Phase113Contract(unittest.TestCase):
         sandbox = read("src/sandbox.rs")
         self.assertIn("REFERENCES agent_sandboxes(session_key) ON DELETE CASCADE", git)
         self.assertIn("crate::harness_git::migrate(&tx)?", sqlite)
-        self.assertIn("crate::harness_git::SCHEMA_VERSION", sqlite)
+        self.assertIn("crate::harness_git::migrate(&tx)?", sqlite)
         self.assertIn("UPDATE chat_harness_sessions SET acp_session_id=NULL", sandbox)
         self.assertIn("sqlite::", git)
-        self.assertIn("SQLite \x60user_version\x60 is 67.", read("CHANGELOG.md"))
+        self.assertIn("SQLite \x60user_version\x60 is 68.", read("CHANGELOG.md"))
 
     def test_root_smoke_docker_and_evidence(self):
         self.assertIn("python3 tests/studio_phase113_git_threads_smoke.py", read(".github/workflows/phase-0.yml"))

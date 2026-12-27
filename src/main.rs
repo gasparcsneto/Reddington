@@ -3651,6 +3651,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     reddington::sandbox::configure()?;
     // The harness file is read once, here: nothing sent later changes what may run.
     reddington::harness::configure()?;
+    let studio_database_path = path.clone();
     let mut database = SqliteStore::open(path)?;
     // A worker is named after this start, not only after its process id: in
     // a container every start is process 1, and a restarted worker must not
@@ -3686,6 +3687,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     reddington::ops_guard::configure()?;
+    let _harness_turn_authority = reddington::harness_turns::lock_studio(&studio_database_path)?;
     let public_hosts =
         parse_public_hosts(std::env::var("REDDINGTON_PUBLIC_HOSTS").ok().as_deref())?;
     let _ = PUBLIC_HOSTS.set(public_hosts);
@@ -3716,6 +3718,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let delegation_owner = delegation_api::activate(&mut database, delegations.is_some())?;
     // The port is ours, so no other server is carrying these runs out.
     database.fail_interrupted_eval_runs(now_ms())?;
+    database.interrupt_harness_turns(now_ms())?;
     let store = Arc::new(Mutex::new(database));
     let worker_count = reddington::queue_workers::parse_worker_count(
         std::env::var("REDDINGTON_WORKERS").ok().as_deref(),

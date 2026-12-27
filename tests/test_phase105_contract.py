@@ -51,7 +51,7 @@ class Phase105ContractTests(unittest.TestCase):
         self.assertIn("## Phase 105: a keep count for run data", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
         self.assertIn("### Limits of the run keep count (Phase 105)", read("docs/RELEASE_READINESS.md"))
         self.assertIn("`REDDINGTON_RETAIN_RUN_COUNT`", read("docs/OPERATIONAL_PROTECTION.md"))
-        self.assertIn("== 67", read("tests/studio_phase105_run_keep_count_smoke.py"))
+        self.assertIn("== 68", read("tests/studio_phase105_run_keep_count_smoke.py"))
 
 
 if __name__ == "__main__":

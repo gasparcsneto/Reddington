@@ -276,6 +276,51 @@ fn load_session(store: &SqliteStore, id: &str) -> Result<ChatSession> {
         .ok_or(Error::NotFound)
 }
 
+fn autotitle_in(
+    connection: &rusqlite::Connection,
+    session_id: &str,
+    content: &str,
+    now: i64,
+) -> Result<()> {
+    let title: String = connection.query_row(
+        "SELECT title FROM chat_sessions WHERE id=?1",
+        [session_id],
+        |row| row.get(0),
+    )?;
+    if title != UNTITLED {
+        return Ok(());
+    }
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM chat_messages WHERE session_id=?1 AND role='user'",
+        [session_id],
+        |row| row.get(0),
+    )?;
+    if count != 1 {
+        return Ok(());
+    }
+    // A title is one line: a message's first line break would make a
+    // title that no later edit of the session could keep.
+    let mut title: String = content
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(48)
+        .collect();
+    while title.len() > MAX_TITLE {
+        title.pop();
+    }
+    if title.trim().is_empty() || contains_secret_material(&title) {
+        title = UNTITLED.into();
+    }
+    connection.execute(
+        "UPDATE chat_sessions SET title=?2, updated_at=?3 WHERE id=?1",
+        params![session_id, title.trim(), now],
+    )?;
+    Ok(())
+}
+
 impl SqliteStore {
     pub fn list_chat_sessions(
         &self,
@@ -511,6 +556,34 @@ impl SqliteStore {
         session_id: &str,
         insert: ChatMessageInsert,
     ) -> Result<ChatMessage> {
+        self.insert_chat_message_with(session_id, insert, |_, _, _| Ok(()))
+    }
+
+    /// The admitted user message and its running ACP receipt are one write.
+    pub fn insert_harness_user_message(
+        &mut self,
+        session_id: &str,
+        insert: ChatMessageInsert,
+        provider_id: &str,
+    ) -> Result<ChatMessage> {
+        if insert.role != "user" || contains_secret_material(&insert.content) {
+            return Err(Error::Invalid("invalid harness user message".into()));
+        }
+        let content = insert.content.clone();
+        self.insert_chat_message_with(session_id, insert, |tx, id, now| {
+            crate::harness_turns::begin(tx, session_id, id, provider_id, now)?;
+            autotitle_in(tx, session_id, &content, now)
+        })
+    }
+
+    /// Transaction hook for the ACP receipt. Only the existing message
+    /// storage paths may call this; harness output must be scrubbed first.
+    pub(crate) fn insert_chat_message_with(
+        &mut self,
+        session_id: &str,
+        insert: ChatMessageInsert,
+        receipt: impl FnOnce(&Transaction<'_>, &str, i64) -> Result<()>,
+    ) -> Result<ChatMessage> {
         let session = load_session(self, session_id)?;
         if !matches!(insert.role.as_str(), "user" | "assistant" | "system") {
             return Err(Error::Invalid("invalid chat message role".into()));
@@ -549,6 +622,7 @@ impl SqliteStore {
             "UPDATE chat_sessions SET updated_at=?2 WHERE id=?1",
             params![session_id, now],
         )?;
+        receipt(&tx, &id, now)?;
         tx.commit()?;
         self.chat_message(&id)
     }
@@ -565,39 +639,12 @@ impl SqliteStore {
 
     pub fn maybe_autotitle_chat_session(&mut self, session_id: &str, content: &str) -> Result<()> {
         let session = load_session(self, session_id)?;
-        if session.title != UNTITLED {
-            return Ok(());
-        }
-        let count: i64 = self.connection.query_row(
-            "SELECT COUNT(*) FROM chat_messages WHERE session_id=?1 AND role='user'",
-            [session_id],
-            |row| row.get(0),
-        )?;
-        if count != 1 {
-            return Ok(());
-        }
-        // A title is one line: a message's first line break would make a
-        // title that no later edit of the session could keep.
-        let mut title: String = content
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(48)
-            .collect();
-        while title.len() > MAX_TITLE {
-            title.pop();
-        }
-        if title.trim().is_empty() || contains_secret_material(&title) {
-            title = UNTITLED.into();
-        }
-        let now = now_ms().max(session.updated_at);
-        self.connection.execute(
-            "UPDATE chat_sessions SET title=?2, updated_at=?3 WHERE id=?1",
-            params![session_id, title.trim(), now],
-        )?;
-        Ok(())
+        autotitle_in(
+            &self.connection,
+            session_id,
+            content,
+            now_ms().max(session.updated_at),
+        )
     }
 
     pub fn fork_chat_session(

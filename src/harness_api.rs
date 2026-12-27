@@ -249,6 +249,7 @@ pub(crate) struct Finished {
     pub reply: String,
     pub traces: Vec<TraceNode>,
     pub cancelled: bool,
+    pub outcome: reddington::harness_turns::Outcome,
 }
 
 fn forward(sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
@@ -422,6 +423,16 @@ pub(crate) async fn stream_turn(
     .await;
     // The resumable session is recorded before discard can take the lock.
     drop(guard);
+    use reddington::harness_turns::Outcome;
+    let outcome = if ended.cancelled {
+        Outcome::Cancelled
+    } else if ended.failure.is_some() {
+        Outcome::Failed
+    } else if ended.stop_reason == "end_turn" {
+        Outcome::Completed
+    } else {
+        Outcome::Stopped
+    };
     let mut reply = ended.reply;
     if let Some(failure) = &ended.failure {
         let note = format!("[the harness stopped: {failure}]");
@@ -453,6 +464,7 @@ pub(crate) async fn stream_turn(
         reply,
         traces,
         cancelled: ended.cancelled,
+        outcome,
     })
 }
 
@@ -496,13 +508,14 @@ async fn state(
     let definition = provider
         .as_ref()
         .and_then(|provider| harness_of(provider).ok());
-    let (thread, sandboxed, project) = db(store, {
+    let (thread, sandboxed, project, last_turn) = db(store, {
         let id = session.id.clone();
         move |store| {
             Ok((
                 store.harness_thread(&id)?,
                 store.sandbox(&id).ok(),
                 store.chat_git_project(&id)?,
+                store.last_harness_turn(&id)?,
             ))
         }
     })
@@ -542,6 +555,9 @@ async fn state(
             "state": if project.ready { "ready" } else { "preparation_failed_or_running" },
             "branch": harness_git::branch(&session.id).ok(),
         })));
+    }
+    if let Some(receipt) = last_turn {
+        response["last_turn"] = json!(receipt);
     }
     Ok(Json(response))
 }

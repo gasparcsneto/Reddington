@@ -20,6 +20,7 @@ pub mod eval_suites;
 pub mod expression_filters;
 pub mod harness;
 pub mod harness_git;
+pub mod harness_turns;
 pub mod hermes;
 pub mod history_retention;
 pub mod http_pagination;

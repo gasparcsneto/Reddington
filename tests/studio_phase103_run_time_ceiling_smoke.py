@@ -225,7 +225,7 @@ def main():
                 a_run_that_waits_is_stopped(base)
                 within_its_time_nothing_changes(base)
                 n8n_timeout_is_carried_over(base)
-            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 67
+            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 68
             instance_ceiling(binary, tmp, model_url)
             separate_worker(binary, tmp, model_url)
             headless_run(binary, tmp)

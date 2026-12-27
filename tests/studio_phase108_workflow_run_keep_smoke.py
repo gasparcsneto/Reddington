@@ -176,7 +176,7 @@ def main():
                 counters = protection(base)["counters"]
                 assert counters["history_rows_purged"] == 3 and counters["janitor_failures"] == 0, counters
                 with sqlite3.connect(database) as connection:
-                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 67
+                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 68
     finally:
         for name in NAMES:
             os.environ.pop(name, None)
