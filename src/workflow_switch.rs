@@ -55,7 +55,7 @@ fn exact_integer(value: &Value) -> Option<i64> {
 
 /// `*` stands for any run of characters and `?` for one. The work is bounded
 /// by pattern length times text length, whatever the pattern.
-fn glob_matches(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob_matches(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     let (mut p, mut t) = (0, 0);

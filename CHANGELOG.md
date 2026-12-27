@@ -6,10 +6,16 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-31 (28 Studio node kinds); documents written for an
+Workflows use schema-32 (28 Studio node kinds); documents written for an
 earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Conditions with more comparisons and several tests (Phase 80)
+- Workflow schema 32. A `condition` node takes, besides `exists`, `eq`, `gt` and `lt`: `missing`, `ne`, `gte`, `lte`, `contains`, `not_contains`, `starts_with`, `ends_with`, `matches` (a `*`/`?` pattern), `empty`, `not_empty`, and `all` / `any` over 1 to 16 tests. Each is in **Comparison** in the node editor.
+- The first four comparisons are stored as before and need no new schema, so earlier workflows read and run unchanged; another comparison in a document of an older schema is refused with the version it needs.
+- The n8n converter keeps an If node with several tests (AND / OR) on one `condition`, and converts "starts with", "ends with", "is empty" and "is not empty". Before, such a node became a placeholder.
+- Limits: numbers are whole numbers only; a group does not hold another group; no regular expressions; comparisons are case-sensitive; one field against a fixed value, not against another field. No SQLite migration, no new dependency.
 
 ### Date operations in a time zone (Phase 79)
 - The **UTC offset** field of the transform node's date operations (`utc_offset` on `date_now`, `date_format`, `date_add`, `date_extract`, `date_round`) also takes a zone name such as `America/Sao_Paulo`, read from the system's time zone database like a schedule's zone. The offset is then the zone's at the date in question, daylight time included.

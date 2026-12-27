@@ -1168,7 +1168,7 @@ The summary line reads `7 of 10 nodes converted · 1 kept as placeholders · 2 n
 | Schedule Trigger | schedule trigger: `@every 15m`, or a cron line for "at a time of day / week / month" and for cron expressions |
 | HTTP Request | `http` with URL, query, headers and JSON body |
 | Set / Edit Fields | `set` for fixed values, then one template step per field that reads the payload |
-| If | `condition` (`true` / `false` branches kept); a `contains` test becomes a `switch` with one rule |
+| If | `condition` (`true` / `false` branches kept); a single `contains` test becomes a `switch` with one rule. Since Phase 80, several tests joined by AND or OR, and "starts with", "ends with", "is empty", "is not empty", stay on one `condition` |
 | Switch (rules) | `switch`, one branch per rule plus the fallback |
 | Sort, Limit, Remove Duplicates, Summarize, Split Out, Filter | `transform` list operations |
 | Date & Time | `transform` date operations |
@@ -1457,3 +1457,36 @@ With a zone name, the offset is the zone's at the date in question:
 A time of day the zone's clock skips moves ahead by the skip (02:30 on the night the clock goes from 02:00 to 03:00 becomes 03:30). A time the clock shows twice stays on the side of the change it was reached from.
 
 `date_diff` takes no zone: it counts in the start date's own offset, as before. A fixed offset reads exactly as it did. A zone name the system does not have is refused when the workflow is saved, with the reason. The n8n converter writes the n8n workflow's time zone into converted Date & Time steps where this system knows the zone.
+
+## Phase 80: conditions with more comparisons and several tests
+
+A `condition` node had four comparisons (`exists`, `eq`, `gt`, `lt`) and one test. In a workflow of schema 32 it has these, chosen in **Comparison** in the node editor:
+
+| Comparison | `op` | Passes when |
+| --- | --- | --- |
+| Exists / Does not exist | `exists` / `missing` | the field is, or is not, in the payload (a field holding `null` exists) |
+| Equals / Does not equal | `eq` / `ne` | the field is, or is not, exactly the value: null, a boolean, a text or a whole number |
+| Greater than / At least / Less than / At most | `gt` / `gte` / `lt` / `lte` | the field is a whole number on that side of the value |
+| Contains / Does not contain | `contains` / `not_contains` | a text holds the text, a list holds the item, or an object has the key |
+| Starts with / Ends with | `starts_with` / `ends_with` | the field is a text that starts or ends with the text |
+| Matches pattern | `matches` | the field is a text that fits a pattern where `*` is any run of characters and `?` any one. It is not a regular expression |
+| Is empty / Is not empty | `empty` / `not_empty` | the field is missing, `null`, or a text, list or object with nothing in it (`false` and `0` are not empty) |
+| All of several tests / Any of several tests | `all` / `any` | every one, or at least one, of 1 to 16 tests passes |
+
+A comparison with a field that is not there does not pass, so its opposite does: `ne`, `not_contains`, `missing` and `empty` pass for a missing field.
+
+**Several tests.** Choose **All of several tests** or **Any of several tests** and write the tests as a JSON list, each with `op`, `path` and, where the comparison takes one, `value`:
+
+```json
+[
+  {"op": "eq", "path": ["order", "state"], "value": "paid"},
+  {"op": "gte", "path": ["order", "total"], "value": 100},
+  {"op": "contains", "path": ["order", "tags"], "value": "vip"}
+]
+```
+
+A test is one comparison: a group inside a group is refused. To mix AND with OR, put one condition after another.
+
+The first four comparisons, alone, are stored as before and need no new schema: workflows written earlier read and run unchanged. Choosing any other comparison in the editor moves the workflow to schema 32; a document of an older schema that holds one is refused with the version it needs.
+
+**From n8n.** An If node with several tests joined by AND or OR becomes one `condition` with `all` or `any`, and its "starts with", "ends with", "is empty" and "is not empty" tests are converted. A test that reads an expression on the right-hand side, a regular expression, or a number with a fraction still leaves the whole node a placeholder, with the reason.

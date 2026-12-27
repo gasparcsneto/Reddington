@@ -147,7 +147,7 @@ def main():
             check_preflight(base)
             check_converter(base)
             health = call(base, "/api/system/health")
-            assert health["schema_version"] == max_schema() == 31, health["schema_version"]
+            assert health["schema_version"] == max_schema() >= 31, health["schema_version"]
     print("phase 77 node state smoke passed")
 
 

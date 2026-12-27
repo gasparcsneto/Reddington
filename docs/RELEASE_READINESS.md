@@ -132,6 +132,19 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of condition tests (Phase 80)
+- Numbers in a comparison are whole numbers; `120.5` is neither greater nor
+  less than anything here.
+- A group of tests holds comparisons only: no group inside a group, so AND
+  mixed with OR takes two condition nodes.
+- `matches` is a `*` / `?` pattern, not a regular expression, and every text
+  comparison is case-sensitive.
+- A test compares one field with a fixed value, not with another field.
+- The tests of a group are written as a JSON list in the node editor; there
+  is no row-per-test form.
+- The switch node and the filter operation keep their own, shorter lists of
+  comparisons.
+
 ### Limits of date operations in a time zone (Phase 79)
 - `date_diff` does not take a zone: months and years between two dates are
   counted in the start date's own offset, so across a change of clock a

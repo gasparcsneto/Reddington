@@ -8,6 +8,7 @@ use crate::expression_filters;
 use crate::integrations_hub::slug;
 use crate::model::{Error, MAX_SCHEMA, Result, Workflow, valid_id};
 use crate::model_providers::contains_secret_material;
+use crate::workflow_conditions::Predicate;
 use crate::workflow_nodes::{parse_schedule, valid_http_method, valid_webhook_path};
 use crate::workflow_transform::{FLOW_VERSION, TransformOp};
 use serde_json::{Map, Value, json};
@@ -516,28 +517,32 @@ fn schedule(id: &str, parameters: &Value, zone: Option<&str>, notes: &mut Notes)
 }
 
 /// The one condition of an If, Filter or Switch rule: left, operation, right, type.
-fn single_condition(holder: &Value) -> Option<(&Value, String, Value, String)> {
+/// One n8n test: what is compared, how, with what, and as which type.
+type Test<'a> = (&'a Value, String, Value, String);
+
+/// Every test of an n8n condition, and whether one passing is enough.
+fn all_conditions(holder: &Value) -> Option<(Vec<Test<'_>>, bool)> {
     let conditions = holder.get("conditions")?;
     if let Some(current) = conditions.get("conditions").and_then(Value::as_array) {
-        let [condition] = current.as_slice() else {
-            return None;
-        };
-        let operator = condition.get("operator")?;
-        return Some((
-            condition.get("leftValue")?,
-            text(operator, "operation")?.to_owned(),
-            condition.get("rightValue").cloned().unwrap_or(Value::Null),
-            text(operator, "type").unwrap_or("string").to_owned(),
-        ));
+        let tests = current
+            .iter()
+            .map(|condition| {
+                let operator = condition.get("operator")?;
+                Some((
+                    condition.get("leftValue")?,
+                    text(operator, "operation")?.to_owned(),
+                    condition.get("rightValue").cloned().unwrap_or(Value::Null),
+                    text(operator, "type").unwrap_or("string").to_owned(),
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        return Some((tests, text(conditions, "combinator") == Some("or")));
     }
     // The older shape: one list per type.
-    let mut found = None;
+    let mut tests = Vec::new();
     for (kind, entries) in conditions.as_object()? {
         for entry in entries.as_array().into_iter().flatten() {
-            if found.is_some() {
-                return None;
-            }
-            found = Some((
+            tests.push((
                 entry.get("value1")?,
                 text(entry, "operation").unwrap_or("equal").to_owned(),
                 entry.get("value2").cloned().unwrap_or(Value::Null),
@@ -545,7 +550,60 @@ fn single_condition(holder: &Value) -> Option<(&Value, String, Value, String)> {
             ));
         }
     }
-    found
+    Some((tests, text(holder, "combineOperation") == Some("any")))
+}
+
+fn single_condition(holder: &Value) -> Option<Test<'_>> {
+    let (mut tests, _) = all_conditions(holder)?;
+    if tests.len() == 1 { tests.pop() } else { None }
+}
+
+/// One n8n test as a test of a condition node.
+fn condition_test(left: &Value, operation: &str, right: &Value, kind: &str) -> Option<Value> {
+    if let Some((op, path, value, negated)) = comparison(left, operation, right, kind) {
+        let op = match (op, negated) {
+            ("eq", true) => "ne",
+            ("exists", true) => "missing",
+            ("contains", true) => "not_contains",
+            (op, false) => op,
+            _ => return None,
+        };
+        let mut test = json!({ "op": op, "path": path });
+        if let Some(value) = value {
+            test["value"] = value;
+        }
+        return Some(test);
+    }
+    let path = read_expression(left).path()?.to_vec();
+    let fixed = || {
+        right
+            .as_str()
+            .filter(|text| !text.starts_with('=') && !contains_secret_material(text))
+    };
+    Some(match operation {
+        "startsWith" => json!({ "op": "starts_with", "path": path, "value": fixed()? }),
+        "endsWith" => json!({ "op": "ends_with", "path": path, "value": fixed()? }),
+        "empty" | "isEmpty" => json!({ "op": "empty", "path": path }),
+        "notEmpty" | "isNotEmpty" => json!({ "op": "not_empty", "path": path }),
+        _ => return None,
+    })
+}
+
+/// A condition node for the tests of an n8n condition: the comparisons a
+/// single old-style predicate cannot say, and several tests at once.
+fn tests_condition(id: &str, parameters: &Value) -> Option<Value> {
+    let (tests, any) = all_conditions(parameters)?;
+    let mut tests = tests
+        .iter()
+        .map(|(left, operation, right, kind)| condition_test(left, operation, right, kind))
+        .collect::<Option<Vec<_>>>()?;
+    let predicate = match tests.len() {
+        0 => return None,
+        1 => tests.remove(0),
+        _ => json!({ "op": if any { "any" } else { "all" }, "tests": tests }),
+    };
+    let node = json!({ "id": id, "kind": "condition", "predicate": predicate });
+    fits(&node).then_some(node)
 }
 
 /// A comparison this runtime has: (operator, path, value, negated).
@@ -622,10 +680,11 @@ fn condition(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
             };
             let ports = if negated { [no, yes] } else { [yes, no] };
             fits(&node).then_some((node, ports))
-        });
+        })
+        .or_else(|| Some((tests_condition(id, parameters)?, ["true", "false"])));
     let Some((node, ports)) = converted else {
         notes.add(
-            "the condition is not a single comparison of one field with a fixed value; rebuild it on a condition node",
+            "the condition has a test that is not a comparison of one field with a fixed value; rebuild it on a condition node",
         );
         return keep_placeholder(id, "if");
     };
@@ -1506,6 +1565,13 @@ fn needed_schema(nodes: &[Value]) -> u32 {
     nodes
         .iter()
         .map(|node| {
+            let tests = node
+                .get("predicate")
+                .and_then(|predicate| serde_json::from_value::<Predicate>(predicate.clone()).ok())
+                .map_or(BASE_SCHEMA, |predicate| predicate.min_schema());
+            if tests > crate::workflow_disabled::IR_VERSION {
+                return tests;
+            }
             if node["disabled"] == json!(true) {
                 return crate::workflow_disabled::IR_VERSION;
             }
@@ -2232,7 +2298,7 @@ mod tests {
             )
         );
 
-        // What is not one comparison of one field with a fixed value stays a placeholder.
+        // A test that does not compare one field with a fixed value keeps the node a placeholder.
         let kept = |conditions: Value| {
             let converted = convert_n8n(&export(
                 vec![n8n("if", "Check", json!({"conditions": conditions}))],
@@ -2245,7 +2311,7 @@ mod tests {
         };
         let one = |left: &str, right: Value, operation: &str| json!({"leftValue": left, "rightValue": right, "operator": {"type": "number", "operation": operation}});
         for conditions in [
-            json!({"conditions": [one("={{ $json.a }}", json!(1), "gt"), one("={{ $json.b }}", json!(1), "gt")]}),
+            json!({"conditions": [one("={{ $json.a }}", json!(1), "gt"), one("={{ $json.b }}", json!(1.5), "gt")]}),
             json!({"conditions": [one("={{ $json.a }}", json!("={{ $json.b }}"), "gt")]}),
             json!({"conditions": [one("={{ $json.a.length }}", json!(1), "gt")]}),
             json!({"conditions": [one("={{ $json.a }}", json!(1.5), "gt")]}),
@@ -3046,5 +3112,122 @@ mod tests {
         let (binding, _) = dated(between, Some("America/Sao_Paulo"));
         assert_eq!(binding["operation"], json!("date_diff"));
         assert!(binding.get("utc_offset").is_none());
+    }
+
+    #[test]
+    fn a_condition_with_several_tests_stays_one_condition() {
+        let branch = |parameters: Value| {
+            let source = export(
+                vec![
+                    n8n("manualTrigger", "Go", json!({})),
+                    n8n("if", "Check", parameters),
+                    n8n("set", "Yes", json!({})),
+                    n8n("set", "No", json!({})),
+                ],
+                vec![
+                    wire("Go", &[&["Check"]]),
+                    wire("Check", &[&["Yes"], &["No"]]),
+                ],
+            );
+            convert_n8n(&source).unwrap()
+        };
+        let test = |left: &str, operation: &str, right: Value, kind: &str| json!({ "leftValue": left, "rightValue": right, "operator": { "type": kind, "operation": operation } });
+        let both = branch(json!({ "conditions": { "combinator": "and", "conditions": [
+            test("={{ $json.state }}", "equals", json!("paid"), "string"),
+            test("={{ $json.total }}", "gte", json!(100), "number"),
+            test("={{ $json.email }}", "notContains", json!("@test."), "string"),
+            test("={{ $json.name }}", "startsWith", json!("Ana"), "string"),
+            test("={{ $json.note }}", "notEmpty", json!(""), "string"),
+            test("={{ $json.coupon }}", "notExists", json!(""), "string"),
+        ] } }));
+        assert_eq!(both["report"]["valid"], json!(true), "{}", both["report"]);
+        assert_eq!(
+            both["workflow"]["schema_version"],
+            json!(crate::workflow_conditions::TESTS_VERSION)
+        );
+        assert_eq!(
+            find(&both, "check")["predicate"],
+            json!({ "op": "all", "tests": [
+                { "op": "eq", "path": ["state"], "value": "paid" },
+                { "op": "gt", "path": ["total"], "value": 99 },
+                { "op": "not_contains", "path": ["email"], "value": "@test." },
+                { "op": "starts_with", "path": ["name"], "value": "Ana" },
+                { "op": "not_empty", "path": ["note"] },
+                { "op": "missing", "path": ["coupon"] },
+            ] })
+        );
+        assert!(
+            edge(&both, "check", "true", "yes") && edge(&both, "check", "false", "no"),
+            "{}",
+            both["workflow"]["edges"]
+        );
+        assert!(
+            !reasons(&both).contains("rebuild it on a condition node"),
+            "{}",
+            reasons(&both)
+        );
+
+        // "Any" in both shapes n8n has written.
+        let either = branch(json!({ "conditions": { "combinator": "or", "conditions": [
+            test("={{ $json.a }}", "equals", json!("x"), "string"),
+            test("={{ $json.b }}", "endsWith", json!(".pdf"), "string"),
+        ] } }));
+        assert_eq!(find(&either, "check")["predicate"]["op"], json!("any"));
+        let older = branch(json!({ "combineOperation": "any", "conditions": {
+            "string": [{ "value1": "={{ $json.a }}", "operation": "isEmpty" }],
+            "number": [{ "value1": "={{ $json.n }}", "operation": "larger", "value2": 3 }],
+        } }));
+        let tests = find(&older, "check")["predicate"].clone();
+        assert_eq!(tests["op"], json!("any"));
+        assert_eq!(tests["tests"].as_array().unwrap().len(), 2);
+
+        // One comparison the first four can say keeps its old form and schema.
+        let plain = branch(json!({ "conditions": { "conditions": [
+            test("={{ $json.state }}", "notEquals", json!("paid"), "string"),
+        ] } }));
+        assert_eq!(
+            find(&plain, "check")["predicate"],
+            json!({ "op": "eq", "path": ["state"], "value": "paid" })
+        );
+        assert!(edge(&plain, "check", "false", "yes"));
+        assert!(
+            plain["workflow"]["schema_version"].as_u64().unwrap()
+                < u64::from(crate::workflow_conditions::TESTS_VERSION)
+        );
+        // One later comparison is a condition of its own.
+        let later = branch(json!({ "conditions": { "conditions": [
+            test("={{ $json.name }}", "startsWith", json!("Ana"), "string"),
+        ] } }));
+        assert_eq!(
+            find(&later, "check")["predicate"],
+            json!({ "op": "starts_with", "path": ["name"], "value": "Ana" })
+        );
+
+        // A test this runtime cannot say keeps the whole node a placeholder.
+        for bad in [
+            test("={{ $json.a }}", "regex", json!("^a"), "string"),
+            test(
+                "={{ $json.a }}",
+                "equals",
+                json!("={{ $json.b }}"),
+                "string",
+            ),
+            test("={{ $json.a + 1 }}", "equals", json!("x"), "string"),
+            test("={{ $json.a }}", "startsWith", json!(""), "string"),
+        ] {
+            let mixed = branch(json!({ "conditions": { "combinator": "and", "conditions": [
+                test("={{ $json.state }}", "equals", json!("paid"), "string"), bad,
+            ] } }));
+            assert!(find(&mixed, "check").get("predicate").is_none(), "{bad}");
+            assert!(
+                reasons(&mixed).contains("rebuild it on a condition node"),
+                "{bad}"
+            );
+        }
+        let many = (0..=crate::workflow_conditions::MAX_TESTS)
+            .map(|_| test("={{ $json.a }}", "equals", json!("x"), "string"))
+            .collect::<Vec<_>>();
+        let over = branch(json!({ "conditions": { "conditions": many } }));
+        assert!(find(&over, "check").get("predicate").is_none());
     }
 }
