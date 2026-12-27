@@ -870,7 +870,9 @@ fn start_admitted(
             )
             .await
         };
-        let archive = harness.as_ref().and_then(|admission| admission.reservation.archive());
+        let archive = harness
+            .as_ref()
+            .and_then(|admission| admission.reservation.archive());
         let primary_archive = archive.clone();
         use reddington::harness_turns::Outcome;
         let settle_session = id.clone();

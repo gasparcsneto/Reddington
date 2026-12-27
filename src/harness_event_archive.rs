@@ -45,9 +45,9 @@ impl Entry {
             "tool" => Kind::Tool,
             "plan" => Kind::Plan,
             "permission" => Kind::Permission,
-            "permission_resolved" => data["allowed"]
-                .as_bool()
-                .map_or(Kind::Omitted, |allowed| Kind::PermissionResolved { allowed }),
+            "permission_resolved" => data["allowed"].as_bool().map_or(Kind::Omitted, |allowed| {
+                Kind::PermissionResolved { allowed }
+            }),
             "notice" => Kind::Notice,
             _ => Kind::Omitted,
         };
@@ -125,7 +125,9 @@ pub(crate) fn record(
         params![session, user, archive.encoded()?],
     )? != 1
     {
-        return Err(Error::Conflict("ACP archive requires a settled receipt".into()));
+        return Err(Error::Conflict(
+            "ACP archive requires a settled receipt".into(),
+        ));
     }
     tx.execute(
         "DELETE FROM chat_harness_event_windows WHERE rowid IN
@@ -189,7 +191,10 @@ mod tests {
         let encoded = archive.encoded().unwrap();
         assert!(!encoded.contains("private"));
         assert!(archive.gap);
-        assert_eq!(archive.events[2].kind, Kind::PermissionResolved { allowed: true });
+        assert_eq!(
+            archive.events[2].kind,
+            Kind::PermissionResolved { allowed: true }
+        );
         assert!(Archive::capture(4, vec![Entry::project(2, "token", &input)]).is_none());
         assert!(Archive::capture(4, vec![]).unwrap().gap);
     }
@@ -215,18 +220,31 @@ mod tests {
             record(&tx, "chat", &user, Some(&archive)).unwrap();
         }
         let count: i64 = tx
-            .query_row("SELECT COUNT(*) FROM chat_harness_event_windows", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM chat_harness_event_windows",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(count, MAX_WINDOWS as i64);
         let receipts: i64 = tx
-            .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM chat_harness_turns", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(receipts, MAX_WINDOWS as i64 + 1);
         assert!(record(&tx, "other", "user-0", Some(&archive)).is_err());
-        tx.execute("DELETE FROM chat_harness_turns WHERE user_message_id='user-1'", [])
-            .unwrap();
+        tx.execute(
+            "DELETE FROM chat_harness_turns WHERE user_message_id='user-1'",
+            [],
+        )
+        .unwrap();
         let remaining: i64 = tx
-            .query_row("SELECT COUNT(*) FROM chat_harness_event_windows", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM chat_harness_event_windows",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(remaining, MAX_WINDOWS as i64 - 1);
     }

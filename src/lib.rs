@@ -28,6 +28,7 @@ pub mod http_pagination;
 pub mod integrations_hub;
 pub mod mcp_approval;
 pub mod mcp_connectors;
+pub mod mcp_server;
 pub mod memory_embedding_runtime;
 pub mod memory_embeddings;
 pub mod memory_sharing;

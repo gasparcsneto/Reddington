@@ -234,7 +234,11 @@ impl Turn {
         let window = turns.get(&self.thread)?.window.as_ref()?;
         Archive::capture(
             window.tail,
-            window.events.iter().map(|event| Entry::project(event.sequence, &event.name, &event.payload)).collect(),
+            window
+                .events
+                .iter()
+                .map(|event| Entry::project(event.sequence, &event.name, &event.payload))
+                .collect(),
         )
     }
 

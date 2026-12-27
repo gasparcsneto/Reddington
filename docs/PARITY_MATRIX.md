@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 91 | 19 | 56 | 13 | 3 | 0 |
+| n8n | 91 | 19 | 57 | 12 | 3 | 0 |
 | Cloudroom | 59 | 4 | 33 | 18 | 4 | 0 |
-| Hermes Agent | 90 | 19 | 40 | 28 | 2 | 1 |
-| Total | 240 | 42 | 129 | 59 | 9 | 1 |
+| Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
+| Total | 240 | 42 | 131 | 57 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -111,7 +111,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Tool approval and send-and-wait through chat apps | Partial | `src/approvals_inbox.rs` | In-app Approvals Inbox per node; nothing over Slack, Telegram or e-mail |
 | Guardrails node | Partial | `src/workflow_guardrail.rs` | PII, secrets, keywords, custom regex; no jailbreak, NSFW or topical checks |
 | MCP client (node, agent tool, registry) | Partial | `src/workflow_mcp_tool.rs`, `src/mcp_connectors.rs` | stdio and streamable HTTP with bearer; no automatic OAuth client registration; presets not verified. The older `mcp_pure` v2 preview is intentionally fixture-only (ADR 0006), not a general connector |
-| MCP server (per workflow, instance, custom bundles) | Missing | — | Searched `mcp-serve`, server-side `tools/list`; `src/mcp_catalog.rs` only serves a pinned snapshot |
+| MCP server (per workflow, instance, custom bundles) | Partial | `src/mcp_server.rs`, `src/mcp_server_api.rs` | Phase 150: published workflows as tools over Streamable HTTP, one endpoint per workspace (`/mcp`) and one per publication (`/mcp/{slug}`); tools only, plain JSON answers, no stream, no OAuth, no custom bundles of tools |
 | Standalone agents with budgets, skills, collections, versions | Partial | `src/agent_profiles.rs`, `src/skill_registry.rs` | Profiles with routines, goals, memory, skills; Phase 99 checks actual profile-default routing configuration in the shared explorer (`src/agent_profiles.rs`, `src/agent_profiles_api.rs`, `web/visual-explorer.js`); no remote verification, no draft/published versions, no sub-agents, no per-agent budget |
 | Agent channels | Partial | `src/channel_gateways.rs` | Telegram, Slack, WhatsApp (Evolution), Discord relay; text only; never run against the real services |
 | Chat Hub | Has | `src/studio_chat.rs`, `web/cloudroom-chat.js` | Threads, direct-model and workflow modes; no chat-only role |
@@ -298,7 +298,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Memory and skills tools | Has | `src/agent_tools.rs`, `src/agent_memory.rs` | |
 | Other tools: cron, kanban, connections, catalog, desktop, phone, Discord admin, Home Assistant, A2A, tool search | Missing | — | |
 | MCP client | Partial | `src/mcp_connectors.rs`, `src/workflow_mcp_tool.rs` | stdio and HTTP; no sampling, elicitation, resources, mTLS or spend limits |
-| MCP server | Missing | — | |
+| MCP server | Partial | `src/mcp_server.rs` | Phase 150: published workflows as tools; the agent itself, its sessions and its skills are not exposed |
 | Nous Tool Gateway | Not planned | — | Paid subscription service |
 | Outbound messaging | Has | `src/workflow_notify.rs`, `src/channel_gateways.rs` | |
 
@@ -413,7 +413,7 @@ Sizes: S = days, M = one phase, L = several phases.
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M
 7. Agent tools: patch and search files, background processes, clarify, cron, session search, command blocklist (Hermes, Cloudroom) — M
 8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phase 110: portable two-field SKILL.md import/export; left: richer metadata, resource files, bundled skills and curator
-9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M
+9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M. Done: published workflows as tools at `/mcp` and `/mcp/{slug}` (Phase 150). Left: agents as tools, a stream with progress, OAuth for clients
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
 11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102), API keys with a role and an end (Phase 107)
 12. Housekeeping: save options, custom execution data, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103), run keep count (Phase 105), Prometheus metrics at `/api/system/metrics` (Phase 106; a read-only API key for a scraper since Phase 107), a keep time for run data per workflow, apart for success and failure (Phase 108; the run stays listed, unlike n8n's "do not save")
