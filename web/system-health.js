@@ -36,7 +36,10 @@ export function systemHealth({ request, message }) {
   function retentionLine(retention) {
     if (!retention) return 'unknown'
     const part = (label, days) => `${label} ${Number.isInteger(days) ? `${days} d` : 'kept'}`
-    return [part('chat', retention.chat_days), part('traces', retention.trace_days), part('audit', retention.audit_days), part('run data', retention.run_days)].join(' · ')
+    // Run data has two bounds: an age and a number of runs.
+    const runs = Number.isInteger(retention.run_count) ? `newest ${retention.run_count}` : ''
+    const runData = Number.isInteger(retention.run_days) ? [`${retention.run_days} d`, runs].filter(Boolean).join(', ') : runs || 'kept'
+    return [part('chat', retention.chat_days), part('traces', retention.trace_days), part('audit', retention.audit_days), `run data ${runData}`].join(' · ')
   }
 
   // How agents' file and shell tools are kept apart on this server.
