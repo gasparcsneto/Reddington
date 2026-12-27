@@ -405,9 +405,12 @@ async fn prepare_model_turn(
     let (extra, images) = db(store, {
         let mut input = reddington::model::Payload::new();
         input.insert("attachments".into(), attachments.clone());
+        let workspace = session.workspace_id.clone();
         move |store| {
-            Ok(reddington::workflow_media::multimodal_context(
-                store, &input,
+            Ok(reddington::workflow_media::multimodal_context_in(
+                store,
+                &input,
+                Some(&workspace),
             ))
         }
     })
@@ -499,9 +502,12 @@ async fn stream_model_turn(
         let (extra, _images) = db(store.clone(), {
             let mut input = reddington::model::Payload::new();
             input.insert("attachments".into(), attachments.clone());
+            let workspace = session.workspace_id.clone();
             move |store| {
-                Ok(reddington::workflow_media::multimodal_context(
-                    store, &input,
+                Ok(reddington::workflow_media::multimodal_context_in(
+                    store,
+                    &input,
+                    Some(&workspace),
                 ))
             }
         })

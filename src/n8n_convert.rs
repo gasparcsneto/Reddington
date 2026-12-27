@@ -733,6 +733,77 @@ fn credential_header(name: &str) -> bool {
     .any(|word| lowered.contains(word))
 }
 
+/// A query or body field that carries a credential written out in the
+/// export: named like one (`access_token`, `apikey`, `client_secret`,
+/// `password`) and holding a fixed text, not a value read from the run.
+fn written_credential(name: &str, value: &str) -> bool {
+    let lowered = name.to_ascii_lowercase().replace(['-', '_'], "");
+    let named = [
+        "token",
+        "apikey",
+        "secret",
+        "password",
+        "passwd",
+        "auth",
+        "signature",
+        "credential",
+    ]
+    .iter()
+    .any(|word| lowered.contains(word))
+        || matches!(lowered.as_str(), "key" | "sig" | "pwd");
+    named && !value.is_empty() && !value.contains("{{")
+}
+
+/// The URL without the credentials an export may have written into it: a
+/// `user:password@` before the host, and query fields named like a
+/// credential. `None` when nothing had to be taken out.
+fn without_written_credentials(url: &str) -> Option<String> {
+    let mut changed = false;
+    let (head, query) = match url.split_once('?') {
+        Some((head, query)) => (head, Some(query)),
+        None => (url, None),
+    };
+    let mut head = head.to_owned();
+    if let Some(scheme) = head.find("://") {
+        let rest = &head[scheme + 3..];
+        let authority = rest.split('/').next().unwrap_or(rest);
+        if let Some(at) = authority.rfind('@')
+            && !authority[..at].contains("{{")
+        {
+            head.replace_range(scheme + 3..scheme + 3 + at + 1, "");
+            changed = true;
+        }
+    }
+    let Some(query) = query else {
+        return changed.then_some(head);
+    };
+    let (query, fragment) = match query.split_once('#') {
+        Some((query, fragment)) => (query, Some(fragment)),
+        None => (query, None),
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let written = written_credential(name, value);
+            changed |= written;
+            !written
+        })
+        .collect();
+    if !changed {
+        return None;
+    }
+    if !kept.is_empty() {
+        head.push('?');
+        head.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        head.push('#');
+        head.push_str(fragment);
+    }
+    Some(head)
+}
+
 /// Name and value pairs of an n8n parameter list, values as templates.
 fn pairs(
     parameters: &Value,
@@ -748,7 +819,11 @@ fn pairs(
             .map(read_expression)
             .and_then(|value| value.template());
         match value {
-            Some(value) if !(name.is_empty() || headers && credential_header(name)) => {
+            Some(value)
+                if !(name.is_empty()
+                    || headers && credential_header(name)
+                    || written_credential(name, &value)) =>
+            {
                 out.insert(name.to_owned(), json!(value));
             }
             _ => *skipped += 1,
@@ -774,6 +849,13 @@ fn http(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
         .get("url")
         .map(read_expression)
         .and_then(|url| url.template());
+    let url = url.map(|url| match without_written_credentials(&url) {
+        Some(clean) => {
+            notes.add("a credential written into the URL (a user and password, or a key in the query) was not copied; attach a credential profile");
+            clean
+        }
+        None => url,
+    });
     let Some(url) = url.filter(|url| !url.is_empty() && fits(&bare(url))) else {
         notes.add("the URL is missing or uses an expression that could not be converted; set it in the node editor");
         return Piece::one(bare("https://example.invalid/replace-me"));
@@ -806,7 +888,19 @@ fn http(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
         let written = text(parameters, "jsonBody")
             .filter(|body| !body.starts_with('=') && !contains_secret_material(body))
             .and_then(|body| serde_json::from_str::<Value>(body).ok())
-            .filter(Value::is_object);
+            .filter(Value::is_object)
+            .map(|mut body| {
+                if let Some(fields) = body.as_object_mut() {
+                    let before = fields.len();
+                    fields.retain(|name, value| {
+                        !value
+                            .as_str()
+                            .is_some_and(|value| written_credential(name, value))
+                    });
+                    skipped += before - fields.len();
+                }
+                body
+            });
         let fields = pairs(
             parameters,
             "/bodyParameters/parameters",
@@ -821,7 +915,7 @@ fn http(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
     }
     if skipped > 0 {
         notes.add(&format!(
-            "{skipped} query, header or body value(s) were not copied: an expression that could not be converted, or a header that carries a credential (use a credential profile)"
+            "{skipped} query, header or body value(s) were not copied: an expression that could not be converted, a header that carries a credential, or a query or body field that does (use a credential profile)"
         ));
     }
     if fits(&full) {
@@ -2508,5 +2602,63 @@ mod tests {
             "{}",
             converted["workflow"]["edges"]
         );
+    }
+
+    #[test]
+    fn credentials_written_into_a_request_are_not_copied() {
+        let export = export(
+            vec![
+                n8n("manualTrigger", "Start", json!({})),
+                n8n(
+                    "httpRequest",
+                    "Call",
+                    json!({
+                        "method": "POST",
+                        "url": "https://user:hunter2pass@api.example.com/v1/items?page=2&access_token=abc123def456&sort=new",
+                        "sendQuery": true,
+                        "queryParameters": {"parameters": [
+                            {"name": "api_key", "value": "live-0123456789"},
+                            {"name": "limit", "value": "10"},
+                            {"name": "token", "value": "={{ $json.token }}"}]},
+                        "sendBody": true,
+                        "jsonBody": "{\"client_secret\": \"s3cr3t-value-000\", \"name\": \"x\"}"
+                    }),
+                ),
+            ],
+            vec![wire("Start", &[&["Call"]])],
+        );
+        let converted = convert_n8n(&export).unwrap();
+        let written = converted["workflow"].to_string();
+        for secret in [
+            "hunter2pass",
+            "abc123def456",
+            "live-0123456789",
+            "s3cr3t-value-000",
+        ] {
+            assert!(!written.contains(secret), "{secret} in {written}");
+        }
+        let http = &find(&converted, "call")["http"];
+        assert_eq!(
+            http["url"],
+            json!("https://api.example.com/v1/items?page=2&sort=new")
+        );
+        assert_eq!(http["query_params"]["limit"], json!("10"));
+        // A value read from the run is not a stored credential.
+        assert_eq!(http["query_params"]["token"], json!("{{input.token}}"));
+        assert_eq!(http["body_json"], json!({"name": "x"}));
+        assert!(
+            converted["report"]
+                .to_string()
+                .contains("attach a credential profile")
+        );
+
+        assert_eq!(without_written_credentials("https://a.example/x?b=1"), None);
+        assert_eq!(
+            without_written_credentials("https://a.example/x?key=abc#top").as_deref(),
+            Some("https://a.example/x#top")
+        );
+        assert!(!written_credential("keyword", "rust"));
+        assert!(!written_credential("monkey", "banana"));
+        assert!(written_credential("X-Api-Key", "abc"));
     }
 }

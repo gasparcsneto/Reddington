@@ -297,6 +297,23 @@ impl SqliteStore {
                 "an OAuth connection or credential profile already uses this id".into(),
             ));
         }
+        // `acme-api`, `acme_api` and `Acme-Api` would keep their token under
+        // one name, and a node bound to one would send the other's token.
+        let slot = token_env_name(&draft.id);
+        let mut others = self
+            .connection
+            .prepare("SELECT id FROM oauth_connections")?;
+        let shared = others
+            .query_map([], |row| row.get::<_, String>(0))?
+            .filter_map(|id| id.ok())
+            .any(|id| token_env_name(&id) == slot);
+        drop(others);
+        if shared {
+            return Err(Error::Conflict(
+                "another OAuth connection has an id that differs only in case or punctuation"
+                    .into(),
+            ));
+        }
         self.connection.execute(
             "INSERT INTO oauth_connections(id,workspace_id,name,template_id,grant_type,authorize_url,token_url,
                 scopes,client_id_env,client_secret_env,refresh_token_env,created_ms,updated_ms)

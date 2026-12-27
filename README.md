@@ -89,6 +89,8 @@ docker compose up --build
 
 Studio: **http://127.0.0.1:3217**. SQLite and workspace files persist in the `reddington-data` volume (`/data`).
 
+The compose file publishes the Studio (and Ollama) on `127.0.0.1` only. Without sign-in the Studio obeys whoever can reach its port, so before publishing it to a network turn sign-in on (`REDDINGTON_AUTH_FILE`, see *Access roles*). Outside a container the server only listens on a loopback address; inside one it prints a warning when it starts without sign-in.
+
 Local standard / abliterated Ollama models:
 
 ```sh

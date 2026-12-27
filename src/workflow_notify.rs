@@ -240,6 +240,8 @@ pub struct NotifyTestRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub input: Payload,
+    #[serde(default)]
+    pub credential_profile_id: Option<String>,
 }
 
 impl NotifyTestRequest {
@@ -253,7 +255,7 @@ impl NotifyTestRequest {
             bot_token_env: self.bot_token_env.clone(),
             chat_id: self.chat_id.clone(),
             dry_run: self.dry_run,
-            credential_profile_id: None,
+            credential_profile_id: self.credential_profile_id.clone(),
         }
     }
 }
@@ -827,8 +829,19 @@ impl SqliteStore {
         let workspace_id = resolve_workspace_id(request.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
         let vars = self.variable_map(&workspace_id).unwrap_or_default();
+        // The test sends what the node will: with the profile selected in the editor.
+        let credential = match binding.credential_profile_id.as_deref() {
+            Some(profile_id) => match self.credential_auth_spec(&workspace_id, profile_id) {
+                Ok(spec) => Some(spec),
+                Err(error) => return Ok(Err(error.to_string())),
+            },
+            None => None,
+        };
         Ok(prepare_notify(&binding, &vars, &request.input)
-            .map(|prepared| (workspace_id, prepared))
+            .map(|mut prepared| {
+                prepared.credential_auth = credential;
+                (workspace_id, prepared)
+            })
             .map_err(|error| error.to_string()))
     }
 

@@ -15,6 +15,11 @@ import time
 import urllib.error
 import urllib.request
 
+# The server starts this helper in isolated mode, which leaves its own folder
+# off the import path.
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from net_guard import send_fixed  # noqa: E402
+
 PROTOCOL = "2025-06-18"
 MAX_REQUEST = 131_072
 MAX_FRAME = 262_144
@@ -87,7 +92,7 @@ class HttpPeer:
         request = urllib.request.Request(
             self.endpoint, data=json.dumps(message).encode(), headers=headers, method="POST"
         )
-        with urllib.request.urlopen(request, timeout=remaining) as response:  # noqa: S310
+        with send_fixed(request, remaining) as response:  # noqa: S310
             session = response.headers.get("Mcp-Session-Id")
             if session and len(session) <= 256:
                 self.session = session

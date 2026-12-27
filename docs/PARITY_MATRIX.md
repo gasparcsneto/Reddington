@@ -366,7 +366,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Command approval and per-tool rules | Partial | `src/permission.rs`, `src/approvals_inbox.rs` | Approval per node; tools inside an agent loop are not approved one by one |
 | Approval scope and hardline blocklist | Missing | — | Searched `rm -rf`, `allowlist` |
 | YOLO mode | Has | `src/permission.rs` | `full_access` |
-| File-write safety, secrets kept from child processes, redaction, SSRF guard | Has | `src/agent_tools.rs`, `src/workflow_mcp_tool.rs`, `src/workflow_http.rs` | No website blocklist |
+| File-write safety, secrets kept from child processes, redaction, SSRF guard | Has | `src/agent_tools.rs`, `src/workflow_mcp_tool.rs`, `src/workflow_http.rs`, `integrations/net_guard.py` | The SSRF guard covers the `http` and `web_extract` tools. An MCP server over HTTP is reached at the address its owner configured, private or not. No website blocklist |
 | Docker hardening and egress proxy | Missing | — | `Dockerfile` sets no user, capability or resource limits |
 | Content and supply-chain scanning | Missing | — | |
 | Managed scope | Partial | `src/ops_guard.rs` | Instance ceilings a workflow cannot raise; nothing else is pinned |

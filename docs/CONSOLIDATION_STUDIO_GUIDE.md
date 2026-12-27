@@ -1263,3 +1263,16 @@ Every file under `src/`, `web/`, `integrations/` and `studio/` was read for defe
 - **Dead-letter queue and approvals.** A deleted entry stays deleted. Cancelling a run closes its open approval requests, and the inbox shows the step as the run will execute it.
 
 Not changed in this part, and still open: the security findings (code-node sandbox, file tools and links, redirects carrying credentials, the Docker ports), the editor findings, and the smaller ones. They are fixed in the parts that follow.
+
+## Phase 64 fixes from the review of the whole codebase, part 2: security
+
+`CHANGELOG.md` lists each fix. What changes for someone using or running the Studio:
+
+- **Code node scripts.** A script may use `json`, `math`, `re`, `datetime`, `statistics`, `collections` and `itertools`, as before, and now `strftime` and `strptime` work. Refused before the script runs: an attribute that starts with an underscore (except a named tuple's `_asdict`, `_replace`, `_fields`, `_make`), a class definition, and `.format(...)` on anything but a text written in the script (`"{} of {total}".format(1, total=3)` is fine; `template.format(x)` is not: use an f-string). A script cannot read the server's environment, open a file, start a process, reach the network or import any other module. This is three walls inside one Python process, not a separate machine: treat a workflow from someone you do not trust as code you are about to run, and read its code nodes first.
+- **Docker.** `docker compose up` now serves the Studio at `http://127.0.0.1:3217` on the machine it runs on, and nowhere else. To reach it from another machine, turn sign-in on (`REDDINGTON_AUTH_FILE`) and change the published address in `docker-compose.yml` yourself.
+- **Credentials and redirects.** A credential profile's key is sent to the site the node names. If that site redirects to another one, the page is still fetched, without the key. A model provider, OAuth2 token endpoint or MCP server whose address redirects is reported as an error: set the address it redirects to.
+- **Private addresses.** `allow_private_hosts` on an `http` node (and `REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT=1` for `web_extract`) is now also needed for `100.64.0.0/10` addresses, which includes Tailscale.
+- **Importing from n8n.** Keys written into an HTTP Request node are not converted. The report lists the node; attach a credential profile to it.
+- **OAuth2 connections.** Ids that differ only in case or punctuation are refused. With sign-in on, the authorization-code flow now completes.
+
+Still open after this part, and recorded in `docs/OPERATIONAL_PROTECTION.md`: the race between a sandboxed process and the server's file tools, attachments named by id in a workflow run, a credential profile used on a site other than its `base_url`, an MCP server installed from a preset being started at once, and the editor findings.

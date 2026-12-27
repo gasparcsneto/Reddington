@@ -1485,7 +1485,8 @@ fn app(
         .merge(workspace_api::webhook_routes())
         .merge(published_apps_api::public_routes())
         .merge(studio_triggers_api::public_routes())
-        .merge(channel_gateways_api::public_routes());
+        .merge(channel_gateways_api::public_routes())
+        .merge(integrations_hub_api::public_routes());
     let protected = Router::new()
         .merge(workflow_webhook_http::management_routes(webhooks))
         .merge(skills_api::routes())
@@ -3351,6 +3352,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mcp = mcp_catalog::PinnedCatalog::load(identity.is_some())?;
     let preview = mcp_preview::Preview::load(identity.is_some())?;
     let workflow_preview = mcp_workflow::Supervisor::load(identity.is_some()).await?;
+    if let Some(warning) = reddington::ops_guard::open_without_sign_in(address, identity.is_some())
+    {
+        eprintln!("warning: {warning}");
+    }
     let listener = tokio::net::TcpListener::bind(address).await?;
     let delegation_owner = delegation_api::activate(&mut database, delegations.is_some())?;
     let store = Arc::new(Mutex::new(database));

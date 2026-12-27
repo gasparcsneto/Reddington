@@ -109,7 +109,7 @@ class Phase55ContractTests(unittest.TestCase):
     def test_a_redirect_does_not_carry_a_credential_elsewhere(self):
         helper = (ROOT / "integrations" / "http_request.py").read_text()
         self.assertIn("class Redirects(urllib.request.HTTPRedirectHandler)", helper)
-        self.assertIn("build_opener(Redirects(secret_headers, allow_private))", helper)
+        self.assertIn("guarded_opener(Redirects(secret_headers, allow_private), allow_private=allow_private)", helper)
         self.assertNotIn("urllib.request.urlopen(", helper)
         self.assertIn('secret_headers.add(str(credential_auth.get("header_name") or "Authorization").lower())', helper)
 

@@ -338,14 +338,22 @@ pub fn resolve_path(root: &Path, relative: &str) -> Result<PathBuf> {
     let mut joined = root.to_path_buf();
     for part in Path::new(relative).components() {
         match part {
+            // Where the sandboxes of the other sessions are kept: the shared
+            // folder's file tools do not reach into them.
+            Component::Normal(name) if joined == root && name == crate::sandbox::SESSIONS_DIR => {
+                return Err(outside());
+            }
             Component::Normal(name) => joined.push(name),
             Component::CurDir => {}
             _ => return Err(outside()),
         }
     }
-    // Canonicalise the deepest existing ancestor so symlinks cannot escape.
+    // Canonicalise the deepest name that exists, so links cannot lead out.
+    // A link is a name that exists even when what it points at does not: such
+    // a dangling link fails here, where a write through it would have created
+    // the file it names, anywhere.
     let mut existing = joined.as_path();
-    while !existing.exists() {
+    while existing.symlink_metadata().is_err() {
         existing = existing.parent().ok_or_else(outside)?;
     }
     let canonical = existing.canonicalize().map_err(|_| outside())?;
@@ -481,20 +489,65 @@ pub async fn shell_run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let running = child
+    let mut running = child
         .spawn()
         .map_err(|_| Error::Invalid("shell could not start".into()))?;
-    match tokio::time::timeout(Duration::from_secs(timeout_s), running.wait_with_output()).await {
-        Ok(Ok(output)) => Ok(json!({
-            "exit_code": output.status.code(),
+    // Read as it is written and keep only the end: a command that prints
+    // without stopping (`yes`) fills a small window, not the server's memory.
+    let stdout = running
+        .stdout
+        .take()
+        .map(|pipe| tokio::spawn(keep_tail(pipe)));
+    let stderr = running
+        .stderr
+        .take()
+        .map(|pipe| tokio::spawn(keep_tail(pipe)));
+    let ended = tokio::time::timeout(Duration::from_secs(timeout_s), running.wait()).await;
+    if ended.is_err() {
+        let _ = running.kill().await;
+    }
+    let collect = |task: Option<tokio::task::JoinHandle<Vec<u8>>>| async move {
+        match task {
+            // What the command left running may hold the pipe open: do not wait for it.
+            Some(task) => tokio::time::timeout(Duration::from_secs(2), task)
+                .await
+                .ok()
+                .and_then(|joined| joined.ok())
+                .unwrap_or_default(),
+            None => Vec::new(),
+        }
+    };
+    let (stdout, stderr) = (collect(stdout).await, collect(stderr).await);
+    match ended {
+        Ok(Ok(status)) => Ok(json!({
+            "exit_code": status.code(),
             "isolation": session.level,
-            "stdout": tail(&output.stdout),
-            "stderr": tail(&output.stderr),
+            "stdout": tail(&stdout),
+            "stderr": tail(&stderr),
         })),
         Ok(Err(_)) => Err(Error::Invalid("shell command failed to run".into())),
         Err(_) => Err(Error::Invalid(format!(
             "shell command timed out after {timeout_s}s"
         ))),
+    }
+}
+
+/// The last bytes a pipe carried, never more than a few times what is shown.
+async fn keep_tail(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+    const KEEP: usize = MAX_SHELL_OUTPUT * 4;
+    let mut kept = Vec::new();
+    let mut chunk = vec![0_u8; 16 * 1024];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) | Err(_) => return kept,
+            Ok(read) => {
+                kept.extend_from_slice(&chunk[..read]);
+                if kept.len() > KEEP * 2 {
+                    kept.drain(..kept.len() - KEEP);
+                }
+            }
+        }
     }
 }
 
@@ -623,5 +676,38 @@ mod tests {
             assert!(refused.is_err());
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_that_does_not_exist_is_not_written_through() {
+        let outer = std::env::temp_dir().join(format!("reddington-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outer);
+        let root = outer.join("workspace");
+        std::fs::create_dir_all(root.join(".sessions/other")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let target = outer.canonicalize().unwrap().join("planted");
+        std::os::unix::fs::symlink(&target, root.join("link")).unwrap();
+        std::os::unix::fs::symlink(
+            outer.canonicalize().unwrap().join("no-dir"),
+            root.join("dir"),
+        )
+        .unwrap();
+
+        let mut arguments = Map::new();
+        arguments.insert("path".into(), json!("link"));
+        arguments.insert("content".into(), json!("x"));
+        assert!(fs_write(&root, &arguments).is_err());
+        arguments.insert("path".into(), json!("dir/file.txt"));
+        assert!(fs_write(&root, &arguments).is_err());
+        assert!(!target.exists() && !outer.join("no-dir").exists());
+
+        // The other sessions' folders are not part of the shared one.
+        assert!(resolve_path(&root, ".sessions/other/notes.txt").is_err());
+        assert!(resolve_path(&root, "./.sessions").is_err());
+        assert!(resolve_path(&root, "notes/.sessions/a.txt").is_ok());
+        arguments.insert("path".into(), json!("notes/a.txt"));
+        assert!(fs_write(&root, &arguments).is_ok());
+        let _ = std::fs::remove_dir_all(&outer);
     }
 }

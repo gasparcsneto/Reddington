@@ -38,7 +38,7 @@ pub const MAX_MB_ENV: &str = "REDDINGTON_SANDBOX_MAX_MB";
 pub const IDLE_HOURS_ENV: &str = "REDDINGTON_SANDBOX_IDLE_HOURS";
 /// Sessions that can exist at once: each holds one user id of the range.
 pub const SLOTS: u32 = 1_000;
-const SESSIONS_DIR: &str = ".sessions";
+pub(crate) const SESSIONS_DIR: &str = ".sessions";
 const MAX_WALK_ENTRIES: usize = 100_000;
 const SETPRIV: &str = "setpriv";
 const UNSHARE: &str = "unshare";
