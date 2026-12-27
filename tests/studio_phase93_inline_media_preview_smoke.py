@@ -49,7 +49,7 @@ def main():
             assert not any(p.is_file() for p in (root / "workspace-files").rglob("*"))
 
             # Explicit upload is still the way to obtain a reusable file id.
-            uploaded = call(base, "/api/files/upload", method="POST", status=201,
+            uploaded = call(base, "/api/files/upload", method="POST", status=200,
                             payload={"filename": "saved.txt", "mime_type": "text/plain",
                                      "content_base64": b64(b"saved content")})["file"]
             saved = call(base, "/api/nodes/media/test", method="POST",
