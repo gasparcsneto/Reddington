@@ -182,6 +182,20 @@ tokio::task_local! {
     pub(crate) static REQUEST_ACTOR: (String, String);
 }
 
+/// Starts work that goes on after the request without losing who asked
+/// for it: a plain `tokio::spawn` drops the request's actor, and what the
+/// work writes to the audit log is then signed "system".
+pub(crate) fn spawn_as_caller<F>(work: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match REQUEST_ACTOR.try_with(Clone::clone) {
+        Ok(actor) => tokio::spawn(REQUEST_ACTOR.scope(actor, work)),
+        Err(_) => tokio::spawn(work),
+    }
+}
+
 async fn db<T, F>(state: Store, operation: F) -> ApiResult<T>
 where
     T: Send + 'static,
@@ -3527,6 +3541,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let listener = tokio::net::TcpListener::bind(address).await?;
     let delegation_owner = delegation_api::activate(&mut database, delegations.is_some())?;
+    // The port is ours, so no other server is carrying these runs out.
+    database.fail_interrupted_eval_runs(now_ms())?;
     let store = Arc::new(Mutex::new(database));
     let worker_count = reddington::queue_workers::parse_worker_count(
         std::env::var("REDDINGTON_WORKERS").ok().as_deref(),

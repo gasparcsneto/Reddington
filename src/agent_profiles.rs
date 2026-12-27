@@ -1480,10 +1480,17 @@ pub fn dispatch_request(
 
 pub fn can_dispatch(provider: &ModelProvider) -> bool {
     match provider.kind {
-        ProviderKind::LlamaLocal => std::env::var("REDDINGTON_LLAMA_PORT")
-            .ok()
-            .and_then(|value| value.parse::<u16>().ok())
-            .is_some_and(|port| port > 0),
+        // The same rule the dispatcher follows: the provider's own address
+        // first, then the local runtime's port. Looking at the port alone, an
+        // agent on a discovered llama.cpp or Ollama server (which has an
+        // address and no port variable) was given a stand-in reply.
+        ProviderKind::LlamaLocal => {
+            provider.base_url.is_some()
+                || std::env::var("REDDINGTON_LLAMA_PORT")
+                    .ok()
+                    .and_then(|value| value.parse::<u16>().ok())
+                    .is_some_and(|port| port > 0)
+        }
         ProviderKind::OpenaiCompatible => provider.base_url.is_some(),
         ProviderKind::Acp => false,
     }

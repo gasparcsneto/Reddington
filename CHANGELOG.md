@@ -11,6 +11,20 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fixes from a review of the whole codebase, part 7: imports and switches (Phase 69)
+- **Workspace bundle import no longer stops halfway.** Its parts are written one after another, each in its own transaction, so a bundle refused at its sixth part left the first five in. A pass that writes nothing now runs first and makes the same checks: an eval suite's draft, its prompt template and its providers (in the bundle or registered), every knowledge document, every variable key. Only a failure of the storage itself can still interrupt the writing pass.
+- **Bundle variables are matched by key.** A workspace holds one variable per key; a bundle whose variable had the same key under another id was refused with 409 after other parts were written. It now updates the variable that holds the key (or skips it in `skip_existing`).
+- **Renamed workflows keep their callers.** A workflow whose id belongs to another workspace is imported as `<id>-2`. The bundle's other workflows that call it as a sub-workflow or error workflow went on calling the other workspace's workflow; they are pointed at the new id, with a warning in the summary.
+- **Filesystem MCP preset** offered `npx … server-filesystem .`: the server's own folder, which holds the database. It has no default folder now; the command is typed with the folder to expose.
+- **CSV exports.** A table column named `id` or `row_key` was left out of the file, its values replaced by the row's own; it is exported as `id (column)`. Cells a spreadsheet would run as a formula (`=`, `+`, `-`, `@` at the start, not a plain number) get a leading apostrophe, in table and audit exports.
+- **Eval runs** were tied to the HTTP request: a closed tab left the run `running` for ever. The run now goes on without the browser, and a run left `running` by a server that is gone is closed as `failed` when the next one starts.
+- **Skills.** Rolling a skill back restored its on/off switch too, so an agent could turn a skill a person had disabled back on; a rollback now restores the text only. Deleting a skill deletes its version history, so a new skill under the same id cannot be rolled back to the old one's text.
+- **Agents on a local llama provider with its own address** (what discovery registers for llama.cpp and Ollama) were given a stand-in reply, because only `REDDINGTON_LLAMA_PORT` was looked at. They call the provider.
+- **Harness permission ids** restarted at `perm-1` every turn, so a card left open from an earlier turn answered the next turn's first request. Ids carry the turn's start.
+- **Slack mentions** arrive as two events (`message` and `app_mention`) with two event ids and were answered twice. A message is identified by its channel and timestamp.
+- **Audit actor** of background work started by a request (compute sessions, rentals) was `system`; it is the person who asked.
+- No workflow schema change, no SQLite migration, no new dependency.
+
 ### Fixes from a review of the whole codebase, part 6: real answers (Phase 68)
 - **Published chat and API answered with the caller's own prompt.** A published workflow that ends in an LLM, agent, crew, router or compare node writes its answer to `reply`, which the answer picker did not read; it fell through to `prompt`, the text the caller had sent. `/v1/chat/completions`, `/api/run/{slug}` and the `/app/{slug}` page now answer with `reply`, and never with `prompt`.
 - **`/v1/chat/completions` usage.** `usage` was always zero. It is the run's own record of its model calls (the figures its ceilings are judged by).

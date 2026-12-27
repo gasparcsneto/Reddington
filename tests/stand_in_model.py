@@ -5,6 +5,7 @@ keeps nothing it is sent.
 """
 import json
 import threading
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -12,11 +13,14 @@ REPLY = "Stand-in model reply for the smoke."
 
 
 class Model(BaseHTTPRequestHandler):
+    delay = 0.0
+
     def log_message(self, format, *args):
         return
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        time.sleep(self.delay)
         if not request.get("stream"):
             body = json.dumps({"choices": [{"message": {"content": REPLY}, "finish_reason": "stop"}]}).encode()
             self.send_response(200)
@@ -37,9 +41,9 @@ class Model(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serving():
-    """Yields the base URL to register as an `openai_compatible` provider."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+def serving(delay=0.0):
+    """Yields the base URL to register as an `openai_compatible` provider. `delay` is how long each answer takes."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), type("Slow", (Model,), {"delay": delay}))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{server.server_address[1]}/v1"

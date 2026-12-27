@@ -652,26 +652,7 @@ impl SqliteStore {
     ) -> Result<KnowledgeDocument> {
         let workspace_id = resolve_workspace_id(draft.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
-        if !valid_text(&draft.title, MAX_TITLE, false) {
-            return Err(Error::Invalid(
-                "knowledge title must contain 1 to 160 bytes".into(),
-            ));
-        }
-        if draft.content.trim().is_empty() || draft.content.len() > MAX_CONTENT {
-            return Err(Error::Invalid(
-                "knowledge content must contain 1 to 48000 bytes".into(),
-            ));
-        }
-        let source_type = draft
-            .source_type
-            .as_deref()
-            .unwrap_or("paste")
-            .trim()
-            .to_ascii_lowercase();
-        if !valid_source_type(&source_type) {
-            return Err(Error::Invalid("invalid knowledge source_type".into()));
-        }
-        let tags = normalize_tags(&draft.tags)?;
+        let (source_type, tags) = draft.checked()?;
         let redacted = redact_secrets(&draft.content);
         if contains_secret_material(&draft.title) {
             return Err(Error::Invalid(
@@ -825,6 +806,34 @@ pub fn workspace_for_run_tx(tx: &Transaction<'_>, run: i64) -> Result<String> {
         )
         .optional()?;
     Ok(workspace.unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned()))
+}
+
+impl DocumentDraft {
+    /// What ingesting would refuse, without writing anything: the source
+    /// type and tags as they would be stored. An import checks every
+    /// document with this before it replaces any.
+    pub fn checked(&self) -> Result<(String, Vec<String>)> {
+        if !valid_text(&self.title, MAX_TITLE, false) {
+            return Err(Error::Invalid(
+                "knowledge title must contain 1 to 160 bytes".into(),
+            ));
+        }
+        if self.content.trim().is_empty() || self.content.len() > MAX_CONTENT {
+            return Err(Error::Invalid(
+                "knowledge content must contain 1 to 48000 bytes".into(),
+            ));
+        }
+        let source_type = self
+            .source_type
+            .as_deref()
+            .unwrap_or("paste")
+            .trim()
+            .to_ascii_lowercase();
+        if !valid_source_type(&source_type) {
+            return Err(Error::Invalid("invalid knowledge source_type".into()));
+        }
+        Ok((source_type, normalize_tags(&self.tags)?))
+    }
 }
 
 pub fn preview_document(title: &str, content: &str, tags: &[String]) -> Result<Value> {

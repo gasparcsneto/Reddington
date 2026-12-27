@@ -231,7 +231,7 @@ async fn approve(
     // Claimed before the task starts, so the janitor never takes it for a
     // rental a stopped server left behind.
     if claim(rented.id) {
-        tokio::spawn(drive(store, rented.id));
+        crate::spawn_as_caller(drive(store, rented.id));
     }
     Ok(Json(json!(rented)))
 }

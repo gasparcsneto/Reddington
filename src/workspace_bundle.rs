@@ -243,6 +243,22 @@ impl SqliteStore {
         if bundle.bundle_version != BUNDLE_VERSION {
             return Err(Error::Invalid("bundle_version must be 1".into()));
         }
+        if !request.dry_run {
+            // The parts are written one after another, each in its own
+            // transaction, so a bundle refused halfway used to leave the
+            // first half behind. A pass that writes nothing goes first and
+            // makes every check the writing pass makes.
+            self.import_workspace_bundle(
+                workspace_id,
+                ImportRequest {
+                    bundle: request.bundle.clone(),
+                    mode: request.mode,
+                    dry_run: true,
+                },
+                actor,
+                now,
+            )?;
+        }
         let mut summary = ImportSummary {
             dry_run: request.dry_run,
             mode: request.mode,
@@ -295,6 +311,12 @@ impl SqliteStore {
             request.dry_run,
             now,
             &prompt_ids,
+            &bundle
+                .providers
+                .iter()
+                .filter_map(|provider| provider.get("id").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect(),
             &mut summary,
         )?;
         self.import_knowledge(
@@ -489,14 +511,41 @@ impl SqliteStore {
                     "workspace variables cannot include secret material".into(),
                 ));
             }
-            match self.workspace_variable(&variable.id, workspace_id) {
+            if !crate::workspace_vars::valid_variable_key(&variable.key) {
+                return Err(Error::Invalid(format!(
+                    "invalid workspace variable key: {}",
+                    variable.key.chars().take(64).collect::<String>()
+                )));
+            }
+            // A workspace holds one variable per key, whatever its id: the
+            // bundle's variable is the one with its id or, failing that, the
+            // one with its key. Looking by id alone tried to create a second
+            // variable with a key already taken.
+            let by_id = match self.workspace_variable(&variable.id, workspace_id) {
+                Ok(found) => Some(found.id),
+                Err(Error::NotFound) => None,
+                Err(error) => return Err(error),
+            };
+            let by_key = self.variable_key_owner(workspace_id, &variable.key);
+            let existing = match (by_id, by_key) {
+                (Some(id), Some(owner)) if id != owner => {
+                    return Err(Error::Conflict(format!(
+                        "variable {id} would take the key {}, which variable {owner} holds",
+                        variable.key
+                    )));
+                }
+                (Some(id), _) => Ok(id),
+                (None, Some(owner)) => Ok(owner),
+                (None, None) => Err(Error::NotFound),
+            };
+            match existing {
                 Ok(_) if mode == ImportMode::SkipExisting => summary.skipped("variables"),
-                Ok(_) => {
+                Ok(target) => {
                     if dry_run {
                         summary.updated("variables");
                     } else {
                         self.update_workspace_variable(
-                            &variable.id,
+                            &target,
                             VariableUpdate {
                                 workspace_id: Some(workspace_id.to_owned()),
                                 key: variable.key.clone(),
@@ -535,6 +584,16 @@ impl SqliteStore {
             }
         }
         Ok(())
+    }
+
+    fn variable_key_owner(&self, workspace_id: &str, key: &str) -> Option<String> {
+        self.connection
+            .query_row(
+                "SELECT id FROM workspace_variables WHERE workspace_id=?1 AND key=?2",
+                [workspace_id, key],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
     }
 
     fn variable_id_taken(&self, id: &str) -> bool {
@@ -660,6 +719,7 @@ impl SqliteStore {
         dry_run: bool,
         now: i64,
         prompt_ids: &BTreeMap<String, String>,
+        providers: &std::collections::BTreeSet<String>,
         summary: &mut ImportSummary,
     ) -> Result<()> {
         for suite in suites {
@@ -667,6 +727,46 @@ impl SqliteStore {
                 .prompt_template_id
                 .as_ref()
                 .map(|id| prompt_ids.get(id).cloned().unwrap_or_else(|| id.clone()));
+            // Everything creating the suite would refuse is refused here,
+            // before the suite it replaces is deleted and before the pass
+            // that writes anything at all.
+            EvalSuiteDraft {
+                id: suite.id.clone(),
+                workspace_id: Some(workspace_id.to_owned()),
+                name: suite.name.clone(),
+                description: suite.description.clone(),
+                prompt_template_id: prompt_template_id.clone(),
+                cases: suite.cases.clone(),
+                target_provider_ids: suite.target_provider_ids.clone(),
+            }
+            .validate()?;
+            if let Some(original) = &suite.prompt_template_id
+                && !prompt_ids.contains_key(original)
+                && self.prompt_template(original, workspace_id).is_err()
+            {
+                return Err(Error::Invalid(format!(
+                    "eval suite {} uses the prompt template {original}, which is neither in the bundle nor in the workspace",
+                    suite.id
+                )));
+            }
+            for provider_id in &suite.target_provider_ids {
+                match self.model_provider(provider_id) {
+                    Ok(provider) if provider.kind == crate::model_providers::ProviderKind::Acp => {
+                        return Err(Error::Invalid(format!(
+                            "eval suite {} targets {provider_id}, an ACP provider, which cannot run evaluation suites",
+                            suite.id
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(_) if providers.contains(provider_id) => {}
+                    Err(_) => {
+                        return Err(Error::Invalid(format!(
+                            "eval suite {} targets the provider {provider_id}, which is neither in the bundle nor registered",
+                            suite.id
+                        )));
+                    }
+                }
+            }
             match self.eval_suite(&suite.id, workspace_id) {
                 Ok(_) if mode == ImportMode::SkipExisting => summary.skipped("eval_suites"),
                 Ok(_) => {
@@ -740,6 +840,16 @@ impl SqliteStore {
         summary: &mut ImportSummary,
     ) -> Result<()> {
         for document in documents {
+            // Checked before the document it replaces is deleted.
+            DocumentDraft {
+                id: Some(document.id.clone()),
+                workspace_id: Some(workspace_id.to_owned()),
+                title: document.title.clone(),
+                content: document.content.clone(),
+                tags: document.tags.clone(),
+                source_type: Some(document.source_type.clone()),
+            }
+            .checked()?;
             match self.knowledge_document(&document.id, workspace_id) {
                 Ok(_) if mode == ImportMode::SkipExisting => summary.skipped("knowledge_documents"),
                 Ok(_) => {
@@ -810,8 +920,47 @@ impl SqliteStore {
         dry_run: bool,
         summary: &mut ImportSummary,
     ) -> Result<()> {
+        // A workflow whose id belongs to another workspace is imported under
+        // a new id. The bundle's other workflows that call it, as a
+        // sub-workflow or as their error workflow, are pointed at the new id:
+        // left alone they would call the other workspace's workflow.
+        let mut renamed = BTreeMap::new();
+        for workflow in workflows {
+            if matches!(self.workflow_workspace_id(&workflow.id), Ok(owner) if owner != workspace_id)
+            {
+                let taken = |id: &str| {
+                    self.workflow_workspace_id(id).is_ok()
+                        || renamed.values().any(|used: &String| used == id)
+                };
+                let target = remap_id(&workflow.id, taken);
+                renamed.insert(workflow.id.clone(), target);
+            }
+        }
         for workflow in workflows {
             let mut next = workflow.clone();
+            let mut repointed = 0;
+            if let Some(target) = next
+                .error_workflow_id
+                .as_ref()
+                .and_then(|id| renamed.get(id))
+            {
+                next.error_workflow_id = Some(target.clone());
+                repointed += 1;
+            }
+            for node in &mut next.nodes {
+                if let Some(binding) = node.subworkflow.as_mut()
+                    && let Some(target) = renamed.get(&binding.workflow_id)
+                {
+                    binding.workflow_id = target.clone();
+                    repointed += 1;
+                }
+            }
+            if repointed > 0 {
+                summary.warnings.push(format!(
+                    "workflow {}: {repointed} reference(s) to renamed workflows now point at their new ids",
+                    next.id
+                ));
+            }
             next.validate_manual()?;
             match self.workflow_workspace_id(&next.id) {
                 Ok(owner) if owner == workspace_id && mode == ImportMode::SkipExisting => {
@@ -834,7 +983,9 @@ impl SqliteStore {
                     }
                 }
                 Ok(_) => {
-                    let remapped = remap_id(&next.id, |id| self.workflow_workspace_id(id).is_ok());
+                    let remapped = renamed.get(&next.id).cloned().unwrap_or_else(|| {
+                        remap_id(&next.id, |id| self.workflow_workspace_id(id).is_ok())
+                    });
                     summary
                         .warnings
                         .push(format!("workflow {} remapped to {remapped}", next.id));

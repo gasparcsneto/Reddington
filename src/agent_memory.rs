@@ -290,6 +290,10 @@ impl SqliteStore {
         let target = self.skill_version(skill_id, version)?;
         let snapshot: StudioSkill = serde_json::from_value(target.snapshot)
             .map_err(|_| Error::Storage("stored skill snapshot is invalid".into()))?;
+        // A rollback restores what the skill says, not whether it is on:
+        // an agent could otherwise switch a skill a person turned off back
+        // on by rolling it back to a version from when it was on.
+        let enabled = self.studio_skill(skill_id)?.enabled;
         let skill = self.update_studio_skill(
             skill_id,
             SkillUpdate {
@@ -299,7 +303,7 @@ impl SqliteStore {
                 tags: snapshot.tags,
                 preferred_model_class: snapshot.preferred_model_class,
                 allowed_tool_ids: snapshot.allowed_tool_ids,
-                enabled: snapshot.enabled,
+                enabled,
             },
             now,
         )?;

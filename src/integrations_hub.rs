@@ -128,6 +128,8 @@ const BYO: &str =
 const NPX: &str =
     "Runs a local MCP server with npx; needs Node.js and REDDINGTON_MCP_STDIO=1 on the server.";
 
+const FILESYSTEM: &str = "Give the command with the folder to expose, for example `npx -y @modelcontextprotocol/server-filesystem /srv/shared`; never the folder that holds the Reddington database. Needs Node.js and REDDINGTON_MCP_STDIO=1 on the server.";
+
 pub const MCP_PRESETS: &[McpPreset] = &[
     remote(
         "github",
@@ -206,9 +208,11 @@ pub const MCP_PRESETS: &[McpPreset] = &[
         "filesystem",
         "Filesystem",
         "local",
-        Some("npx -y @modelcontextprotocol/server-filesystem ."),
+        // No default folder: `.` was the server's own folder, which holds the
+        // database, so installing the preset as offered handed it to agents.
         None,
-        NPX,
+        None,
+        FILESYSTEM,
     ),
     local(
         "gmail",
