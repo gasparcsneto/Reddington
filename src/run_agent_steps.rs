@@ -367,8 +367,9 @@ impl SqliteStore {
                 actor_name: route.agent_name.clone(),
                 tool_name: Some(call.tool.clone()),
                 input_summary: json!({ "tool": call.tool, "arguments": sanitize_summary(&call.arguments) }),
+                // A call that was turned down before it ran did not run.
                 output_summary: json!({
-                    "invoked": true,
+                    "invoked": !call.refused,
                     "ok": call.ok,
                     "result": sanitize_summary(&call.result),
                 }),

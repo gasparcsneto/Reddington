@@ -24,10 +24,13 @@ class Phase38ContractTests(unittest.TestCase):
         self.assertIn("agent_runtime::run(", main)
         self.assertIn("tool_calls: &tool_calls", main)
         runtime = (ROOT / "src" / "agent_runtime.rs").read_text()
-        self.assertIn("agent_tools::permits(spec, context.mode)?", runtime)
+        # Admission is decided in one place, before anything runs.
+        self.assertIn("agent_tools::permits(spec, context.mode)", runtime)
+        self.assertIn("admit(context, tool)?;", runtime)
         self.assertIn("context.max_iterations", runtime)
         trace = (ROOT / "src" / "run_agent_steps.rs").read_text()
-        self.assertIn('"invoked": true', trace)
+        # A call that was turned down before it ran is not reported as run.
+        self.assertIn('"invoked": !call.refused', trace)
 
     def test_memory_and_skill_versions_are_persisted(self):
         memory = (ROOT / "src" / "agent_memory.rs").read_text()

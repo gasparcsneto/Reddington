@@ -11,6 +11,18 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fixes from a review of the whole codebase, part 4: steps that did not get an answer say so (Phase 66)
+- **Agent node.** When the agent's model was asked and failed (and the fallback, if any, failed too), the step succeeded with an invented reply: `<agent> (<harness>) routed to <provider> / <model> [...]: <input>`. The step now fails, so it is retried, routed by **On error** or dead-lettered like any other. **Behaviour change:** a workflow that only "worked" because of that text now fails where its model fails.
+- **Agent node with no model to ask.** The built-in local provider with no server configured still gets the placeholder reply, so a first run works without a model; the output now carries `simulated: true`.
+- **Compare node.** An agent candidate whose model failed was reported `ok` with the same invented text, and could win **fastest**. It is now `error`, with no reply.
+- **Crew node.** A crew in which no member got an answer finished as a success whose result was "could not reach provider ...". It now fails. One member answering is still a result, with the others' failures in the transcript. **Behaviour change:** the built-in crew template needs a model that answers, as the built-in LLM templates always did.
+- **Agent step trace.** A tool call that was turned down before it ran (tool not enabled for the agent, or the permission mode does not allow it) was recorded as `invoked: true`. It is recorded as `invoked: false`, with the reason.
+- **MCP tool node on a built-in connector.** Nothing is called for a built-in connector, which is a catalog entry; the output now carries `simulated: true`.
+- **Chatwoot credential template.** Its header, `api_access_token`, was refused by the rule for header names, so the template could never be applied. Underscores are accepted.
+- **Preflight.** A node whose provider is disabled passed the preflight. It now fails it with `provider_disabled`.
+- Two smokes encoded the invented replies (one of them sent a made-up key to a public API on every run). They now use a local stand-in model, `tests/stand_in_model.py`.
+- No workflow schema change, no SQLite migration, no new dependency.
+
 ### Fixes from a review of the whole codebase, part 3: the editor (Phase 65)
 - **Hover buttons on a node.** Delete, Pin and Run on a node acted on whichever node was selected, not on the node under the pointer: Delete on one node removed another. They now select their own node first.
 - **Run input and workflow JSON.** Since the redesign both boxes sat in a hidden part of the node editor: a run could only be started with `{"source": "editor"}`, **Import JSON** always answered that the (invisible, empty) box was not valid JSON, and **Export JSON** wrote where nobody could read it. They are now in a dialog: **••• → Run input**, and Export/Import open it.

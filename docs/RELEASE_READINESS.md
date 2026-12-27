@@ -65,6 +65,32 @@ These are left for the visual design work; nothing here loses data.
 - The header shows the workspace label over the start of the workflow name when
   the name is long.
 
+### Features that answer without doing the work
+
+Found by the review. The first group is fixed (Phase 66): agent, compare and crew
+steps no longer invent a reply when their model fails, and the two outputs that
+are not the result of a call carry `simulated: true`. Still open:
+
+- **Side chat** replies come from a fixed template; no model is asked.
+- **`POST /api/agents/{profile}/{session}/turns`** always answers
+  `Recorded locally: <input>`.
+- **Published OpenAI-compatible endpoint** reports `usage` as zero tokens and
+  `finish_reason: stop` whatever happened, and ignores `stream: true`.
+- **Loop in `parallel` mode** over LLM or router steps runs them one after
+  another and reports `parallel`.
+- **Connector Check** (`POST /api/mcp-connectors/{id}/check`) never contacts the
+  server; **Discover** does.
+- **MCP presets** for Slack and Postgres are listed as ready and cannot start as
+  configured (two variables needed; a URL passed as an argument).
+- **Checkpoints**: "teleport", "handoff" and "resume" write a row; resume starts
+  a new run from the first node.
+- **System self-check**: the node-registry check compares a constant with
+  itself, the database-write check uses a temporary table, and health reads
+  `ok` unless Python is missing.
+- **Media node**: the modes `extract_text`, `parse_table` and `vision_payload`
+  do the same thing; without `pdftotext` (not in the Docker image) a PDF comes
+  back as noise.
+
 ### Found by the review of the interface and not fixed
 
 - **Panels the node editor hides.** The redesign hides every panel of the older

@@ -280,7 +280,8 @@ fn validate_header_name(name: &str) -> Result<()> {
     if !valid_text(name, MAX_HEADER, false)
         || !name
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            // Some APIs name their header with underscores (`api_access_token`).
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
         return Err(Error::Invalid("invalid credential header_name".into()));
     }

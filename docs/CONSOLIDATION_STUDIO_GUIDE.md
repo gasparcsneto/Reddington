@@ -1288,3 +1288,14 @@ Still open after this part, and recorded in `docs/OPERATIONAL_PROTECTION.md`: th
 - **The `+` on a connection** opens its own small picker and inserts the node there.
 
 Still open in the interface, recorded in `docs/RELEASE_READINESS.md`: panels of the older layout that the node editor hides and nothing else shows yet (profile goals, kanban and routines, the local agent panel, skill administration, the effect panel, the MCP catalog and preview), a chat thread redrawn while a reply is streaming, and uploads from a published app's page when sign-in is on.
+
+## Phase 66 fixes from the review of the whole codebase, part 4: steps that did not get an answer say so
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **A model that fails, fails the step.** Agent, crew and compare steps no longer hand on an invented reply when their model is down. Use **Max retries**, **On error** or a fallback provider on the agent to decide what happens then, as for an LLM node.
+- **`simulated: true`.** Two outputs are not the result of a real call, and say so in this field: an agent node whose provider cannot be called at all (the built-in `llama-local` provider when no local server is configured), and an MCP tool node bound to a built-in connector. A Condition on `simulated` can route them.
+- **First run without a model.** The built-in templates that use an LLM or a crew need a provider that answers. Register one in **Model Providers** (Ollama, llama.cpp or any OpenAI-compatible endpoint) and pick it on the nodes; the preflight (**Check**) lists what is missing, including a disabled provider.
+- **Agent trace.** A refused tool call shows `invoked: false`.
+
+Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers from a fixed template, `POST /api/agents/{profile}/{session}/turns` records the input instead of asking a model, the published OpenAI-compatible endpoint reports zero token usage, a loop in `parallel` mode over model steps runs them one after another, and the connector **Check** does not contact the server.

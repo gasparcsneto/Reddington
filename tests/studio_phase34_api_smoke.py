@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from server_harness import launch, max_schema, test_binary
+from stand_in_model import serving
 
 WORKSPACE = "phase34-lab"
 SECRET = "sk-phase34-secret-token"
@@ -100,14 +101,14 @@ def agent_workflow():
                             "id": "researcher",
                             "name": "Researcher",
                             "role": "Researcher",
-                            "provider_id": "llama-local",
+                            "provider_id": "phase34-model",
                             "system_prompt": "Write a short brief.",
                         },
                         {
                             "id": "critic",
                             "name": "Critic",
                             "role": "Critic",
-                            "provider_id": "llama-local",
+                            "provider_id": "phase34-model",
                             "system_prompt": "Critique the brief.",
                         },
                     ],
@@ -148,7 +149,8 @@ def main():
     binary = test_binary()
     with TemporaryDirectory() as directory:
         db = Path(directory) / "phase34.sqlite"
-        with launch(binary, db) as base:
+        # A crew in which no member gets an answer fails, so its members get a model that answers.
+        with serving() as model, launch(binary, db) as base:
             call(
                 base,
                 "/api/workspaces",
@@ -156,6 +158,11 @@ def main():
                 status=201,
                 payload={"id": WORKSPACE, "name": "Phase 34 lab"},
             )
+            call(base, "/api/model-providers", method="POST", status=201, payload={
+                "id": "phase34-model", "name": "Phase 34 model", "kind": "openai_compatible",
+                "classification": "standard", "locality": "local", "model_id": "stand-in",
+                "base_url": model, "enabled": True,
+            })
             publish(base, agent_workflow())
             queued = call(
                 base,

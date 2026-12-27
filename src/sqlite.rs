@@ -1417,6 +1417,9 @@ impl SqliteStore {
                     "mcp_status".into(),
                     serde_json::Value::String(connector.health_status.as_str().into()),
                 );
+                // A built-in connector is a catalog entry with no server behind it:
+                // nothing was called, and the output says so.
+                output.insert("simulated".into(), serde_json::Value::Bool(true));
             }
             validate_payload(&output)?;
             Ok((output, call, dry_run || builtin))

@@ -206,9 +206,13 @@ def main():
                 assert (workspace / "out.txt").read_text().strip() == "hello-42"
 
                 # Outside full_access the shell is refused; unlisted tools are never run.
-                output, invoked, _ = run_agent(base, "p38-denied", "denied", ["shell_run"], mode="auto")
-                assert len(invoked) == 1 and invoked[0]["output_summary_json"]["ok"] is False, invoked
-                assert "full_access" in invoked[0]["output_summary_json"]["result"]["error"], invoked
+                # A call that is turned down did not run, and the trace says so.
+                output, invoked, trace = run_agent(base, "p38-denied", "denied", ["shell_run"], mode="auto")
+                refused = [step["output_summary_json"] for step in trace
+                           if step["step_type"] == "tool_call" and "ok" in step["output_summary_json"]]
+                assert invoked == [] and len(refused) == 1, (invoked, refused)
+                assert refused[0]["invoked"] is False and refused[0]["ok"] is False, refused
+                assert "full_access" in refused[0]["result"]["error"], refused
                 assert not (workspace / "nope.txt").exists()
                 assert "fs_write" in output["reply"], output
 

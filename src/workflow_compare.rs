@@ -986,12 +986,12 @@ pub async fn dispatch_candidate(prepared: &PreparedCandidate, input: &Payload) -
                         {
                             match workflow_model::dispatch(fallback.as_ref()).await {
                                 Ok(text) => ("ok", Some(text)),
-                                Err(_) => {
-                                    ("ok", Some(SqliteStore::local_agent_reply(route, input)))
-                                }
+                                Err(_) => ("error", None),
                             }
                         } else {
-                            ("ok", Some(SqliteStore::local_agent_reply(route, input)))
+                            // A candidate whose model was asked and failed has no answer:
+                            // it does not win as the fastest with an invented one.
+                            ("error", None)
                         }
                     }
                 }
