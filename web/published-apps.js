@@ -23,6 +23,7 @@ function curlExamples(origin, slug, authEnv) {
   return {
     mcp: mcpClientEntry(origin, slug, authEnv),
     run: `curl -sS ${origin}/api/run/${slug} \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"prompt":"Hello from Reddington"}'`,
+    responses: `curl -sS ${origin}/v1/responses \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"model":"reddington/${slug}","input":"Hello from Reddington"}'`,
     chat: `curl -sS ${origin}/v1/chat/completions \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"model":"reddington/${slug}","messages":[{"role":"user","content":"Hello from Reddington"}]}'`,
   }
 }
@@ -56,6 +57,8 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     const link = document.getElementById('publish-runner-link')
     if (run) run.textContent = examples.run
     if (chat) chat.textContent = examples.chat
+    const responses = document.getElementById('publish-curl-responses')
+    if (responses) responses.textContent = examples.responses
     if (link) {
       link.href = `/app/${encodeURIComponent(slug)}`
       link.textContent = `Open Runner App · /app/${slug}`
@@ -186,7 +189,7 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     host.replaceChildren()
     const intro = document.createElement('p')
     intro.className = 'explorer-empty'
-    intro.textContent = 'Published workflows expose /api/run/{slug}, /v1/chat/completions, /app/{slug}, and are MCP tools at /mcp/{slug} (all of a workspace at /mcp).'
+    intro.textContent = 'Published workflows expose /api/run/{slug}, /v1/chat/completions, /v1/responses, /app/{slug}, and are MCP tools at /mcp/{slug} (all of a workspace at /mcp).'
     host.append(intro)
     state.host = host
     state.intro = intro
@@ -265,6 +268,7 @@ export function publishedApps({ request, scoped = path => path, message, getWork
   document.getElementById('publish-close')?.addEventListener('click', close)
   document.getElementById('publish-copy-run')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-run').textContent))
   document.getElementById('publish-copy-chat')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-chat').textContent))
+  document.getElementById('publish-copy-responses')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-responses').textContent))
   document.getElementById('publish-copy-mcp')?.addEventListener('click', () => copyText(document.getElementById('publish-mcp-entry').textContent))
   form?.addEventListener('submit', event => publish(event).catch(error => setStatus(error.message, true)))
   for (const id of ['publish-slug', 'publish-auth-env']) {

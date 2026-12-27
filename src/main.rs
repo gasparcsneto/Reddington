@@ -304,6 +304,7 @@ fn inbound_path(path: &str) -> bool {
             path,
             "/app-runner.js"
                 | "/v1/chat/completions"
+                | "/v1/responses"
                 | "/v1/models"
                 | "/api/integrations/oauth/callback"
         )
@@ -3978,6 +3979,7 @@ mod tests {
             "/app/my-app",
             "/app-runner.js",
             "/v1/chat/completions",
+            "/v1/responses",
             "/v1/models",
             "/api/channels/telegram-main/inbound",
             "/api/integrations/oauth/callback",
