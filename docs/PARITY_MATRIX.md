@@ -51,7 +51,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Workflow reviews before publish `[paid in n8n]` | Missing | — | The release gate checks tests, not a human review |
 | Expressions, helper methods (JavaScript, Luxon, JMESPath) and the data mapping UI | Partial | `src/studio_expressions.rs`, `web/expression-picker.js` | Path templates (`{{input.x}}`, `{{vars.X}}`, `{{$node.id.field}}`, list positions, `{{$now}}`) with 34 fixed functions after a `\|` (Phase 62: text, list, number, date; Phase 83: `date_in` and `date_add` in a time zone, `src/expression_filters.rs`); no JavaScript, no arithmetic between two fields, no conditionals, no JMESPath; click-to-insert picker, no drag or table view |
 | Data pinning and mocking | Has | `src/workflow_pin.rs`, `web/node-pinning.js` | |
-| Manual, partial and production executions | Partial | `web/n8n-shell.js` | "Execute step" starts the whole workflow; no run-up-to-node, no dirty-node markers |
+| Manual, partial and production executions | Partial | `web/n8n-shell.js`, `src/workflow_stop_after.rs` | Since Phase 82 "Execute step" runs up to that node (`stop_after`); earlier output is not reused, no dirty-node markers |
 | Executions lists with filters | Partial | `src/studio_triggers.rs` | Filters: workspace, status, trigger type; none by start time or custom data |
 | Retry a failed execution from saved state; debug it in the editor | Has | `src/studio_dlq.rs`, `src/run_timeline.rs` | Dead-letter replay from the failed node; replay scrubber with "Pin Step Output" |
 | Custom execution data, execution annotations, time saved | Missing | — | Searched `custom_data`, `time_saved` |
@@ -91,7 +91,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Polling and persistent-connection triggers; auto-unpublish after crashes; multi-main high availability and S3/Azure storage `[paid in n8n]` | Missing | — | |
 | Queue mode (Redis, workers, PostgreSQL) | Partial | `src/queue_workers.rs` | Worker pool and `reddington worker` processes over one SQLite file; one host |
 | Worker concurrency; durable scheduler | Has | `src/queue_workers.rs`, `src/workflow_schedule.rs` | `REDDINGTON_WORKERS` 1–16; misfire policy skip or coalesce |
-| Timeouts; choice of saved executions; pruning | Partial | `src/run_cli.rs`, `src/history_retention.rs` | Per-node timeouts and CLI `--timeout`, no workflow timeout; keep times for chat, traces, audit, but runs and step outputs never expire |
+| Timeouts; choice of saved executions; pruning | Partial | `src/run_cli.rs`, `src/history_retention.rs` | Per-node timeouts and CLI `--timeout`, no workflow timeout; keep times for chat, traces, audit; Phase 100: `REDDINGTON_RETAIN_RUN_DAYS` removes the input and outputs of ended runs past their age (`src/run_expiry.rs`; the run stays listed, off by default); no keep-by-count, no save options per workflow or outcome |
 | Streaming responses | Partial | `src/token_streams.rs` | SSE in Studio and chat; published API and webhooks reply once |
 | Task runners (isolated code execution) | Partial | `studio/code_sandbox.py` | AST-checked Python child with a timeout; not an OS sandbox |
 | Execution limits per period `[paid in n8n]` | Partial | `src/run_limits.rs`, `src/studio_budget.rs` | Per-run ceilings are enforced; the monthly workspace budget only reports status |

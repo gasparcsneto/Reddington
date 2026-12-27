@@ -775,11 +775,27 @@ By default the Studio keeps all history. An operator can set keep times, in days
 
 What to know:
 
-- To keep a chat thread whatever its age, pin it. Open dead-letter entries are never removed. Runs and their step outputs have no keep time.
+- To keep a chat thread whatever its age, pin it. Open dead-letter entries are never removed. Runs and their step outputs have a keep time of their own since Phase 100 (next section).
 - Removal happens on the janitor's timer (`REDDINGTON_JANITOR_SECS`, 30 s by default), also on an idle server, at most 2,000 rows per table per pass.
 - Each pass that removes something adds one "History retention" entry per workspace to the audit log, with counts only.
 - System Health shows the keep times in force under "History retention"; `GET /api/system/health` has them in `protection.retention` (`null` means kept for ever).
 - A value that is not a whole number from 1 to 3650 stops the server from starting.
+
+## Phase 100: a keep time for run data
+
+No schema change (`user_version` stays 65). Details, measurements and tests: "Run data" in section 8 of `docs/OPERATIONAL_PROTECTION.md`.
+
+Until now a run kept its input and every step's output for ever. `REDDINGTON_RETAIN_RUN_DAYS` (1 to 3650, off by default) sets how many days they are kept after the run ended.
+
+- **The run stays, its data goes.** A run past its keep time is still in the executions list with its state, times, steps, token counts and cost. Its input, the outputs and failures of its steps, and the copies other tables kept of them are removed.
+- **In the Studio** the run's pill reads `#12 · succeeded · data removed`, the result pane says why it is empty, and **Replay** is not offered. `GET /api/runs/{id}` returns `expired_ms`.
+- **What is refused**: a replay of the run, a request that reuses its idempotency key, and continuing from a checkpoint of the run, all with 409 and the reason. A replay from the dead-letter queue still works, because the entry keeps its own copy of the input.
+- **What is never touched**: runs that have not ended, including runs paused on a form or an approval, however old.
+- **What it does not cover**: dead-letter entries, trigger history, notifications and chat messages that mention the run. Set `REDDINGTON_RETAIN_TRACE_DAYS` and `REDDINGTON_RETAIN_CHAT_DAYS` for those.
+- Budgets and analytics do not change.
+- System Health shows the keep time as `run data N d` on the "History retention" line.
+
+Compared with n8n: n8n prunes whole executions by age and by count, on by default. Here the keep time is off by default, goes by age only, and keeps the run's row.
 
 ## Phase 52 run ceilings and the release gate
 

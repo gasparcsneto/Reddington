@@ -174,6 +174,7 @@ jobs:
           python3 tests/studio_phase50_identity_gate_smoke.py
           python3 tests/studio_phase50_relay_protection_smoke.py
           python3 tests/studio_phase51_history_retention_smoke.py
+          python3 tests/studio_phase100_run_keep_time_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.
