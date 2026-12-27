@@ -3497,6 +3497,7 @@ async fn collect_memory(store: Store, period: Duration) {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    reddington::metrics::mark_start();
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     let path = database_path();
     let mut headless = None;
