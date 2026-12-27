@@ -81,8 +81,9 @@ steps no longer invent a reply when their model fails, and the two outputs that
 are not the result of a call carry `simulated: true`. Still open:
 
 - **Published OpenAI-compatible endpoint** (fixed in Phase 68 for the answer,
-  `usage` and `stream: true`): a stream carries the final answer in one chunk,
-  not token by token.
+  `usage` and `stream: true`): since Phase 102 a workflow that ends in one
+  model node streams its answer as it is written; every other workflow still
+  carries the final answer in one chunk. See the limits of Phase 102 below.
 - **MCP presets** for Slack and Postgres were made startable in Phase 70, against
   a stand-in server: the reference servers themselves were not run.
 - **MCP v2 preview (H-P1 reviewed in Phase 87)**: intentionally limited to the authenticated, pinned pure fixture by ADR 0006; general MCP calls use `mcp_tool`. Do not broaden the legacy approval gate or claim arbitrary MCP dispatch through it.
@@ -188,6 +189,21 @@ are not the result of a call carry `simulated: true`. Still open:
   logs bodies would see it.
 - The page part was checked in a headless browser by hand (15 of 15
   checks); no browser test for it runs in CI.
+
+### Limits of the live answer stream (Phase 102)
+- Only a workflow that ends in one `llm` node streams as it is written. An
+  `agent`, `crew`, `router` or `compare` node at the end, a node after the
+  model node, an output schema, a condition, a switch or an error branch all
+  mean one frame at the end.
+- Text is held back to the last whole word, so the last word of each piece
+  arrives one piece late; an answer with no whitespace arrives at the end.
+- Past 256 KiB of live text the rest of an answer arrives at the end.
+- A second attempt of the model node that says something else ends the
+  stream with `answer_changed`; the run's answer is then read from the run.
+- Tried against a local stand-in model that streams with pauses, with workers
+  inside the server and with a separate worker process. No OpenAI client
+  library and no real provider was used.
+- `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
 ### Limits of date functions in a time zone (Phase 83)
 - The zone is written in each token; there is no workflow-wide or

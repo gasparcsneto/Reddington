@@ -811,6 +811,20 @@ Open an HTTP node, expand **Import cURL** at the top of its parameters, paste a 
 
 Compared with n8n: n8n's import keeps the `Authorization` header as a plain header parameter of the node. Here it is left out and named.
 
+## Phase 102: the published completions route streams as the model writes
+
+No schema change. The rule is `src/answer_stream.rs`; the route is `completion_stream` in `src/published_apps_api.rs`.
+
+A client of `POST /v1/chat/completions` that sends `stream: true` reads the answer of a published workflow while the model writes it:
+
+- **Which workflows.** The workflow must end in one `llm` node: the only node nothing follows, writing `reply`, with no output schema. A workflow with a `condition`, a `switch` or a node whose errors continue or take an error branch is left out, because which node answers is only known when the run ends. Those workflows, and any that end in another node, send the whole answer in one frame at the end, as before.
+- **What is sent.** Whole words only, after the same redaction the stored answer gets. A word that is still being written is held back, so a key the model writes cannot leave in pieces.
+- **The stored answer decides.** When the run ends, what is still missing is sent and the stream ends with `finish_reason: "stop"` and `usage`. If what was sent is not how the stored answer begins (the node ran a second time and said something else), the stream ends with the error frame `answer_changed` and no `stop`: sent words cannot be taken back. A second attempt that says the same from the start goes on normally.
+- **Waiting.** The stream gives up after 20 seconds without text (`run_unfinished`), not 20 seconds after the request. A caller who hangs up does not stop the run, and the call is still counted.
+- **Separate worker.** With `REDDINGTON_WORKER=external` the text crosses to the server through the database and arrives while it is written, later than with workers inside the server (in the smoke the first words came about 0.8 s later).
+
+The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
+
 ## Phase 52 run ceilings and the release gate
 
 SQLite `user_version` becomes 61 (a table for what each step spent on model calls, and two columns for the release gate); workflows stay on `schema-26`. Details and tests: section 9 of `docs/OPERATIONAL_PROTECTION.md`.
@@ -1348,7 +1362,7 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 `CHANGELOG.md` lists each fix. What changes for someone using the Studio:
 
 - **Published workflows answer with the model's reply.** The answer of `/v1/chat/completions`, `/api/run/{slug}` and `/app/{slug}` is the last node's `reply`; failing that, its `transformed`, `text`, `content`, `output`, `message`, `result` or `context_text`; failing those, the node's whole output as JSON. Name a custom output field one of these when the workflow is published.
-- **OpenAI clients can stream.** `stream: true` returns server-sent chunks. The answer is the workflow's final output, so it arrives in one content chunk when the run ends, not token by token.
+- **OpenAI clients can stream.** `stream: true` returns server-sent chunks. Since Phase 102 a workflow that ends in one model node sends its answer while the model writes it; any other workflow sends it in one content chunk when the run ends.
 - **`usage`** on that endpoint counts the run's model calls. A workflow that calls no model reports zeros.
 - **Connector Check** contacts the server. A stdio connector is started for the check, exactly as a workflow step would start it.
 - **Loop mode `parallel`** with an LLM or router action sends up to four items at once. Use `sequential` for a provider that allows one request at a time.
