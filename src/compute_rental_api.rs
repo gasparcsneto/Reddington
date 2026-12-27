@@ -41,6 +41,7 @@ pub fn routes() -> Router<Store> {
         .route("/api/compute/providers/{id}/quote", get(quote))
         .route("/api/compute/rentals", post(approve))
         .route("/api/compute/rentals/{id}/stop", post(stop))
+        .route("/api/compute/rentals/{id}/reconcile", post(reconcile))
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<String, Error> {
@@ -282,7 +283,18 @@ async fn start(store: &Store, id: i64) -> Result<(), Error> {
         return Ok(());
     }
     if rented.instance_id.is_none() {
-        let instance = rental::create(&provider, &rented).await?;
+        let instance = match rental::create(&provider, &rented).await {
+            Ok(instance) => instance,
+            Err(rental::CreateFailure::Unconfirmed(error)) => return Err(error),
+            Err(rental::CreateFailure::Refused(error)) => {
+                let why = error.to_string();
+                stored(store, move |store| {
+                    store.fail_uncreated_rental(id, &why, now_ms())
+                })
+                .await?;
+                return Err(error);
+            }
+        };
         let stored_id = instance.clone();
         stored(store, move |store| {
             store.set_compute_rental_instance(id, &stored_id)
@@ -517,9 +529,55 @@ async fn stop(
         "destroying" => {
             settle(&store, id).await;
         }
+        "unconfirmed" => {
+            return Err(Error::Conflict(
+                "creation is unconfirmed: check the provider console and reconcile".into(),
+            )
+            .into());
+        }
         _ => return Err(Error::Conflict("this rental already ended".into()).into()),
     }
     let rented = db(store, move |store| store.compute_rental(id, now_ms())).await?;
+    Ok(Json(json!(rented)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reconciliation {
+    label: String,
+    confirmed_absent: bool,
+}
+
+async fn reconcile(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
+    Json(body): Json<Reconciliation>,
+) -> ApiResult<Json<Value>> {
+    let actor = operator(&access, &identity)?;
+    if access.role_name() != "owner" {
+        return Err(Error::Forbidden.into());
+    }
+    if !body.confirmed_absent {
+        return Err(Error::Invalid(
+            "confirm in the provider console that no instance remains".into(),
+        )
+        .into());
+    }
+    let workspace = query_workspace(query.as_deref())?;
+    let rented = db(store.clone(), move |store| {
+        store.reconcile_compute_rental(&workspace, id, &body.label, &actor, now_ms())
+    })
+    .await?;
+    audit(
+        &store,
+        &rented,
+        "update",
+        "Owner attested absence in provider console; no provider confirmation".into(),
+    )
+    .await;
     Ok(Json(json!(rented)))
 }
 

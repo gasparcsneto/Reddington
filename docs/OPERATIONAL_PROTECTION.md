@@ -392,7 +392,7 @@ Locally the smoke passed as root and as an unprivileged user; CI runs it as the 
 - The address a provider reports must be a plain host name or IP address (it is passed to `ssh` after `--`), and not private, loopback or link-local. A reported price above the approved one, a reported address that fails the check, a state in `gone_values`, or no SSH within the start allowance destroy the instance and fail the rental.
 - An instance id is accepted only as plain characters, because it is put into request paths.
 - Ending the session, by any path, marks the rental `destroying` and sends the destroy call. `destroyed` is recorded only when the provider answers 404 or a gone state after the call. Until then the janitor repeats the call on every pass, the provider stays busy, and the row and the API say that it is not confirmed and still counting. The confirmation is recorded once even when two passes ask at the same time.
-- A rental found `creating` after a restart is resumed when its instance id is known. When it is not known, it is marked failed with the label to look for at the provider. A person's stop is refused for the seconds the create call is in flight, because stopping then would leave an instance nobody holds the id of.
+- A rental found `creating` after a restart is resumed when its instance id is known. When it is not known, Phase 95 marks it `unconfirmed` with the label to look for at the provider. A person's stop is refused for the seconds the create call is in flight, because stopping then would leave an instance nobody holds the id of.
 - A rental found `running` without an active session is destroyed by the janitor. A request that is ending a session holds a guard, so the janitor does not do the same work at the same time.
 - The HTTP helper drops credential headers when a redirect leads to another origin, and refuses a redirect to a private or loopback host unless private hosts are allowed. This applies to every node that uses it.
 
@@ -496,8 +496,11 @@ Open, found by the review and not yet fixed:
 | Attachments named by file id in a workflow run are read from any workspace | Needs the run's workspace passed to the model, agent and router steps; chat is fixed |
 | A credential profile's `base_url` is not compared with the address of the request that uses it | A node's author chooses both; a mismatch should at least be a warning in the editor |
 | Installing an MCP preset that runs over stdio starts `npx -y <package>` at once | Should install without starting, and pin a version |
-| An unconfirmed GPU rental creation is booked as failed at no cost | Needs an "unconfirmed" state that counts against the ceilings |
+| An unconfirmed GPU rental creation is booked as failed at no cost | Phase 95: fenced and estimated until owner attestation; historical rows remain unchanged |
 | A harness's output is searched for secret values chunk by chunk | A value split across two chunks is not hidden; needs a rolling window |
 | Python code nodes run while the store lock is held | A slow script delays every other request for up to its timeout |
 | Workspace bundle and package imports are not atomic | A failed import can leave part of itself behind |
 
+### Phase 95: uncertainty and reconciliation
+
+SQLite 66 stores `reserve_usd`, `reconciled_ms` and `reconciled_by`; an ambiguous create or a restart before a usable instance id is recorded fences the provider as `unconfirmed`. The same provider cannot be rented, edited or removed while fenced. No automatic retry of create is made. The estimate is at least the approved ceiling before the destroy is requested, or elapsed time at the declared price if greater. It is not the invoice or a true external spend cap; older failed records cannot be reliably reclassified and must be checked by label. The explicit refusal statuses 400/401/402/403/404/405/422 retain the prior assumption of no instance, and construction errors never send a request. The owner must check the provider console and attest the exact label and absence; this is persisted as `reconciled`, distinct from provider-confirmed `destroyed`. Test coverage is against a fake provider only, including a simulated instance whose id is withheld, restart, fencing and authentication.

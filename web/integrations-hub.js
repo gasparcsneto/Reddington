@@ -423,16 +423,25 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
     })
     const list = element('ul', { class: 'hub-list' })
     for (const provider of rented.providers) {
-      const live = rented.rentals.find(rental => rental.provider_id === provider.id && ['creating', 'running', 'destroying'].includes(rental.status))
+      const live = rented.rentals.find(rental => rental.provider_id === provider.id && ['creating', 'running', 'destroying', 'unconfirmed'].includes(rental.status))
       const session = compute.sessions.find(entry => entry.host_id === provider.id && ['active', 'requested'].includes(entry.status))
       const asked = session?.status === 'requested' ? session : null
       const state = live?.status === 'running' && session
         ? `RENTED · session open until ${new Date(session.expires_ms).toLocaleTimeString()} · about ${usd(live.cost_usd)} so far`
         : live?.status === 'creating' ? `starting ${live.label}…`
+          : live?.status === 'unconfirmed' ? `CREATION NOT CONFIRMED for ${live.label} · reserved/estimated ${usd(live.cost_usd)} · check the provider's console before renting again`
           : live?.status === 'destroying' ? `DESTROY NOT CONFIRMED for ${live.label} (${live.attempts} tries: ${live.last_error ?? 'waiting'}) · still costing, about ${usd(live.cost_usd)} · check the provider's console`
             : asked ? `${asked.requested_by} asks for ${asked.minutes} min${asked.reason ? `: ${asked.reason}` : ''}` : 'nothing rented'
       const controls = []
-      if (live) {
+      if (live?.status === 'unconfirmed') {
+        controls.push(button('Reconcile', async () => {
+          const label = globalThis.prompt?.(`Owner only: check your provider console for ${live.label}. Destroy it there if it exists. Only after confirming no instance remains, type the exact label to record your attestation. The estimate is retained; this is not a provider confirmation.`, '')
+          if (label !== live.label) return
+          await request(scoped(`/api/compute/rentals/${live.id}/reconcile`), { label, confirmed_absent: true })
+          message('Owner attestation recorded. Check the actual bill in the provider console.')
+          await refresh()
+        }))
+      } else if (live) {
         controls.push(button(live.status === 'destroying' ? 'Retry destroy' : 'Stop and destroy', async () => {
           const ended = await request(scoped(`/api/compute/rentals/${live.id}/stop`), {})
           message(ended.status === 'destroyed'
@@ -475,7 +484,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       list.append(row(`${provider.name} · $${provider.hourly_usd}/h`,
         `API key ${provider.api_key_status} · ceilings ${usd(provider.max_session_usd)}/session, ${usd(provider.month_usd)} of ${usd(provider.max_month_usd)} this month · ${state}`, controls))
     }
-    const recent = rented.rentals.filter(rental => ['destroyed', 'failed'].includes(rental.status)).slice(0, 5)
+    const recent = rented.rentals.filter(rental => ['destroyed', 'failed', 'reconciled'].includes(rental.status)).slice(0, 5)
     for (const rental of recent) {
       list.append(row(`${rental.label} · ${rental.status}`,
         `${rental.minutes} min approved by ${rental.approved_by} · about ${usd(rental.cost_usd)}${rental.last_error ? ` · ${rental.last_error}` : ''}`))

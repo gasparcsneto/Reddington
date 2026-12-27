@@ -22,6 +22,7 @@ use crate::sqlite::SqliteStore;
 use crate::workflow_http::{self, HttpMethod, PreparedHttp};
 
 pub const SCHEMA_VERSION: i64 = 64;
+pub const RECONCILIATION_SCHEMA_VERSION: i64 = 66;
 /// The address a provider's host carries while no instance is rented.
 pub const UNASSIGNED: &str = "unassigned.invalid";
 const MAX_MANIFEST_BYTES: usize = 16_384;
@@ -306,7 +307,7 @@ pub struct Rental {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instance_id: Option<String>,
-    /// `creating`, `running`, `destroying`, `destroyed` or `failed`.
+    /// `creating`, `running`, `destroying`, `destroyed`, `failed`, `unconfirmed` or `reconciled`.
     pub status: String,
     pub hourly_usd: f64,
     pub minutes: u32,
@@ -323,6 +324,12 @@ pub struct Rental {
     pub last_error: Option<String>,
     /// Hourly price times the time from the create call to the confirmed destroy (or now).
     pub cost_usd: f64,
+    /// Approved worst-case cost before the destroy is requested, not the bill.
+    pub reserve_usd: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconciled_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconciled_by: Option<String>,
 }
 
 fn valid_env_name(name: &str) -> bool {
@@ -482,14 +489,67 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-const RENTAL_SELECT: &str = "SELECT id,workspace_id,provider_id,label,instance_id,status,hourly_usd,minutes,approved_by,created_ms,running_ms,destroy_ms,destroyed_ms,attempts,last_error FROM compute_rentals";
+/// The older migration is replayed at every start, so check the column before
+/// rebuilding the table. Preserve rows and the AUTOINCREMENT high-water mark.
+pub(crate) fn migrate_reconciliation(tx: &Transaction<'_>) -> Result<()> {
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('compute_rentals') WHERE name='reserve_usd')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS compute_rentals_one_live;
+             ALTER TABLE compute_rentals RENAME TO compute_rentals_legacy;
+             CREATE TABLE compute_rentals(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workspace_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                instance_id TEXT,
+                status TEXT NOT NULL CHECK(status IN ('creating','running','destroying','destroyed','failed','unconfirmed','reconciled')),
+                hourly_usd REAL NOT NULL,
+                minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 1440),
+                approved_by TEXT NOT NULL,
+                created_ms INTEGER NOT NULL,
+                running_ms INTEGER,
+                destroy_ms INTEGER,
+                destroyed_ms INTEGER,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                reserve_usd REAL NOT NULL CHECK(reserve_usd >= 0),
+                reconciled_ms INTEGER,
+                reconciled_by TEXT
+             ) STRICT;
+             INSERT INTO compute_rentals(id,workspace_id,provider_id,label,instance_id,status,hourly_usd,minutes,approved_by,created_ms,running_ms,destroy_ms,destroyed_ms,attempts,last_error,reserve_usd)
+                SELECT id,workspace_id,provider_id,label,instance_id,status,hourly_usd,minutes,approved_by,created_ms,running_ms,destroy_ms,destroyed_ms,attempts,last_error,hourly_usd*minutes/60.0
+                FROM compute_rentals_legacy;
+             INSERT INTO sqlite_sequence(name,seq)
+                SELECT 'compute_rentals',seq FROM sqlite_sequence WHERE name='compute_rentals_legacy'
+                   AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='compute_rentals');
+             UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='compute_rentals_legacy'),0))
+                WHERE name='compute_rentals';
+             DROP TABLE compute_rentals_legacy;
+             CREATE UNIQUE INDEX compute_rentals_one_live
+                ON compute_rentals(workspace_id,provider_id) WHERE status IN ('creating','running','destroying','unconfirmed');",
+        )?;
+    }
+    tx.pragma_update(None, "user_version", RECONCILIATION_SCHEMA_VERSION)?;
+    Ok(())
+}
+
+const RENTAL_SELECT: &str = "SELECT id,workspace_id,provider_id,label,instance_id,status,hourly_usd,minutes,approved_by,created_ms,running_ms,destroy_ms,destroyed_ms,attempts,last_error,reserve_usd,reconciled_ms,reconciled_by FROM compute_rentals";
 
 fn rental_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<Rental> {
     let (status, hourly, created): (String, f64, i64) = (row.get(5)?, row.get(6)?, row.get(9)?);
     let destroyed: Option<i64> = row.get(12)?;
-    // A rental that never got an instance cost nothing.
+    let reserve: f64 = row.get(15)?;
+    let reconciled: Option<i64> = row.get(16)?;
     let cost_usd = match (status.as_str(), destroyed) {
         ("failed", _) => 0.0,
+        ("unconfirmed" | "reconciled", _) => {
+            reserve.max(elapsed_cost(hourly, created, reconciled.unwrap_or(now)))
+        }
         (_, Some(end)) => elapsed_cost(hourly, created, end),
         _ => elapsed_cost(hourly, created, now),
     };
@@ -510,6 +570,9 @@ fn rental_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<Rental> {
         attempts: row.get(13)?,
         last_error: row.get(14)?,
         cost_usd,
+        reserve_usd: reserve,
+        reconciled_ms: reconciled,
+        reconciled_by: row.get(17)?,
     })
 }
 
@@ -524,8 +587,8 @@ fn month_spend(
     now: i64,
 ) -> Result<f64> {
     let mut statement = connection.prepare(
-        "SELECT hourly_usd,created_ms,destroyed_ms FROM compute_rentals
-         WHERE workspace_id=?1 AND provider_id=?2 AND status<>'failed' AND created_ms>=?3",
+        "SELECT hourly_usd,created_ms,destroyed_ms,status,reserve_usd,reconciled_ms FROM compute_rentals
+         WHERE workspace_id=?1 AND provider_id=?2 AND status<>'failed' AND (created_ms>=?3 OR status='unconfirmed' OR (status='reconciled' AND reconciled_ms>=?3))",
     )?;
     let rows = statement.query_map(
         params![workspace_id, provider_id, month_start_ms(now)],
@@ -534,13 +597,20 @@ fn month_spend(
                 row.get::<_, f64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, Option<i64>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, f64>(4)?,
+                row.get::<_, Option<i64>>(5)?,
             ))
         },
     )?;
     let mut total = 0.0;
     for row in rows {
-        let (hourly, created, destroyed) = row?;
-        total += elapsed_cost(hourly, created, destroyed.unwrap_or(now));
+        let (hourly, created, destroyed, status, reserve, reconciled) = row?;
+        total += if matches!(status.as_str(), "unconfirmed" | "reconciled") {
+            reserve.max(elapsed_cost(hourly, created, reconciled.unwrap_or(now)))
+        } else {
+            elapsed_cost(hourly, created, destroyed.unwrap_or(now))
+        };
     }
     Ok(total)
 }
@@ -708,7 +778,7 @@ impl SqliteStore {
             .connection
             .query_row(
                 &format!(
-                    "{RENTAL_SELECT} WHERE workspace_id=?1 AND provider_id=?2 AND status IN ('creating','running','destroying')"
+                    "{RENTAL_SELECT} WHERE workspace_id=?1 AND provider_id=?2 AND status IN ('creating','running','destroying','unconfirmed')"
                 ),
                 params![workspace_id, provider_id],
                 |row| rental_row(row, now),
@@ -795,20 +865,20 @@ impl SqliteStore {
         let tx = self.write()?;
         let busy: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM compute_rentals WHERE workspace_id=?1 AND provider_id=?2
-               AND status IN ('creating','running','destroying'))
+               AND status IN ('creating','running','destroying','unconfirmed'))
              OR EXISTS(SELECT 1 FROM compute_sessions WHERE workspace_id=?1 AND host_id=?2 AND status='active')",
             params![workspace_id, provider_id],
             |row| row.get(0),
         )?;
         if busy {
             return Err(Error::Conflict(
-                "this provider already has an instance: one at a time".into(),
+                "this provider already has an instance or an unconfirmed creation: one at a time".into(),
             ));
         }
         tx.execute(
-            "INSERT INTO compute_rentals(workspace_id,provider_id,label,status,hourly_usd,minutes,approved_by,created_ms)
-             VALUES(?1,?2,'','creating',?3,?4,?5,?6)",
-            params![workspace_id, provider_id, provider.hourly_usd, minutes, clip(approved_by, 96), now],
+            "INSERT INTO compute_rentals(workspace_id,provider_id,label,status,hourly_usd,minutes,approved_by,created_ms,reserve_usd)
+             VALUES(?1,?2,'','creating',?3,?4,?5,?6,?7)",
+            params![workspace_id, provider_id, provider.hourly_usd, minutes, clip(approved_by, 96), now, cost],
         )?;
         let id = tx.last_insert_rowid();
         tx.execute(
@@ -885,11 +955,11 @@ impl SqliteStore {
                     params![id, now, why.map(|text| clip(text, 300))],
                 )?;
             }
-            // No instance id was ever read: there is nothing this server can destroy.
+            // A missing id does not prove that a remote create did not happen.
             ("creating", false) => {
                 self.connection.execute(
-                    "UPDATE compute_rentals SET status='failed',destroyed_ms=?2,last_error=?3 WHERE id=?1",
-                    params![id, now, clip(why.unwrap_or("stopped before an instance existed"), 300)],
+                    "UPDATE compute_rentals SET status='unconfirmed',last_error=?2 WHERE id=?1",
+                    params![id, clip(why.unwrap_or("creation not confirmed: check the provider console"), 300)],
                 )?;
             }
             _ => {}
@@ -902,6 +972,50 @@ impl SqliteStore {
                 params![rental.workspace_id, rental.provider_id, now],
             )?;
         }
+        self.compute_rental(id, now)
+    }
+
+    /// Only a definite refusal (or a request that could not be assembled) may
+    /// end without an instance id and without reserving cost.
+    pub fn fail_uncreated_rental(&mut self, id: i64, why: &str, now: i64) -> Result<()> {
+        let tx = self.write()?;
+        let changed = tx.execute(
+            "UPDATE compute_rentals SET status='failed',destroyed_ms=?2,last_error=?3 WHERE id=?1 AND status='creating' AND instance_id IS NULL",
+            params![id, now, clip(why, 300)],
+        )?;
+        if changed != 1 {
+            return Err(Error::Conflict("creation is no longer pending".into()));
+        }
+        tx.execute(
+            "UPDATE compute_sessions SET status='denied',ended_ms=?2,end_reason='instance did not start'
+             WHERE status='requested' AND (workspace_id,host_id)=(SELECT workspace_id,provider_id FROM compute_rentals WHERE id=?1)",
+            params![id, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Owner has checked the console and attests the instance no longer exists.
+    /// This is not provider-confirmed destruction, and does not erase the estimate.
+    pub fn reconcile_compute_rental(
+        &mut self,
+        workspace_id: &str,
+        id: i64,
+        label: &str,
+        actor: &str,
+        now: i64,
+    ) -> Result<Rental> {
+        let rental = self.compute_rental(id, now)?;
+        if rental.workspace_id != workspace_id {
+            return Err(Error::NotFound);
+        }
+        if rental.label != label || rental.status != "unconfirmed" {
+            return Err(Error::Conflict("unconfirmed rental or label changed".into()));
+        }
+        self.connection.execute(
+            "UPDATE compute_rentals SET status='reconciled',reconciled_ms=?2,reconciled_by=?3 WHERE id=?1 AND status='unconfirmed'",
+            params![id, now, clip(actor, 96)],
+        )?;
         self.compute_rental(id, now)
     }
 
@@ -1010,42 +1124,41 @@ fn values(rental: &Rental) -> BTreeMap<&'static str, String> {
 }
 
 /// Asks the provider for an instance and returns its id.
-pub async fn create(provider: &Provider, rental: &Rental) -> Result<String> {
-    // Only a plain refusal means nothing was created. A call that was lost
-    // on the way, or a provider that failed while handling it, may have left
-    // an instance running that this server holds no id for and cannot
-    // destroy: the person has to be told to look.
+/// The caller must distinguish an explicit refusal from an uncertain create.
+pub enum CreateFailure {
+    Refused(Error),
+    Unconfirmed(Error),
+}
+
+pub async fn create(
+    provider: &Provider,
+    rental: &Rental,
+) -> std::result::Result<String, CreateFailure> {
     let unknown = |what: String| {
-        Error::Invalid(format!(
+        CreateFailure::Unconfirmed(Error::Invalid(format!(
             "{what}: the provider may have created an instance all the same; look for `{}` in its console",
             rental.label
-        ))
+        )))
     };
-    // A request that could not even be put together was never sent.
-    let prepared = request(provider, &provider.manifest.create, &values(rental))?;
+    let prepared = request(provider, &provider.manifest.create, &values(rental))
+        .map_err(CreateFailure::Refused)?;
     let response = workflow_http::dispatch(&prepared)
         .await
         .map_err(|_| unknown("the create call got no answer".into()))?;
     let (status, body) = (response.status, response.body_json_or_text);
-    if (500..600).contains(&status) {
+    if matches!(status, 400 | 401 | 402 | 403 | 404 | 405 | 422) {
+        return Err(CreateFailure::Refused(Error::Invalid(format!(
+            "the provider refused to create an instance (HTTP {status})"
+        ))));
+    }
+    if !(200..300).contains(&status) {
         return Err(unknown(format!(
             "the provider failed while creating (HTTP {status})"
         )));
     }
-    if !(200..300).contains(&status) {
-        return Err(Error::Invalid(format!(
-            "the provider refused to create an instance (HTTP {status})"
-        )));
-    }
-    let id = extract_text(&body, &provider.manifest.id_path)
+    extract_text(&body, &provider.manifest.id_path)
         .filter(|id| valid_instance_id(id))
-        .ok_or_else(|| {
-            Error::Invalid(format!(
-                "the provider answered without a usable instance id: look for `{}` in its console",
-                rental.label
-            ))
-        })?;
-    Ok(id)
+        .ok_or_else(|| unknown("the provider answered without a usable instance id".into()))
 }
 
 /// Reads the instance's state.
@@ -1244,6 +1357,48 @@ mod tests {
         for address in ["-oProxyCommand=id", "a b", "x;id", "", UNASSIGNED] {
             assert!(!address_allowed(address, true), "{address:?}");
         }
+    }
+
+    #[test]
+    fn reconciliation_migrates_old_rows_and_keeps_the_live_fence() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        let tx = connection.transaction().unwrap();
+        migrate(&tx).unwrap();
+        tx.execute_batch(
+            "INSERT INTO compute_rentals(id,workspace_id,provider_id,label,status,hourly_usd,minutes,approved_by,created_ms)
+             VALUES(3,'default','gpu','old','failed',0.6,5,'owner',0),
+                   (10,'default','gpu','pending','creating',0.6,5,'owner',0);",
+        )
+        .unwrap();
+        migrate_reconciliation(&tx).unwrap();
+        tx.commit().unwrap();
+        let tx = connection.transaction().unwrap();
+        migrate(&tx).unwrap();
+        migrate_reconciliation(&tx).unwrap();
+        tx.execute("UPDATE compute_rentals SET status='unconfirmed' WHERE id=10", [])
+            .unwrap();
+        let row = tx
+            .query_row(&format!("{RENTAL_SELECT} WHERE id=10"), [], |row| {
+                rental_row(row, 1)
+            })
+            .unwrap();
+        assert_eq!(row.status, "unconfirmed");
+        assert!((row.reserve_usd - 0.05).abs() < 1e-9);
+        assert_eq!(row.cost_usd, row.reserve_usd);
+        assert!(tx.execute(
+            "INSERT INTO compute_rentals(workspace_id,provider_id,label,status,hourly_usd,minutes,approved_by,created_ms,reserve_usd)
+             VALUES('default','gpu','duplicate','creating',0.6,5,'owner',1,0.07)",
+            [],
+        ).is_err());
+        let old: String = tx
+            .query_row("SELECT status FROM compute_rentals WHERE id=3", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(old, "failed");
+        let version: i64 = tx
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, RECONCILIATION_SCHEMA_VERSION);
+        tx.commit().unwrap();
     }
 
     #[test]

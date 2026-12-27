@@ -7,9 +7,12 @@ owner's approval (see `AGENTS.md`).
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an
-earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
+earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Fence uncertain GPU rental creation (Phase 95)
+- A lost, ambiguous or unusable creation answer now leaves the rental `unconfirmed`, including after restart, with the approved reserve (or greater elapsed estimate) charged against the provider budget; further rent/edit/delete operations are blocked. No create retry. Owner console attestation may mark it `reconciled`, separately from confirmed destruction, retaining the estimate and operator/time. The existing explicit refusal path remains failed at zero. SQLite migration 66 preserves earlier rows, whose historical failed records are not reclassified. No vendor account was used.
 
 ### Select and move multiple canvas nodes (Phase 94)
 - Shift/Ctrl/Cmd-click toggles membership; Select All Nodes and Ctrl/Cmd+A (canvas focus) select the whole graph. Drag or Alt-arrow moves selected nodes with one shared delta, preserving spacing; each drag is one undo operation. Escape returns to the primary node. Inspector and individual node operations remain single-node; group copy/delete and rectangular selection are not implemented. Selection is not persisted and no schema changes.
