@@ -189,7 +189,9 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
     }
     let unresolved = crate::ops_guard::run_time_watch_unresolved();
     if unresolved != 0 {
-        issues.push(format!("the latest run-time watchdog pass had {unresolved} failed check(s)"));
+        issues.push(format!(
+            "the latest run-time watchdog pass had {unresolved} failed check(s)"
+        ));
     }
     let report = SystemHealth {
         status: if issues.is_empty() { "ok" } else { "degraded" }.into(),

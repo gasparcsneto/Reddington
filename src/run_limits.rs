@@ -555,13 +555,14 @@ impl SqliteStore {
             let limits = match self.run_time_limits.get(&key) {
                 Some(limits) => *limits,
                 None => {
-                    let workflow = match crate::sqlite::revision(&self.connection, &key.0, Some(key.1)) {
-                        Ok(revision) => revision.workflow,
-                        Err(_) => {
-                            report.failures += 1;
-                            continue;
-                        }
-                    };
+                    let workflow =
+                        match crate::sqlite::revision(&self.connection, &key.0, Some(key.1)) {
+                            Ok(revision) => revision.workflow,
+                            Err(_) => {
+                                report.failures += 1;
+                                continue;
+                            }
+                        };
                     let limits = effective(&workflow);
                     if self.run_time_limits.len() >= REMEMBERED {
                         self.run_time_limits.clear();
@@ -596,10 +597,9 @@ impl SqliteStore {
     fn stop_one_overdue_run(&mut self, run: i64, now: i64) -> Result<bool> {
         let tx = self.write()?;
         // Read again inside the write: the run may have ended meanwhile.
-        let state: String =
-            tx.query_row("SELECT state FROM runs WHERE id=?1", [run], |row| {
-                row.get(0)
-            })?;
+        let state: String = tx.query_row("SELECT state FROM runs WHERE id=?1", [run], |row| {
+            row.get(0)
+        })?;
         let node = match state.as_str() {
             "queued" | "running" | "waiting_human" => open_step(&tx, run)?,
             _ => None,

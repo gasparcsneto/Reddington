@@ -1870,7 +1870,9 @@ async fn watch_run_time(store: Store) {
             // Bounded, non-sensitive diagnostics: never emit a workflow,
             // run id, error detail, or credential value.
             if consecutive == 1 || consecutive.is_multiple_of(60) {
-                eprintln!("run-time watchdog: {failures} check(s) incomplete; retrying on the next pass");
+                eprintln!(
+                    "run-time watchdog: {failures} check(s) incomplete; retrying on the next pass"
+                );
             }
         }
     }
