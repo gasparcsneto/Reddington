@@ -208,6 +208,37 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of the MCP endpoints (Phase 150)
+- Tools only. No resources, prompts, completions, sampling, elicitation,
+  logging, progress notifications or tool-list change notices.
+- No stream: a call is one HTTP request that waits up to 50 seconds. A
+  longer run is read later with `run_result`; the caller has to ask, and
+  has to keep the `run_ref` the call gave: there is no other way back to
+  the run through MCP (a member finds it in the Studio by its number).
+- `notifications/cancelled` is accepted and ignored: a run a call started
+  goes on when the caller gives up. It can be cancelled in the Studio.
+- No OAuth for MCP clients. A client needs to send a bearer token it was
+  given: an editor's API key for `/mcp`, the publication's key for
+  `/mcp/{slug}`.
+- A workflow is a tool only once it is published, and each workflow has
+  one publication. There is no separate switch for MCP: what is published
+  is reachable over `/api/run`, `/v1/chat/completions`, `/app` and `/mcp`
+  alike.
+- On `/mcp` a member of the Studio calls a publication without its key:
+  an editor can already run any workflow.
+- Arguments are not checked against the tool's input schema; they become
+  the run's input as they are, as on `/api/run/{slug}`.
+- At most 200 tools are listed per endpoint, without pages.
+- The answer of a failed run gives its end state, not the step's failure
+  text; read the run in the Studio.
+- Agents and agent profiles are not exposed as tools, only workflows (an
+  `agent` node inside a published workflow is).
+- Checked by hand with one client (the official Python SDK, 2.4.1). Not
+  checked with a desktop or coding assistant, nor through a reverse
+  proxy or a public host name.
+- Without sign-in and with the server bound beyond loopback, `/mcp` is as
+  open as the rest of the Studio's API.
+
 ### Limits of a workflow's keep time (Phase 108)
 - The least is one minute, and the run is still listed afterwards: this
   is not n8n's "do not save", which leaves no trace of the execution.

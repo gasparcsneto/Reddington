@@ -10,9 +10,18 @@ function slugFromTitle(title) {
     .slice(0, 64) || 'workflow'
 }
 
+// An entry for a client of the Model Context Protocol that reads a URL and
+// headers. The key is named by its variable, never written out.
+export function mcpClientEntry(origin, slug, authEnv) {
+  const server = { type: 'http', url: `${origin}/mcp/${slug}` }
+  if (authEnv) server.headers = { Authorization: `Bearer \${${authEnv}}` }
+  return JSON.stringify({ mcpServers: { [slug]: server } }, null, 2)
+}
+
 function curlExamples(origin, slug, authEnv) {
   const auth = authEnv ? ` \\\n  -H "Authorization: Bearer $${authEnv}"` : ''
   return {
+    mcp: mcpClientEntry(origin, slug, authEnv),
     run: `curl -sS ${origin}/api/run/${slug} \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"prompt":"Hello from Reddington"}'`,
     chat: `curl -sS ${origin}/v1/chat/completions \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"model":"reddington/${slug}","messages":[{"role":"user","content":"Hello from Reddington"}]}'`,
   }
@@ -42,6 +51,8 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     const examples = curlExamples(origin(), slug, authEnv)
     const run = document.getElementById('publish-curl-run')
     const chat = document.getElementById('publish-curl-chat')
+    const mcp = document.getElementById('publish-mcp-entry')
+    if (mcp) mcp.textContent = examples.mcp
     const link = document.getElementById('publish-runner-link')
     if (run) run.textContent = examples.run
     if (chat) chat.textContent = examples.chat
@@ -175,7 +186,7 @@ export function publishedApps({ request, scoped = path => path, message, getWork
     host.replaceChildren()
     const intro = document.createElement('p')
     intro.className = 'explorer-empty'
-    intro.textContent = 'Published workflows expose /api/run/{slug}, /v1/chat/completions, and /app/{slug}.'
+    intro.textContent = 'Published workflows expose /api/run/{slug}, /v1/chat/completions, /app/{slug}, and are MCP tools at /mcp/{slug} (all of a workspace at /mcp).'
     host.append(intro)
     state.host = host
     state.intro = intro
@@ -254,6 +265,7 @@ export function publishedApps({ request, scoped = path => path, message, getWork
   document.getElementById('publish-close')?.addEventListener('click', close)
   document.getElementById('publish-copy-run')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-run').textContent))
   document.getElementById('publish-copy-chat')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-chat').textContent))
+  document.getElementById('publish-copy-mcp')?.addEventListener('click', () => copyText(document.getElementById('publish-mcp-entry').textContent))
   form?.addEventListener('submit', event => publish(event).catch(error => setStatus(error.message, true)))
   for (const id of ['publish-slug', 'publish-auth-env']) {
     document.getElementById(id)?.addEventListener('input', fillExamples)

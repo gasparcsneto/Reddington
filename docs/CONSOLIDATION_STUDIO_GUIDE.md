@@ -825,6 +825,64 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 150: published workflows as MCP tools
+
+The Studio already calls MCP servers (the `mcp_tool` node, agent tools, the connector registry). This is the other direction: an agent elsewhere (a coding assistant, a chat client, another orchestrator) calls a workflow built here as one of its tools. n8n has this as the MCP Server Trigger and the instance-level MCP server; Hermes exposes its agent the same way.
+
+There is nothing to switch on beyond publishing. **Publish** (`•••` > Publish) is the act that makes a workflow callable from outside the editor, and the same publication now answers in a fourth way:
+
+| Endpoint | Serves | Who may call |
+| --- | --- | --- |
+| `POST /mcp` | every published workflow of the default workspace; `?workspace_id=<id>` for another | the Studio's own users. Without sign-in: whoever reaches the local server. With sign-in: an **editor** or the owner, by session or by API key (`reddington api-key <name> editor --write`). A viewer is refused. |
+| `POST /mcp/{slug}` | that one published workflow | whoever holds the key of the publication (`Authorization: Bearer <value of its auth_env_var>`), with no sign-in, as for `/api/run/{slug}`. A publication without a key answers anyone who reaches the server. |
+
+A tool is:
+
+- **name**: the slug; **title**: the publication's title; **description**: its description, or `Runs the published workflow "<title>".`
+- **inputSchema**: from the publication's input fields. `{"fields": [{"name", "label", "type", "required"}]}` or a bare list becomes a JSON Schema object (types `string`, `number`, `boolean`; a field is required unless it says otherwise or is a checkbox); a JSON Schema with `properties` is passed on; with neither, one required string `prompt`.
+
+A call (`tools/call`) starts a run of the workflow with the arguments as its input, waits for it, and answers:
+
+| The run | The answer |
+| --- | --- |
+| succeeded | its output as text; when the output is an object, also as `structuredContent` |
+| ended another way | `isError: true`, `Run N ended in <state>.` |
+| still going after 50 seconds | not an error: `Run N was still running after 50 seconds and goes on. Do not call again: read its result with the run_result tool and run_ref "mcp-…".`, with `structuredContent: {run_id, run_ref, state, finished: false}` |
+| waits for a person (`human_input`) | the same at once, without sitting out the wait |
+| could not start (the publication is held to tests no revision passed; the queue is full) | `isError: true`, with the reason |
+
+An unfinished run is not reported as a failure on purpose: a model that reads a failure tends to call again, and each call is a new run.
+
+`run_result` (`{"run_ref": "mcp-…"}`) is on every endpoint. It reads the run as the call would have, by the reference the unfinished call gave and by nothing else. The reference is 128 random bits made for that call; a run's number is not accepted, because numbers count up and a publication without a key answers every caller: one caller could otherwise read what another's run carried. A reference that no tool call was given, the reference of a run of another publication (on `/mcp/{slug}`) or of another workspace, and a run started in the Studio all read the same: `No run of a tool of this server has this run_ref.` A run past its keep time (Phases 100, 105, 108) says so. A call that finished gives no reference: its answer is the result.
+
+Nothing new is stored for this: the reference is the run's idempotency key, the place a run already keeps its caller's own name for it.
+
+The transport is Streamable HTTP answered with plain JSON:
+
+- One JSON-RPC message per POST. A request gets `200` and one JSON answer; a notification gets `202` and no body. A batch is refused (`400`, `-32600`).
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Anything else: `-32601`. An unknown tool or bad arguments: `-32602`.
+- Protocol versions 2025-11-25, 2025-06-18, 2025-03-26. `initialize` answers the client's version if it is one of these and the newest otherwise. A request with another `MCP-Protocol-Version` header gets `400`.
+- `GET` and `DELETE` answer `405`: no server-sent stream, no session, no `MCP-Session-Id`.
+- The body is at most 64 KiB. A request from a page of another origin is refused (`403`) by the guard every route is behind.
+
+An entry for a client that takes a URL and headers (the publish dialog writes it for the open workflow, with the key named by its variable and never written out):
+
+```json
+{
+  "mcpServers": {
+    "order-lookup": {
+      "type": "http",
+      "url": "http://127.0.0.1:3217/mcp/order-lookup",
+      "headers": { "Authorization": "Bearer ${ORDER_LOOKUP_KEY}" }
+    }
+  }
+}
+```
+
+For every published workflow at once, the URL is `http://127.0.0.1:3217/mcp` and, with sign-in on, the header carries an editor's API key.
+
+Checked with the official MCP Python SDK (`mcp` 2.4.1) as the client, by hand, outside CI: it settled on 2025-11-25, listed the tools and called them on both endpoints. Not checked with any other client.
+
 ## Phase 108: a workflow's own keep time for run data
 
 The instance can bound how long any run keeps what it carried, by age (Phase 100) and by count (Phase 105). Some workflows need less than the instance gives: one that handles personal data on its happy path and should hold it for minutes, or one whose successful runs are of no interest while its failures are worth a week.

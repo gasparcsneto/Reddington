@@ -106,6 +106,9 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/channels", Viewer, Owner),
     ("/api/workspaces", Viewer, Owner),
     ("/api/published", Viewer, Owner),
+    // Published workflows as MCP tools: every message is a POST, and a
+    // call runs a workflow.
+    ("/mcp", Editor, Editor),
     ("/api/effects", Viewer, Owner),
     ("/api/system", Viewer, Owner),
 ];
@@ -266,5 +269,9 @@ mod tests {
         assert_eq!(required_role("GET", "/api/workflow-webhooks"), Owner);
         assert_eq!(required_role("GET", "/api/workflows-admin"), Owner);
         assert_eq!(required_role("GET", "/api/run/{slug}"), Owner);
+        // Tools over MCP run workflows: an editor, whatever the method.
+        assert_eq!(required_role("POST", "/mcp"), Editor);
+        assert_eq!(required_role("GET", "/mcp"), Editor);
+        assert_eq!(required_role("POST", "/mcpx"), Owner);
     }
 }
