@@ -32,9 +32,14 @@ impl Seed {
         if !path.is_absolute()
             || self.bundle.len() > 1024
             || self.bundle.chars().any(char::is_control)
-            || path.components().any(|part| matches!(part, std::path::Component::ParentDir))
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
             || self.commit.len() != 40
-            || !self.commit.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || !self
+                .commit
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
             return Err("a repository seed needs an absolute local bundle path and a full lowercase Git SHA-1 commit".into());
         }
@@ -60,11 +65,17 @@ pub fn project(session: &Session) -> PathBuf {
 
 pub fn check_ready(session: &Session) -> Result<PathBuf> {
     if session.level == Level::None || session.uid.is_none() {
-        return Err(Error::Invalid("Git thread projects need user isolation".into()));
+        return Err(Error::Invalid(
+            "Git thread projects need user isolation".into(),
+        ));
     }
     let project = project(session);
     for path in [&project, &project.join(".git")] {
-        let meta = path.symlink_metadata().map_err(|_| Error::Conflict("the Git thread project is missing; remove the sandbox to start it again".into()))?;
+        let meta = path.symlink_metadata().map_err(|_| {
+            Error::Conflict(
+                "the Git thread project is missing; remove the sandbox to start it again".into(),
+            )
+        })?;
         if !meta.is_dir() || meta.file_type().is_symlink() {
             return Err(Error::Conflict("the Git thread project is not an independent directory; remove the sandbox to start it again".into()));
         }
@@ -81,7 +92,9 @@ fn trusted_bundle(path: &Path) -> Result<u64> {
     use std::os::unix::fs::MetadataExt;
     let unavailable = || Error::Invalid("the operator's Git bundle is unavailable".into());
     if path.canonicalize().map_err(|_| unavailable())?.as_path() != path {
-        return Err(Error::Invalid("the operator's Git bundle path must be canonical".into()));
+        return Err(Error::Invalid(
+            "the operator's Git bundle path must be canonical".into(),
+        ));
     }
     let meta = path.symlink_metadata().map_err(|_| unavailable())?;
     if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
@@ -90,7 +103,9 @@ fn trusted_bundle(path: &Path) -> Result<u64> {
     for ancestor in path.ancestors().skip(1) {
         let meta = ancestor.symlink_metadata().map_err(|_| unavailable())?;
         if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
-            return Err(Error::Invalid("the operator's Git bundle needs root-owned, non-writable ancestors".into()));
+            return Err(Error::Invalid(
+                "the operator's Git bundle needs root-owned, non-writable ancestors".into(),
+            ));
         }
     }
     Ok(meta.len())
@@ -98,7 +113,9 @@ fn trusted_bundle(path: &Path) -> Result<u64> {
 
 #[cfg(not(unix))]
 fn trusted_bundle(_path: &Path) -> Result<u64> {
-    Err(Error::Invalid("Git thread projects need Linux user isolation".into()))
+    Err(Error::Invalid(
+        "Git thread projects need Linux user isolation".into(),
+    ))
 }
 
 /// The lock of the sandbox is held by the caller; it has recorded preparing
@@ -109,7 +126,9 @@ pub async fn initialize(
     cancelled: impl Future<Output = ()> + Send,
 ) -> Result<PathBuf> {
     if session.level == Level::None || session.uid.is_none() {
-        return Err(Error::Invalid("Git thread projects need user isolation".into()));
+        return Err(Error::Invalid(
+            "Git thread projects need user isolation".into(),
+        ));
     }
     seed.validate().map_err(Error::Invalid)?;
     if !Path::new(GIT).is_file() {
@@ -120,12 +139,16 @@ pub async fn initialize(
     // The operator is responsible for the contents and read access of the
     // bundle. Accept only a real file, never a URL, directory or symlink.
     if trusted_bundle(source)? > sandbox::settings().max_bytes {
-        return Err(Error::Invalid("the operator's Git bundle exceeds the sandbox disk allowance".into()));
+        return Err(Error::Invalid(
+            "the operator's Git bundle exceeds the sandbox disk allowance".into(),
+        ));
     }
     // Never repair or overwrite an existing directory. A failed setup is
     // deliberately left for the operator's explicit sandbox removal.
     if project(session).symlink_metadata().is_ok() {
-        return Err(Error::Conflict("the Git thread project already exists; remove the sandbox before preparing it".into()));
+        return Err(Error::Conflict(
+            "the Git thread project already exists; remove the sandbox before preparing it".into(),
+        ));
     }
     let script = format!(
         "set -eu; umask 077; mkdir project; cd project; \
@@ -142,7 +165,8 @@ pub async fn initialize(
     );
     let (program, args) = sandbox::command_line(session, &script, 60);
     let mut command = Command::new(program);
-    command.args(args)
+    command
+        .args(args)
         .current_dir(&session.dir)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -152,9 +176,14 @@ pub async fn initialize(
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ALLOW_PROTOCOL", "file")
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .process_group(0).kill_on_drop(true);
-    let mut child = command.spawn().map_err(|_| Error::Invalid("the Git project setup could not start".into()))?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    let mut child = command
+        .spawn()
+        .map_err(|_| Error::Invalid("the Git project setup could not start".into()))?;
     let group = child.id();
     let result = tokio::select! {
         result = tokio::time::timeout(MAX_SETUP, child.wait()) => Some(result),
@@ -203,29 +232,47 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 
 impl SqliteStore {
     pub fn chat_git_project(&self, key: &str) -> Result<Option<ProjectState>> {
-        Ok(self.connection.query_row(
-            "SELECT harness_id,commit_sha,ready FROM chat_git_projects WHERE session_key=?1",
-            [key],
-            |row| Ok(ProjectState { harness_id: row.get(0)?, commit: row.get(1)?, ready: row.get::<_,i64>(2)? != 0 }),
-        ).optional()?)
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT harness_id,commit_sha,ready FROM chat_git_projects WHERE session_key=?1",
+                [key],
+                |row| {
+                    Ok(ProjectState {
+                        harness_id: row.get(0)?,
+                        commit: row.get(1)?,
+                        ready: row.get::<_, i64>(2)? != 0,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     pub fn start_chat_git_project(&mut self, key: &str, harness: &str, seed: &Seed) -> Result<()> {
         let tx = self.write()?;
         tx.execute(
             "INSERT INTO chat_git_projects(session_key,harness_id,commit_sha) VALUES(?1,?2,?3)",
-            params![key,harness,seed.commit],
+            params![key, harness, seed.commit],
         )?;
         // A Git seed changes the cwd; an ACP session recorded before setup
         // cannot be resumed in a different project.
-        tx.execute("UPDATE chat_harness_sessions SET acp_session_id=NULL WHERE session_id=?1", [key])?;
+        tx.execute(
+            "UPDATE chat_harness_sessions SET acp_session_id=NULL WHERE session_id=?1",
+            [key],
+        )?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn finish_chat_git_project(&mut self, key: &str) -> Result<()> {
-        if self.connection.execute("UPDATE chat_git_projects SET ready=1 WHERE session_key=?1 AND ready=0", [key])? != 1 {
-            return Err(Error::Conflict("the Git thread project preparation state changed".into()));
+        if self.connection.execute(
+            "UPDATE chat_git_projects SET ready=1 WHERE session_key=?1 AND ready=0",
+            [key],
+        )? != 1
+        {
+            return Err(Error::Conflict(
+                "the Git thread project preparation state changed".into(),
+            ));
         }
         Ok(())
     }
@@ -242,14 +289,39 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
         };
         assert!(seed.validate().is_ok());
-        for bundle in ["relative.bundle", "https://example.test/repo", "/srv/../seed", "/srv/new\nline"] {
-            assert!(Seed { bundle: bundle.into(), ..seed.clone() }.validate().is_err());
+        for bundle in [
+            "relative.bundle",
+            "https://example.test/repo",
+            "/srv/../seed",
+            "/srv/new\nline",
+        ] {
+            assert!(
+                Seed {
+                    bundle: bundle.into(),
+                    ..seed.clone()
+                }
+                .validate()
+                .is_err()
+            );
         }
-        assert!(Seed { commit: "HEAD".into(), ..seed.clone() }.validate().is_err());
-        assert!(serde_json::from_value::<Seed>(serde_json::json!({
-            "bundle": seed.bundle, "commit": seed.commit, "command": "git"
-        })).is_err());
-        assert_eq!(branch("chat-0123456789abcdef").unwrap(), "reddington-chat-0123456789abcdef");
+        assert!(
+            Seed {
+                commit: "HEAD".into(),
+                ..seed.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<Seed>(serde_json::json!({
+                "bundle": seed.bundle, "commit": seed.commit, "command": "git"
+            }))
+            .is_err()
+        );
+        assert_eq!(
+            branch("chat-0123456789abcdef").unwrap(),
+            "reddington-chat-0123456789abcdef"
+        );
         assert!(branch("chat-../../src").is_err());
     }
 
@@ -269,15 +341,34 @@ mod tests {
         migrate(&tx).unwrap();
         migrate(&tx).unwrap();
         tx.commit().unwrap();
-        connection.execute("INSERT INTO agent_sandboxes VALUES('chat-0123456789abcdef')", []).unwrap();
-        connection.execute(
-            "INSERT INTO chat_git_projects(session_key,harness_id,commit_sha) VALUES(?1,?2,?3)",
-            params!["chat-0123456789abcdef", "coder", "0123456789abcdef0123456789abcdef01234567"],
-        ).unwrap();
-        connection.execute("DELETE FROM agent_sandboxes", []).unwrap();
-        let count: i64 = connection.query_row("SELECT COUNT(*) FROM chat_git_projects", [], |row| row.get(0)).unwrap();
+        connection
+            .execute(
+                "INSERT INTO agent_sandboxes VALUES('chat-0123456789abcdef')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO chat_git_projects(session_key,harness_id,commit_sha) VALUES(?1,?2,?3)",
+                params![
+                    "chat-0123456789abcdef",
+                    "coder",
+                    "0123456789abcdef0123456789abcdef01234567"
+                ],
+            )
+            .unwrap();
+        connection
+            .execute("DELETE FROM agent_sandboxes", [])
+            .unwrap();
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM chat_git_projects", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(count, 0);
-        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
     }
 }

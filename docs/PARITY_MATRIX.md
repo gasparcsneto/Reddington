@@ -162,7 +162,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Self-host install options and cloud guides | Partial | `Dockerfile`, `docker-compose.yml` | cargo, Docker, Compose; no Helm chart, install script, Terraform |
 | Databases (SQLite, PostgreSQL); configuration (env vars, config file, `_FILE` secrets) | Partial | `src/sqlite.rs`, `.env.example` | SQLite only on this branch; environment variables only |
 | Server CLI | Partial | `src/run_cli.rs`, `src/main.rs` | `run`, `worker`, `backup`, `auth-entry`; no export/import, user reset or audit commands |
-| Public REST API with scoped keys, idempotency, playground; remote CLI | Partial | `src/main.rs`, `src/identity.rs` | REST API behind optional sessions; no API keys, no OpenAPI file, no remote CLI |
+| Public REST API with scoped keys, idempotency, playground; remote CLI | Partial | `src/main.rs`, `src/identity.rs` | REST API behind optional sessions; Phase 107: API keys with a role (editor or viewer) and an optional end, made on the server's machine; no scope per resource, no OpenAPI file, no remote CLI |
 | Backups | Has | `src/backup.rs` | `reddington backup <destination>` |
 | Environments and Git source control `[paid in n8n]` | Partial | `src/studio_packages.rs`, `src/workspace_bundle.rs` | File-based packages and bundles; no Git push/pull |
 | Embedding (OEM, iframe sign-in) | Missing | — | |
@@ -415,7 +415,7 @@ Sizes: S = days, M = one phase, L = several phases.
 8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phase 110: portable two-field SKILL.md import/export; left: richer metadata, resource files, bundled skills and curator
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
-11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102)
+11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102), API keys with a role and an end (Phase 107)
 12. Housekeeping: save options, custom execution data, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103), run keep count (Phase 105), Prometheus metrics at `/api/system/metrics` (Phase 106; no long-lived key for a scraper under sign-in)
 13. Git work: branch or worktree per agent session, repo sync (Cloudroom) — L. Phase 113: independent local seeded repositories in isolated ACP threads; repository sync and setup/teardown scripts remain missing
 14. Session teleport and enrolment of other machines (Cloudroom) — L

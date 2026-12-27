@@ -984,7 +984,11 @@ pub async fn turn(
         },
         next_id: 0,
     };
-    let cwd = input.project.unwrap_or(&input.session.dir).to_string_lossy().into_owned();
+    let cwd = input
+        .project
+        .unwrap_or(&input.session.dir)
+        .to_string_lossy()
+        .into_owned();
     let deadline = Instant::now() + Duration::from_secs(definition.turn_seconds);
     let mut end = TurnEnd {
         reply: String::new(),

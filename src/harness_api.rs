@@ -174,7 +174,8 @@ async fn prepare_project(
         return Err(Error::Conflict("the Git thread project needs a sandbox created with user isolation; remove the sandbox before retrying".into()).into());
     }
     if let Some(existing) = existing {
-        if existing.harness_id != definition.id || existing.commit != seed.commit || !existing.ready {
+        if existing.harness_id != definition.id || existing.commit != seed.commit || !existing.ready
+        {
             return Err(Error::Conflict("the Git project configuration changed or its preparation failed; remove the sandbox before retrying".into()).into());
         }
         return Ok(Some(harness_git::check_ready(sandboxed)?));
@@ -182,14 +183,20 @@ async fn prepare_project(
     db(store.clone(), {
         let (key, id, seed) = (sandboxed.key.clone(), definition.id.clone(), seed.clone());
         move |store| store.start_chat_git_project(&key, &id, &seed)
-    }).await?;
-    forward(sender, "notice", json!({"message":"Preparing the thread's Git project."}));
+    })
+    .await?;
+    forward(
+        sender,
+        "notice",
+        json!({"message":"Preparing the thread's Git project."}),
+    );
     let prepared = harness_git::initialize(sandboxed, seed, async {
         tokio::select! {
             _ = handle.cancelled() => {}
             _ = sender.closed() => {}
         }
-    }).await;
+    })
+    .await;
     let (stopped, bytes, over) = tokio::task::spawn_blocking({
         let sandboxed = sandboxed.clone();
         move || {
@@ -197,13 +204,19 @@ async fn prepare_project(
             let (bytes, over) = sandbox::measure(&sandboxed);
             (stopped, bytes, over)
         }
-    }).await.map_err(|_| Error::Invalid("Git sandbox task failed".into()))?;
+    })
+    .await
+    .map_err(|_| Error::Invalid("Git sandbox task failed".into()))?;
     db(store.clone(), {
         let key = sandboxed.key.clone();
         move |store| store.measure_sandbox(&key, bytes, over, now_ms())
-    }).await?;
+    })
+    .await?;
     if !stopped {
-        return Err(Error::Conflict("the Git setup left processes running; remove the sandbox before retrying".into()).into());
+        return Err(Error::Conflict(
+            "the Git setup left processes running; remove the sandbox before retrying".into(),
+        )
+        .into());
     }
     prepared?;
     if over {
@@ -212,7 +225,8 @@ async fn prepare_project(
     db(store.clone(), {
         let key = sandboxed.key.clone();
         move |store| store.finish_chat_git_project(&key)
-    }).await?;
+    })
+    .await?;
     Ok(Some(harness_git::check_ready(sandboxed)?))
 }
 
@@ -467,7 +481,13 @@ async fn state(
         .and_then(|provider| harness_of(provider).ok());
     let (thread, sandboxed, project) = db(store, {
         let id = session.id.clone();
-        move |store| Ok((store.harness_thread(&id)?, store.sandbox(&id).ok(), store.chat_git_project(&id)?))
+        move |store| {
+            Ok((
+                store.harness_thread(&id)?,
+                store.sandbox(&id).ok(),
+                store.chat_git_project(&id)?,
+            ))
+        }
     })
     .await?;
     let pending: Vec<Value> = turns()

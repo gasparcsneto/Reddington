@@ -120,6 +120,28 @@ def health(base):
     return call(base, "/api/system/health")["protection"]
 
 
+def freeze(pid, database):
+    """Stops a worker process where it holds no write lock on the database.
+    A process stopped in the middle of a write keeps the lock until it is
+    woken, and nothing else can write meanwhile (a worker that starts then
+    gives up after three seconds with "database is locked"). That is how
+    SQLite works, and not what this test is about: when the stop lands
+    there, the worker is let go for a moment and stopped again."""
+    for _ in range(200):
+        os.kill(pid, signal.SIGSTOP)
+        probe = sqlite3.connect(database, timeout=1, isolation_level=None)
+        try:
+            probe.execute("BEGIN IMMEDIATE")
+            probe.execute("ROLLBACK")
+            return
+        except sqlite3.OperationalError:
+            os.kill(pid, signal.SIGCONT)
+            time.sleep(0.01)
+        finally:
+            probe.close()
+    raise AssertionError("the worker never stopped outside a write")
+
+
 def overtaken_worker(binary, database, base):
     """A worker freezes mid-answer, is declared dead and replaced, then wakes
     up and tries to go on. Nothing it sends reaches the attempt that replaced it."""
@@ -128,7 +150,7 @@ def overtaken_worker(binary, database, base):
         run_id = start(base, "p50-medium")
         watch = Watch(base, run_id)
         watch.wait_for("token", 3, timeout=15)
-        os.kill(frozen, signal.SIGSTOP)
+        freeze(frozen, database)
         try:
             with launch(binary, database, command=("worker",), worker_mode="external"):
                 # The second worker takes the step once the first is silent for long enough.

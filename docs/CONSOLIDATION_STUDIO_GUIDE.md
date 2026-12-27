@@ -825,6 +825,41 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 107: API keys for programs
+
+A person signs in and gets a session of 30 minutes. A program that calls the API every few seconds, or once a night, should not hold a person's token or sign in again each time. With sign-in configured, an owner can give it a key of its own.
+
+| Step | How |
+| --- | --- |
+| Make a key | On the server's machine: `reddington api-key <name> <editor\|viewer> [--days N] --write`. It appends the key to the sign-in file (`REDDINGTON_AUTH_FILE`, which must already have its owner) and prints the key once. |
+| Take it in | Audit > Members > **Reload members**, or restart the server. |
+| Use it | `Authorization: Bearer <key>` on each request. No call to `/api/session`. |
+| See the keys | Audit > Members lists them with the people: `name · API key · until <date>`, or `no end date`, or `expired <date>`. |
+| Change or end one | In the same list: set the role to editor or viewer, or **Remove**. `PATCH` and `DELETE /api/access/members/{name}` do the same. |
+
+A Prometheus job for the metrics page of Phase 106, with a read-only key kept in a file only the scraper can read:
+
+```yaml
+scrape_configs:
+  - job_name: reddington
+    metrics_path: /api/system/metrics
+    authorization:
+      credentials_file: /etc/prometheus/reddington.key
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+```
+
+- **What is stored.** The sign-in file gains one entry per key: its name, its role, the SHA-256 of the key, and `api_key` with when it was made and when it ends. The key is 256 random bits, shown in the terminal where it was made and nowhere else. Nothing about keys is in SQLite; no API call creates or returns one.
+- **Roles.** `viewer` reads what a viewer reads; `editor` also saves workflows, starts runs and uses the chat. A key is never an owner and never an agent profile: it cannot read the audit log, manage members, change credentials or providers, publish a workflow or approve an agent's request.
+- **End.** `--days N` (1 to 3650). Past its end the key is refused with 401, and a session it had open ends at that moment, not at its next renewal. The entry stays in the list, marked expired, until an owner removes it.
+- **Removal and change.** A key removed or given another role stops, or changes, before the request that did it returns; run, chat and Arena streams it had open end as they do for a person (Phase 50).
+- **In the audit log** the actor of what a key does is the key's name. Making a key is done in a terminal and is not an audit entry; taking it in is (`member:all`, with the names added).
+- **Not a second way to sign in.** `POST /api/session` refuses a key's name with the answer it gives a wrong token. A person's sign-in token sent as a bearer token is refused: only a session token or a key is accepted there.
+- **Limits of the file apply.** People and keys together: 32 entries, 16 KiB.
+- An older server refuses a sign-in file that has a key in it (it does not know the field) and does not start. A file with no key reads the same before and after.
+
+Compared with n8n: n8n makes API keys in its settings page, with scopes per resource on the enterprise plan and an optional expiry. Here a key is made in a terminal on the server, so that no key travels over HTTP, and its scope is one of two roles.
+
 ## Phase 106: metrics for a monitoring system
 
 No schema change and no SQLite change. The page is written by `src/metrics.rs`.
@@ -854,7 +889,7 @@ scrape_configs:
 | `reddington_stream_relay_rows`, `reddington_stream_relay_bytes`, `reddington_streams{what}` | gauge | live model text waiting in the database and held in memory |
 | `reddington_database_bytes` | gauge | the database file and its write-ahead log |
 
-- **Access** is that of System Health. With no sign-in configured, the page answers as the rest of the API does. With sign-in, it needs a session (`Authorization: Bearer <session token>` from `POST /api/session`), of any role.
+- **Access** is that of System Health. With no sign-in configured, the page answers as the rest of the API does. With sign-in, it needs a session of any role (`Authorization: Bearer <session token>` from `POST /api/session`, 30 minutes) or, for a scraper, a viewer API key (Phase 107).
 - **No names chosen by users.** The labels are `state`, `status`, `direction`, `event`, `what`, `version` and `workflow_schema`, with values from the code and the run states. There is no label per workflow, workspace or provider, so the number of series stays the same however much the instance is used.
 - **No content.** No input, output, prompt, address, credential or name of an environment variable is on the page.
 - Counters that come from the database (`reddington_queue_*_total`, `reddington_run_model_*_total`) survive a restart; `reddington_guard_events_total` starts from zero with the process, which Prometheus reads as a counter reset.
