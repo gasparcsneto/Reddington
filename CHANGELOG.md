@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fixes from a review of the whole codebase, part 13: sandbox allowance and slots (Phase 75)
+- **What cannot be read counts as over the disk allowance.** When a sandbox's folder was measured, anything that could not be read was skipped, so files kept under folders nested past the longest path the system opens were outside the allowance. Such a sandbox now reads as over its allowance until it is removed.
+- **Sandboxes of ended runs make room when slots run short.** With a sandbox per run (`REDDINGTON_SANDBOX_SCOPE=run`) each one kept its slot for the idle time (24 hours by default), so a thousand runs in that time used every slot and the next run was refused. From 900 slots in use, the janitor removes what ended runs left, the 25 used longest ago per pass, until there is room again. A run still going, a chat thread's sandbox and the shared sandbox are never taken this way.
+
 ### Fixes from a review of the whole codebase, part 12: prompts, preflight, model import and compute hosts (Phase 74)
 - **A deleted starter prompt stays deleted.** The starter prompts were put back every time the prompt list was read and every time the server started, so deleting one had no lasting effect. They are now given only to a library with nothing in it (a new workspace, or one whose prompts were all deleted).
 - **Preflight warns of a provider nothing answers at.** A node on a provider with no address the server can call (a local runtime with no base URL and no `REDDINGTON_LLAMA_PORT`) passed preflight without a word and then got a stand-in reply or failed. The report now carries the warning `provider_not_callable`; it does not block the run.

@@ -170,5 +170,15 @@ pub(crate) async fn sweep_idle(store: &Store) -> usize {
             removed += 1;
         }
     }
+    // With most slots taken, what ended runs left goes before its idle time,
+    // so that the next run still gets a sandbox.
+    let crowded = db(store.clone(), |store| store.crowded_sandboxes(25))
+        .await
+        .unwrap_or_default();
+    for row in crowded {
+        if discard(store, row).await.is_ok() {
+            removed += 1;
+        }
+    }
     removed
 }

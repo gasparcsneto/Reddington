@@ -40,6 +40,8 @@ pub const IDLE_HOURS_ENV: &str = "REDDINGTON_SANDBOX_IDLE_HOURS";
 pub const SLOTS: u32 = 1_000;
 pub(crate) const SESSIONS_DIR: &str = ".sessions";
 const MAX_WALK_ENTRIES: usize = 100_000;
+/// From this many slots in use, sandboxes of ended runs are removed early.
+pub const CROWDED_SLOTS: u32 = SLOTS / 10 * 9;
 const SETPRIV: &str = "setpriv";
 const UNSHARE: &str = "unshare";
 
@@ -437,6 +439,28 @@ impl SqliteStore {
         Ok(rows)
     }
 
+    /// When most slots are taken, the sandboxes of runs that have ended,
+    /// oldest first. Kept for the idle time otherwise, so that what a run left
+    /// can still be read; with a sandbox per run, a thousand runs inside that
+    /// time used every slot and the next run was refused.
+    pub fn crowded_sandboxes(&self, limit: u32) -> Result<Vec<SandboxRow>> {
+        let held: u32 =
+            self.connection
+                .query_row("SELECT COUNT(*) FROM agent_sandboxes", [], |row| row.get(0))?;
+        if held < CROWDED_SLOTS {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(&format!(
+            "{ROW_SELECT} WHERE run_id IS NOT NULL AND session_key NOT LIKE 'chat-%'
+               AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.id=agent_sandboxes.run_id AND r.finished_ms IS NULL)
+             ORDER BY last_used_ms, slot LIMIT ?1"
+        ))?;
+        let rows = statement
+            .query_map([limit], row(settings().uid_base))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
     /// Forgets a session whose folder is gone, freeing its slot and user id.
     pub fn forget_sandbox(&mut self, key: &str) -> Result<bool> {
         Ok(self
@@ -597,23 +621,36 @@ pub fn owned(_session: &Session, _path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Bytes the folder holds. `None` when it holds more entries than are worth counting.
+/// Bytes the folder holds. `None` when it holds more entries than are worth
+/// counting, or something that cannot be read.
 pub fn usage(dir: &Path) -> Option<u64> {
+    // Gone between being listed and being read: nothing to count.
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
     let mut total = 0_u64;
     let mut seen = 0_usize;
     let mut pending = vec![dir.to_path_buf()];
     while let Some(folder) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
+        // What cannot be read cannot be counted, and counts as too much. It
+        // used to be skipped, so anything kept under a path too long to open
+        // (folders nested past the system's limit) was outside the allowance.
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if gone(&error) => continue,
+            Err(_) => return None,
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return None;
+            };
             seen += 1;
             if seen > MAX_WALK_ENTRIES {
                 return None;
             }
             // Never through a link: it may point anywhere.
-            let Ok(meta) = entry.path().symlink_metadata() else {
-                continue;
+            let meta = match entry.path().symlink_metadata() {
+                Ok(meta) => meta,
+                Err(error) if gone(&error) => continue,
+                Err(_) => return None,
             };
             if meta.is_dir() {
                 pending.push(entry.path());
@@ -994,5 +1031,43 @@ mod tests {
         let bytes = usage(&root).unwrap();
         assert!((1_234..1_300).contains(&bytes), "{bytes}");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_read_counts_as_over_the_allowance() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("reddington-usage-{nonce}"));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("small.txt"), b"12345").unwrap();
+        assert_eq!(usage(&dir), Some(5));
+        // A folder that is not there holds nothing.
+        assert_eq!(usage(&dir.join("absent")), Some(0));
+        // Folders nested past the longest path the system opens, with a file at the bottom.
+        let name = "d".repeat(200);
+        let script = format!(
+            "cd \"$1\" && i=0 && while [ $i -lt 30 ]; do mkdir {name} && cd -P {name} || exit 1; i=$((i+1)); done && echo hidden > kept.txt"
+        );
+        let made = std::process::Command::new("sh")
+            .args(["-c", &script, "sh"])
+            .arg(&dir)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // It used to be skipped, and the folder read as holding five bytes.
+        assert_eq!(usage(&dir), None);
+        let session = Session {
+            key: "s".into(),
+            dir: dir.clone(),
+            level: Level::None,
+            uid: None,
+        };
+        assert_eq!(measure(&session), (u64::MAX, true));
+        // And it can still be removed.
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!dir.exists());
     }
 }
