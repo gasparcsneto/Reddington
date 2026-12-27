@@ -3,7 +3,7 @@
 use crate::identity::{self, Access};
 use crate::token_streams::{self, StreamHandle};
 use crate::{ApiResult, Store, db, now_ms};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::sse::Event as SseEvent;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -16,7 +16,7 @@ use reddington::sandbox::{self, Session};
 use reddington::studio_chat::{ChatSession, TraceNode};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -27,6 +27,10 @@ pub fn routes() -> Router<Store> {
         .route(
             "/api/chat/sessions/{id}/harness",
             get(state).patch(set_mode),
+        )
+        .route(
+            "/api/chat/sessions/{id}/harness/events",
+            get(events),
         )
         .route(
             "/api/chat/sessions/{id}/harness/permissions/{request_id}",
@@ -61,10 +65,75 @@ struct Live {
     background: bool,
 }
 
+// This is an ephemeral replay window, not a native harness transcript.
+// Restrict both the number of windows and the amount retained by each.
+const MAX_WINDOWS: usize = 64;
+const WINDOW_BYTES: usize = 64 * 1024;
+const WINDOW_EVENTS: usize = 128;
+
+struct Recorded {
+    sequence: u64,
+    name: String,
+    payload: Value,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct Window {
+    tail: u64,
+    bytes: usize,
+    events: VecDeque<Recorded>,
+}
+
+impl Window {
+    fn push(&mut self, name: &str, payload: &Value) {
+        self.tail += 1;
+        let bytes = serde_json::to_vec(payload)
+            .map_or(WINDOW_BYTES + 1, |body| body.len() + name.len() + 64);
+        if bytes > WINDOW_BYTES {
+            // This sequence is not available. Drop the earlier prefix as well
+            // so the window always describes one contiguous suffix.
+            self.events.clear();
+            self.bytes = 0;
+            return;
+        }
+        while self.events.len() >= WINDOW_EVENTS || self.bytes + bytes > WINDOW_BYTES {
+            if let Some(old) = self.events.pop_front() {
+                self.bytes -= old.bytes;
+            }
+        }
+        self.bytes += bytes;
+        self.events.push_back(Recorded {
+            sequence: self.tail,
+            name: name.to_owned(),
+            payload: payload.clone(),
+            bytes,
+        });
+    }
+
+    fn since(&self, after: u64) -> Result<Value, Error> {
+        if after > self.tail {
+            return Err(Error::Invalid("event cursor is ahead of this turn".into()));
+        }
+        let first = self.events.front().map_or(self.tail + 1, |event| event.sequence);
+        Ok(json!({
+            "next": self.tail,
+            "gap": after + 1 < first,
+            "events": self.events.iter().filter(|event| event.sequence > after)
+                .map(|event| json!({
+                    "sequence": event.sequence,
+                    "name": event.name,
+                    "data": event.payload,
+                })).collect::<Vec<_>>(),
+        }))
+    }
+}
+
 #[derive(Default)]
 struct Active {
     waiting: HashMap<String, Waiting>,
     live: Option<Live>,
+    window: Option<Window>,
 }
 
 /// The turns in flight, by chat thread. One thread runs one turn at a time.
@@ -112,10 +181,21 @@ impl Turn {
             owner,
             background,
         };
-        if let Some(active) = turns().lock().unwrap().get_mut(&self.thread) {
+        let mut turns = turns().lock().unwrap();
+        let record = background && turns.values().filter(|active| active.window.is_some()).count() < MAX_WINDOWS;
+        if let Some(active) = turns.get_mut(&self.thread) {
             active.live = Some(live.clone());
+            active.window = record.then(Window::default);
             self.live = Some(live);
         }
+    }
+
+    fn emit(&self, sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
+        if let Some(window) = turns().lock().unwrap()
+            .get_mut(&self.thread).and_then(|active| active.window.as_mut()) {
+            window.push(name, &payload);
+        }
+        let _ = sender.try_send(token_streams::event(name, payload));
     }
 
     fn authorized(&self) -> bool {
@@ -272,7 +352,7 @@ async fn prepare_project(
         move |store| store.start_chat_git_project(&key, &id, &seed)
     })
     .await?;
-    forward(
+    reservation.emit(
         sender,
         "notice",
         json!({"message":"Preparing the thread's Git project."}),
@@ -318,10 +398,6 @@ pub(crate) struct Finished {
     pub traces: Vec<TraceNode>,
     pub cancelled: bool,
     pub outcome: reddington::harness_turns::Outcome,
-}
-
-fn forward(sender: &mpsc::Sender<SseEvent>, name: &str, payload: Value) {
-    let _ = sender.try_send(token_streams::event(name, payload));
 }
 
 /// The earlier messages of the thread, for a harness that starts a session
@@ -409,7 +485,7 @@ pub(crate) async fn stream_turn(
     if project.is_some() {
         announcement["git_branch"] = json!(harness_git::branch(&session.id).ok());
     }
-    forward(sender, "harness", announcement);
+    reservation.emit(sender, "harness", announcement);
     let thread_id = session.id.clone();
     reservation.check_ready(sender, handle)?;
     let ended = harness::turn(
@@ -423,15 +499,15 @@ pub(crate) async fn stream_turn(
             mode,
         },
         |event| match event {
-            Event::Started { resumed } => forward(sender, "session", json!({ "resumed": resumed })),
-            Event::Text(delta) => forward(sender, "token", json!({ "delta": delta })),
-            Event::Thought(delta) => forward(sender, "thought", json!({ "delta": delta })),
-            Event::Tool(call) => forward(sender, "tool", json!(call)),
-            Event::Plan(entries) => forward(sender, "plan", json!({ "entries": entries })),
+            Event::Started { resumed } => reservation.emit(sender, "session", json!({ "resumed": resumed })),
+            Event::Text(delta) => reservation.emit(sender, "token", json!({ "delta": delta })),
+            Event::Thought(delta) => reservation.emit(sender, "thought", json!({ "delta": delta })),
+            Event::Tool(call) => reservation.emit(sender, "tool", json!(call)),
+            Event::Plan(entries) => reservation.emit(sender, "plan", json!({ "entries": entries })),
             Event::Permission {
                 request_id,
                 request,
-            } => forward(sender, "permission", card(&request_id, &request)),
+            } => reservation.emit(sender, "permission", card(&request_id, &request)),
             Event::PermissionResolved {
                 request_id,
                 tool_id,
@@ -441,13 +517,13 @@ pub(crate) async fn stream_turn(
                 if let Some(waiting) = turns().lock().unwrap().get_mut(&thread_id) {
                     waiting.waiting.remove(&request_id);
                 }
-                forward(
+                reservation.emit(
                     sender,
                     "permission_resolved",
                     json!({ "request_id": request_id, "tool_id": tool_id, "allowed": allowed, "by": by }),
                 );
             }
-            Event::Notice(message) => forward(sender, "notice", json!({ "message": message })),
+            Event::Notice(message) => reservation.emit(sender, "notice", json!({ "message": message })),
         },
         |request_id, request| {
             // Detached requests remain pending for a returning operator, but
@@ -504,7 +580,7 @@ pub(crate) async fn stream_turn(
     let mut reply = ended.reply;
     if let Some(failure) = &ended.failure {
         let note = format!("[the harness stopped: {failure}]");
-        forward(sender, "notice", json!({ "message": note }));
+        reservation.emit(sender, "notice", json!({ "message": note }));
         if !reply.is_empty() {
             reply.push_str("\n\n");
         }
@@ -588,7 +664,7 @@ async fn state(
         }
     })
     .await?;
-    let (running, pending, background_stream) = {
+    let (running, pending, background_stream, event_replay) = {
         let turns = turns().lock().unwrap();
         let active = turns.get(&session.id);
         let live = active.and_then(|active| active.live.as_ref());
@@ -605,7 +681,8 @@ async fn state(
         let background_stream = live
             .filter(|live| live.background && live.owner.active())
             .map(|live| live.stream_id.clone());
-        (active.is_some(), pending, background_stream)
+        let event_replay = background_stream.is_some() && active.is_some_and(|active| active.window.is_some());
+        (active.is_some(), pending, background_stream, event_replay)
     };
     let mut response = json!({
         "harness": definition.map(|definition| {
@@ -637,8 +714,37 @@ async fn state(
     }
     if let Some(stream_id) = background_stream {
         response["background_stream"] = json!(stream_id);
+        response["event_replay"] = json!(event_replay);
     }
     Ok(Json(response))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventQuery {
+    stream_id: String,
+    #[serde(default)]
+    after: u64,
+}
+
+/// Only a matching live turn can be read. Stream IDs are fences, not credentials.
+/// A closed window has no history; the durable receipt/transcript takes over.
+async fn events(
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    Query(query): Query<EventQuery>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let turns = turns().lock().unwrap();
+    let active = turns.get(&id).ok_or(Error::NotFound)?;
+    let live = active.live.as_ref().filter(|live|
+        live.background && live.owner.active() && live.stream_id == query.stream_id
+    ).ok_or(Error::NotFound)?;
+    let window = active.window.as_ref().ok_or(Error::NotFound)?;
+    let mut page = window.since(query.after)?;
+    page["stream_id"] = json!(live.stream_id);
+    Ok(Json(page))
 }
 
 #[derive(Deserialize)]
@@ -751,6 +857,28 @@ pub(crate) async fn sweep(store: &Store) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_event_window_reports_eviction_and_never_rewinds() {
+        let mut window = Window::default();
+        for n in 0..(WINDOW_EVENTS + 2) {
+            window.push("token", &json!({"delta":n.to_string()}));
+        }
+        let page = window.since(0).unwrap();
+        assert_eq!(page["gap"], true);
+        assert_eq!(page["events"][0]["sequence"], 3);
+        assert_eq!(page["next"], WINDOW_EVENTS + 2);
+        let tail = window.tail;
+        assert_eq!(window.since(tail).unwrap()["events"], json!([]));
+        assert!(window.since(tail + 1).is_err());
+        window.push("text", &json!({"delta":"x".repeat(WINDOW_BYTES)}));
+        assert_eq!(window.since(tail).unwrap()["gap"], true);
+        window.push("text", &json!({"delta":"now"}));
+        let page = window.since(tail).unwrap();
+        assert_eq!(page["gap"], true);
+        assert_eq!(page["events"][0]["sequence"], tail + 2);
+        assert!(window.bytes <= WINDOW_BYTES);
+    }
 
     #[tokio::test]
     async fn detached_turn_keeps_its_origin_authority_after_disconnect() {

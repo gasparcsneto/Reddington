@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 68.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Bounded active ACP event replay (Phase 117)
+- Reconnecting Studio clients can read a sequenced, bounded in-memory suffix of scrubbed live ACP events for the matching background turn. Gaps are visible; the final persisted transcript remains authoritative. No disk event journal, no replay after settlement or restart, and no schema or dependency change.
+
 ### Detached ACP turns (Phase 116)
 - Optional `background: true` on enabled ACP streaming chat; browser disconnect no longer stops that opted-in turn. The original login authority, explicit cancellation, permission cards and durable receipt remain in force. The chat polls status and loads the final stored reply after reconnecting. No event replay, prompt queue or restart continuation; no schema or dependency change.
 
