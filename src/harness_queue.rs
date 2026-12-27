@@ -21,7 +21,8 @@ const MAX_THREADS: usize = 64;
 const MAX_PENDING: usize = 8;
 const MAX_RECENT: usize = 8;
 const MAX_PROMPT: usize = 8 * 1024;
-const CONFIG_CHANGED: &str = "the queued prompt's provider revision or permission mode changed; submit it again";
+const CONFIG_CHANGED: &str =
+    "the queued prompt's provider revision or permission mode changed; submit it again";
 
 pub(super) fn routes() -> Router<Store> {
     Router::new()
@@ -337,8 +338,12 @@ async fn drain(store: Store, thread: String) {
                 Ok(message) => queue.record(&claim, "admitted", Some(&message), None),
                 Err(error) => {
                     let (state, reason) = match &error.0 {
-                        Error::Forbidden => ("cancelled", "the original login expired or was revoked"),
-                        Error::Conflict(reason) if reason == CONFIG_CHANGED => ("failed", CONFIG_CHANGED),
+                        Error::Forbidden => {
+                            ("cancelled", "the original login expired or was revoked")
+                        }
+                        Error::Conflict(reason) if reason == CONFIG_CHANGED => {
+                            ("failed", CONFIG_CHANGED)
+                        }
                         _ => (
                             "failed",
                             "the queued prompt was not admitted; check the thread before submitting again",
