@@ -76,6 +76,7 @@ jobs:
           node --input-type=module --check < web/notifications-feed.js
           node --input-type=module --check < web/run-diff.js
           node --input-type=module --check < web/cache-studio.js
+          node --input-type=module --check < web/curl-import.js
           node --input-type=module --check < web/cache-manager.js
           node --input-type=module --check < web/run-profiler.js
           node --input-type=module --check < web/web-extract-studio.js
@@ -175,6 +176,7 @@ jobs:
           python3 tests/studio_phase50_relay_protection_smoke.py
           python3 tests/studio_phase51_history_retention_smoke.py
           python3 tests/studio_phase100_run_keep_time_smoke.py
+          python3 tests/studio_phase101_curl_import_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

@@ -74,6 +74,10 @@ pub fn routes() -> Router<Store> {
                 .layer(small()),
         )
         .route(
+            "/api/integrations/curl/import",
+            post(import_curl).layer(DefaultBodyLimit::max(4 * CURL_COMMAND + 1024)),
+        )
+        .route(
             "/api/integrations/n8n/convert",
             post(convert_n8n).layer(large()),
         )
@@ -686,6 +690,27 @@ async fn remove_plugin(
     operator(&access, &identity)?;
     db(store, move |store| store.remove_plugin(&id)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// --- curl ------------------------------------------------------------------
+
+/// The longest command read. Its JSON form can be several times as long.
+const CURL_COMMAND: usize = reddington::curl_import::MAX_COMMAND;
+
+/// A pasted `curl` command as the fields of an HTTP node. Nothing is stored
+/// and nothing is logged: the command may hold a credential, and the answer
+/// names what was left out without repeating it.
+async fn import_curl(
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let command = body
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Invalid("command must be the text of a curl command".into()))?;
+    Ok(Json(reddington::curl_import::import(command)?))
 }
 
 // --- n8n -------------------------------------------------------------------
