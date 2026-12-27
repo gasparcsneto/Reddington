@@ -907,18 +907,12 @@ async fn preview_compaction(
         skill_markdown: None,
         images: Vec::new(),
     };
-    let mut response = reddington::workflow_model::dispatch(&request).await
+    let response = reddington::workflow_model::dispatch(&request).await
         .map_err(|_| Error::Conflict("the local summary model did not return a completion".into()))?;
     if !access.active() {
         return Err(Error::Forbidden.into());
     }
-    if let Some(name) = request.provider.api_key_env.as_deref()
-        && let Ok(secret) = std::env::var(name)
-        && !secret.is_empty()
-    {
-        response = response.replace(&secret, "[redacted]");
-    }
-    let summary = harness_compaction::validate_summary(&response)?;
+    let summary = harness_compaction::reviewable_draft(response, &request.provider)?;
     Ok(Json(json!({
         "through_message_id": source.through_message_id,
         "summary": summary,

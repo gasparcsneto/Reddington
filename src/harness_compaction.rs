@@ -1,7 +1,7 @@
 //! Explicit thread context compaction. The transcript and Git sandbox are
 //! unchanged; the next ACP session is new, with a reviewed textual briefing.
 use crate::model::{Error, Result};
-use crate::model_providers::contains_secret_material;
+use crate::model_providers::{ModelProvider, contains_secret_material};
 use crate::sqlite::SqliteStore;
 use crate::studio_chat::ChatMessage;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -35,6 +35,17 @@ pub fn validate_summary(text: &str) -> Result<&str> {
         return Err(Error::Invalid("invalid or too large ACP context summary".into()));
     }
     Ok(text)
+}
+
+/// The environment name comes only from the stored provider configuration.
+pub fn reviewable_draft(mut response: String, provider: &ModelProvider) -> Result<String> {
+    if let Some(name) = provider.api_key_env.as_deref()
+        && let Ok(secret) = std::env::var(name)
+        && !secret.is_empty()
+    {
+        response = response.replace(&secret, "[redacted]");
+    }
+    Ok(validate_summary(&response)?.to_owned())
 }
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
