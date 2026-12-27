@@ -1,25 +1,28 @@
-//! Bounded, process-local FIFO of explicitly requested ACP follow-up turns.
+//! Bounded FIFO of explicitly requested ACP follow-up turns. Login authority
+//! is process-local while the prompts have inert recovery drafts.
 //! A queued prompt is not a chat message until the ordinary admission commits.
 use super::{background_running, harness_of, operator, running};
 use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use reddington::access_roles::StudioRole;
+use reddington::harness_queue_drafts::{self as drafts, NewDraft};
+use reddington::sqlite::SqliteStore;
 use reddington::model::Error;
-use reddington::model_providers::{ModelProvider, ProviderKind, contains_secret_material};
+use reddington::model_providers::{ModelProvider, ProviderKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const MAX_THREADS: usize = 64;
-const MAX_PENDING: usize = 8;
+const MAX_PENDING: usize = drafts::MAX_PER_THREAD;
 const MAX_RECENT: usize = 8;
+#[cfg(test)]
 const MAX_PROMPT: usize = 8 * 1024;
 const CONFIG_CHANGED: &str =
     "the queued prompt's provider revision or permission mode changed; submit it again";
@@ -38,6 +41,10 @@ pub(super) fn routes() -> Router<Store> {
                 .patch(edit)
                 .layer(DefaultBodyLimit::max(16 * 1024)),
         )
+        .route(
+            "/api/chat/sessions/{id}/harness/queue/{item}/recover",
+            post(recover),
+        )
 }
 
 #[derive(Clone)]
@@ -54,6 +61,9 @@ pub(crate) struct Claim {
 }
 
 impl Claim {
+    pub(crate) fn id(&self) -> &str { &self.id }
+    pub(crate) fn actor(&self) -> &str { &self.actor.0 }
+
     fn matches_configuration(&self, provider: Option<&ModelProvider>, mode: &str) -> bool {
         provider.is_some_and(|provider| {
             provider.enabled && provider.kind == ProviderKind::Acp && provider == &self.provider
@@ -71,7 +81,7 @@ impl Claim {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ThreadQueue {
     items: VecDeque<Claim>,
     recent: VecDeque<Value>,
@@ -100,6 +110,7 @@ impl ThreadQueue {
         self.touched_ms = now_ms();
     }
 
+    #[cfg(test)]
     fn prune_revoked(&mut self) {
         let mut kept = VecDeque::new();
         while let Some(item) = self.items.pop_front() {
@@ -208,7 +219,7 @@ impl ThreadQueue {
             "recent": self.recent,
             "driver": self.driver,
             "capacity": MAX_PENDING,
-            "persistent": false,
+            "persistent": true,
         })
     }
 }
@@ -226,11 +237,28 @@ pub(crate) fn pending(thread: &str) -> bool {
         .is_some_and(|queue| !queue.items.is_empty())
 }
 
-pub(super) fn view(thread: &str, access: &Access) -> Value {
-    queues().lock().unwrap().get(thread).map_or_else(
+pub(super) fn view(store: &SqliteStore, thread: &str, access: &Access) -> Result<Value, Error> {
+    let mut value = queues().lock().unwrap().get(thread).map_or_else(
         || ThreadQueue::default().view(access),
         |queue| queue.view(access),
-    )
+    );
+    let role = access.studio_role();
+    let actor = access.actor();
+    let recovered = store.harness_recovered_drafts(thread)?.into_iter()
+        .filter(|draft| access.active() && (role == Some(StudioRole::Owner) || draft.actor == actor))
+        .map(|draft| json!({
+            "id": draft.id,
+            "content": draft.content,
+            "by": draft.actor,
+            "created_ms": draft.created_ms,
+            "state": "recovered",
+            "can_recover": role.is_some_and(|role| role >= StudioRole::Editor) && draft.actor == actor,
+            "can_cancel": role == Some(StudioRole::Owner) ||
+                (role == Some(StudioRole::Editor) && draft.actor == actor)
+        })).collect::<Vec<_>>();
+    value["recovered"] = json!(recovered);
+    value["used"] = json!(store.harness_draft_count(thread)?);
+    Ok(value)
 }
 
 /// Called only for a deleted thread, after the deletion has refused pending
@@ -239,7 +267,14 @@ pub(super) fn forget(thread: &str) {
     queues().lock().unwrap().remove(thread);
 }
 
+#[cfg(test)]
 fn push(thread: &str, item: Claim) -> Result<(Value, bool), Error> {
+    push_with(thread, || Ok(item))
+}
+
+// The caller holds the store lock. Perform the durable write after the
+// in-memory capacity check but before appending to the in-memory queue.
+fn push_with(thread: &str, persist: impl FnOnce() -> Result<Claim, Error>) -> Result<(Value, bool), Error> {
     let mut queues = queues().lock().unwrap();
     if !queues.contains_key(thread) && queues.len() >= MAX_THREADS {
         let idle = queues
@@ -259,6 +294,7 @@ fn push(thread: &str, item: Claim) -> Result<(Value, bool), Error> {
     if queue.items.len() >= MAX_PENDING {
         return Err(Error::Conflict("this harness prompt queue is full".into()));
     }
+    let item = persist()?;
     let view = item.view();
     queue.items.push_back(item);
     queue.touched_ms = now_ms();
@@ -297,26 +333,47 @@ pub(crate) fn validate(
 /// after an uncertain admission; the durable turn receipt, if any, owns it.
 async fn drain(store: Store, thread: String) {
     loop {
-        let active = running(&thread);
-        let claim = {
-            let mut queues = queues().lock().unwrap();
-            let Some(queue) = queues.get_mut(&thread) else {
-                return;
-            };
-            queue.prune_revoked();
-            if queue.items.is_empty() {
-                queue.driver = false;
-                return;
-            }
-            if active {
-                None
-            } else {
+        // Every queue mutation takes the store lock before the queue mutex.
+        // No network/subprocess work happens under either lock.
+        let claim = db(store.clone(), {
+            let thread = thread.clone();
+            move |store| {
+                let active = running(&thread);
+                let mut queues = queues().lock().unwrap();
+                let Some(queue) = queues.get_mut(&thread) else {
+                    return Ok((None,false));
+                };
+                while let Some(index) = queue.items.iter().position(|item| {
+                    !item.starting && !item.access.active()
+                }) {
+                    let id = queue.items[index].id.clone();
+                    store.discard_harness_draft(&thread,&id)?;
+                    let item = queue.items.remove(index).expect("revoked item");
+                    queue.record(&item,"cancelled",None,Some("the original login expired or was revoked"));
+                }
+                if queue.items.is_empty() {
+                    queue.driver = false;
+                    return Ok((None,false));
+                }
+                if active {
+                    return Ok((None,true));
+                }
                 let first = queue.items.front_mut().expect("nonempty queue");
                 first.starting = true;
-                Some(first.clone())
+                Ok((Some(first.clone()),true))
+            }
+        }).await;
+        let (claim,wait) = match claim {
+            Ok(value) => value,
+            Err(_) => {
+                if let Some(queue) = queues().lock().unwrap().get_mut(&thread) {
+                    queue.driver = false;
+                }
+                return;
             }
         };
         let Some(claim) = claim else {
+            if !wait { return; }
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
@@ -326,32 +383,47 @@ async fn drain(store: Store, thread: String) {
                 crate::studio_chat_api::launch_queued(store.clone(), thread.clone(), claim.clone()),
             )
             .await;
-        let mut queues = queues().lock().unwrap();
-        if let Some(queue) = queues.get_mut(&thread)
-            && queue
-                .items
-                .front()
-                .is_some_and(|item| item.id == claim.id && item.starting)
-        {
-            queue.items.pop_front();
-            match result {
-                Ok(message) => queue.record(&claim, "admitted", Some(&message), None),
-                Err(error) => {
-                    let (state, reason) = match &error.0 {
-                        Error::Forbidden => {
-                            ("cancelled", "the original login expired or was revoked")
+        // The successful receipt already consumed its draft. On refusal,
+        // discard only this entry; a committed receipt can never be replayed.
+        let finish = db(store.clone(), {
+            let thread = thread.clone();
+            let claim = claim.clone();
+            move |store| {
+                let mut queues = queues().lock().unwrap();
+                if let Some(queue) = queues.get_mut(&thread)
+                    && queue.items.front().is_some_and(|item| item.id == claim.id && item.starting)
+                {
+                    if result.is_err() {
+                        store.discard_harness_draft(&thread,&claim.id)?;
+                    }
+                    queue.items.pop_front();
+                    match result {
+                        Ok(message) => queue.record(&claim, "admitted", Some(&message), None),
+                        Err(error) => {
+                            let (state, reason) = match &error.0 {
+                                Error::Forbidden => ("cancelled", "the original login expired or was revoked"),
+                                Error::Conflict(reason) if reason == CONFIG_CHANGED => ("failed", CONFIG_CHANGED),
+                                _ => ("failed", "the queued prompt was not admitted; check the thread before submitting again"),
+                            };
+                            queue.record(&claim, state, None, Some(reason));
                         }
-                        Error::Conflict(reason) if reason == CONFIG_CHANGED => {
-                            ("failed", CONFIG_CHANGED)
-                        }
-                        _ => (
-                            "failed",
-                            "the queued prompt was not admitted; check the thread before submitting again",
-                        ),
-                    };
-                    queue.record(&claim, state, None, Some(reason));
+                    }
                 }
+                Ok(())
             }
+        }).await;
+        if finish.is_err() {
+            // Never retry an uncertain admission. A surviving durable row is
+            // inert after a Studio restart; a committed receipt owns the turn.
+            let mut queues = queues().lock().unwrap();
+            if let Some(queue) = queues.get_mut(&thread) {
+                if queue.items.front().is_some_and(|item| item.id == claim.id && item.starting) {
+                    queue.items.pop_front();
+                    queue.record(&claim,"failed",None,Some("storage unavailable; restart Studio to inspect recovery drafts"));
+                }
+                queue.driver = false;
+            }
+            return;
         }
     }
 }
@@ -363,12 +435,7 @@ struct QueueBody {
 }
 
 fn valid_prompt(content: &str) -> bool {
-    !content.is_empty()
-        && content.len() <= MAX_PROMPT
-        && !content
-            .chars()
-            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-        && !contains_secret_material(content)
+    drafts::valid_prompt(content)
 }
 
 async fn enqueue(
@@ -411,21 +478,18 @@ async fn enqueue(
             let mode = store
                 .harness_thread(&thread)?
                 .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
-            static NEXT: AtomicU64 = AtomicU64::new(1);
             let now = now_ms();
-            push(
-                &thread,
-                Claim {
-                    id: format!("queued-{now}-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
-                    content,
-                    access,
+            push_with(&thread, || {
+                let id = store.create_harness_draft(NewDraft {
+                    thread: &thread, actor: &actor, content: &content,
+                    provider: &provider, mode: &mode, now,
+                })?;
+                Ok(Claim {
+                    id, content, access,
                     actor: (actor, role.as_str().to_owned()),
-                    provider,
-                    permission_mode: mode,
-                    created_ms: now,
-                    starting: false,
-                },
-            )
+                    provider, permission_mode: mode, created_ms: now, starting: false,
+                })
+            })
         }
     })
     .await?;
@@ -444,10 +508,59 @@ async fn read(
     operator(&access, &identity)?;
     db(store, move |store| {
         store.chat_session(&thread)?;
-        Ok(view(&thread, &access))
+        view(store, &thread, &access)
     })
     .await
     .map(Json)
+}
+
+async fn recover(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((thread,id)): Path<(String,String)>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = operator(&access,&identity)?;
+    let role = access.studio_role().ok_or(Error::Forbidden)?;
+    let (queued,start) = db(store.clone(), {
+        let thread = thread.clone();
+        move |store| {
+            if role < StudioRole::Editor || !access.active() {
+                return Err(Error::Forbidden);
+            }
+            let draft = store.harness_draft(&thread,&id)?;
+            if draft.actor != actor {
+                return Err(Error::Forbidden);
+            }
+            if !draft.recovered || !valid_prompt(&draft.content) {
+                return Err(Error::Conflict("the recovery draft is not available".into()));
+            }
+            let session = store.chat_session(&thread)?;
+            let provider = session.provider_id.as_ref()
+                .filter(|_| session.mode == "direct_model")
+                .and_then(|id|store.model_provider(id).ok())
+                .filter(|provider|provider.enabled && provider.kind == ProviderKind::Acp)
+                .ok_or_else(|| Error::Conflict(CONFIG_CHANGED.into()))?;
+            harness_of(&provider)?;
+            let mode = store.harness_thread(&thread)?
+                .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
+            if !draft.matches_configuration(&provider,&mode)? {
+                return Err(Error::Conflict(CONFIG_CHANGED.into()));
+            }
+            push_with(&thread, || {
+                store.activate_harness_draft(&thread,&id,&actor)?;
+                Ok(Claim {
+                    id, content:draft.content, access,
+                    actor:(actor,role.as_str().to_owned()), provider,
+                    permission_mode:mode, created_ms:draft.created_ms, starting:false,
+                })
+            })
+        }
+    }).await?;
+    if start {
+        tokio::spawn(drain(store,thread));
+    }
+    Ok((StatusCode::ACCEPTED,Json(queued)))
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -515,8 +628,13 @@ async fn edit(
             .iter()
             .position(|item| item.id == id)
             .ok_or(Error::NotFound)?;
-        queue.update(index, &actor, role, change)?;
-        Ok(queue.view(&access))
+        let mut updated = queue.clone();
+        updated.update(index, &actor, role, change)?;
+        let rows = updated.items.iter().map(|item| (item.id.clone(), item.content.clone())).collect::<Vec<_>>();
+        store.update_harness_draft_order(&thread,&rows)?;
+        *queue = updated;
+        drop(queues);
+        view(store, &thread, &access)
     })
     .await
     .map(Json)
@@ -529,11 +647,23 @@ async fn cancel(
     Path((thread, id)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     let actor = operator(&access, &identity)?;
-    let owner = access.studio_role() == Some(StudioRole::Owner);
+    let role = access.studio_role().ok_or(Error::Forbidden)?;
+    if role < StudioRole::Editor {
+        return Err(Error::Forbidden.into());
+    }
+    let owner = role == StudioRole::Owner;
     db(store, move |store| {
         store.chat_session(&thread)?;
         if !access.active() {
             return Err(Error::Forbidden);
+        }
+        let draft = store.harness_draft(&thread,&id)?;
+        if draft.recovered {
+            if !owner && draft.actor != actor {
+                return Err(Error::Forbidden);
+            }
+            store.discard_harness_draft(&thread,&id)?;
+            return Ok(());
         }
         let mut queues = queues().lock().unwrap();
         let queue = queues.get_mut(&thread).ok_or(Error::NotFound)?;
@@ -550,6 +680,9 @@ async fn cancel(
             return Err(Error::Conflict(
                 "the queued prompt is being admitted; stop its turn once started".into(),
             ));
+        }
+        if !store.discard_harness_draft(&thread,&id)? {
+            return Err(Error::Conflict("the queued draft changed".into()));
         }
         let item = queue.items.remove(index).expect("matching queue item");
         queue.record(&item, "cancelled", None, Some("cancelled before admission"));

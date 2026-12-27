@@ -12,7 +12,7 @@ class Phase119Contract(unittest.TestCase):
                      "self.items[index].content = content",
                      "self.can_move(index, target, actor, role)",
                      "self.items.swap(index, target)", "neighbor.actor.0 == actor",
-                     "item.actor.0 == actor", "queue.update(index, &actor, role, change)"):
+                     "item.actor.0 == actor", "updated.update(index, &actor, role, change)"):
             self.assertIn(text, queue)
         self.assertIn("item.starting", queue)
         self.assertIn("item.access.active()", queue)

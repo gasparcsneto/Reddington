@@ -68,7 +68,7 @@ def main():
                 revoked = enqueue(editor, "do not execute after revocation")["id"]
                 last = enqueue(owner, "queued final")["id"]
                 snapshot = api(base, owner, queue)
-                assert snapshot["persistent"] is False and snapshot["capacity"] == 8
+                assert snapshot["persistent"] is True and snapshot["capacity"] == 8
                 assert [item["id"] for item in snapshot["items"]] == [first, removed, revoked, last]
                 assert [m["content"] for m in api(base, owner, path)["messages"] if m["role"] == "user"] == ["please USE-TOOL"]
                 api(base, editor, queue + "/" + first, method="DELETE", status=403)

@@ -3719,6 +3719,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The port is ours, so no other server is carrying these runs out.
     database.fail_interrupted_eval_runs(now_ms())?;
     database.interrupt_harness_turns(now_ms())?;
+    database.recover_harness_drafts()?;
     let store = Arc::new(Mutex::new(database));
     let worker_count = reddington::queue_workers::parse_worker_count(
         std::env::var("REDDINGTON_WORKERS").ok().as_deref(),

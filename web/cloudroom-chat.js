@@ -147,7 +147,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       const local = state.streaming?.sessionId === state.activeId && isHarness(currentSession())
       enqueue.hidden = !(local || state.harness?.background_stream || waiting)
       enqueue.disabled = document.body.dataset.role === 'viewer'
-        || (state.harness?.queue?.items?.length ?? 0) >= (state.harness?.queue?.capacity ?? 8)
+        || (state.harness?.queue?.used ?? 0) >= (state.harness?.queue?.capacity ?? 8)
     }
   }
 
@@ -837,6 +837,46 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
           }
         }
         article.append(cancel)
+      }
+      host.append(article)
+    }
+    for (const item of queue.recovered ?? []) {
+      const article = document.createElement('article')
+      article.className = 'cloudroom-message cloudroom-message-user'
+      article.dataset.recovered = item.id
+      const heading = document.createElement('strong')
+      heading.textContent = 'Recovered prompt — awaiting authorization'
+      const content = document.createElement('p')
+      content.textContent = item.content
+      article.append(heading, content)
+      if (item.can_recover) {
+        const recover = document.createElement('button')
+        recover.type = 'button'
+        recover.textContent = 'Requeue at end'
+        recover.onclick = async () => {
+          if (!window.confirm('Authorize this recovered prompt using your current login and append it to the live queue?')) return
+          try {
+            await request(`/api/chat/sessions/${thread}/harness/queue/${item.id}/recover`, undefined, 'POST')
+            await refresh()
+          } catch (error) {
+            message(error.message, true)
+          }
+        }
+        article.append(recover)
+      }
+      if (item.can_cancel) {
+        const discard = document.createElement('button')
+        discard.type = 'button'
+        discard.textContent = 'Discard recovered prompt'
+        discard.onclick = async () => {
+          try {
+            await request(`/api/chat/sessions/${thread}/harness/queue/${item.id}`, undefined, 'DELETE')
+            await refresh()
+          } catch (error) {
+            message(error.message, true)
+          }
+        }
+        article.append(discard)
       }
       host.append(article)
     }

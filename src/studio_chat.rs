@@ -579,6 +579,27 @@ impl SqliteStore {
         })
     }
 
+    /// Queue admission transfers a live draft into the transcript and receipt
+    /// in one transaction. No recovered or already consumed draft can enter.
+    pub fn insert_queued_harness_user_message(
+        &mut self,
+        session_id: &str,
+        insert: ChatMessageInsert,
+        provider_id: &str,
+        queue_id: &str,
+        actor: &str,
+    ) -> Result<ChatMessage> {
+        if insert.role != "user" || contains_secret_material(&insert.content) {
+            return Err(Error::Invalid("invalid harness user message".into()));
+        }
+        let content = insert.content.clone();
+        self.insert_chat_message_with(session_id, insert, |tx, id, now| {
+            crate::harness_queue_drafts::consume(tx, session_id, queue_id, actor, &content)?;
+            crate::harness_turns::begin(tx, session_id, id, provider_id, now)?;
+            autotitle_in(tx, session_id, &content, now)
+        })
+    }
+
     /// Transaction hook for the ACP receipt. Only the existing message
     /// storage paths may call this; harness output must be scrubbed first.
     pub(crate) fn insert_chat_message_with(

@@ -725,8 +725,9 @@ async fn state(
     let definition = provider
         .as_ref()
         .and_then(|provider| harness_of(provider).ok());
-    let (thread, sandboxed, project, last_turn, archive_ids, compaction) = db(store, {
+    let (thread, sandboxed, project, last_turn, archive_ids, compaction, queue_state) = db(store, {
         let id = session.id.clone();
+        let access = access.clone();
         move |store| {
             Ok((
                 store.harness_thread(&id)?,
@@ -735,6 +736,7 @@ async fn state(
                 store.last_harness_turn(&id)?,
                 store.harness_event_archive_ids(&id)?,
                 store.harness_compaction(&id)?,
+                queue::view(store, &id, &access)?,
             ))
         }
     })
@@ -790,7 +792,7 @@ async fn state(
     if let Some(receipt) = last_turn {
         response["last_turn"] = json!(receipt);
     }
-    response["queue"] = queue::view(&session.id, &access);
+    response["queue"] = queue_state;
     if let Some(stream_id) = background_stream {
         response["background_stream"] = json!(stream_id);
         response["event_replay"] = json!(event_replay);

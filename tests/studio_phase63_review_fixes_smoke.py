@@ -264,7 +264,7 @@ def main():
             alive(base)
         connection = sqlite3.connect(database)
         try:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 70
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 71
             columns = [row[1] for row in connection.execute("PRAGMA table_info(human_tasks)")]
             assert "resume_json" in columns, columns
             # Once a person has answered, the stored input is given up.

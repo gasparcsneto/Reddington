@@ -18,7 +18,7 @@ class Phase49ContractTests(unittest.TestCase):
         self.assertIn("SCHEMA_VERSION: i64 = crate::harness_compaction::SCHEMA_VERSION", sqlite)
         self.assertLess(sqlite.index("crate::studio_packages::migrate(&tx)?"), sqlite.index("crate::run_token_relay::migrate(&tx)?"))
         durable = (ROOT / "tests" / "durable.rs").read_text()
-        self.assertIn("const CURRENT_SCHEMA_VERSION: i64 = 70;", durable)
+        self.assertIn("const CURRENT_SCHEMA_VERSION: i64 = 71;", durable)
 
     def test_only_a_worker_process_writes_and_the_server_republishes(self):
         main = (ROOT / "src" / "main.rs").read_text()
