@@ -62,7 +62,13 @@ class Phase68ContractTests(unittest.TestCase):
         rental = read("src/compute_rental.rs")
         create = rental[rental.index("pub async fn create("):rental.index("/// Reads the instance's state.")]
         self.assertIn("the provider may have created an instance all the same", create)
-        self.assertLess(create.index("if (500..600).contains(&status) {"), create.index("the provider refused to create an instance"))
+        self.assertIn("CreateFailure::Unconfirmed", create)
+        self.assertIn(".map_err(|_| unknown(", create)
+        self.assertIn("if matches!(status, 400 | 401 | 402 | 403 | 404 | 405 | 422)", create)
+        self.assertIn("if !(200..300).contains(&status)", create)
+        self.assertIn("without a usable instance id", create)
+        self.assertIn("SET status='unconfirmed'", rental)
+        self.assertIn("status IN ('creating','running','destroying','unconfirmed')", rental)
 
     def test_wiring(self):
         self.assertIn("python3 tests/studio_phase68_real_answers_smoke.py", read(".github/workflows/phase-0.yml"))
