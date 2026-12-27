@@ -208,10 +208,31 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of API keys (Phase 107)
+- A key's scope is a role, editor or viewer. There is no scope per
+  resource or per workflow: an editor key can do everything an editor can,
+  which includes starting any workflow, whatever its nodes do.
+- A key is made in a terminal on the server's machine and taken in by a
+  reload or a restart. There is no button or API call that makes one, on
+  purpose: no key travels over HTTP.
+- The key is not stored: one that is lost is replaced, not recovered.
+  There is no rotation in place either; make a new key under another name
+  and remove the old one.
+- No record of when a key was last used beyond "in use" in the members
+  list (a request in the last 30 minutes), and no rate limit per key.
+- The end of a key is judged by the server's clock. A session a key has
+  open is timed from when it was opened, so a clock set back by hand does
+  not extend that session, and one set forward does not end it before its
+  30 minutes.
+- People and keys share the sign-in file: 32 entries and 16 KiB together.
+- A sign-in file with a key in it stops a server from before this phase
+  from starting.
+- Checked against a real server with real processes; not checked with a
+  running Prometheus or a CI system.
+
 ### Limits of the metrics page (Phase 106)
-- With sign-in on, the page needs a session token, and a session lasts one
-  hour. There is no long-lived read-only key for a monitoring system yet,
-  so a scraper has to sign in again each hour.
+- With sign-in on, the page needs a session token (30 minutes) or an API
+  key (Phase 107).
 - No numbers per workflow, workspace or provider, and no histograms of
   run or step duration.
 - Model use covers workflow runs only: direct chat, the Arena and agents

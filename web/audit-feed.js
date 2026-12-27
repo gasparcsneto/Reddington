@@ -68,16 +68,22 @@ export function auditFeed({ request, scoped = path => path, isActive = () => tru
       row.className = 'audit-member-row'
       const name = document.createElement('span')
       name.textContent = member.id === state.actor ? `${member.id} (you)` : member.id
+      // An API key is listed with the people: it has a role, and removing it ends its access at once.
+      if (member.api_key) {
+        const ends = Number.isInteger(member.api_key.expires_ms) ? new Date(member.api_key.expires_ms).toLocaleDateString() : ''
+        name.textContent = `${member.id} · API key${member.api_key.expired ? ` · expired ${ends}` : ends ? ` · until ${ends}` : ' · no end date'}`
+        name.dataset.apiKey = member.api_key.expired ? 'expired' : 'active'
+      }
       const fixed = member.id === state.actor || member.role === 'profile'
       const role = document.createElement('select')
       role.setAttribute('aria-label', `Role of ${member.id}`)
-      for (const option of member.role === 'profile' ? ['profile'] : ['owner', 'editor', 'viewer']) {
+      for (const option of member.role === 'profile' ? ['profile'] : member.api_key ? ['editor', 'viewer'] : ['owner', 'editor', 'viewer']) {
         role.append(new Option(option, option, false, option === member.role))
       }
       role.disabled = fixed
       role.addEventListener('change', () => act(
         () => request(`/api/access/members/${encodeURIComponent(member.id)}`, { role: role.value }, 'PATCH'),
-        `${member.id} is now ${role.value}. They must sign in again.`,
+        member.api_key ? `${member.id} is now ${role.value}.` : `${member.id} is now ${role.value}. They must sign in again.`,
       ))
       const remove = document.createElement('button')
       remove.type = 'button'
@@ -89,7 +95,7 @@ export function auditFeed({ request, scoped = path => path, isActive = () => tru
           remove.textContent = 'Confirm remove'
           return
         }
-        act(() => request(`/api/access/members/${encodeURIComponent(member.id)}`, undefined, 'DELETE'), `${member.id} was removed and signed out.`)
+        act(() => request(`/api/access/members/${encodeURIComponent(member.id)}`, undefined, 'DELETE'), member.api_key ? `${member.id} was removed; the key no longer works.` : `${member.id} was removed and signed out.`)
       })
       row.append(name, role, remove)
       return row
@@ -104,7 +110,7 @@ export function auditFeed({ request, scoped = path => path, isActive = () => tru
     }))
     const hint = document.createElement('p')
     hint.className = 'audit-summary'
-    hint.textContent = 'To add a member, run `reddington auth-entry <id> <owner|editor|viewer> --write` on the server, hand them the token it prints, then press Reload members.'
+    hint.textContent = 'To add a member, run `reddington auth-entry <id> <owner|editor|viewer> --write` on the server, hand them the token it prints, then press Reload members. For a program, `reddington api-key <name> <editor|viewer> [--days N] --write` makes an API key the same way.'
     const note = document.createElement('p')
     note.className = 'audit-summary audit-member-note'
     note.setAttribute('role', 'status')
@@ -170,7 +176,7 @@ export function auditFeed({ request, scoped = path => path, isActive = () => tru
     if (state.members.length) {
       const members = document.createElement('p')
       members.className = 'audit-summary audit-members'
-      members.textContent = `Members: ${state.members.map(member => `${member.id} (${member.role}${member.signed_in ? ', signed in' : ''})`).join(' · ')}`
+      members.textContent = `Members: ${state.members.map(member => `${member.id} (${member.role}${member.api_key ? ' key' : ''}${member.signed_in ? member.api_key ? ', in use' : ', signed in' : ''})`).join(' · ')}`
       host.append(members, memberAdmin(host))
     }
     if (!state.events.length) {
