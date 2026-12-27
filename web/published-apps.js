@@ -270,6 +270,17 @@ export function publishedApps({ request, scoped = path => path, message, getWork
   document.getElementById('publish-copy-chat')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-chat').textContent))
   document.getElementById('publish-copy-responses')?.addEventListener('click', () => copyText(document.getElementById('publish-curl-responses').textContent))
   document.getElementById('publish-copy-mcp')?.addEventListener('click', () => copyText(document.getElementById('publish-mcp-entry').textContent))
+  // The description of the API, fetched with the caller's own session so it also works with sign-in on.
+  document.getElementById('publish-download-openapi')?.addEventListener('click', () => {
+    request('/api/openapi.json', undefined, 'GET').then(described => {
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(described, null, 2)], { type: 'application/json' }))
+      link.download = 'reddington-openapi.json'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+      setStatus(`OpenAPI document saved: ${Object.keys(described.paths).length} paths.`)
+    }).catch(error => setStatus(error.message, true))
+  })
   form?.addEventListener('submit', event => publish(event).catch(error => setStatus(error.message, true)))
   for (const id of ['publish-slug', 'publish-auth-env']) {
     document.getElementById(id)?.addEventListener('input', fillExamples)

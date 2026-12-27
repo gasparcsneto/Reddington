@@ -1,0 +1,2677 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Reddington API",
+    "version": "0.1.0",
+    "summary": "The routes a program uses to save workflows, run them and call what is published.",
+    "description": "This document covers the part of the API that scripts and other services call: workflows, runs, publications and the published endpoints. The Studio itself uses more routes than are listed here; those follow the editor and may change with it.\n\nWithout sign-in (the default, for one person on one machine) no token is needed and the server only answers local callers. With sign-in on, send a session token or an API key as `Authorization: Bearer`. A published endpoint is guarded by the key of its own publication instead, when it has one.\n\nSecrets are never part of a request or an answer: credentials are named by the environment variable that holds them.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:3217",
+      "description": "The Studio on this machine."
+    }
+  ],
+  "tags": [
+    {
+      "name": "Access",
+      "description": "Signing in and the caller's role."
+    },
+    {
+      "name": "Workflows",
+      "description": "Workflow documents and their revisions."
+    },
+    {
+      "name": "Runs",
+      "description": "Starting, reading, cancelling and replaying runs."
+    },
+    {
+      "name": "Publications",
+      "description": "Which workflows are published, and how."
+    },
+    {
+      "name": "Published workflows",
+      "description": "What a publication answers: REST, OpenAI-compatible and MCP."
+    },
+    {
+      "name": "System",
+      "description": "Health, metrics and this document."
+    }
+  ],
+  "paths": {
+    "/api/session": {
+      "post": {
+        "operationId": "signIn",
+        "tags": [
+          "Access"
+        ],
+        "security": [],
+        "summary": "Sign in for a session token",
+        "description": "Only with sign-in on (`REDDINGTON_AUTH_FILE`). A session lasts 30 minutes from its last use. A program should use an API key instead (`reddington api-key`), sent the same way.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown member or wrong token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sign-in is off on this server: no token is needed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/access": {
+      "get": {
+        "operationId": "whoAmI",
+        "tags": [
+          "Access"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "The caller's role and what it may do",
+        "responses": {
+          "200": {
+            "description": "The caller's access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Access"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/workflows": {
+      "get": {
+        "operationId": "listWorkflows",
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "List the workflows of a workspace",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workspace. Omitted: the default workspace."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The workflows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveWorkflow",
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Save a workflow as a new revision",
+        "description": "Every save is a new revision; a run keeps the revision it started with. Editor or owner.",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workspace. Omitted: the default workspace."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveWorkflow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The revision that was stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`expected_revision` is not the newest revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/workflows/{id}": {
+      "get": {
+        "operationId": "getWorkflow",
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Read a workflow",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workflow's id."
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Omitted: the newest revision."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/workflows/{id}/runs": {
+      "get": {
+        "operationId": "listRuns",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "List the runs of a workflow, newest first",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workflow's id."
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only runs with a smaller number: the last id of the page before."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/runs": {
+      "post": {
+        "operationId": "startRun",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Start a run",
+        "description": "The run is queued and this answers at once; read it with `GET /api/runs/{id}`. Editor or owner.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "A new run was queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Admission"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The idempotency key named an earlier run with the same input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Admission"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The idempotency key was used with another input, or the workflow cannot be run as asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The run queue is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}": {
+      "get": {
+        "operationId": "getRun",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Read a run: its state, input, output and steps",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The run's number."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelRun",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Cancel a run",
+        "description": "Stops what is in flight, a model call included. Editor or owner.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The run's number."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run, cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run was already over; it stays as it ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/replay": {
+      "post": {
+        "operationId": "replayRun",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Run again with the same input and revision",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The run's number."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "A new run was queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Admission"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run's input is past its keep time, or it cannot be run again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The run queue is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/events": {
+      "get": {
+        "operationId": "listRunEvents",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "The run's events, in order",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The run's number."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only events with a greater sequence."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunEvent"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/published": {
+      "get": {
+        "operationId": "listPublications",
+        "tags": [
+          "Publications"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "List the published workflows of a workspace",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workspace. Omitted: the default workspace."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The enabled publications.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Publication"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/workflows/{id}/publish": {
+      "get": {
+        "operationId": "getPublication",
+        "tags": [
+          "Publications"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Read the publication of a workflow",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workflow's id."
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workspace. Omitted: the default workspace."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The publication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "publishWorkflow",
+        "tags": [
+          "Publications"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Publish a workflow, or change its publication",
+        "description": "A published workflow answers `/api/run/{slug}`, `/v1/chat/completions`, `/v1/responses`, `/app/{slug}` and, as an MCP tool, `/mcp/{slug}`. Owner only: a publication opens the workflow to callers outside the Studio.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workflow's id."
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workspace. Omitted: the default workspace."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The publication was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The slug is taken, or the publication is held to tests that no revision passed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unpublishWorkflow",
+        "tags": [
+          "Publications"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Take a publication back",
+        "description": "Its endpoints stop answering. The publication is kept, disabled, with its slug and settings; taking it back again changes nothing. Owner only.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workflow's id."
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workspace. Omitted: the default workspace."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Taken back."
+          },
+          "404": {
+            "description": "The workflow was never published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/run/{slug}": {
+      "post": {
+        "operationId": "runPublished",
+        "tags": [
+          "Published workflows"
+        ],
+        "security": [
+          {
+            "publication": []
+          },
+          {}
+        ],
+        "summary": "Run a published workflow and wait for its output",
+        "description": "Waits up to 20 seconds. `ok` is true only when the run succeeded. The input may be 64 KiB at most as the workflow receives it, and a text is counted twice there: it is given as `prompt` and as `input`.",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{1,64}$"
+            },
+            "description": "The slug of the publication."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "The run's input. An object is taken as it is, with the publication's input fields or `{\"prompt\": …}`; a text alone is the prompt; no body is an empty input."
+        },
+        "responses": {
+          "200": {
+            "description": "The run as it stood when the wait ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "description": "The key of the publication is missing or wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The publication is held to tests that no revision passed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The run queue is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "tags": [
+          "Published workflows"
+        ],
+        "security": [],
+        "summary": "The published workflows as OpenAI model ids",
+        "responses": {
+          "200": {
+            "description": "One model per publication, `reddington/{slug}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "chatCompletion",
+        "tags": [
+          "Published workflows"
+        ],
+        "security": [
+          {
+            "publication": []
+          },
+          {}
+        ],
+        "summary": "Run a published workflow as an OpenAI chat completion",
+        "description": "With `stream: true` the answer is `chat.completion.chunk` events and a final `[DONE]`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatCompletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The completion, or its stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCompletion"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "description": "The key of the publication is missing or wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The publication is held to tests that no revision passed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The run queue is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The run ended without an answer. Carries `x-should-retry: false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoAnswer"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The run was not over after 20 seconds. Carries `x-should-retry: false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoAnswer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/responses": {
+      "post": {
+        "operationId": "createResponse",
+        "tags": [
+          "Published workflows"
+        ],
+        "security": [
+          {
+            "publication": []
+          },
+          {}
+        ],
+        "summary": "Run a published workflow in the shape of the OpenAI Responses API",
+        "description": "Text in, one assistant message out. Tools of the caller's own, stored conversations and input that is not text are refused. With `stream: true` the answer is the typed events of that API.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResponseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The response, or its stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "description": "The key of the publication is missing or wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The publication is held to tests that no revision passed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The run queue is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The run ended without an answer. Carries `x-should-retry: false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoAnswer"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The run was not over after 20 seconds. Carries `x-should-retry: false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoAnswer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "mcpWorkspace",
+        "tags": [
+          "Published workflows"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Every published workflow of a workspace as MCP tools",
+        "description": "Model Context Protocol over Streamable HTTP, answered with plain JSON: one JSON-RPC message per request. Editor or owner.",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The workspace. Omitted: the default workspace."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonRpcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer to a request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcAnswer"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A notification was taken; there is nothing to answer."
+          },
+          "400": {
+            "description": "Not one JSON-RPC message, or a protocol version this server does not speak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/mcp/{slug}": {
+      "post": {
+        "operationId": "mcpPublication",
+        "tags": [
+          "Published workflows"
+        ],
+        "security": [
+          {
+            "publication": []
+          },
+          {}
+        ],
+        "summary": "One published workflow as an MCP tool",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{1,64}$"
+            },
+            "description": "The slug of the publication."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonRpcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer to a request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcAnswer"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A notification was taken; there is nothing to answer."
+          },
+          "400": {
+            "description": "Not one JSON-RPC message, or a protocol version this server does not speak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key of the publication is missing or wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/system/health": {
+      "get": {
+        "operationId": "systemHealth",
+        "tags": [
+          "System"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "The state of the server: database, queue, workers, limits in force",
+        "responses": {
+          "200": {
+            "description": "The report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealth"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/system/metrics": {
+      "get": {
+        "operationId": "systemMetrics",
+        "tags": [
+          "System"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "The same numbers in the Prometheus text format",
+        "responses": {
+          "200": {
+            "description": "Metrics.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "operationId": "openApiDocument",
+        "tags": [
+          "System"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "This document",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document of this server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "studio": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "With sign-in on: a session token from `POST /api/session`, or an API key made with `reddington api-key <name> <editor|viewer>`. Without sign-in: nothing."
+      },
+      "publication": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The value of the environment variable the publication names in `auth_env_var`. A publication without one answers without a key."
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "The request cannot be taken as it is.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "SignInNeeded": {
+        "description": "Sign-in is on and the token is missing, wrong or expired.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The caller's role does not allow this.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such workflow, run, publication or workspace.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "invalid_input",
+              "forbidden",
+              "not_found",
+              "conflict",
+              "capacity",
+              "stale_lease",
+              "storage"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Refusal": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "description": "What the sign-in layer answers, before a route is reached."
+      },
+      "WorkflowSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "revision",
+          "schema_version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "description": "The newest revision."
+          },
+          "schema_version": {
+            "type": "integer"
+          }
+        }
+      },
+      "Node": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "additionalProperties": true,
+        "description": "One node. What else it carries depends on its kind; the Studio's node editor shows every field.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "One of `node_kinds` of `GET /api/system/health`."
+          }
+        }
+      },
+      "Edge": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "from_port": {
+            "type": "string"
+          },
+          "to_port": {
+            "type": "string"
+          }
+        }
+      },
+      "Workflow": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "id",
+          "name",
+          "nodes",
+          "edges"
+        ],
+        "additionalProperties": true,
+        "description": "A workflow document, as the Studio's Export JSON writes it. Unknown fields are refused on save.",
+        "properties": {
+          "schema_version": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            }
+          }
+        }
+      },
+      "SaveWorkflow": {
+        "type": "object",
+        "required": [
+          "workflow"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "workflow": {
+            "$ref": "#/components/schemas/Workflow"
+          },
+          "expected_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The revision this save replaces; null for a new workflow. A save against another revision is a conflict."
+          },
+          "version_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Revision": {
+        "type": "object",
+        "required": [
+          "revision",
+          "workflow"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/Workflow"
+          }
+        }
+      },
+      "StartRun": {
+        "type": "object",
+        "required": [
+          "workflow_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "workflow_id": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "idempotency_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "description": "The same key with the same input answers with the run it started before."
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Omitted: the newest revision."
+          },
+          "stop_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run this node and what leads to it, and nothing else."
+          }
+        }
+      },
+      "Admission": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "revision",
+          "reused"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "reused": {
+            "type": "boolean",
+            "description": "True when the idempotency key named an earlier run."
+          }
+        }
+      },
+      "RunState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "waiting_human",
+          "succeeded",
+          "dead_letter",
+          "cancelled"
+        ]
+      },
+      "RunSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "state",
+          "created_ms"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "created_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "Step": {
+        "type": "object",
+        "required": [
+          "node_id",
+          "state",
+          "attempt"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "output": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Run": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "workflow_id",
+          "revision",
+          "state",
+          "created_ms",
+          "finished_ms",
+          "replay_of",
+          "input",
+          "output",
+          "steps"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "created_ms": {
+            "type": "integer"
+          },
+          "finished_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "replay_of": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expired_ms": {
+            "type": "integer",
+            "description": "When the run's keep time removed its input and outputs, if it did."
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "output": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The output of each final node, by node id."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            }
+          }
+        }
+      },
+      "RunEvent": {
+        "type": "object",
+        "required": [
+          "sequence",
+          "run_id",
+          "kind",
+          "time_ms"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "integer"
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "time_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "Publication": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "workflow_id",
+          "workspace_id",
+          "slug",
+          "title",
+          "description",
+          "mode",
+          "input_schema",
+          "auth_required",
+          "enabled",
+          "require_tests",
+          "invocation_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "form"
+            ]
+          },
+          "input_schema": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "auth_env_var": {
+            "type": "string",
+            "description": "The name of the environment variable that holds the key. The key itself is never stored or returned."
+          },
+          "auth_required": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "require_tests": {
+            "type": "boolean"
+          },
+          "invocation_count": {
+            "type": "integer"
+          },
+          "last_invoked_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "integer"
+          }
+        }
+      },
+      "Publish": {
+        "type": "object",
+        "required": [
+          "slug",
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "form"
+            ],
+            "default": "chat"
+          },
+          "input_schema": {
+            "type": [
+              "object",
+              "array",
+              "null"
+            ],
+            "description": "`{\"fields\": [{\"name\", \"label\", \"type\", \"required\"}]}`, a bare list of fields, or a JSON Schema object."
+          },
+          "auth_env_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of an environment variable of the server that holds the key callers must send."
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "require_tests": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Serve only a revision whose whole test suite passed."
+          }
+        }
+      },
+      "PublishedRun": {
+        "type": "object",
+        "required": [
+          "ok",
+          "slug",
+          "run_id",
+          "status",
+          "output",
+          "duration_ms"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "output": {},
+          "duration_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "ChatCompletionRequest": {
+        "type": "object",
+        "required": [
+          "model",
+          "messages"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "`reddington/{slug}` or the slug."
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "role",
+                "content"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "content": {}
+              }
+            }
+          },
+          "stream": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ChatCompletion": {
+        "type": "object",
+        "required": [
+          "id",
+          "object",
+          "created",
+          "model",
+          "choices",
+          "usage",
+          "reddington_run_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "chat.completion"
+            ]
+          },
+          "created": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "index",
+                "message",
+                "finish_reason"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer"
+                },
+                "message": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "content"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "finish_reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "usage": {
+            "type": "object",
+            "required": [
+              "prompt_tokens",
+              "completion_tokens",
+              "total_tokens"
+            ],
+            "properties": {
+              "prompt_tokens": {
+                "type": "integer"
+              },
+              "completion_tokens": {
+                "type": "integer"
+              },
+              "total_tokens": {
+                "type": "integer"
+              }
+            }
+          },
+          "reddington_run_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "ResponseRequest": {
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "`reddington/{slug}` or the slug."
+          },
+          "input": {
+            "description": "A text, or a list of messages with text parts.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            ]
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Response": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "object",
+          "created_at",
+          "status",
+          "model",
+          "output",
+          "usage",
+          "reddington_run_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "response"
+            ]
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "in_progress",
+              "failed"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "type",
+                "status",
+                "role",
+                "content"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "message"
+                  ]
+                },
+                "status": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "assistant"
+                  ]
+                },
+                "content": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "type",
+                      "text",
+                      "annotations"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "output_text"
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "annotations": {
+                        "type": "array"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "usage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "input_tokens",
+              "output_tokens",
+              "total_tokens"
+            ],
+            "properties": {
+              "input_tokens": {
+                "type": "integer"
+              },
+              "output_tokens": {
+                "type": "integer"
+              },
+              "total_tokens": {
+                "type": "integer"
+              }
+            }
+          },
+          "reddington_run_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "NoAnswer": {
+        "type": "object",
+        "required": [
+          "error",
+          "reddington_run_id"
+        ],
+        "description": "The run gave no answer. The run happened: asking again starts another.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "message",
+              "type",
+              "code"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "run_failed",
+                  "run_unfinished"
+                ]
+              }
+            }
+          },
+          "reddington_run_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "ModelList": {
+        "type": "object",
+        "required": [
+          "object",
+          "data"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "list"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "object"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "object": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "JsonRpcRequest": {
+        "type": "object",
+        "required": [
+          "jsonrpc",
+          "method"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "description": "`initialize`, `ping`, `tools/list` or `tools/call`; a notification has no id."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "JsonRpcAnswer": {
+        "type": "object",
+        "required": [
+          "jsonrpc",
+          "id"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ]
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "SignIn": {
+        "type": "object",
+        "required": [
+          "id",
+          "token"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "The member's own token from the sign-in file."
+          }
+        }
+      },
+      "Session": {
+        "type": "object",
+        "required": [
+          "token",
+          "expires_in",
+          "studio_role"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Send as `Authorization: Bearer`."
+          },
+          "expires_in": {
+            "type": "integer",
+            "description": "Seconds."
+          },
+          "studio_role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "owner",
+              "editor",
+              "viewer",
+              null
+            ]
+          }
+        }
+      },
+      "Access": {
+        "type": "object",
+        "required": [
+          "auth_required",
+          "role",
+          "can",
+          "roles"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "auth_required": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "editor",
+              "viewer"
+            ]
+          },
+          "can": {
+            "type": "object",
+            "required": [
+              "read",
+              "edit",
+              "admin"
+            ],
+            "properties": {
+              "read": {
+                "type": "boolean"
+              },
+              "edit": {
+                "type": "boolean"
+              },
+              "admin": {
+                "type": "boolean"
+              }
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "role",
+                "summary"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SystemHealth": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "status",
+          "issues",
+          "schema_version",
+          "node_kinds",
+          "node_kind_count",
+          "database",
+          "runtime",
+          "queue",
+          "protection"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "node_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "node_kind_count": {
+            "type": "integer"
+          },
+          "database": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "runtime": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "queue": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "protection": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    }
+  }
+}

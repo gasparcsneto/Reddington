@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from server_harness import launch, test_binary
 from studio_phase60_stop_and_respond_smoke import call, chain, save, step, transform, wait_run
-from studio_phase100_run_keep_time_smoke import in_files, protection, query
+from studio_phase100_run_keep_time_smoke import left_files, protection, query
 
 NAMES = ("REDDINGTON_RETAIN_RUN_COUNT", "REDDINGTON_RETAIN_RUN_DAYS", "REDDINGTON_RETAIN_CHAT_DAYS",
          "REDDINGTON_RETAIN_TRACE_DAYS", "REDDINGTON_RETAIN_AUDIT_DAYS", "REDDINGTON_JANITOR_SECS")
@@ -102,7 +102,7 @@ def main():
                     if index < 3:
                         assert view["expired_ms"] >= now and view["input"] == {} and view["output"] == {}, view
                         assert all(item["output"] is None for item in view["steps"]), view
-                        assert not in_files(database, f"PRIVATE-{index}"), index
+                        assert left_files(database, f"PRIVATE-{index}"), index
                     else:
                         assert "expired_ms" not in view and view["input"] == {"secret": f"PRIVATE-{index}"}, view
                         assert step(view, "label")["output"]["label"] == f"seen PRIVATE-{index}", view
@@ -128,7 +128,7 @@ def main():
                 assert expired(database) == runs[:3] and len(retention_passes(base)) == 1
                 sixth = wait_run(base, start(base, "PRIVATE-5"))["id"]
                 wait_expired(database, runs[:4], "the run that fell out of the count did not expire")
-                assert not in_files(database, "PRIVATE-3")
+                assert left_files(database, "PRIVATE-3")
                 for run, secret in ((runs[4], "PRIVATE-4"), (sixth, "PRIVATE-5")):
                     assert call(base, f"/api/runs/{run}")["input"] == {"secret": secret}
                 # A run that has not ended is not counted and is not taken.
