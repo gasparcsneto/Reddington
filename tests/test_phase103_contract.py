@@ -105,7 +105,7 @@ class Phase103ContractTests(unittest.TestCase):
         self.assertIn("REDDINGTON_RUN_MAX_SECONDS", read(".env.example"))
         self.assertIn("REDDINGTON_RUN_MAX_SECONDS", read("docs/OPERATIONAL_PROTECTION.md"))
         # No migration.
-        self.assertIn("== 71", read("tests/studio_phase103_run_time_ceiling_smoke.py"))
+        self.assertIn("== 72", read("tests/studio_phase103_run_time_ceiling_smoke.py"))
 
 
 if __name__ == "__main__":

@@ -420,6 +420,7 @@ async fn drain(store: Store, thread: String) {
                             let (state, reason) = match &error.0 {
                                 Error::Forbidden => ("cancelled", "the original login expired or was revoked"),
                                 Error::Conflict(reason) if reason == CONFIG_CHANGED => ("failed", CONFIG_CHANGED),
+                                Error::Conflict(reason) if reason == reddington::harness_time::EXHAUSTED => ("failed", reddington::harness_time::EXHAUSTED),
                                 _ => ("failed", "the queued prompt was not admitted; check the thread before submitting again"),
                             };
                             queue.record(&claim, state, None, Some(reason));
@@ -500,7 +501,12 @@ async fn enqueue(
                 .and_then(|id| store.model_provider(id).ok())
                 .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
                 .ok_or_else(|| Error::Invalid("this thread has no enabled ACP provider".into()))?;
-            harness_of(&provider)?;
+            let definition = harness_of(&provider)?;
+            let time =
+                store.harness_time_view(&thread, reddington::harness::time_request(definition))?;
+            if time.next_turn_seconds == 0 {
+                return Err(Error::Conflict(reddington::harness_time::EXHAUSTED.into()));
+            }
             let mode = store
                 .harness_thread(&thread)?
                 .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
@@ -580,7 +586,12 @@ async fn recover(
                 .and_then(|id| store.model_provider(id).ok())
                 .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
                 .ok_or_else(|| Error::Conflict(CONFIG_CHANGED.into()))?;
-            harness_of(&provider)?;
+            let definition = harness_of(&provider)?;
+            let time =
+                store.harness_time_view(&thread, reddington::harness::time_request(definition))?;
+            if time.next_turn_seconds == 0 {
+                return Err(Error::Conflict(reddington::harness_time::EXHAUSTED.into()));
+            }
             let mode = store
                 .harness_thread(&thread)?
                 .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);

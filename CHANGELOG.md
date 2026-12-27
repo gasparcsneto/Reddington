@@ -7,9 +7,13 @@ owner's approval (see `AGENTS.md`).
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an
-earlier schema stay valid and run unchanged. SQLite `user_version` is 71.
+earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Cumulative ACP protocol-time allowance (Phase 125)
+
+- Optional operator setting `REDDINGTON_HARNESS_THREAD_SECONDS` (10–604800, off by default) limits the sum of reserved protocol seconds for a chat thread across logins and restarts. Every known ACP turn reserves its configured maximum, or the remaining allowance if at least ten seconds, within the message/receipt/queue-transfer write. The grant is the harness's actual protocol timeout and also reduces its CPU-time parameter. No refunds, even on failure, and no automatic retry. UI reports reserved seconds and the next grant; no measured token/cost or whole-sandbox runtime claim. SQLite user_version 72.
 
 ### Durable inert ACP waiting prompt drafts (Phase 124)
 

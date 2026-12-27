@@ -51,7 +51,7 @@ class Phase56Contract(unittest.TestCase):
         admit = function(chat, "async fn admit_user_message")
         self.assertLess(admit.index("db(store, move |store|"), admit.index("Turn::claim("))
         self.assertLess(admit.index("Turn::claim("), admit.index("store.insert_chat_message("))
-        self.assertLess(admit.index("Turn::claim("), admit.index("store.insert_harness_user_message("))
+        self.assertLess(admit.index("Turn::claim("), admit.index("store.insert_budgeted_harness_user_message("))
 
     def test_the_client_offers_the_harness_nothing_and_grants_one_call_at_a_time(self):
         harness = source("harness.rs")
@@ -77,8 +77,11 @@ class Phase56Contract(unittest.TestCase):
         self.assertEqual(sorted(hook_callers), ["harness.rs", "studio_chat.rs"])
         terminal = function(source("harness.rs"), "pub fn finish_harness_turn_with_reply", "\n    }\n")
         self.assertLess(terminal.index("scrub(&insert.content"), terminal.index("self.insert_chat_message_with("))
-        user = function(chat, "pub fn insert_harness_user_message", "\n    }\n")
+        user = function(chat, "pub fn insert_budgeted_harness_user_message", "\n    }\n")
         self.assertLess(user.index("contains_secret_material"), user.index("self.insert_chat_message_with("))
+        for name in ("pub fn insert_harness_user_message", "pub fn insert_queued_harness_user_message"):
+            wrapper = function(chat, name, "\n    }\n")
+            self.assertIn("self.insert_budgeted_harness_user_message(", wrapper)
         self.assertIn('#[serde(skip)]\n    pub acp_session_id: Option<String>,', source("harness.rs"))
 
     def test_the_chat_routes_a_harness_thread_and_keeps_the_others(self):
@@ -96,7 +99,7 @@ class Phase56Contract(unittest.TestCase):
     def test_the_schema_and_the_operator_route_for_hermes(self):
         self.assertIn("pub const SCHEMA_VERSION: i64 = 65;", source("harness.rs"))
         self.assertIn("crate::harness::migrate(&tx)?", source("sqlite.rs"))
-        self.assertIn("SCHEMA_VERSION: i64 = crate::harness_queue_drafts::SCHEMA_VERSION", source("sqlite.rs"))
+        self.assertIn("SCHEMA_VERSION: i64 = crate::harness_time::SCHEMA_VERSION", source("sqlite.rs"))
         # The operator-run Hermes route is a different program: this client is Rust and starts no helper.
         for name in ("harness.rs", "harness_api.rs"):
             self.assertNotIn("python", source(name).lower())
@@ -115,7 +118,7 @@ class Phase56Contract(unittest.TestCase):
         self.assertIn("python3 tests/studio_phase56_harness_chat_smoke.py\n", workflow)
         self.assertIn("python3 tests/studio_phase56_harness_chat_smoke.py --require-root", workflow)
         changelog = (ROOT / "CHANGELOG.md").read_text()
-        self.assertIn("SQLite `user_version` is 71.", changelog)
+        self.assertIn("SQLite `user_version` is 72.", changelog)
         self.assertIn("(Phase 56)", changelog)
         self.assertIn("Phase 56", (ROOT / "docs" / "CONSOLIDATION_STUDIO_GUIDE.md").read_text())
         protection = (ROOT / "docs" / "OPERATIONAL_PROTECTION.md").read_text()

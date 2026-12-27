@@ -166,7 +166,7 @@ def main():
                 crews(base)
                 connectors_and_checks(base)
             version = sqlite3.connect(database).execute("pragma user_version").fetchone()[0]
-            assert version == 71, version
+            assert version == 72, version
     finally:
         broken.shutdown()
     print(json.dumps({"studio_phase66_honest_steps": "passed"}))

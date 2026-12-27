@@ -183,6 +183,7 @@ fn background_running(key: &str) -> bool {
 pub(crate) struct Turn {
     thread: String,
     live: Option<Live>,
+    protocol_seconds: Option<u64>,
 }
 
 impl Turn {
@@ -197,7 +198,13 @@ impl Turn {
         Ok(Turn {
             thread: thread.to_owned(),
             live: None,
+            protocol_seconds: None,
         })
+    }
+
+    /// Set only after the admission's SQLite transaction commits.
+    pub(crate) fn set_protocol_seconds(&mut self, seconds: Option<u64>) {
+        self.protocol_seconds = seconds;
     }
 
     fn matches(&self, thread: &str) -> bool {
@@ -514,7 +521,16 @@ pub(crate) async fn stream_turn(
             Error::Conflict("the harness turn was not reserved in this thread".into()).into(),
         );
     }
-    let definition = harness_of(provider)?;
+    let original = harness_of(provider)?;
+    let mut definition = original.clone();
+    definition.turn_seconds = reservation
+        .protocol_seconds
+        .filter(|seconds| {
+            (reddington::harness_time::MIN_TURN..=original.turn_seconds).contains(seconds)
+        })
+        .ok_or_else(|| {
+            Error::Conflict("the ACP turn has no valid protocol-time reservation".into())
+        })?;
     // Refused before anything is created for the turn.
     if !definition.available() {
         return Err(Error::Invalid(format!(
@@ -531,7 +547,7 @@ pub(crate) async fn stream_turn(
     let (sandboxed, guard) = place(&store, &session.workspace_id, &session.id).await?;
     reservation.check_ready(sender, handle)?;
     let project =
-        prepare_project(&store, &sandboxed, definition, sender, handle, reservation).await?;
+        prepare_project(&store, &sandboxed, &definition, sender, handle, reservation).await?;
     let thread = db(store.clone(), {
         let (id, harness_id) = (session.id.clone(), definition.id.clone());
         move |store| store.open_harness_thread(&id, &harness_id, now_ms())
@@ -554,6 +570,7 @@ pub(crate) async fn stream_turn(
         "name": definition.name,
         "isolation": sandboxed.level,
         "permission_mode": mode,
+        "protocol_seconds": definition.turn_seconds,
     });
     if project.is_some() {
         announcement["git_branch"] = json!(harness_git::branch(&session.id).ok());
@@ -563,7 +580,7 @@ pub(crate) async fn stream_turn(
     reservation.check_ready(sender, handle)?;
     let ended = harness::turn(
         TurnInput {
-            definition,
+            definition: &definition,
             session: &sandboxed,
             project: project.as_deref(),
             resume: thread.acp_session_id.as_deref(),
@@ -725,7 +742,8 @@ async fn state(
     let definition = provider
         .as_ref()
         .and_then(|provider| harness_of(provider).ok());
-    let (thread, sandboxed, project, last_turn, archive_ids, compaction, queue_state) =
+    let request = definition.map(harness::time_request);
+    let (thread, sandboxed, project, last_turn, archive_ids, compaction, queue_state, time_budget) =
         db(store, {
             let id = session.id.clone();
             let access = access.clone();
@@ -738,6 +756,9 @@ async fn state(
                     store.harness_event_archive_ids(&id)?,
                     store.harness_compaction(&id)?,
                     queue::view(store, &id, &access)?,
+                    request
+                        .map(|request| store.harness_time_view(&id, request))
+                        .transpose()?,
                 ))
             }
         })
@@ -781,6 +802,7 @@ async fn state(
         "pending": pending,
         "archive_ids": archive_ids,
         "compaction": compaction,
+        "time_budget": time_budget,
         "sandbox": sandboxed.map(|row| json!({ "level": row.level, "bytes": row.bytes, "over_quota": row.over_quota })),
         "isolation": { "offered": sandbox::offered(), "require": harness::required() },
     });

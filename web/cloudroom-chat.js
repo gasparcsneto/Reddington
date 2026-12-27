@@ -139,14 +139,15 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     if (!button) return
     const running = Boolean(state.streaming || state.harness?.background_stream)
     const waiting = queueActive()
-    button.textContent = running ? 'Stop' : waiting ? 'Queued prompts' : 'Send Thread'
-    button.disabled = document.body.dataset.role === 'viewer' || (!running && waiting)
+    const exhausted = isHarness(currentSession()) && state.harness?.time_budget?.next_turn_seconds === 0
+    button.textContent = running ? 'Stop' : waiting ? 'Queued prompts' : exhausted ? 'Time allowance exhausted' : 'Send Thread'
+    button.disabled = document.body.dataset.role === 'viewer' || (!running && (waiting || exhausted))
     button.dataset.streaming = String(running)
     const enqueue = byId('cloudroom-queue')
     if (enqueue) {
       const local = state.streaming?.sessionId === state.activeId && isHarness(currentSession())
       enqueue.hidden = !(local || state.harness?.background_stream || waiting)
-      enqueue.disabled = document.body.dataset.role === 'viewer'
+      enqueue.disabled = document.body.dataset.role === 'viewer' || exhausted
         || (state.harness?.queue?.used ?? 0) >= (state.harness?.queue?.capacity ?? 8)
     }
   }
@@ -685,12 +686,25 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       }
     }
     renderQueue(host)
+    renderTimeBudget(host)
     renderCompaction(host, messages)
     host.scrollTop = host.scrollHeight
   }
 
   // Secondary action inside the conversation. Preview is never applied
   // automatically; the operator reviews or writes the summary first.
+  function renderTimeBudget(host) {
+    const time = state.harness?.time_budget
+    if (time?.limit_seconds == null) return
+    const note = document.createElement('p')
+    note.className = 'explorer-empty'
+    note.dataset.harnessTimeBudget = 'true'
+    note.textContent = time.next_turn_seconds === 0
+      ? `ACP protocol-time allowance exhausted (${time.reserved_seconds}s reserved of ${time.limit_seconds}s).`
+      : `ACP protocol-time: ${time.reserved_seconds}s reserved of ${time.limit_seconds}s; next turn at most ${time.next_turn_seconds}s.`
+    host.append(note)
+  }
+
   function renderCompaction(host, messages) {
     if (!isHarness(currentSession()) || !messages.length || document.body.dataset.role === 'viewer') return
     if (state.harness?.running || queueActive() || state.streaming?.sessionId === state.activeId) return

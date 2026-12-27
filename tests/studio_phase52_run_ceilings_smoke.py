@@ -308,7 +308,7 @@ def main():
                 release_gate(base)
             with sqlite3.connect(database) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                assert version == 71, version
+                assert version == 72, version
                 stored = connection.execute("SELECT COUNT(*), SUM(calls) FROM run_model_spend").fetchone()
                 assert stored[0] >= 4 and stored[1] >= 10, stored
             instance_ceiling(test_binary(), tmp, mock_base)

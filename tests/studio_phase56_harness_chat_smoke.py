@@ -226,7 +226,7 @@ def chat(base, workspace, database, fake):
     stream, done, reply = turn(base, main, "hello CONTEXT?")
     assert [event for event, _, _ in stream.events][:3] == ["start", "harness", "session"], stream.events[:4]
     assert stream.named("harness")[0] == {"harness_id": "fake", "name": "Fake harness", "isolation": level,
-                                          "permission_mode": "manual"}, stream.named("harness")
+                                          "permission_mode": "manual", "protocol_seconds": 60}, stream.named("harness")
     assert stream.named("session") == [{"resumed": False}]
     assert reply == "context:no turn 1: you said hello CONTEXT?" == stream.text(), (reply, stream.text())
     stamps = [at for event, _, at in stream.events if event == "token"]
@@ -401,7 +401,7 @@ def chat(base, workspace, database, fake):
     assert main not in [item["session_key"] for item in call(base, "/api/sandboxes")["sandboxes"]]
     with sqlite3.connect(database) as connection:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        assert version == 71
+        assert version == 72
         kept = [row[0] for row in connection.execute("SELECT session_id FROM chat_harness_sessions")]
         assert main not in kept and forked in kept, kept
         columns = {row[1] for row in connection.execute("PRAGMA table_info(chat_harness_sessions)")}

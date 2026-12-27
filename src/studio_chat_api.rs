@@ -265,7 +265,7 @@ async fn admit_user_message(
                 .map_or_else(|| "manual".to_owned(), |row| row.permission_mode);
             crate::harness_api::queue::validate(&id, claim, provider.as_ref(), &mode)?;
         }
-        let harness = match provider {
+        let mut harness = match provider {
             Some(provider) => Some(HarnessAdmission {
                 reservation: crate::harness_api::Turn::claim(&id)?,
                 provider,
@@ -282,21 +282,23 @@ async fn admit_user_message(
             attachments: attachments.clone(),
         };
         let tracked = harness
-            .as_ref()
+            .as_mut()
             .filter(|admission| streaming && admission.provider.enabled);
         let receipt = tracked.is_some();
         let user = if let Some(admission) = tracked {
-            if let Some(claim) = queued.as_ref() {
-                store.insert_queued_harness_user_message(
-                    &id,
-                    insert,
-                    &admission.provider.id,
-                    claim.id(),
-                    claim.actor(),
-                )?
-            } else {
-                store.insert_harness_user_message(&id, insert, &admission.provider.id)?
-            }
+            let budget = crate::harness_api::harness_of(&admission.provider)
+                .ok()
+                .map(reddington::harness::time_request);
+            let queue = queued.as_ref().map(|claim| (claim.id(), claim.actor()));
+            let (user, granted) = store.insert_budgeted_harness_user_message(
+                &id,
+                insert,
+                &admission.provider.id,
+                queue,
+                budget,
+            )?;
+            admission.reservation.set_protocol_seconds(granted);
+            user
         } else {
             let user = store.insert_chat_message(&id, insert)?;
             store.maybe_autotitle_chat_session(&id, &content)?;

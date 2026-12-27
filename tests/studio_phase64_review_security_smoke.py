@@ -256,7 +256,7 @@ def main():
             assert call(base, "/api/system/health")["node_kind_count"] == 28
         connection = sqlite3.connect(database)
         try:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 71
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 72
         finally:
             connection.close()
         stored = b"".join(path.read_bytes() for path in Path(tmp).iterdir() if path.is_file())
