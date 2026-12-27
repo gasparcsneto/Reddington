@@ -70,8 +70,10 @@ def main():
             assistant = turn["assistant"]
             assert "calculated ten" in assistant["content"] and assistant["run_id"], turn
             trace = call(base, f"/api/runs/{assistant['run_id']}/agent-steps?node_id=worker")["steps"]
-            assert any(step["tool_name"] == "calculator" and step["output_summary_json"].get("ok")
-                       for step in trace), trace
+            invoked = [step for step in trace if step["output_summary_json"].get("invoked") is True]
+            assert len(invoked) == 1 and invoked[0]["tool_name"] == "calculator", trace
+            assert invoked[0]["output_summary_json"].get("ok"), invoked
+            assert invoked[0]["output_summary_json"]["result"] == {"value": 10.0, "numeric_type": "binary64"}, invoked
     finally:
         mock.shutdown()
     print("phase 96 bounded agent calculator smoke passed")
