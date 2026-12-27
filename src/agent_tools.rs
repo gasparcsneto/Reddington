@@ -46,6 +46,18 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         effect: Effect::Read,
     },
     ToolSpec {
+        id: "todo_list",
+        description: "Read this attempt's agent-reported task list.",
+        arguments: r#"{}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
+        id: "todo_write",
+        description: "Replace this attempt's task list (at most 12 tasks and one in progress). Completion is self-reported.",
+        arguments: r#"{"items":[{"id":"review","title":"Review the input","status":"pending|in_progress|completed"}]}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
         id: "fs_list",
         description: "List a directory inside the agent workspace.",
         arguments: r#"{"path": "relative dir, default ."}"#,

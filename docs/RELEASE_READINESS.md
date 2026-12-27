@@ -557,3 +557,6 @@ Needs the owner:
 
 ### Limits of agent tool-loop failure settlement (Phase 111)
 - A limit, empty final answer or follow-up model failure becomes a failed step, never synthesized success. No automatic retry of a stopped loop, since tool actions may already have occurred. Existing explicit error routes and run-budget ceilings are preserved. Tool history is best effort after a fenced settlement; there is no distributed exactly-once or rollback guarantee.
+
+### Limits of the native task list (Phase 112)
+- Task state is agent-reported planning data scoped to a single tool-loop attempt. It is not an externally verified completion, cross-run memory, or a durable task queue. Normal tool traces remain available; a new attempt starts empty.

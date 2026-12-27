@@ -8,6 +8,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::agent_profiles::AgentDispatch;
+use reddington::agent_todo::TodoList;
 use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
 use reddington::compute;
 use reddington::model::{Error, Node, Payload};
@@ -487,6 +488,7 @@ async fn execute(
     context: &ToolContext,
     tool: &str,
     arguments: &Map<String, Value>,
+    todo: &mut TodoList,
 ) -> Result<Value, Error> {
     admit(context, tool)?;
     let workspace = context.workspace_id.clone();
@@ -495,6 +497,9 @@ async fn execute(
     let arguments_owned = arguments.clone();
     match tool {
         "calculator" => reddington::agent_calculator::calculate(arguments),
+        "todo_list" if arguments.is_empty() => Ok(todo.read()),
+        "todo_list" => Err(Error::Invalid("todo_list does not accept arguments".into())),
+        "todo_write" => todo.replace(arguments),
         "fs_list" | "fs_read" | "fs_write" => {
             file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
@@ -642,6 +647,7 @@ where
     Fut: Future<Output = Result<String, Failure>>,
 {
     let mut calls: Vec<Invocation> = Vec::new();
+    let mut todo = TodoList::default();
     let mut reply = first_reply;
     loop {
         let (tool, arguments) = match agent_tools::parse_turn(&reply, &context.tools) {
@@ -665,9 +671,12 @@ where
         let started = Instant::now();
         let remaining = context.deadline.saturating_duration_since(started);
         let refused = admit(context, &tool).is_err();
-        let outcome = tokio::time::timeout(remaining, execute(store, context, &tool, &arguments))
-            .await
-            .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())));
+        let outcome = tokio::time::timeout(
+            remaining,
+            execute(store, context, &tool, &arguments, &mut todo),
+        )
+        .await
+        .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())));
         let (ok, result) = match outcome {
             Ok(value) => (true, agent_tools::clip(&value)),
             Err(error) => (false, json!({ "error": message(error) })),

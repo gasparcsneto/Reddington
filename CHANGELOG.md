@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Attempt-local agent task list (Phase 112)
+- Native allow-listed `todo_list` and `todo_write` tools read or atomically replace a bounded, attempt-local list. Task states are agent-reported, never execution receipts. Invalid replacements preserve the earlier list; separate runs, retries and workflow chat turns start empty. No external side effects, schema or dependency change.
+
 ### Honest termination of agent tool loops (Phase 111)
 - A loop that reaches its tool/time limit or loses the model after a tool call no longer returns a canned successful completion. It settles the step as stopped (no automatic retry, since tools may have side effects), retaining run-budget failure codes and the attempted tool history where trace storage succeeds. A linked workflow chat reports the failed run. Configured error routes remain available.
 
