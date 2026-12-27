@@ -15,7 +15,7 @@ class Phase49ContractTests(unittest.TestCase):
         self.assertIn("pub fn purge_run_token_chunks(", relay)
         sqlite = (ROOT / "src" / "sqlite.rs").read_text()
         # Phase 54 added the newest migration; the relay keeps its own version.
-        self.assertIn("SCHEMA_VERSION: i64 = crate::harness_compaction::SCHEMA_VERSION", sqlite)
+        self.assertIn("SCHEMA_VERSION: i64 = crate::harness_queue_drafts::SCHEMA_VERSION", sqlite)
         self.assertLess(sqlite.index("crate::studio_packages::migrate(&tx)?"), sqlite.index("crate::run_token_relay::migrate(&tx)?"))
         durable = (ROOT / "tests" / "durable.rs").read_text()
         self.assertIn("const CURRENT_SCHEMA_VERSION: i64 = 71;", durable)

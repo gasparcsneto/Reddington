@@ -96,7 +96,7 @@ class Phase56Contract(unittest.TestCase):
     def test_the_schema_and_the_operator_route_for_hermes(self):
         self.assertIn("pub const SCHEMA_VERSION: i64 = 65;", source("harness.rs"))
         self.assertIn("crate::harness::migrate(&tx)?", source("sqlite.rs"))
-        self.assertIn("SCHEMA_VERSION: i64 = crate::harness_compaction::SCHEMA_VERSION", source("sqlite.rs"))
+        self.assertIn("SCHEMA_VERSION: i64 = crate::harness_queue_drafts::SCHEMA_VERSION", source("sqlite.rs"))
         # The operator-run Hermes route is a different program: this client is Rust and starts no helper.
         for name in ("harness.rs", "harness_api.rs"):
             self.assertNotIn("python", source(name).lower())
