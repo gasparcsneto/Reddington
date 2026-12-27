@@ -109,48 +109,50 @@ def readable(path):
 
 
 def prompt(session, text, turn):
-    words = text.split()
+    # The preceding transcript is context, not a second set of commands.
+    # This fixture follows commands on the current request's final line only.
     last = text.strip().splitlines()[-1]
-    if "CONTEXT?" in text:
+    words = last.split()
+    if "CONTEXT?" in last:
         say(session, "context:yes " if "Earlier in this conversation:" in text else "context:no ")
     if "PREVIEW-WINDOW-SMALL" in words or "PREVIEW-WINDOW-LARGE" in words:
         count = 24 if "PREVIEW-WINDOW-SMALL" in words else 220
         for index in range(count):
             say(session, f"preview piece {index:03d} " + "sample " * 3)
-    if "USE-TOOL" in text:
+    if "USE-TOOL" in last:
         tool(session, "t-exec", "Run the tests \x1b[31mnow", "execute",
              lambda: Path("made-by-tool.txt").write_text("the tool ran\n"))
-    if "READ-FILE" in text:
+    if "READ-FILE" in last:
         tool(session, "t-read", "Read notes", "read", lambda: None)
-    if "ONLY-ALWAYS" in text:
+    if "ONLY-ALWAYS" in last:
         chosen = permission(session, "t-always", "execute",
                             [{"optionId": "always", "name": "Always allow", "kind": "allow_always"}])
         say(session, f"t-always:{chosen} ")
-    if "ASK-FILE" in text:
+    if "ASK-FILE" in last:
         send({"id": "fs-1", "method": "fs/read_text_file", "params": {"sessionId": session, "path": "/etc/hostname"}})
         say(session, "client-file:" + ("refused " if "error" in answer_to("fs-1") else "served "))
-    if "OTHER-SESSION" in text:
+    if "OTHER-SESSION" in last:
         say("someone-else", "INJECTED-FROM-ANOTHER-SESSION")
     if "ENV" in words:
         say(session, "env:" + ",".join(sorted(os.environ)) + " ")
-    if "LEAK" in text:
+    if "LEAK" in last:
         fake = "sk-" + "x1Y2" * 6
         say(session, f"\x1b[32mgreen\x1b[0m task-1 key={os.environ.get('FAKE_HARNESS_KEY', 'unset')} token={fake} ")
-    if "SPAWN" in text:
+    if "SPAWN" in last:
         child = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         Path("spawned.pid").write_text(str(child.pid))
         say(session, f"spawned:{child.pid} ")
-    if "ATTACK" in text:
+    if "ATTACK" in last:
         targets = [word for word in words if word.startswith("/")]
         say(session, f"uid:{os.geteuid()} " + " ".join(f"{path}={readable(path)}" for path in targets) + " ")
-    if "BIG" in text:
+    if "BIG" in last:
         for _ in range(40):
             say(session, "0123456789" * 50)
-    if "CRASH" in text:
+    if "CRASH" in last:
         say(session, "about to crash ")
         os._exit(3)
-    if "SLOW" in text:
+    if "SLOW" in last:
         for index in range(600):
             say(session, f"tick{index} ")
             try:
