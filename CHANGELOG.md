@@ -7,9 +7,12 @@ owner's approval (see `AGENTS.md`).
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an
-earlier schema stay valid and run unchanged. SQLite `user_version` is 68.
+earlier schema stay valid and run unchanged. SQLite `user_version` is 69.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Bounded terminal ACP event metadata (Phase 120)
+- Persist a safe projection of the available live event suffix atomically with the terminal ACP receipt and its reply, when present. Only event sequence/type and boolean session/permission outcomes are retained; no event text, IDs, permission options, thought text or native snapshots. Chat can inspect archived metadata after restart. At most 1024 windows, 128 events per window; eviction does not affect receipts or replies. No live-crash archive or process continuation. SQLite user_version 69.
 
 ### Edit and reorder ACP prompts before admission (Phase 119)
 - Waiting prompt text can be edited only by the original actor with retained authority. Owners can reorder waiting items; editors can reorder adjacent items of their own. Starting items are fenced. The chat exposes edit/move controls only where permitted. No steering, durable queue, migration or dependency change.

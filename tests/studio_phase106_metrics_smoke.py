@@ -222,7 +222,7 @@ def main():
                         time.sleep(0.2)
                     assert run_to_end(base, "p106-plain", {"secret": "CARRIED-3"})["state"] == "succeeded"
                     assert value(read(base)[1], "reddington_runs", state="succeeded") == 4
-            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 68
+            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 69
             with_sign_in_the_page_needs_a_session(binary, tmp)
     finally:
         mock.shutdown()

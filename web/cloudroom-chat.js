@@ -67,7 +67,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       const listed = await request('/api/harnesses', undefined, 'GET').catch(() => null)
       state.harnesses = listed?.harnesses ?? []
     }
-    state.harness = isHarness(currentSession())
+    state.harness = state.activeId
       ? await request(`/api/chat/sessions/${state.activeId}/harness`, undefined, 'GET').catch(() => null)
       : null
     render()
@@ -590,6 +590,31 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       const body = document.createElement('p')
       body.textContent = item.content
       article.append(heading, body)
+      if (state.harness?.archive_ids?.includes(item.id)) {
+        const details = document.createElement('details')
+        const summary = document.createElement('summary')
+        summary.textContent = 'Recorded event metadata'
+        const record = document.createElement('pre')
+        const thread = state.activeId
+        details.append(summary, record)
+        details.addEventListener('toggle', async () => {
+          if (!details.open) return
+          record.textContent = 'Loading…'
+          try {
+            const page = await request(`/api/chat/sessions/${thread}/harness/turns/${item.id}/events`, undefined, 'GET')
+            const lines = page.events.map(event => {
+              const decision = event.name === 'permission_resolved' ? (event.allowed ? ' (allowed)' : ' (refused)') : ''
+              const resumed = event.name === 'session' ? (event.resumed ? ' (resumed)' : ' (new)') : ''
+              return `${event.sequence} · ${event.name}${decision}${resumed}`
+            })
+            if (page.gap) lines.unshift('Earlier events are not retained.')
+            record.textContent = lines.join('\n')
+          } catch {
+            record.textContent = 'Event metadata is no longer available.'
+          }
+        })
+        article.append(details)
+      }
       if (item.trace_nodes?.length) {
         const traces = document.createElement('div')
         traces.className = 'cloudroom-trace-pills'

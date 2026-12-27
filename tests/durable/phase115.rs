@@ -41,6 +41,7 @@ fn a_rejected_receipt_rolls_back_its_user_or_assistant_message() {
                 "cmsg-0000000000000000",
                 message("wrong turn"),
                 Outcome::Completed,
+                None,
             )
             .is_err()
     );
@@ -56,6 +57,7 @@ fn a_rejected_receipt_rolls_back_its_user_or_assistant_message() {
             &first.id,
             message(&format!("answer {key}")),
             Outcome::Completed,
+            None,
         )
         .unwrap();
     assert_eq!(result.content, "answer [redacted]");

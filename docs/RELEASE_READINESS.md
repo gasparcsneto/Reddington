@@ -697,3 +697,11 @@ smoke proves the changed order and text in the actual admitted messages
 and refuses cross-actor edits and unfair editor moves. Only a stand-in ACP
 peer, not a real harness account; no persistence, steering, schema or dependency
 change.
+
+## Phase 120 — bounded terminal ACP event metadata
+
+When an opted-in detached ACP turn settles, its available Phase 117 window is projected to sequence and event type plus boolean session-resume or permission decision. No raw token chunks, thought text, tool data, IDs, permission options or transport/login credentials are stored. The ordinary scrubbed assistant reply remains the textual transcript. Archive, terminal receipt and assistant message (if any) share a transaction. A failed storage attempt never becomes a successful reply.
+
+The thread harness state lists `archive_ids`. Authenticated operators can read `GET /api/chat/sessions/{id}/harness/turns/{user}/events`; the user-message ID must belong to that thread. The chat message expands read-only recorded event metadata; prior permissions never become actionable. The response has `next`, `gap` and `events`. Oldest windows are evicted beyond 1024; each archive is capped at 128 events and 64 KiB; deleting a thread cascades its windows. SQLite user_version 69, no workflow schema or dependency change.
+
+This is not a native harness journal, full text event replay, live crash recovery, restart continuation or teleport. It only records the suffix available when a turn settles; no provider account, external service or real ACP harness was exercised. Unit tests and `tests/studio_phase120_harness_archive_smoke.py` exercise the SQLite bounds, privacy projection, receipt ownership, cancellation and restart of the Studio with a local stand-in.

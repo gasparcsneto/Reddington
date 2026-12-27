@@ -171,9 +171,11 @@ impl SqliteStore {
         user: &str,
         outcome: Outcome,
         now: i64,
+        archive: Option<&crate::harness_event_archive::Archive>,
     ) -> Result<()> {
         let tx = self.write()?;
         finish(&tx, session, user, None, outcome, now)?;
+        crate::harness_event_archive::record(&tx, session, user, archive)?;
         tx.commit()?;
         Ok(())
     }

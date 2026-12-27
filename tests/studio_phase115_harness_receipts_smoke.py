@@ -93,7 +93,7 @@ def main():
                 assert waiting.end()["cancelled"]
                 assert state(base, chat)["last_turn"]["state"] == "cancelled"
                 with sqlite3.connect(database) as connection:
-                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 68
+                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 69
                     rows = connection.execute(
                         "SELECT state, count(*) FROM chat_harness_turns WHERE session_id=? GROUP BY state", (chat,)
                     ).fetchall()
