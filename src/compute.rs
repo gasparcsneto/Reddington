@@ -18,7 +18,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::model::{Error, Result, valid_id};
 use crate::sqlite::SqliteStore;
@@ -907,6 +907,9 @@ fn connection_failure(stderr: &str) -> &'static str {
     }
 }
 
+/// How much of what `ssh` and the host write to standard error is read.
+const MAX_STDERR_READ: u64 = 65_536;
+
 /// Runs one script on the host through `ssh`, feeding it `stdin` if given.
 pub async fn remote(
     target: &Target,
@@ -942,24 +945,52 @@ pub async fn remote(
             let _ = pipe.write_all(&bytes).await;
             let _ = pipe.shutdown().await;
         }
-        child
-            .wait_with_output()
+        // Read no more than the call accepts. Everything the host sent used
+        // to be held in memory first and measured after, so a host that kept
+        // writing could fill the server's memory until the call timed out.
+        let mut stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
+        let read_stdout = async {
+            let mut bytes = Vec::new();
+            if let Some(pipe) = stdout.as_mut() {
+                let _ = pipe
+                    .take(max_stdout as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .await;
+            }
+            if bytes.len() > max_stdout {
+                // Ends the call at once; dropping the child stops `ssh`.
+                return Err(invalid("the compute host sent more than this call accepts"));
+            }
+            Ok(bytes)
+        };
+        let read_stderr = async {
+            let mut bytes = Vec::new();
+            if let Some(pipe) = stderr.as_mut() {
+                let _ = pipe.take(MAX_STDERR_READ).read_to_end(&mut bytes).await;
+                // The rest is let through unread, so the host is not held up by it.
+                let _ = tokio::io::copy(pipe, &mut tokio::io::sink()).await;
+            }
+            Ok::<_, Error>(bytes)
+        };
+        let (stdout, stderr) = tokio::try_join!(read_stdout, read_stderr)?;
+        let status = child
+            .wait()
             .await
-            .map_err(|_| invalid("the `ssh` client stopped unexpectedly"))
+            .map_err(|_| invalid("the `ssh` client stopped unexpectedly"))?;
+        Ok::<_, Error>((status, stdout, stderr))
     };
     let result = tokio::time::timeout(timeout, outcome).await;
-    let output = result.map_err(|_| invalid("the compute host did not answer in time"))??;
-    if output.stdout.len() > max_stdout {
-        return Err(invalid("the compute host sent more than this call accepts"));
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let (status, stdout, stderr) =
+        result.map_err(|_| invalid("the compute host did not answer in time"))??;
+    let stderr = String::from_utf8_lossy(&stderr);
     // 255 is ssh's own failure: no route, refused, wrong host key, key not accepted.
-    if output.status.code() == Some(255) {
+    if status.code() == Some(255) {
         return Err(invalid(connection_failure(&stderr)));
     }
     Ok(RemoteOutput {
-        exit_code: output.status.code(),
-        stdout: output.stdout,
+        exit_code: status.code(),
+        stdout,
         stderr: clip(&stderr, STDERR_TAIL),
     })
 }

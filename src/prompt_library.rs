@@ -217,7 +217,22 @@ const SELECT: &str = "SELECT id,workspace_id,name,description,system_prompt,user
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
-    seed_workspace(tx, DEFAULT_WORKSPACE, 0)?;
+    seed_if_empty(tx, DEFAULT_WORKSPACE)?;
+    Ok(())
+}
+
+/// Gives the starters to a library with nothing in it. They used to be put
+/// back on every listing and every start of the server, so a starter that
+/// was deleted was there again the next time the list was read.
+fn seed_if_empty(tx: &Transaction<'_>, workspace_id: &str) -> Result<()> {
+    let empty: bool = tx.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM prompt_templates WHERE workspace_id=?1)",
+        [workspace_id],
+        |row| row.get(0),
+    )?;
+    if empty {
+        seed_workspace(tx, workspace_id, 0)?;
+    }
     Ok(())
 }
 
@@ -513,7 +528,7 @@ impl SqliteStore {
     pub fn list_prompt_templates(&mut self, workspace_id: &str) -> Result<Vec<PromptTemplate>> {
         let workspace_id = resolve_workspace_id(Some(workspace_id))?;
         let tx = self.write()?;
-        seed_workspace(&tx, &workspace_id, 0)?;
+        seed_if_empty(&tx, &workspace_id)?;
         tx.commit()?;
         let mut statement = self.connection.prepare(&format!(
             "{SELECT} WHERE workspace_id=?1 ORDER BY updated_at DESC, id"

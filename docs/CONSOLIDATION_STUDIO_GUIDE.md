@@ -1368,3 +1368,12 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **`http`**: a text response longer than 32 KiB is cut; a JSON response longer than that fails the step with "the response is larger than the 32 KiB an HTTP step reads and is JSON, which cannot be cut". Ask the API for a smaller page.
 - **`media`**: **Mode** decides what is kept when a file does not fit: the rows in `parse_table`, the text otherwise.
 - **File Vault**: a table's rows are stored up to 128 KiB; a cell that reads as a credential, or a column named `token`, `secret`, `password`, `api_key` or `authorization`, is stored as `[redacted]`.
+
+## Phase 74 fixes from the review of the whole codebase, part 12: prompts, preflight, model import and compute hosts
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Prompt library**: a starter prompt you delete does not come back. Delete every prompt of a workspace and the starters are given again the next time the list is read.
+- **Preflight**: the warning `provider_not_callable` names a node whose provider has no address to call. Give the provider a base URL in Model Providers, or choose another one.
+- **Discover models**: a llama.cpp or Ollama server reached as `host.docker.internal` imports as a local OpenAI-compatible provider. The status line gives the reason for each model left out.
+- **Compute hosts**: a foreground command may run longer than the host's idle allowance (up to the 300 seconds a command may take); the session's own time limit still ends it.

@@ -703,7 +703,13 @@ pub fn import_drafts(
         let classification = model
             .classification
             .unwrap_or_else(|| classify_model_id(&model.model_id));
-        let kind = if runtime == "llama.cpp" && locality == Locality::Local {
+        // A llama.cpp server on this machine is a local runtime. One reached
+        // under another name (`host.docker.internal` from inside the shipped
+        // container) is called through its OpenAI-compatible address: as a
+        // local runtime it was refused for not being on a loopback host, and
+        // that refusal dropped every model of the import with it.
+        let kind = if runtime == "llama.cpp" && locality == Locality::Local && loopback_url(&openai)
+        {
             ProviderKind::LlamaLocal
         } else {
             ProviderKind::OpenaiCompatible
@@ -755,7 +761,17 @@ pub fn import_drafts(
             input_cost_per_1m: 0.0,
             output_cost_per_1m: 0.0,
         };
-        draft.validate()?;
+        // One model that cannot be registered is left out with its reason;
+        // the others are still imported.
+        if let Err(error) = draft.validate() {
+            used_ids.remove(&draft.id);
+            skipped.push(ImportSkip {
+                model_id: model.model_id.clone(),
+                reason: error.to_string(),
+                provider_id: None,
+            });
+            continue;
+        }
         drafts.push(draft);
     }
     Ok((drafts, skipped))
@@ -813,5 +829,39 @@ mod tests {
             workspace_id: None,
         };
         assert!(missing.validate().is_err());
+    }
+
+    #[test]
+    fn a_runtime_under_a_container_host_name_is_imported_with_the_rest() {
+        let request: ImportRequest = serde_json::from_value(serde_json::json!({
+            "models": [
+                {"model_id": "qwen2.5-coder", "runtime": "llama.cpp", "base_url": "http://host.docker.internal:8080"},
+                {"model_id": "llama3.2", "runtime": "ollama", "base_url": "http://host.docker.internal:11434"},
+                {"model_id": "phi4", "runtime": "llama.cpp", "base_url": "http://127.0.0.1:8080"}
+            ]
+        }))
+        .unwrap();
+        let (drafts, skipped) = import_drafts(&request, &[]).unwrap();
+        let kinds: Vec<_> = drafts
+            .iter()
+            .map(|draft| (draft.model_id.as_str(), draft.kind, draft.locality))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (
+                    "qwen2.5-coder",
+                    ProviderKind::OpenaiCompatible,
+                    Locality::Local
+                ),
+                ("llama3.2", ProviderKind::OpenaiCompatible, Locality::Local),
+                ("phi4", ProviderKind::LlamaLocal, Locality::Local),
+            ]
+        );
+        assert_eq!(
+            drafts[0].base_url.as_deref(),
+            Some("http://host.docker.internal:8080/v1")
+        );
+        assert!(skipped.is_empty());
     }
 }

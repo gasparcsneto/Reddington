@@ -112,8 +112,10 @@ export function modelDiscovery({ request, scoped = path => path, onImported }) {
     try {
       const imported = await request(scoped('/api/providers/discover/import'), payload)
       const created = imported.imported?.length ?? 0
-      const skipped = imported.skipped?.length ?? 0
-      setStatus(`Imported ${created} provider${created === 1 ? '' : 's'}; skipped ${skipped} duplicate${skipped === 1 ? '' : 's'}.`)
+      // Why each one was left out: they used to be reported as duplicates whatever the reason.
+      const left = imported.skipped ?? []
+      const reasons = [...new Set(left.map(item => item.reason))].slice(0, 3).join('; ')
+      setStatus(`Imported ${created} provider${created === 1 ? '' : 's'}; skipped ${left.length}${left.length ? ` (${reasons})` : ''}.`)
       await onImported?.()
       await probe()
     } catch (error) {

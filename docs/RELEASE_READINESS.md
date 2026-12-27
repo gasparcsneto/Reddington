@@ -132,6 +132,18 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Recorded in Phase 74 and not fixed
+- Preflight does not call a provider to see whether it answers: it warns when
+  the provider has no address, and a provider with an address that is down
+  still passes.
+- A note of an agent's memory whose embedding failed three times is not tried
+  again until the note is edited; the semantic search says the index is
+  incomplete.
+- The stored texts of skills, goals, kanban cards and routine titles are not
+  checked for credentials when saved (prompts and workflows are).
+- The compute checks ran against an `sshd` on the test machine, not a remote
+  host.
+
 ### Recorded in Phase 73 and not fixed
 - A step still hands on at most 64 KiB. Outputs of `web_extract`, `http` and
   `media` are cut to fit and say so; the limit itself is not raised, and other
