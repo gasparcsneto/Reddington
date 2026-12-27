@@ -309,17 +309,16 @@ pub(crate) async fn stream_turn(
     .await?;
     let context = context(session, &history);
     let mode = Mode::parse(&thread.permission_mode).unwrap_or(Mode::Manual);
-    forward(
-        sender,
-        "harness",
-        json!({
-            "harness_id": definition.id,
-            "name": definition.name,
-            "isolation": sandboxed.level,
-            "permission_mode": mode,
-            "git_branch": project.as_ref().and_then(|_| harness_git::branch(&session.id).ok()),
-        }),
-    );
+    let mut announcement = json!({
+        "harness_id": definition.id,
+        "name": definition.name,
+        "isolation": sandboxed.level,
+        "permission_mode": mode,
+    });
+    if project.is_some() {
+        announcement["git_branch"] = json!(harness_git::branch(&session.id).ok());
+    }
+    forward(sender, "harness", announcement);
     let thread_id = session.id.clone();
     let ended = harness::turn(
         TurnInput {
@@ -501,21 +500,32 @@ async fn state(
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Json(json!({
-        "harness": definition.map(|definition| json!({
-            "id": definition.id,
-            "name": definition.name,
-            "available": definition.available(),
-            "git_project": definition.repository.is_some(),
-        })),
+    let mut response = json!({
+        "harness": definition.map(|definition| {
+            let mut info = json!({
+                "id": definition.id,
+                "name": definition.name,
+                "available": definition.available(),
+            });
+            if definition.repository.is_some() {
+                info["git_project"] = json!(true);
+            }
+            info
+        }),
         "permission_mode": thread.as_ref().map_or("manual", |thread| thread.permission_mode.as_str()),
         "thread": thread,
         "running": running(&session.id),
         "pending": pending,
-        "git_project": project.map(|project| json!({"state": if project.ready { "ready" } else { "preparation_failed_or_running" }, "branch": harness_git::branch(&session.id).ok()})),
         "sandbox": sandboxed.map(|row| json!({ "level": row.level, "bytes": row.bytes, "over_quota": row.over_quota })),
         "isolation": { "offered": sandbox::offered(), "require": harness::required() },
-    })))
+    });
+    if definition.is_some_and(|definition| definition.repository.is_some()) || project.is_some() {
+        response["git_project"] = json!(project.map(|project| json!({
+            "state": if project.ready { "ready" } else { "preparation_failed_or_running" },
+            "branch": harness_git::branch(&session.id).ok(),
+        })));
+    }
+    Ok(Json(response))
 }
 
 #[derive(Deserialize)]

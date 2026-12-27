@@ -274,14 +274,17 @@ pub fn snapshot() -> Value {
                     json!({ "name": name, "status": if set { "SET" } else { "MISSING ENV" } })
                 })
                 .collect();
-            json!({
+            let mut info = json!({
                 "id": harness.id,
                 "name": harness.name,
                 "available": harness.available(),
                 "env": env,
                 "turn_seconds": harness.turn_seconds,
-                "git_project": harness.repository.is_some(),
-            })
+            });
+            if harness.repository.is_some() {
+                info["git_project"] = json!(true);
+            }
+            info
         })
         .collect();
     json!({
