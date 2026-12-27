@@ -194,3 +194,60 @@ fn the_database_file_is_closed_to_other_users() {
     );
     drop(store);
 }
+
+#[test]
+fn with_most_slots_taken_the_sandboxes_of_ended_runs_are_offered_for_removal() {
+    use reddington::sandbox::CROWDED_SLOTS;
+    let path = Database::new();
+    let mut store = path.open();
+    let open = |store: &mut reddington::sqlite::SqliteStore, run: i64| {
+        store
+            .open_sandbox(
+                &format!("run-{run}"),
+                "default",
+                Some(run),
+                Level::User,
+                run,
+            )
+            .unwrap()
+    };
+    for run in 1..i64::from(CROWDED_SLOTS) {
+        open(&mut store, run);
+    }
+    // Runs 1 to 5 are still going; a thread's sandbox and one without a run are never taken.
+    let ledger = raw(&path);
+    // The rows stand for runs; their workflow is not part of what is checked.
+    ledger.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    for run in 1..=5 {
+        ledger
+            .execute(
+                "INSERT INTO runs(id,workflow_id,revision,input,state,created_ms) VALUES(?1,'w',1,'{}','running',0)",
+                [run],
+            )
+            .unwrap();
+    }
+    ledger
+        .execute(
+            "INSERT INTO runs(id,workflow_id,revision,input,state,created_ms,finished_ms) VALUES(6,'w',1,'{}','succeeded',0,9)",
+            [],
+        )
+        .unwrap();
+    // One slot short of crowded: nothing is offered, however many runs have ended.
+    assert!(store.crowded_sandboxes(25).unwrap().is_empty());
+    store
+        .open_sandbox("chat-7", "default", None, Level::User, 0)
+        .unwrap();
+    let offered = store.crowded_sandboxes(25).unwrap();
+    let keys: Vec<_> = offered.iter().map(|row| row.session_key.as_str()).collect();
+    // Oldest first, past the runs still going: run 6 has ended, and so has
+    // every run whose record is no longer kept.
+    assert_eq!(keys.len(), 25);
+    assert_eq!(&keys[..3], ["run-6", "run-7", "run-8"]);
+    assert!(!keys.iter().any(|key| key.starts_with("chat-")));
+    // Removing them makes room, and then nothing more is offered.
+    for row in &offered {
+        assert!(store.forget_sandbox(&row.session_key).unwrap());
+    }
+    assert!(store.crowded_sandboxes(25).unwrap().is_empty());
+    assert_eq!(open(&mut store, 5_000), 5);
+}

@@ -1377,3 +1377,10 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **Preflight**: the warning `provider_not_callable` names a node whose provider has no address to call. Give the provider a base URL in Model Providers, or choose another one.
 - **Discover models**: a llama.cpp or Ollama server reached as `host.docker.internal` imports as a local OpenAI-compatible provider. The status line gives the reason for each model left out.
 - **Compute hosts**: a foreground command may run longer than the host's idle allowance (up to the 300 seconds a command may take); the session's own time limit still ends it.
+
+## Phase 75 fixes from the review of the whole codebase, part 13: sandbox allowance and slots
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Agent sandboxes**: a sandbox holding something the server cannot read (folders nested too deep to open) shows as over its disk allowance; remove it under **Agent sandboxes** in the System Health panel.
+- **A sandbox per run**: when 900 of the 1,000 slots are in use, the files of the runs that ended longest ago are removed before the idle time is up. Lower `REDDINGTON_SANDBOX_IDLE_HOURS` to keep fewer of them in the first place.

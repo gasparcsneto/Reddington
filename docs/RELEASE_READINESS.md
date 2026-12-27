@@ -132,6 +132,14 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Recorded in Phase 75 and not fixed
+- More than a thousand agent runs going at the same moment, each with a
+  sandbox of its own, are still refused a sandbox: only ended runs make room.
+- A routine's permission mode is applied by publishing its workflow again; a
+  routine pinned to a revision keeps that revision's mode.
+- An OpenAPI document in YAML with a line starting `*` or `&` inside a block of
+  text is refused; convert it to JSON first.
+
 ### Recorded in Phase 74 and not fixed
 - Preflight does not call a provider to see whether it answers: it warns when
   the provider has no address, and a provider with an address that is down

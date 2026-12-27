@@ -196,6 +196,7 @@ jobs:
           python3 tests/studio_phase72_health_and_counts_smoke.py
           python3 tests/studio_phase73_output_sizes_smoke.py
           python3 tests/studio_phase74_prompts_and_preflight_smoke.py
+          python3 tests/studio_phase75_sandbox_slots_smoke.py
           python3 tests/model_provider_api_smoke.py
           python3 tests/session_api_smoke.py
           python3 tests/workspace_api_smoke.py
