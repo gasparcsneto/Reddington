@@ -240,8 +240,11 @@ const explorer = visualExplorer({
     await explorer.refresh()
   },
   onCheckConnector: async (connector) => {
-    await connectors.check(connector.id)
+    const result = await connectors.check(connector.id)
     await explorer.refresh()
+    // The check asked the server: say what it answered, or why it did not.
+    if (result.ok && result.contacted) message(`${connector.name}: the server answered with ${result.tools ?? 0} tools.`)
+    else message(`${connector.name}: ${(result.issues ?? []).join('; ') || 'not healthy'}.`, !result.ok)
   },
   onPlanRoutine: async (id) => {
     const result = await workspace.planRoutine(id)

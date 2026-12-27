@@ -83,19 +83,19 @@ are not the result of a call carry `simulated: true`. Still open:
 - **Side chat** replies come from a fixed template; no model is asked.
 - **`POST /api/agents/{profile}/{session}/turns`** always answers
   `Recorded locally: <input>`.
-- **Published OpenAI-compatible endpoint** reports `usage` as zero tokens and
-  `finish_reason: stop` whatever happened, and ignores `stream: true`.
-- **Loop in `parallel` mode** over LLM or router steps runs them one after
-  another and reports `parallel`.
-- **Connector Check** (`POST /api/mcp-connectors/{id}/check`) never contacts the
-  server; **Discover** does.
+- **Published OpenAI-compatible endpoint** (fixed in Phase 68 for the answer,
+  `usage` and `stream: true`): a stream carries the final answer in one chunk,
+  not token by token.
 - **MCP presets** for Slack and Postgres are listed as ready and cannot start as
   configured (two variables needed; a URL passed as an argument).
 - **Checkpoints**: "teleport", "handoff" and "resume" write a row; resume starts
   a new run from the first node.
-- **System self-check**: the node-registry check compares a constant with
-  itself, the database-write check uses a temporary table, and health reads
-  `ok` unless Python is missing.
+- **GPU rental, create call with no clear answer**: the person is told to look
+  in the provider's console; the rental is still booked `failed` at $0 and does
+  not count against the ceilings. A blocking "unconfirmed" state needs a schema
+  change and is not done.
+- **System health** does not look at whether any worker is alive or any model
+  provider answers; the self-check's own lines were made real in Phase 68.
 - **Media node**: the modes `extract_text`, `parse_table` and `vision_payload`
   do the same thing; without `pdftotext` (not in the Docker image) a PDF comes
   back as noise.

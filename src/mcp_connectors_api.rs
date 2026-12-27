@@ -135,9 +135,52 @@ async fn check(
     Path(id): Path<String>,
 ) -> ApiResult<Json<ConnectorCheck>> {
     operator(&access, &identity)?;
+    let connector = {
+        let id = id.clone();
+        db(store.clone(), move |store| store.mcp_connector(&id)).await?
+    };
+    // The check asks the server for its tools, as a workflow step would.
+    let reached = if reddington::mcp_connectors::contactable(&connector) {
+        Some(reach(&connector).await)
+    } else {
+        None
+    };
     Ok(Json(
-        db(store, move |store| store.check_mcp_connector(&id, now_ms())).await?,
+        db(store, move |store| {
+            store.check_mcp_connector(&id, reached, now_ms())
+        })
+        .await?,
     ))
+}
+
+/// Asks a connector's server for its tool list. The reason for a failure is
+/// the helper's own wording, kept short and never a credential.
+async fn reach(connector: &McpConnector) -> reddington::mcp_connectors::Reached {
+    let failed = |kind: &str, message: &str| {
+        let reason = format!("{kind}: {message}");
+        if reddington::model_providers::contains_secret_material(&reason) {
+            kind.to_owned()
+        } else {
+            reason.chars().take(240).collect()
+        }
+    };
+    let call = reddington::workflow_mcp_tool::resolve(
+        connector,
+        None,
+        &Default::default(),
+        &Default::default(),
+    )
+    .map_err(|error| failed("invalid", &error.to_string()))?;
+    let reply = reddington::workflow_mcp_tool::dispatch(&call)
+        .await
+        .map_err(|failure| failed(&failure.kind, &failure.message))?;
+    let output =
+        reddington::workflow_mcp_tool::apply_reply(Default::default(), &call, &reply, false)
+            .map_err(|failure| failed(&failure.kind, &failure.message))?;
+    Ok(output
+        .get("mcp_tools")
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len))
 }
 
 /// Live `tools/list` discovery against the connector's MCP server.

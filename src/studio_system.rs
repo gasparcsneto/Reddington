@@ -151,7 +151,7 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
     let degraded = !database.ok
         || runtime.python_version == "unavailable"
         || !runtime.rust_binary_present
-        || kinds.len() != STUDIO_NODE_KINDS.len()
+        || !missing_helpers().is_empty()
         || templates_count == 0;
     let report = SystemHealth {
         status: if degraded { "degraded" } else { "ok" }.into(),
@@ -187,11 +187,13 @@ pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {
     let database_write_check = timed("database_write", || database_write(store));
     let templates_check = timed("starter_templates", validate_templates);
     let registry_check = timed("node_registry", validate_node_registry);
+    let helpers_check = timed("helper_scripts", validate_helpers);
     let checks = vec![
         database_read_check,
         database_write_check,
         templates_check,
         registry_check,
+        helpers_check,
     ];
     let ok = checks.iter().all(|check| check.ok);
     let report = SelfCheckReport { ok, checks };
@@ -222,18 +224,21 @@ fn database_read(store: &SqliteStore) -> Result<String> {
 
 fn database_write(store: &mut SqliteStore) -> Result<String> {
     store.connection.execute_batch(
-        "CREATE TEMP TABLE IF NOT EXISTS reddington_self_check (note TEXT NOT NULL);
-         DELETE FROM reddington_self_check;
-         INSERT INTO reddington_self_check(note) VALUES ('ok');",
+        // In the database file itself: a temporary table lives elsewhere and
+        // would pass on a full disk or a read-only volume.
+        "CREATE TABLE IF NOT EXISTS main.reddington_self_check (note TEXT NOT NULL);
+         DELETE FROM main.reddington_self_check;
+         INSERT INTO main.reddington_self_check(note) VALUES ('ok');",
     )?;
-    let note: String = store.connection.query_row(
-        "SELECT note FROM reddington_self_check LIMIT 1",
+    let note = store.connection.query_row(
+        "SELECT note FROM main.reddington_self_check LIMIT 1",
         [],
-        |row| row.get(0),
-    )?;
+        |row| row.get::<_, String>(0),
+    );
     store
         .connection
-        .execute_batch("DROP TABLE IF EXISTS reddington_self_check;")?;
+        .execute_batch("DROP TABLE IF EXISTS main.reddington_self_check;")?;
+    let note = note?;
     if note != "ok" {
         return Err(Error::Storage("self-check write round-trip failed".into()));
     }
@@ -267,18 +272,74 @@ fn validate_templates() -> Result<String> {
 
 fn validate_node_registry() -> Result<String> {
     let kinds = node_kinds();
-    if kinds.len() != 28 {
+    // Every kind the Studio offers must be one the engine can read: a name
+    // only the palette knows would save and then fail to run.
+    let unknown: Vec<&str> = kinds
+        .iter()
+        .map(String::as_str)
+        .filter(|kind| {
+            serde_json::from_value::<crate::model::NodeKind>(serde_json::json!(kind)).is_err()
+        })
+        .collect();
+    if !unknown.is_empty() {
         return Err(Error::Invalid(format!(
-            "expected 28 studio node kinds, found {}",
-            kinds.len()
+            "node kinds the engine does not read: {}",
+            unknown.join(", ")
         )));
     }
     let mut sorted = kinds.clone();
     sorted.sort();
+    sorted.dedup();
     if sorted != kinds {
-        return Err(Error::Invalid("node kinds must be sorted".into()));
+        return Err(Error::Invalid(
+            "node kinds must be sorted and listed once".into(),
+        ));
     }
-    Ok(format!("{} studio node kinds registered", kinds.len()))
+    Ok(format!(
+        "{} studio node kinds, each read by the engine",
+        kinds.len()
+    ))
+}
+
+/// The helper scripts every model, HTTP, web, MCP and OAuth call runs.
+const HELPERS: [&str; 7] = [
+    "openai_chat.py",
+    "http_request.py",
+    "web_extract.py",
+    "mcp_call.py",
+    "model_discover.py",
+    "oauth_token.py",
+    "net_guard.py",
+];
+
+/// Helper scripts that are not where this binary looks for them. The place
+/// is fixed when the binary is built, so a binary moved without the
+/// `integrations` folder starts and then fails every outbound call.
+fn missing_helpers() -> Vec<&'static str> {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("integrations");
+    HELPERS
+        .into_iter()
+        .filter(|name| !root.join(name).is_file())
+        .collect()
+}
+
+fn validate_helpers() -> Result<String> {
+    let missing = missing_helpers();
+    if !missing.is_empty() {
+        return Err(Error::Invalid(format!(
+            "helper scripts missing from the integrations folder: {}",
+            missing.join(", ")
+        )));
+    }
+    if python_version() == "unavailable" {
+        return Err(Error::Invalid(
+            "python3 is not available to run the helper scripts".into(),
+        ));
+    }
+    Ok(format!(
+        "{} helper scripts present, python3 available",
+        HELPERS.len()
+    ))
 }
 
 fn database_health(store: &SqliteStore) -> Result<DatabaseHealth> {

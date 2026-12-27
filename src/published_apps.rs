@@ -742,16 +742,20 @@ pub fn resolve_model_slug(model: &str) -> Result<String> {
     Ok(slug)
 }
 
+/// The text a published run answers with: the field a model node writes
+/// (`reply`) first, then the fields other nodes write. `prompt` is not among
+/// them: it is what the caller sent, and it used to come back as the answer
+/// of every published workflow that ends in a model node.
 fn preferred_text(output: &Payload) -> Option<String> {
     for key in [
+        "reply",
         "transformed",
         "text",
         "content",
         "output",
         "message",
-        "context_text",
-        "prompt",
         "result",
+        "context_text",
     ] {
         if let Some(Value::String(text)) = output.get(key)
             && !text.is_empty()
@@ -842,9 +846,53 @@ pub fn openai_models(apps: &[PublishedApp]) -> Value {
     })
 }
 
-pub fn openai_completion(app: &PublishedApp, run: &RunView, started_ms: i64) -> Value {
+/// What a run's model calls came to, as an OpenAI `usage` object. The counts
+/// are the run's own record (the same figures its ceilings are judged by);
+/// a run that called no model has zeros.
+pub fn openai_usage(spent: &crate::run_limits::Spent) -> Value {
     json!({
-        "id": format!("chatcmpl-reddington-{}", run.id),
+        "prompt_tokens": spent.prompt_tokens,
+        "completion_tokens": spent.completion_tokens,
+        "total_tokens": spent.prompt_tokens.saturating_add(spent.completion_tokens),
+    })
+}
+
+fn completion_id(run_id: i64) -> String {
+    format!("chatcmpl-reddington-{run_id}")
+}
+
+/// One frame of a streamed completion: what a client that asked for
+/// `stream: true` reads, in place of the whole object.
+pub fn openai_chunk(
+    app: &PublishedApp,
+    run_id: i64,
+    started_ms: i64,
+    delta: Value,
+    finish_reason: Option<&str>,
+    usage: Option<Value>,
+) -> Value {
+    let mut chunk = json!({
+        "id": completion_id(run_id),
+        "object": "chat.completion.chunk",
+        "created": started_ms / 1000,
+        "model": format!("reddington/{}", app.slug),
+        "choices": [{ "index": 0, "delta": delta, "finish_reason": finish_reason }],
+        "reddington_run_id": run_id,
+    });
+    if let Some(usage) = usage {
+        chunk["usage"] = usage;
+    }
+    chunk
+}
+
+pub fn openai_completion(
+    app: &PublishedApp,
+    run: &RunView,
+    started_ms: i64,
+    spent: &crate::run_limits::Spent,
+) -> Value {
+    json!({
+        "id": completion_id(run.id),
         "object": "chat.completion",
         "created": started_ms / 1000,
         "model": format!("reddington/{}", app.slug),
@@ -857,11 +905,7 @@ pub fn openai_completion(app: &PublishedApp, run: &RunView, started_ms: i64) -> 
             "finish_reason": "stop",
         }],
         "reddington_run_id": run.id,
-        "usage": {
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "total_tokens": 0,
-        }
+        "usage": openai_usage(spent),
     })
 }
 
@@ -953,6 +997,30 @@ mod tests {
         assert_eq!(
             resolve_model_slug("reddington/demo-app").unwrap(),
             "demo-app"
+        );
+    }
+
+    #[test]
+    fn the_answer_is_the_reply_and_never_the_prompt() {
+        let payload = |value: Value| value.as_object().cloned().unwrap();
+        assert_eq!(
+            preferred_text(&payload(
+                json!({"prompt": "what I asked", "reply": "what the model said"})
+            )),
+            Some("what the model said".into())
+        );
+        assert_eq!(
+            preferred_text(&payload(json!({"reply": "said", "text": "extracted"}))),
+            Some("said".into())
+        );
+        // What the caller sent is not an answer.
+        assert_eq!(
+            preferred_text(&payload(json!({"prompt": "what I asked"}))),
+            None
+        );
+        assert_eq!(
+            preferred_text(&payload(json!({"prompt": "asked", "result": "computed"}))),
+            Some("computed".into())
         );
     }
 }

@@ -1309,3 +1309,14 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 - **Slow scripts no longer freeze the Studio.** A code node, or a loop of code, runs beside everything else.
 - **Loop templates** print an item as it is. To apply a variable, write the token in the template, not in the data.
 - **Data table delete** needs a filter value. When the value comes from the input (`{{input.customer}}`) and the input has no such field, the step fails instead of deleting.
+
+## Phase 68 fixes from the review of the whole codebase, part 6: real answers
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Published workflows answer with the model's reply.** The answer of `/v1/chat/completions`, `/api/run/{slug}` and `/app/{slug}` is the last node's `reply`; failing that, its `transformed`, `text`, `content`, `output`, `message`, `result` or `context_text`; failing those, the node's whole output as JSON. Name a custom output field one of these when the workflow is published.
+- **OpenAI clients can stream.** `stream: true` returns server-sent chunks. The answer is the workflow's final output, so it arrives in one content chunk when the run ends, not token by token.
+- **`usage`** on that endpoint counts the run's model calls. A workflow that calls no model reports zeros.
+- **Connector Check** contacts the server. A stdio connector is started for the check, exactly as a workflow step would start it.
+- **Loop mode `parallel`** with an LLM or router action sends up to four items at once. Use `sequential` for a provider that allows one request at a time.
+- **Self-check** has a fifth line, `helper_scripts`.
