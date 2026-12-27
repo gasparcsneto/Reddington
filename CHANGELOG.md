@@ -6,10 +6,19 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-29 (28 Studio node kinds); documents written for an
+Workflows use schema-30 (28 Studio node kinds); documents written for an
 earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Webhook options: sign-in, addresses, browser origins and the raw body (Phase 76)
+- **Basic and JWT sign-in.** A webhook trigger can ask its callers for a user and password (`options.auth: "basic"`; the variable named by `secret_env` holds `user:password`) or for a token signed with the secret (`options.auth: "jwt"`; HS256 only, `exp` and `nbf` are honoured, an unsigned token or another algorithm is refused). What a verified token claims is handed to the workflow as `webhook.jwt`; the token is not. Without `options.auth` a webhook signs callers in as before.
+- **Allowed addresses.** `options.allowed_ips` lists the addresses or CIDR ranges (up to 32) that may call; any other caller gets 403 and the refusal is recorded in the trigger's events. The address is the connection's own, so behind a reverse proxy it is the proxy's.
+- **Allowed browser origins.** `options.allowed_origins` lists the pages (up to 16, or `*`) that may call the webhook from a browser: their preflight (`OPTIONS`) is answered and the answer carries `Access-Control-Allow-Origin`. A webhook that lists none refuses a page served elsewhere with 403, as every webhook did; no other route is opened.
+- **Raw body.** With `options.raw_body` the body is handed on as the text that was sent, under `body`, instead of parsed.
+- **Editor.** The four options are fields of the trigger node, shown for a webhook; the curl example follows the sign-in chosen.
+- **Converter.** An n8n Webhook node's `ipWhitelist`, `allowedOrigins` and `rawBody` are converted; its Basic and JWT authentication is named in the report with what to set, since n8n keeps the credential outside the export.
+- Workflow schema 30. `options` on a trigger needs `schema_version` 30 and is refused in an older document with the version it needs; a document without it is unchanged and the editor only writes 30 when an option is set. No SQLite migration.
 
 ### Fixes from a review of the whole codebase, part 13: sandbox allowance and slots (Phase 75)
 - **What cannot be read counts as over the disk allowance.** When a sandbox's folder was measured, anything that could not be read was skipped, so files kept under folders nested past the longest path the system opens were outside the allowance. Such a sandbox now reads as over its allowance until it is removed.

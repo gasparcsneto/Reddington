@@ -385,8 +385,46 @@ fn webhook(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
         ),
         _ => notes.add("this response mode has no equivalent; the caller receives a summary of the run"),
     }
-    if text(parameters, "authentication").is_some_and(|kind| kind != "none") {
-        notes.add("webhook authentication is not converted; name a secret variable on the trigger");
+    match text(parameters, "authentication").unwrap_or("none") {
+        "none" => {}
+        "basicAuth" => notes.add(
+            "webhook authentication is not converted: name a secret variable holding user:password on the trigger and choose Basic sign-in",
+        ),
+        "jwtAuth" => notes.add(
+            "webhook authentication is not converted: name a secret variable holding the signing key on the trigger and choose JWT sign-in (HS256 only)",
+        ),
+        _ => notes.add("webhook authentication is not converted; name a secret variable on the trigger"),
+    }
+    // Which addresses and pages may call, and whether the body stays as sent.
+    let listed = |name: &str| -> Vec<String> {
+        parameters
+            .pointer(&format!("/options/{name}"))
+            .and_then(Value::as_str)
+            .map(|list| {
+                list.split(',')
+                    .map(|item| item.trim().to_owned())
+                    .filter(|item| !item.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut options = crate::webhook_options::WebhookOptions {
+        allowed_ips: listed("ipWhitelist"),
+        allowed_origins: listed("allowedOrigins"),
+        raw_body: parameters.pointer("/options/rawBody") == Some(&json!(true)),
+        ..Default::default()
+    };
+    if options.validate(false).is_err() {
+        notes
+            .add("the webhook's address or origin list could not be read; set them on the trigger");
+        options.allowed_ips.clear();
+        options.allowed_origins.clear();
+    }
+    if options != Default::default() {
+        if options.raw_body {
+            notes.add("the raw body is handed on as text under `body`, not as a binary file");
+        }
+        trigger["options"] = json!(options);
     }
     notes.add(
         "n8n put the request under body, query and headers; here the fields of a JSON body are at the top of the payload and the rest under `webhook`. Check every expression that reads the request",
@@ -1428,6 +1466,9 @@ fn needed_schema(nodes: &[Value]) -> u32 {
     nodes
         .iter()
         .map(|node| {
+            if node.pointer("/trigger/options").is_some() {
+                return crate::webhook_options::IR_VERSION;
+            }
             if node.pointer("/trigger/response_mode").is_some() {
                 return FLOW_VERSION;
             }
@@ -2755,6 +2796,49 @@ mod tests {
             reasons("Big")
                 .iter()
                 .any(|reason| reason.contains("values with decimals"))
+        );
+    }
+
+    #[test]
+    fn a_webhooks_address_and_origin_lists_are_converted() {
+        let hook = export(
+            vec![n8n(
+                "webhook",
+                "Order in",
+                json!({"path": "orders", "httpMethod": "POST", "authentication": "jwtAuth",
+                "options": {"ipWhitelist": "203.0.113.7, 10.0.0.0/8", "allowedOrigins": "https://shop.example", "rawBody": true}}),
+            )],
+            vec![],
+        );
+        let converted = convert_n8n(&hook).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        assert_eq!(converted["workflow"]["schema_version"], json!(30));
+        assert_eq!(
+            find(&converted, "order-in")["trigger"]["options"],
+            json!({"allowed_ips": ["203.0.113.7", "10.0.0.0/8"], "allowed_origins": ["https://shop.example"], "raw_body": true})
+        );
+        let report = converted["report"].to_string();
+        assert!(report.contains("choose JWT sign-in"), "{report}");
+        // A list that cannot be read is left out and said so; the webhook is still converted.
+        let odd = export(
+            vec![n8n(
+                "webhook",
+                "Order in",
+                json!({"path": "orders", "options": {"ipWhitelist": "office-network"}}),
+            )],
+            vec![],
+        );
+        let converted = convert_n8n(&odd).unwrap();
+        assert_eq!(find(&converted, "order-in")["trigger"].get("options"), None);
+        assert!(
+            converted["report"]
+                .to_string()
+                .contains("could not be read")
         );
     }
 }

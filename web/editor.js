@@ -1432,6 +1432,11 @@ function renderInspector() {
     byId('trigger-secret').value = binding.secret_env ?? ''
     byId('trigger-response-mode').value = binding.response_mode ?? ''
     byId('trigger-response-label').hidden = binding.trigger_type !== 'webhook'
+    byId('trigger-webhook-options').hidden = binding.trigger_type !== 'webhook'
+    byId('trigger-auth').value = binding.options?.auth ?? ''
+    byId('trigger-allowed-ips').value = (binding.options?.allowed_ips ?? []).join(', ')
+    byId('trigger-allowed-origins').value = (binding.options?.allowed_origins ?? []).join(', ')
+    byId('trigger-raw-body').checked = binding.options?.raw_body === true
     fillRoutineSelect()
     triggerNode?.fillInspector(selected)
   }
@@ -2431,6 +2436,7 @@ function storeTrigger() {
   if (node?.kind !== 'trigger') return
   const triggerType = byId('trigger-type').value
   byId('trigger-response-label').hidden = triggerType !== 'webhook'
+  byId('trigger-webhook-options').hidden = triggerType !== 'webhook'
   const trigger = { trigger_type: triggerType }
   if (triggerType === 'schedule') {
     const schedule = byId('trigger-schedule').value.trim()
@@ -2447,9 +2453,24 @@ function storeTrigger() {
     // Absent means what webhooks always did: answer when the run ends, with a summary.
     const answer = byId('trigger-response-mode').value
     if (answer) trigger.response_mode = answer
+    // What the webhook asks of its callers. Left out when nothing is asked, so
+    // that a webhook saved before these options is written as it was.
+    const listed = id => byId(id).value.split(',').map(item => item.trim()).filter(Boolean)
+    const options = {}
+    const auth = byId('trigger-auth').value
+    if (auth) {
+      if (!secret) throw new Error('Basic and JWT sign-in need the secret environment variable.')
+      options.auth = auth
+    }
+    if (listed('trigger-allowed-ips').length) options.allowed_ips = listed('trigger-allowed-ips')
+    if (listed('trigger-allowed-origins').length) options.allowed_origins = listed('trigger-allowed-origins')
+    if (byId('trigger-raw-body').checked) options.raw_body = true
+    if (Object.keys(options).length) trigger.options = options
   }
   node.trigger = trigger
   if (trigger.response_mode) bumpSchema(29)
+  // Sign-in, address and origin lists and the raw body arrived with schema 30.
+  if (trigger.options) bumpSchema(30)
   markDirty()
 }
 
@@ -4254,7 +4275,7 @@ for (const id of ['code-timeout', 'code-script']) {
     draw()
   }))
 }
-for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode']) {
+for (const id of ['trigger-type', 'trigger-schedule', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode', 'trigger-auth', 'trigger-allowed-ips', 'trigger-allowed-origins', 'trigger-raw-body']) {
   byId(id)?.addEventListener('change', action(() => {
     storeTrigger()
     triggerNode?.fillInspector(selectedNode())

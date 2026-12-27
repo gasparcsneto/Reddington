@@ -2561,6 +2561,22 @@
           </select>
           <small>A respond step is a transform node with the operation respond.</small>
         </label>
+        <div id="trigger-webhook-options" hidden>
+          <label for="trigger-auth">Callers sign in with
+            <select id="trigger-auth">
+              <option value="">the secret itself (X-Reddington-Secret or Bearer)</option>
+              <option value="basic">Basic: the variable holds user:password</option>
+              <option value="jwt">JWT signed with the secret (HS256)</option>
+            </select>
+          </label>
+          <label for="trigger-allowed-ips">Allowed addresses
+            <input id="trigger-allowed-ips" maxlength="900" spellcheck="false" placeholder="any; or 203.0.113.7, 10.0.0.0/8">
+          </label>
+          <label for="trigger-allowed-origins">Allowed browser origins
+            <input id="trigger-allowed-origins" maxlength="900" spellcheck="false" placeholder="none; or https://app.example, or *">
+          </label>
+          <label for="trigger-raw-body" class="checkbox-row"><input id="trigger-raw-body" type="checkbox"> Hand the body on as the text sent (not parsed)</label>
+        </div>
       </section>
       <section id="trigger-runtime-fields" hidden>
         <p class="trigger-live-row">Runtime <span id="trigger-live-badge" class="status-pill" data-state="idle">Unregistered</span></p>

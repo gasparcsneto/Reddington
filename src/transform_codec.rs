@@ -79,6 +79,11 @@ impl DigestEncoding {
     }
 }
 
+/// Decodes base64 in either alphabet, with or without padding.
+pub fn base64_any(text: &str) -> Option<Vec<u8>> {
+    base64_decode(text, URL_SAFE).or_else(|| base64_decode(text, STANDARD))
+}
+
 pub fn hex_encode(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {

@@ -5,6 +5,7 @@ use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::published_apps::{bearer_token, tokens_match};
 use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::resolve_workspace_id;
+use crate::webhook_options::{WebhookAuth, WebhookOptions};
 use crate::workflow_nodes::{next_fire_ms, parse_schedule, valid_http_method, valid_webhook_path};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -487,6 +488,21 @@ pub fn parse_body(bytes: &[u8]) -> Value {
     json!(sanitize_text(&String::from_utf8_lossy(bytes)))
 }
 
+/// The body as the text that was sent, for a trigger that asks for it raw.
+/// A body that reads as carrying a credential is not kept, as everywhere else.
+pub fn raw_body(bytes: &[u8]) -> Value {
+    Value::String(crate::workspace_knowledge::redact_secrets(
+        &String::from_utf8_lossy(bytes),
+    ))
+}
+
+/// Hands on what a verified token claims, as `webhook.jwt`.
+pub fn attach_claims(input: &mut Payload, claims: Map<String, Value>) {
+    if let Some(Value::Object(webhook)) = input.get_mut("webhook") {
+        webhook.insert("jwt".into(), redact_json(&Value::Object(claims)));
+    }
+}
+
 fn redact_json(value: &Value) -> Value {
     match value {
         Value::String(text) if contains_secret_material(text) => json!("[redacted]"),
@@ -563,29 +579,46 @@ pub fn schedule_payload(expression: &str, now: i64, extra: Option<Value>) -> Res
     Ok(input)
 }
 
+/// Lets the call in or not. With JWT sign-in, also what the token claims.
 pub fn authorize_webhook(
     registration: &TriggerRegistration,
+    auth: WebhookAuth,
     secret_header: Option<&str>,
     authorization: Option<&str>,
-) -> Result<()> {
+    now_ms: i64,
+) -> Result<Option<Map<String, Value>>> {
     let Some(name) = registration.auth_env_var.as_deref() else {
-        return Ok(());
+        // Basic and JWT sign-in are refused at save without a variable; a
+        // registration that still names none lets nobody in under them.
+        return match auth {
+            WebhookAuth::Secret => Ok(None),
+            _ => Err(Error::Forbidden),
+        };
     };
     let expected = std::env::var(name).unwrap_or_default();
     if expected.is_empty() {
         return Err(Error::Forbidden);
     }
-    let provided = secret_header
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| bearer_token(authorization));
-    let Some(provided) = provided else {
-        return Err(Error::Forbidden);
-    };
-    if tokens_match(&expected, provided) {
-        Ok(())
-    } else {
-        Err(Error::Forbidden)
+    match auth {
+        WebhookAuth::Secret => {
+            let provided = secret_header
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .or_else(|| bearer_token(authorization));
+            provided
+                .is_some_and(|provided| tokens_match(&expected, provided))
+                .then_some(None)
+                .ok_or(Error::Forbidden)
+        }
+        WebhookAuth::Basic => crate::webhook_options::basic_matches(&expected, authorization)
+            .then_some(None)
+            .ok_or(Error::Forbidden),
+        WebhookAuth::Jwt => bearer_token(authorization)
+            .and_then(|token| {
+                crate::webhook_options::jwt_claims(expected.as_bytes(), token, now_ms / 1_000)
+            })
+            .map(Some)
+            .ok_or(Error::Forbidden),
     }
 }
 
@@ -1105,6 +1138,19 @@ impl SqliteStore {
             response_mode: Default::default(),
             respond_nodes: Vec::new(),
         })
+    }
+
+    /// What the webhook of a registration asks of its callers, read from the
+    /// workflow as it is now. A workflow that cannot be read lets nobody in:
+    /// what it asked of its callers is not known.
+    pub fn webhook_options(&self, registration: &TriggerRegistration) -> Result<WebhookOptions> {
+        let stored = crate::ports::WorkflowStore::revision(self, &registration.workflow_id, None)?;
+        Ok(stored
+            .workflow
+            .node(&registration.node_id)
+            .and_then(|node| node.trigger.as_ref())
+            .and_then(|trigger| trigger.options.clone())
+            .unwrap_or_default())
     }
 
     /// How the webhook of a registration answers, read from the workflow as it

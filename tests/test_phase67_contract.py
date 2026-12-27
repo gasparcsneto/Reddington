@@ -52,7 +52,18 @@ class Phase67ContractTests(unittest.TestCase):
             self.assertIn(f'"{route}"', inbound)
         for route in ("/api/workflows", "/api/session", "/api/files", "/api/runs"):
             self.assertNotIn(f'"{route}', inbound)
-        self.assertIn("&& !public_origin(request.headers(), request.uri().path())", main)
+        guard = main[main.index("async fn local_guard("):]
+        guard = guard[:guard.index("\n}\n")]
+        self.assertIn("let trusted =\n        trusted_origin(request.headers()) || public_origin(request.headers(), request.uri().path());", guard)
+        # What is not trusted is refused, but for a webhook call from a page elsewhere,
+        # which goes on marked for the webhook's own handler to admit or refuse.
+        self.assertIn("if !trusted && foreign_webhook_call(request.headers(), request.uri().path()) {\n        request.extensions_mut().insert(ForeignOrigin);\n    } else if !trusted {", guard)
+        foreign = main[main.index("fn foreign_webhook_call("):main.index("async fn local_guard(")]
+        self.assertIn('if !trigger_webhook_path(path) || !headers.contains_key("origin") {\n        return false;', foreign)
+        self.assertIn("trusted_origin(&bare) || public_origin(&bare, path)", foreign)
+        # Declared once and set once, here in the guard.
+        self.assertEqual(main.count("struct ForeignOrigin;"), 1)
+        self.assertEqual(main.count("insert(ForeignOrigin)"), 1)
         self.assertIn("REDDINGTON_PUBLIC_HOSTS", read("README.md"))
 
     def test_ci_runs_what_exists(self):

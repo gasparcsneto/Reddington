@@ -132,6 +132,19 @@ are not the result of a call carry `simulated: true`. Still open:
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
+### Limits of the webhook options (Phase 76)
+- JWT sign-in verifies HS256 only. A token signed with a key pair (RS256,
+  ES256) is refused: the crate has no public-key code and adding it is a
+  dependency decision for the owner. Issuer and audience are not checked by the
+  trigger; they are in `webhook.jwt` for the workflow to check. A token with no
+  `exp` claim does not expire.
+- The allowed-address list reads the connection's address. `X-Forwarded-For` is
+  not read, so behind a reverse proxy the list cannot tell callers apart.
+- The raw body is text: bytes that are not UTF-8 are replaced, and there is no
+  binary or multipart body. There is no separate test URL for a webhook.
+- Checked against this server and a headless browser only; no real identity
+  provider issued the tokens.
+
 ### Recorded in Phase 75 and not fixed
 - More than a thousand agent runs going at the same moment, each with a
   sandbox of its own, are still refused a sandbox: only ended runs make room.
