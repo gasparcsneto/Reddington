@@ -1,6 +1,7 @@
 """Exercise Studio checkpoint, teleport, and Side Chat endpoints."""
 
 import json
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -103,12 +104,16 @@ def main():
                     "input": {"prompt": "pause here"},
                 },
             )
+            # The worker is asynchronous: a tight count of HTTP polls can
+            # expire before the leased checkpoint executes on a busy runner.
+            deadline = time.monotonic() + 10
             run = None
-            for _ in range(40):
+            while time.monotonic() < deadline:
                 run = call(base, f"/api/runs/{started['run_id']}")
                 if run["state"] in {"succeeded", "dead_letter", "cancelled"}:
                     break
-            assert run["state"] == "succeeded", run
+                time.sleep(0.05)
+            assert run is not None and run["state"] == "succeeded", run
             listed = call(base, "/api/checkpoints")
             assert listed, listed
             checkpoint = listed[0]
