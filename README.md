@@ -114,6 +114,7 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 | `POST /v1/chat/completions` | OpenAI-compatible published chat |
 | `POST /v1/responses` | The same in the shape of the OpenAI Responses API |
 | `POST /mcp`, `POST /mcp/{slug}` | Published workflows as MCP tools (Streamable HTTP) |
+| `GET /api/openapi.json` | OpenAPI 3.1 document of the routes a program uses (`src/openapi.json`) |
 | `GET /app/{slug}` | Standalone published runner |
 | `POST /api/webhooks/{path}` | Live webhook trigger |
 | `GET /api/runs/history` | Run history for replay and diffs |
