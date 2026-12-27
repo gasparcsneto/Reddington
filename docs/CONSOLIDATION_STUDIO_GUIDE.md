@@ -825,6 +825,27 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 105: a keep count for run data
+
+No schema change and no SQLite change. The rule is in `src/run_expiry.rs`, beside the keep time in days.
+
+Phase 100 gave run data an age: `REDDINGTON_RETAIN_RUN_DAYS`. A busy instance fills its disk by number of runs, not by age, so there is now a second bound:
+
+```
+REDDINGTON_RETAIN_RUN_COUNT=10000
+```
+
+- The runs that ended last, that many, keep their input and outputs. Each older run is treated exactly as a run past its days: it stays listed with its state, times, steps, token counts and cost, carries a `run.expired` event, loses what it carried, and a replay of it is refused with 409.
+- **What counts**: every run that ended, whatever its state, and whether or not it still has its content. A sub-workflow's run is a run. A run that has not ended (queued, running, waiting on a form) is not counted and is never taken.
+- **Both bounds**: with days and a count set, a run loses its content at whichever comes first.
+- Runs that ended in the same millisecond as the oldest kept run are kept with it, so the janitor never takes one of the newest.
+- What Phase 100 leaves alone is left alone here too: a child run whose parent has not ended, a dead-letter run not yet in the queue, dead-letter entries, checkpoints.
+- The janitor applies it on its timer, with the server idle, in batches, in the same transaction as its audit entry (`removed`, and `policy` with `run_count`).
+- 1 to 10,000,000; any other value stops the server at start. Off by default: nothing changes for an instance that does not set it.
+- System Health shows it in "History retention": `run data 30 d, newest 10000`.
+
+Compared with n8n: `EXECUTIONS_DATA_PRUNE_MAX_COUNT` deletes the executions over the count. Here the run stays in the list and in the budgets, and loses its data.
+
 ## Phase 104: pagination in the HTTP node
 
 No schema change and no SQLite change. The rule is in `src/http_pagination.rs`.
