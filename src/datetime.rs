@@ -699,7 +699,10 @@ mod tests {
         );
         assert_eq!(diff(start, end, DateUnit::Month), json!(0));
         assert_eq!(diff_in(start, end, DateUnit::Hour, &zone), json!(743));
-        assert_eq!(diff_in(start, end, DateUnit::Day, &zone), diff(start, end, DateUnit::Day));
+        assert_eq!(
+            diff_in(start, end, DateUnit::Day, &zone),
+            diff(start, end, DateUnit::Day)
+        );
         // Fixed offsets keep the old calendar semantics.
         let fixed = crate::schedule_zone::zone("-05:00").unwrap();
         assert_eq!(diff_in(start, end, DateUnit::Month, &fixed), json!(0));
