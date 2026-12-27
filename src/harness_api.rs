@@ -33,6 +33,10 @@ pub fn routes() -> Router<Store> {
             "/api/chat/sessions/{id}/harness",
             get(state).patch(set_mode),
         )
+        .route(
+            "/api/chat/sessions/{id}/harness/children",
+            get(children).post(create_child),
+        )
         .route("/api/chat/sessions/{id}/harness/events", get(events))
         .route(
             "/api/chat/sessions/{id}/harness/turns/{user}/events",
@@ -700,6 +704,65 @@ pub(crate) async fn stream_turn(
         cancelled: ended.cancelled,
         outcome,
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChildBody {
+    provider_id: String,
+    title: String,
+}
+
+async fn children(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let threads = db(store, move |store| {
+        store.harness_child_threads(&id)?.into_iter().map(|child| {
+            let last = store.last_harness_turn(&child.id)?;
+            Ok((child, last.map(|receipt| receipt.state)))
+        }).collect::<Result<Vec<_>, Error>>()
+    }).await?;
+    let children: Vec<Value> = threads.into_iter().map(|(child, last)| {
+        let active = running(&child.id);
+        json!({
+            "id": child.id,
+            "title": child.title,
+            "provider_id": child.provider_id,
+            "running": active,
+            "last_turn_state": last,
+        })
+    }).collect();
+    Ok(Json(json!({ "children": children })))
+}
+
+async fn create_child(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    Json(body): Json<ChildBody>,
+) -> ApiResult<(axum::http::StatusCode, Json<ChatSession>)> {
+    operator(&access, &identity)?;
+    let created = db(store, move |store| {
+        let parent = store.chat_session(&id)?;
+        let parent_provider = parent.provider_id.as_deref()
+            .ok_or_else(|| Error::Invalid("parent must use an ACP provider".into()))?;
+        for provider_id in [parent_provider, body.provider_id.as_str()] {
+            let provider = store.model_provider(provider_id)?;
+            if !provider.enabled || provider.kind != ProviderKind::Acp {
+                return Err(Error::Invalid("choose an enabled ACP provider".into()));
+            }
+            harness_of(&provider)?;
+        }
+        // No turn, native session, sandbox, queue or permission is opened here.
+        store.create_harness_child_thread(&id, &body.provider_id, &body.title)
+    })
+    .await?;
+    Ok((axum::http::StatusCode::CREATED, Json(created)))
 }
 
 async fn list(

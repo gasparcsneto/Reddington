@@ -631,3 +631,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Packages are integrity-checked but not signed.
 - ACP providers are not available in direct chat.
 - New members are created with the CLI on the server's machine (no token travels over HTTP); roles are per instance, not per workspace.
+
+- Phase 127: explicit independent ACP child threads, bounded to eight per root; no permission or transcript inheritance and no automatic turns (existing schema and SQLite version unchanged).

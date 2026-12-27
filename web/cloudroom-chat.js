@@ -385,6 +385,72 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         .catch(error => message(error.message, true))
     }
     actions.append(rename, pin, persona, remove)
+    if (isHarness(session) && !session.parent_session_id) {
+      const child = document.createElement('button')
+      child.type = 'button'
+      child.textContent = 'New child'
+      child.title = 'Create an empty child thread; no context or permissions are copied'
+      child.onclick = async () => {
+        const title = window.prompt('Name the new child thread', 'Child task')
+        if (!title?.trim()) return
+        child.disabled = true
+        try {
+          const created = await request(`/api/chat/sessions/${session.id}/harness/children`, {
+            title, provider_id: session.provider_id
+          }, 'POST')
+          state.activeId = created.id
+          await refresh()
+          message('Created an empty child thread. Send a prompt to start it.')
+        } catch (error) {
+          message(error.message, true)
+        } finally {
+          child.disabled = false
+        }
+      }
+      actions.append(child)
+      const children = document.createElement('button')
+      children.type = 'button'
+      children.textContent = 'Children'
+      children.setAttribute('aria-expanded', 'false')
+      const list = document.createElement('div')
+      list.hidden = true
+      children.onclick = async () => {
+        if (!list.hidden) {
+          list.hidden = true
+          children.setAttribute('aria-expanded', 'false')
+          return
+        }
+        children.disabled = true
+        try {
+          const result = await request(`/api/chat/sessions/${session.id}/harness/children`, undefined, 'GET')
+          list.replaceChildren()
+          for (const item of result.children ?? []) {
+            const target = document.createElement('button')
+            target.type = 'button'
+            const status = item.running ? 'running' : (item.last_turn_state ?? 'not started')
+            target.textContent = `${item.title} · ${status}`
+            target.onclick = () => selectThread(item.id).catch(error => message(error.message, true))
+            list.append(target)
+          }
+          if (!list.childElementCount) list.textContent = 'No child threads'
+          list.hidden = false
+          children.setAttribute('aria-expanded', 'true')
+        } catch (error) {
+          message(error.message, true)
+        } finally {
+          children.disabled = false
+        }
+      }
+      actions.append(children, list)
+    }
+    if (session.parent_session_id && !session.forked_from_message_id) {
+      meta.textContent += ' · child'
+      const parent = document.createElement('button')
+      parent.type = 'button'
+      parent.textContent = 'Parent'
+      parent.onclick = () => selectThread(session.parent_session_id).catch(error => message(error.message, true))
+      if (state.sessions.some(item => item.id === session.parent_session_id)) actions.append(parent)
+    }
     row.append(title, meta, actions)
     return row
   }

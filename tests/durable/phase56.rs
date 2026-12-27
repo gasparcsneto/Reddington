@@ -230,3 +230,44 @@ fn a_version_64_database_is_upgraded_in_place() {
     let id = thread(&mut store);
     store.open_harness_thread(&id, "coder", 1).unwrap();
 }
+
+#[test]
+fn explicit_child_threads_are_empty_bounded_and_keep_the_workspace() {
+    let path = Database::new();
+    let mut store = path.open();
+    for id in ["child-acp-one", "child-acp-two"] {
+        let draft = serde_json::from_value(json!({
+            "id": id, "name": id, "kind": "acp", "classification": "standard",
+            "locality": "local", "model_id": "coding", "harness": "fixture",
+            "enabled": true
+        })).unwrap();
+        store.create_model_provider(draft, "owner", 1).unwrap();
+    }
+    let parent = store.create_chat_session(ChatSessionDraft {
+        title: Some("Parent".into()),
+        provider_id: Some("child-acp-one".into()),
+        system_prompt: Some("Private persona".into()),
+        pinned: Some(true),
+        ..ChatSessionDraft::default()
+    }).unwrap();
+    store.insert_chat_message(&parent.id, reply("Parent context")).unwrap();
+    let child = store.create_harness_child_thread(&parent.id, "child-acp-two", "Child").unwrap();
+    assert_eq!(child.parent_session_id.as_deref(), Some(parent.id.as_str()));
+    assert_eq!(child.workspace_id, parent.workspace_id);
+    assert_eq!(child.provider_id.as_deref(), Some("child-acp-two"));
+    assert!(!child.pinned);
+    assert!(child.system_prompt.is_none());
+    assert!(child.forked_from_message_id.is_none());
+    assert!(store.list_chat_messages(&child.id).unwrap().is_empty());
+    assert!(store.harness_thread(&child.id).unwrap().is_none());
+    assert!(store.create_harness_child_thread(&child.id, "child-acp-one", "Nested").is_err());
+    assert!(store.create_harness_child_thread(&parent.id, "llama-local", "Not ACP").is_err());
+    for _ in 0..7 {
+        store.create_harness_child_thread(&parent.id, "child-acp-one", "Child").unwrap();
+    }
+    assert_eq!(store.harness_child_threads(&parent.id).unwrap().len(), 8);
+    assert!(matches!(
+        store.create_harness_child_thread(&parent.id, "child-acp-one", "Overflow"),
+        Err(Error::Conflict(_))
+    ));
+}

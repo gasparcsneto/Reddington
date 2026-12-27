@@ -692,6 +692,64 @@ impl SqliteStore {
         )
     }
 
+    /// An empty, explicitly created child is not a transcript fork. No
+    /// persona, permissions, native session, events, files or queue are copied.
+    pub fn harness_child_threads(&self, parent: &str) -> Result<Vec<ChatSession>> {
+        let parent = load_session(self, parent)?;
+        let mut statement = self.connection.prepare(&format!(
+            "{SESSION_SELECT} WHERE workspace_id=?1 AND parent_session_id=?2
+             AND forked_from_message_id IS NULL ORDER BY created_at,id LIMIT 8"
+        ))?;
+        let rows = statement.query_map(params![parent.workspace_id, parent.id], read_session)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn create_harness_child_thread(
+        &mut self,
+        parent: &str,
+        provider_id: &str,
+        title: &str,
+    ) -> Result<ChatSession> {
+        let source = load_session(self, parent)?;
+        if source.parent_session_id.is_some() {
+            return Err(Error::Invalid("child threads must be created from a root thread".into()));
+        }
+        let parent_provider = source.provider_id.as_deref()
+            .filter(|_| source.mode == "direct_model")
+            .ok_or_else(|| Error::Invalid("parent must use an ACP provider".into()))?;
+        for provider in [parent_provider, provider_id] {
+            let provider = self.model_provider(provider)?;
+            if !provider.enabled || provider.kind != crate::model_providers::ProviderKind::Acp {
+                return Err(Error::Invalid("choose an enabled ACP provider".into()));
+            }
+        }
+        let title = title.trim();
+        if !valid_text(title, MAX_TITLE, false) || contains_secret_material(title) {
+            return Err(Error::Invalid("invalid chat session title".into()));
+        }
+        let now = now_ms();
+        let tx = self.write()?;
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM chat_sessions WHERE parent_session_id=?1
+             AND forked_from_message_id IS NULL",
+            [parent],
+            |row| row.get(0),
+        )?;
+        if count >= 8 {
+            return Err(Error::Conflict("this root already has eight child threads".into()));
+        }
+        let id = new_id(&tx, "chat")?;
+        tx.execute(
+            "INSERT INTO chat_sessions(
+                id, workspace_id, title, mode, workflow_id, provider_id, model_id, pinned,
+                parent_session_id, forked_from_message_id, created_at, updated_at, system_prompt
+             ) VALUES (?1,?2,?3,'direct_model',NULL,?4,NULL,0,?5,NULL,?6,?6,NULL)",
+            params![id, source.workspace_id, title, provider_id, parent, now],
+        )?;
+        tx.commit()?;
+        load_session(self, &id)
+    }
+
     pub fn fork_chat_session(
         &mut self,
         session_id: &str,
