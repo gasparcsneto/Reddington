@@ -298,6 +298,13 @@ def main():
                 _, broke = approve(base, 5)
                 failed = wait_rental(base, broke["id"], {"failed"})
                 assert "HTTP 402" in failed["last_error"] and failed["cost_usd"] == 0 and "instance_id" not in failed, failed
+                # The provider fails while creating: it may have created something this server holds no id
+                # for and cannot destroy, so the person is told to look for it by name.
+                CLOUD["create_status"] = 503
+                _, unsure = approve(base, 5)
+                lost = wait_rental(base, unsure["id"], {"failed"})
+                assert "HTTP 503" in lost["last_error"] and "may have created an instance" in lost["last_error"], lost
+                assert lost["label"] in lost["last_error"], lost
                 CLOUD["create_status"] = 200
 
                 # A redirect to another origin does not carry the key there.

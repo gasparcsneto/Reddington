@@ -2878,12 +2878,25 @@ async fn run_loop_provider_claim(
     let slice: Vec<_> = items.into_iter().take(cap).collect();
     let total = slice.len();
     let mut results = Vec::new();
-    for (index, item) in slice.iter().enumerate() {
-        let started = std::time::Instant::now();
-        let payload =
-            reddington::workflow_loop::item_payload(&binding, &claim.input, item, index, total);
-        let outcome = dispatch_loop_item(store.clone(), &binding, &vars, &payload).await;
-        let duration_ms = started.elapsed().as_millis() as u64;
+    // A parallel loop asks for several items at once, a few at a time; the
+    // results keep the order of the items. It used to ask one by one and
+    // report itself parallel.
+    let width = match binding.mode {
+        reddington::workflow_loop::LoopMode::Parallel => LOOP_PARALLEL,
+        reddington::workflow_loop::LoopMode::Sequential => 1,
+    };
+    use futures_util::StreamExt as _;
+    let jobs: Vec<_> = slice
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let payload =
+                reddington::workflow_loop::item_payload(&binding, &claim.input, item, index, total);
+            loop_item_job(store.clone(), &binding, &vars, payload, index)
+        })
+        .collect();
+    let mut outcomes = futures_util::stream::iter(jobs).buffered(width);
+    while let Some((index, outcome, duration_ms)) = outcomes.next().await {
         match outcome {
             Ok(output) => results.push(reddington::workflow_loop::LoopItemResult {
                 index,
@@ -2923,6 +2936,7 @@ async fn run_loop_provider_claim(
         .await;
         let _ = preview;
     }
+    drop(outcomes);
     reddington::workflow_loop::finish_provider_loop(
         &claim.input,
         &binding,
@@ -2931,6 +2945,26 @@ async fn run_loop_provider_claim(
         results,
     )
     .map_err(|_| Failure::InvalidOutput)
+}
+
+/// How many items a parallel loop over model calls has in flight at once.
+const LOOP_PARALLEL: usize = 4;
+
+type LoopItemOutcome = (usize, std::result::Result<serde_json::Value, String>, u64);
+
+/// One item of a loop over model calls: its place, what it gave and how long it took.
+fn loop_item_job<'a>(
+    store: Store,
+    binding: &'a reddington::workflow_loop::LoopBinding,
+    vars: &'a std::collections::BTreeMap<String, String>,
+    payload: model::Payload,
+    index: usize,
+) -> std::pin::Pin<Box<dyn Future<Output = LoopItemOutcome> + Send + 'a>> {
+    Box::pin(async move {
+        let started = std::time::Instant::now();
+        let outcome = dispatch_loop_item(store, binding, vars, &payload).await;
+        (index, outcome, started.elapsed().as_millis() as u64)
+    })
 }
 
 async fn dispatch_loop_item(

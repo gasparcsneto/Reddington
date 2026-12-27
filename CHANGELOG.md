@@ -11,6 +11,16 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Fixes from a review of the whole codebase, part 6: real answers (Phase 68)
+- **Published chat and API answered with the caller's own prompt.** A published workflow that ends in an LLM, agent, crew, router or compare node writes its answer to `reply`, which the answer picker did not read; it fell through to `prompt`, the text the caller had sent. `/v1/chat/completions`, `/api/run/{slug}` and the `/app/{slug}` page now answer with `reply`, and never with `prompt`.
+- **`/v1/chat/completions` usage.** `usage` was always zero. It is the run's own record of its model calls (the figures its ceilings are judged by).
+- **`/v1/chat/completions` with `stream: true`.** The flag was ignored and the whole object returned, which a streaming client cannot read. It now gets `chat.completion.chunk` frames ending in `[DONE]`: an opening frame when the run is admitted, the answer when it ends, and a closing frame with `finish_reason` and `usage`. A run that fails sends an error frame, never an answer.
+- **Connector Check.** `POST /api/mcp-connectors/{id}/check` reported `healthy` whenever the form was filled in. It now asks the server for its tools: `healthy` means it answered (`tools` has the count), and a server that does not answer is `unhealthy` with the reason. The status line shows the answer.
+- **Parallel loops over model calls** ran one call at a time and reported `parallel`. They now run four at a time; results keep the order of the items (measured with a 0.6 s model and four items: 2.8 s sequential, 0.8 s parallel).
+- **System self-check.** The write check used a temporary table, which passes on a full disk or a read-only volume; it writes to the database file now. The node-registry check compared a constant with itself; it now checks that the engine reads every kind the Studio offers. A new check, `helper_scripts`, fails when the helper scripts are not where the binary looks for them (a binary moved without its `integrations` folder), and health reads `degraded` then.
+- **GPU rental whose create call has no clear answer.** A lost call or a provider error (HTTP 5xx) was reported like a refusal, as if nothing existed. It may have created an instance this server holds no id for and cannot destroy: the rental's error, the status line and the audit log now say so and name the label to look for in the provider's console. A plain refusal (4xx) reads as before.
+- No workflow schema change, no SQLite migration, no new dependency.
+
 ### Fixes from a review of the whole codebase, part 5: the engine and its data (Phase 67)
 - **Stopping.** With a Studio tab open (an event stream), the server never finished stopping after SIGTERM: it waited for the stream, a container runtime killed it after ten seconds, and its workers' leases stayed held. It now stops taking work at once and gives requests in hand five seconds.
 - **Code node and loops of code.** A script ran while holding the store's one lock, so every request and every worker waited for it (measured: an unrelated request waited 5.0 s behind a 5 s script). Scripts now run with the store free (measured after: 0.01 s).

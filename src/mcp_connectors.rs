@@ -140,6 +140,21 @@ pub struct ConnectorCheck {
     pub secret_configured: bool,
     pub issues: Vec<String>,
     pub last_check_ms: i64,
+    /// Whether the check asked the server itself. False when the
+    /// configuration already rules the connector out, and for a built-in one.
+    pub contacted: bool,
+    /// How many tools the server listed, when it answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<usize>,
+}
+
+/// What asking a connector's server for its tools gave: how many it listed,
+/// or why it did not answer.
+pub type Reached = std::result::Result<usize, String>;
+
+/// Whether a connector is configured well enough to be worth contacting.
+pub fn contactable(connector: &McpConnector) -> bool {
+    connector.transport != ConnectorTransport::Builtin && evaluate_health(connector).2
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -536,9 +551,37 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub fn check_mcp_connector(&mut self, id: &str, now: i64) -> Result<ConnectorCheck> {
+    /// Records a check. `reached` is what contacting the server gave, when
+    /// the configuration allowed trying: a connector is healthy only if its
+    /// server answered, not because its form is filled in.
+    pub fn check_mcp_connector(
+        &mut self,
+        id: &str,
+        reached: Option<Reached>,
+        now: i64,
+    ) -> Result<ConnectorCheck> {
         let connector = self.mcp_connector(id)?;
-        let (status, issues, ok) = evaluate_health(&connector);
+        let (mut status, mut issues, mut ok) = evaluate_health(&connector);
+        let contacted = reached.is_some() && ok;
+        let mut tools = None;
+        match reached.filter(|_| ok) {
+            Some(Ok(count)) => tools = Some(count),
+            Some(Err(reason)) => {
+                issues.push(format!("the server did not answer: {reason}"));
+                status = HealthStatus::Unhealthy;
+                ok = false;
+            }
+            None if ok && connector.transport == ConnectorTransport::Builtin => {
+                issues.push("built-in catalog entry: there is no server to contact".into());
+            }
+            None if ok => {
+                // Configured, and nobody asked the server: that is not known to be healthy.
+                status = HealthStatus::Unknown;
+                ok = false;
+                issues.push("the server was not contacted".into());
+            }
+            None => {}
+        }
         self.connection.execute(
             "UPDATE mcp_connectors SET health_status=?2,last_check_ms=?3,updated_ms=?3 WHERE id=?1",
             params![id, status.as_str(), now],
@@ -553,6 +596,8 @@ impl SqliteStore {
             secret_configured: connector.secret_configured,
             issues,
             last_check_ms: now,
+            contacted,
+            tools,
         })
     }
 }

@@ -114,8 +114,15 @@ fn studio_skills_and_mcp_connectors_round_trip_without_echoing_secrets() {
     let encoded = serde_json::to_string(&connector).unwrap();
     assert!(!encoded.contains("sk-"));
     assert!(!encoded.to_ascii_lowercase().contains("api_key="));
-    let checked = store.check_mcp_connector("files", 14).unwrap();
+    // Nobody asked the server: a filled-in form alone is not reported healthy.
+    let checked = store.check_mcp_connector("files", None, 14).unwrap();
     assert!(!checked.secret_configured || checked.secret_required);
+    assert!(!checked.ok && !checked.contacted);
+    // The server did not answer: unhealthy, with the reason.
+    let failed = store
+        .check_mcp_connector("files", Some(Err("transient: refused".into())), 15)
+        .unwrap();
+    assert!(failed.secret_required && !failed.secret_configured || !failed.ok);
     let listed = store
         .list_mcp_connectors(&ConnectorQuery {
             q: Some("files".into()),

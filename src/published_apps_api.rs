@@ -3,6 +3,7 @@ use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -10,8 +11,9 @@ use reddington::model::Error;
 use reddington::ports::ExecutionQueue;
 use reddington::published_apps::{
     ChatCompletionsRequest, PublishDraft, PublishedApp, RunAppResponse, authorize_published_app,
-    chat_payload, duration_ms, html_escape, normalize_run_payload, openai_completion,
-    openai_models, resolve_model_slug, run_output_value, terminal_state,
+    chat_payload, duration_ms, html_escape, normalize_run_payload, openai_chunk, openai_completion,
+    openai_models, openai_usage, resolve_model_slug, run_output_text, run_output_value,
+    terminal_state,
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -190,29 +192,139 @@ async fn wait_for_run(store: Store, run_id: i64) -> Result<reddington::model::Ru
     }
 }
 
+/// Admits a run for a published app. Returns its id and when it was asked for.
+async fn submit_app(
+    store: Store,
+    app: &PublishedApp,
+    input: reddington::model::Payload,
+    source: &'static str,
+) -> Result<(i64, i64), Error> {
+    let started = now_ms();
+    let app = app.clone();
+    let admission = db(store, move |store| {
+        store.submit_published_run_from(&app, input, started, source)
+    })
+    .await
+    .map_err(|error| error.0)?;
+    Ok((admission.run_id, started))
+}
+
+/// Waits for an admitted run and counts the invocation.
+async fn finish_app(
+    store: Store,
+    slug: String,
+    run_id: i64,
+) -> Result<(PublishedApp, reddington::model::RunView), Error> {
+    let run = wait_for_run(store.clone(), run_id).await?;
+    let updated = db(store, move |store| {
+        store.record_published_invocation(&slug, now_ms())
+    })
+    .await
+    .map_err(|error| error.0)?;
+    Ok((updated, run))
+}
+
 async fn invoke_app(
     store: Store,
     app: PublishedApp,
     input: reddington::model::Payload,
     source: &'static str,
 ) -> Result<(PublishedApp, reddington::model::RunView, i64), Error> {
-    let started = now_ms();
-    let slug = app.slug.clone();
-    let admission = {
-        let app = app.clone();
-        db(store.clone(), move |store| {
-            store.submit_published_run_from(&app, input, started, source)
-        })
-        .await
-        .map_err(|error| error.0)?
-    };
-    let run = wait_for_run(store.clone(), admission.run_id).await?;
-    let updated = db(store, move |store| {
-        store.record_published_invocation(&slug, now_ms())
-    })
-    .await
-    .map_err(|error| error.0)?;
+    let (run_id, started) = submit_app(store.clone(), &app, input, source).await?;
+    let (updated, run) = finish_app(store, app.slug.clone(), run_id).await?;
     Ok((updated, run, started))
+}
+
+/// What the run's model calls came to. A run whose record cannot be read counts as none.
+async fn run_spend(store: Store, run_id: i64) -> reddington::run_limits::Spent {
+    db(store, move |store| store.run_limits_view(run_id))
+        .await
+        .map(|view| view.spent)
+        .unwrap_or_default()
+}
+
+/// Why a run gave no completion, as an OpenAI error object.
+fn completion_failure(run: &reddington::model::RunView) -> (StatusCode, Value) {
+    let (status, kind, message) = if terminal_state(&run.state) {
+        (
+            StatusCode::BAD_GATEWAY,
+            "run_failed",
+            format!("run {} ended in {}", run.id, run.state),
+        )
+    } else {
+        (
+            StatusCode::GATEWAY_TIMEOUT,
+            "run_unfinished",
+            format!("run {} was still {} when the wait ended", run.id, run.state),
+        )
+    };
+    (
+        status,
+        json!({
+            "error": { "message": message, "type": "server_error", "code": kind },
+            "reddington_run_id": run.id,
+        }),
+    )
+}
+
+/// The answer to a client that asked for `stream: true`: server-sent
+/// `chat.completion.chunk` frames ending in `[DONE]`. The workflow's answer
+/// is its final output, so it arrives in one content frame when the run
+/// ends; the opening frame goes out as soon as the run is admitted.
+fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64) -> Response {
+    let (sender, receiver) = tokio::sync::mpsc::channel::<String>(8);
+    tokio::spawn(async move {
+        let frame = |delta: Value, finish: Option<&str>, usage: Option<Value>| {
+            openai_chunk(&app, run_id, started, delta, finish, usage).to_string()
+        };
+        if sender
+            .send(frame(
+                json!({"role": "assistant", "content": ""}),
+                None,
+                None,
+            ))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let frames = match finish_app(store.clone(), app.slug.clone(), run_id).await {
+            Ok((_, run)) if run.state == "succeeded" => {
+                let usage = openai_usage(&run_spend(store, run_id).await);
+                vec![
+                    frame(json!({"content": run_output_text(&run)}), None, None),
+                    frame(json!({}), Some("stop"), Some(usage)),
+                ]
+            }
+            // No completion: the client gets an error frame, never a stand-in answer.
+            Ok((_, run)) => vec![completion_failure(&run).1.to_string()],
+            Err(_) => vec![
+                json!({"error": {
+                    "message": "the run could not be read",
+                    "type": "server_error",
+                    "code": "run_unreadable",
+                }, "reddington_run_id": run_id})
+                .to_string(),
+            ],
+        };
+        for frame in frames {
+            if sender.send(frame).await.is_err() {
+                return;
+            }
+        }
+        let _ = sender.send("[DONE]".into()).await;
+    });
+    let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|data| {
+            (
+                Ok::<_, std::convert::Infallible>(SseEvent::default().data(data)),
+                receiver,
+            )
+        })
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 async fn run_published(
@@ -298,34 +410,24 @@ async fn chat_completions(
         Ok(payload) => payload,
         Err(error) => return crate::ApiError::from(error).into_response(),
     };
-    match invoke_app(store, app, payload, "api").await {
-        Ok((updated, run, started)) => {
+    // A run that is not admitted is refused as JSON, whichever form was asked for.
+    let (run_id, started) = match submit_app(store.clone(), &app, payload, "api").await {
+        Ok(admitted) => admitted,
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    };
+    if request.stream == Some(true) {
+        return completion_stream(store, app, run_id, started);
+    }
+    match finish_app(store.clone(), app.slug.clone(), run_id).await {
+        Ok((updated, run)) => {
             if run.state == "succeeded" {
-                return Json(openai_completion(&updated, &run, started)).into_response();
+                let spent = run_spend(store, run_id).await;
+                return Json(openai_completion(&updated, &run, started, &spent)).into_response();
             }
             // Anything else is no completion: a client reading `choices`
             // would take whatever stood there for the model's answer.
-            let (status, kind, message) = if terminal_state(&run.state) {
-                (
-                    StatusCode::BAD_GATEWAY,
-                    "run_failed",
-                    format!("run {} ended in {}", run.id, run.state),
-                )
-            } else {
-                (
-                    StatusCode::GATEWAY_TIMEOUT,
-                    "run_unfinished",
-                    format!("run {} was still {} when the wait ended", run.id, run.state),
-                )
-            };
-            (
-                status,
-                Json(json!({
-                    "error": { "message": message, "type": "server_error", "code": kind },
-                    "reddington_run_id": run.id,
-                })),
-            )
-                .into_response()
+            let (status, body) = completion_failure(&run);
+            (status, Json(body)).into_response()
         }
         Err(error) => crate::ApiError::from(error).into_response(),
     }

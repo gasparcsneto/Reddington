@@ -1011,7 +1011,27 @@ fn values(rental: &Rental) -> BTreeMap<&'static str, String> {
 
 /// Asks the provider for an instance and returns its id.
 pub async fn create(provider: &Provider, rental: &Rental) -> Result<String> {
-    let (status, body) = call(provider, &provider.manifest.create, &values(rental)).await?;
+    // Only a plain refusal means nothing was created. A call that was lost
+    // on the way, or a provider that failed while handling it, may have left
+    // an instance running that this server holds no id for and cannot
+    // destroy: the person has to be told to look.
+    let unknown = |what: String| {
+        Error::Invalid(format!(
+            "{what}: the provider may have created an instance all the same; look for `{}` in its console",
+            rental.label
+        ))
+    };
+    // A request that could not even be put together was never sent.
+    let prepared = request(provider, &provider.manifest.create, &values(rental))?;
+    let response = workflow_http::dispatch(&prepared)
+        .await
+        .map_err(|_| unknown("the create call got no answer".into()))?;
+    let (status, body) = (response.status, response.body_json_or_text);
+    if (500..600).contains(&status) {
+        return Err(unknown(format!(
+            "the provider failed while creating (HTTP {status})"
+        )));
+    }
     if !(200..300).contains(&status) {
         return Err(Error::Invalid(format!(
             "the provider refused to create an instance (HTTP {status})"

@@ -189,6 +189,7 @@ jobs:
           python3 tests/studio_phase64_review_security_smoke.py
           python3 tests/studio_phase66_honest_steps_smoke.py
           python3 tests/studio_phase67_engine_data_smoke.py
+          python3 tests/studio_phase68_real_answers_smoke.py
           python3 tests/model_provider_api_smoke.py
           python3 tests/session_api_smoke.py
           python3 tests/workspace_api_smoke.py

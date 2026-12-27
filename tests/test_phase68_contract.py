@@ -1,0 +1,72 @@
+"""Contract checks: answers that were made up are the real ones, or an honest "no"."""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path):
+    return (ROOT / path).read_text()
+
+
+class Phase68ContractTests(unittest.TestCase):
+    def test_a_published_run_answers_with_the_reply_never_the_prompt(self):
+        apps = read("src/published_apps.rs")
+        picker = apps[apps.index("fn preferred_text(output: &Payload) -> Option<String> {"):apps.index("pub fn run_output_value(")]
+        self.assertLess(picker.index('"reply",'), picker.index('"transformed",'))
+        self.assertNotIn('"prompt",', picker)
+
+    def test_usage_is_the_runs_record(self):
+        apps = read("src/published_apps.rs")
+        self.assertIn('"usage": openai_usage(spent),', apps)
+        self.assertNotIn('"prompt_tokens": 0,', apps)
+        self.assertIn("store.run_limits_view(run_id)", read("src/published_apps_api.rs"))
+
+    def test_stream_requests_get_a_stream(self):
+        api = read("src/published_apps_api.rs")
+        handler = api[api.index("async fn chat_completions("):api.index("async fn list_models(")]
+        # Admission is refused as JSON before any stream starts.
+        self.assertLess(handler.index("submit_app("), handler.index("if request.stream == Some(true) {"))
+        stream = api[api.index("fn completion_stream("):api.index("async fn run_published(")]
+        self.assertIn('"[DONE]"', stream)
+        self.assertIn("completion_failure(&run)", stream)
+        self.assertIn('"chat.completion.chunk"', read("src/published_apps.rs"))
+
+    def test_a_connector_is_healthy_only_if_its_server_answered(self):
+        store = read("src/mcp_connectors.rs")
+        self.assertIn("pub fn contactable(connector: &McpConnector) -> bool {", store)
+        self.assertIn('issues.push(format!("the server did not answer: {reason}"));', store)
+        self.assertIn("status = HealthStatus::Unknown;", store)
+        api = read("src/mcp_connectors_api.rs")
+        self.assertIn("Some(reach(&connector).await)", api)
+        self.assertIn("store.check_mcp_connector(&id, reached, now_ms())", api)
+        self.assertIn("the server answered with", read("web/editor.js"))
+
+    def test_parallel_loops_run_in_parallel(self):
+        main = read("src/main.rs")
+        self.assertIn("const LOOP_PARALLEL: usize = 4;", main)
+        self.assertIn("reddington::workflow_loop::LoopMode::Parallel => LOOP_PARALLEL,", main)
+        self.assertIn("futures_util::stream::iter(jobs).buffered(width)", main)
+
+    def test_the_self_check_checks(self):
+        system = read("src/studio_system.rs")
+        self.assertNotIn("CREATE TEMP TABLE", system)
+        self.assertNotIn("kinds.len() != 28", system)
+        self.assertIn("serde_json::from_value::<crate::model::NodeKind>", system)
+        self.assertIn('timed("helper_scripts", validate_helpers)', system)
+        self.assertIn("|| !missing_helpers().is_empty()", system)
+
+    def test_a_create_call_with_no_clear_answer_is_not_a_refusal(self):
+        rental = read("src/compute_rental.rs")
+        create = rental[rental.index("pub async fn create("):rental.index("/// Reads the instance's state.")]
+        self.assertIn("the provider may have created an instance all the same", create)
+        self.assertLess(create.index("if (500..600).contains(&status) {"), create.index("the provider refused to create an instance"))
+
+    def test_wiring(self):
+        self.assertIn("python3 tests/studio_phase68_real_answers_smoke.py", read(".github/workflows/phase-0.yml"))
+        self.assertIn("(Phase 68)", read("CHANGELOG.md"))
+        self.assertIn("## Phase 68", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()
