@@ -114,6 +114,13 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Metrics for a monitoring system (Phase 106)
+- `GET /api/system/metrics`: the numbers of System Health in the Prometheus text format (version 0.0.4), with the access of System Health. 19 families: runs by state, steps in the queue, workers, the dead-letter queue by status, model calls, tokens and estimated cost of workflow runs, what the guards did, live text held, database size, process memory and start time.
+- No label carries a name a user chose (workflow, workspace, provider), so the page does not grow with use; nothing on it is content, an address or the name of a variable.
+- System Health links to the page.
+- Fixed: the database size in System Health counted the database file only, which reads as one page (4096 bytes) while recent writes are still in the write-ahead log. It now counts the file and its log.
+- No schema or SQLite change.
+
 ### A keep count for run data (Phase 105)
 - `REDDINGTON_RETAIN_RUN_COUNT` (1 to 10,000,000, off by default): the runs that ended last, that many, keep their input and outputs. An older run is treated as a run past `REDDINGTON_RETAIN_RUN_DAYS` (Phase 100): it stays listed with its state, times and steps, loses what it carried, and can no longer be replayed.
 - With both set, a run loses its content at whichever comes first.
