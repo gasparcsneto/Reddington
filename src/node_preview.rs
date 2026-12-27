@@ -6,7 +6,10 @@ impl SqliteStore {
     /// Only use for operations confined to this connection, with no external
     /// side effects or nested transaction. The immediate transaction also
     /// excludes concurrent writers from independent worker connections.
-    pub(crate) fn preview_node<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+    pub(crate) fn preview_node<T>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         if !self.connection.is_autocommit() {
             return Err(Error::Conflict(
                 "cannot preview a node inside another transaction".into(),
