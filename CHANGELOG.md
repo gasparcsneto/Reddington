@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Keep inline media extraction previews out of the vault (Phase 93)
+- Inline media tests now use the same bounded extraction and redaction without saving a file or ingesting knowledge. Inline results are marked `preview_only`, with no reusable file id, attachment or image URL. Image preview metadata still requires a recognized MIME-matching header. Existing file-id tests, explicit uploads and workflow media execution remain unchanged.
+- Inline extraction runs off the shared store lock with at most two simultaneous previews. Excess calls are refused rather than queued. No schema change.
+
 ### Roll back cache and table inspector previews (Phase 92)
 - Cache and data-table node test routes now use a real SQL-only transaction, rolled back after computing the result (including on failure). No rows, cache invalidations, hit counts, expiry purges or auto-created tables persist from a preview. The response reports `test_mode: preview`; explicit `apply: true` retains the legacy live behavior. The inspector always asks for a preview. Workflows, CLI and direct table/cache operations remain unchanged. Media uploads are outside the SQL-only preview scope.
 

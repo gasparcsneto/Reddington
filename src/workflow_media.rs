@@ -206,8 +206,6 @@ pub fn apply_media(
             "vision payload requires a supported image header matching its MIME type".into(),
         ));
     }
-    let text = truncate(&file.extracted_text, binding.max_chars);
-    let records = records_from_file(&file);
     let mut ingested = Value::Null;
     let should_ingest = binding.mode == MediaMode::IngestKnowledge || binding.auto_ingest;
     if should_ingest && !planned {
@@ -215,8 +213,25 @@ pub fn apply_media(
             store.ingest_file_into_knowledge(&file, binding.knowledge_collection.as_deref())?,
         );
     }
+    media_payload(binding, input, &file, dimensions, ingested, planned)
+}
+
+fn media_payload(
+    binding: &MediaBinding,
+    input: &Payload,
+    file: &WorkspaceFile,
+    dimensions: Option<(u32, u32)>,
+    ingested: Value,
+    planned: bool,
+) -> Result<Payload> {
+    let text = truncate(&file.extracted_text, binding.max_chars);
+    let records = records_from_file(file);
+    let saved = !file.id.is_empty();
     let mut output = input.clone();
-    output.insert("file_id".into(), Value::String(file.id.clone()));
+    output.insert(
+        "file_id".into(),
+        if saved { json!(file.id) } else { Value::Null },
+    );
     output.insert("filename".into(), Value::String(file.filename.clone()));
     output.insert("kind".into(), Value::String(file.kind.clone()));
     output.insert("mime_type".into(), Value::String(file.mime_type.clone()));
@@ -225,7 +240,21 @@ pub fn apply_media(
     output.insert("meta".into(), file.extracted_meta.clone());
     output.insert(
         "vision_block".into(),
-        dimensions.map_or(Value::Null, |size| vision_block(&file, size)),
+        dimensions.map_or(Value::Null, |size| {
+            if saved {
+                vision_block(file, size)
+            } else {
+                json!({
+                    "type": "image_preview",
+                    "filename": file.filename,
+                    "mime_type": file.mime_type,
+                    "size_bytes": file.size_bytes,
+                    "width": size.0,
+                    "height": size.1,
+                    "image_validation": "header_only"
+                })
+            }
+        }),
     );
     output.insert("ingested_doc_id".into(), ingested);
     output.insert("media_mode".into(), json!(binding.mode.as_str()));
@@ -233,11 +262,14 @@ pub fn apply_media(
     if own_prompt {
         output.insert("prompt".into(), Value::String(text.clone()));
     }
-    if dimensions.is_some() {
+    if dimensions.is_some() && saved {
         output.insert(
             "attachments".into(),
             json!([{ "file_id": file.id, "kind": "image" }]),
         );
+    }
+    if !saved {
+        output.insert("preview_only".into(), Value::Bool(true));
     }
     if planned {
         output.insert("planned".into(), Value::Bool(true));
@@ -277,18 +309,17 @@ fn fit_media(output: &mut Payload, mode: MediaMode, own_prompt: bool) {
     }
 }
 
-pub fn test_media(
-    store: &mut SqliteStore,
-    request: &MediaTestRequest,
-) -> Result<MediaTestResponse> {
-    let started = Instant::now();
-    let binding = MediaBinding {
+fn test_binding(request: &MediaTestRequest) -> MediaBinding {
+    MediaBinding {
         file_id: request.file_id.clone(),
         mode: request.mode,
         max_chars: request.max_chars,
         knowledge_collection: request.knowledge_collection.clone(),
         auto_ingest: request.auto_ingest,
-    };
+    }
+}
+
+pub fn test_media_workspace(store: &SqliteStore, request: &MediaTestRequest) -> Result<String> {
     let workspace_id = if let Some(workspace_id) = request.workspace_id.as_deref() {
         crate::studio_workspaces::resolve_workspace_id(Some(workspace_id))?
     } else if let Some(file_id) = request.file_id.as_deref() {
@@ -296,38 +327,81 @@ pub fn test_media(
     } else {
         crate::studio_workspaces::resolve_workspace_id(None)?
     };
-    let result = if let Some(content) = request.content_base64.as_deref() {
-        let filename = request
-            .filename
-            .clone()
-            .unwrap_or_else(|| "inline.txt".into());
-        let uploaded =
-            store.upload_workspace_file_base64(&crate::workspace_files::UploadRequest {
-                workspace_id: Some(workspace_id.clone()),
-                filename,
-                mime_type: request.mime_type.clone(),
-                content_base64: content.to_owned(),
-            })?;
-        let mut binding = binding;
-        binding.file_id = Some(uploaded.file.id);
-        apply_media(store, &binding, &Payload::new(), &workspace_id, true)
-    } else {
-        apply_media(store, &binding, &Payload::new(), &workspace_id, true)
-    };
+    store.require_workspace(&workspace_id)?;
+    Ok(workspace_id)
+}
+
+/// An inline test only extracts and returns evidence. It has no stored file
+/// identity and cannot provide a reusable attachment or knowledge document.
+pub fn test_inline_media(
+    request: &MediaTestRequest,
+    workspace_id: &str,
+) -> Result<MediaTestResponse> {
+    let started = Instant::now();
+    let content = request
+        .content_base64
+        .as_deref()
+        .ok_or_else(|| Error::Invalid("inline media preview requires content".into()))?;
+    let (file, dimensions) = crate::workspace_files::preview_file_base64(
+        workspace_id,
+        request.filename.as_deref().unwrap_or("inline.txt"),
+        request.mime_type.as_deref(),
+        content,
+    )?;
+    let mut binding = test_binding(request);
+    binding.file_id = None;
+    let result = binding.validate().and_then(|()| {
+        if binding.mode == MediaMode::VisionPayload && dimensions.is_none() {
+            return Err(Error::Invalid(
+                "vision payload requires a supported image header matching its MIME type".into(),
+            ));
+        }
+        media_payload(
+            &binding,
+            &Payload::new(),
+            &file,
+            dimensions,
+            Value::Null,
+            true,
+        )
+    });
+    Ok(test_response(started, result))
+}
+
+fn test_response(started: Instant, result: Result<Payload>) -> MediaTestResponse {
     match result {
-        Ok(output) => Ok(MediaTestResponse {
+        Ok(output) => MediaTestResponse {
             ok: true,
             output: Value::Object(output),
             duration_ms: started.elapsed().as_millis() as u64,
             error: None,
-        }),
-        Err(error) => Ok(MediaTestResponse {
+        },
+        Err(error) => MediaTestResponse {
             ok: false,
             output: json!({}),
             duration_ms: started.elapsed().as_millis() as u64,
             error: Some(error.to_string()),
-        }),
+        },
     }
+}
+
+pub fn test_media(
+    store: &mut SqliteStore,
+    request: &MediaTestRequest,
+) -> Result<MediaTestResponse> {
+    let workspace_id = test_media_workspace(store, request)?;
+    if request.content_base64.is_some() {
+        return test_inline_media(request, &workspace_id);
+    }
+    let started = Instant::now();
+    let result = apply_media(
+        store,
+        &test_binding(request),
+        &Payload::new(),
+        &workspace_id,
+        true,
+    );
+    Ok(test_response(started, result))
 }
 
 pub fn planned_media_tx(
@@ -561,5 +635,35 @@ pub fn append_multimodal_text(prompt: String, extra: &str) -> String {
         extra.to_owned()
     } else {
         format!("{prompt}\n\n{extra}")
+    }
+}
+
+#[cfg(test)]
+mod inline_preview_tests {
+    use super::*;
+
+    #[test]
+    fn inline_vision_preview_has_no_downloadable_identity() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        png.extend_from_slice(&[0, 0, 0, 13]);
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&2u32.to_be_bytes());
+        png.extend_from_slice(&3u32.to_be_bytes());
+        png.extend_from_slice(&[8, 2, 0, 0, 0]);
+        let request: MediaTestRequest = serde_json::from_value(json!({
+            "filename": "preview.png",
+            "mime_type": "image/png",
+            "content_base64": crate::workspace_files::encode_base64(&png),
+            "mode": "vision_payload"
+        }))
+        .unwrap();
+        let result = test_inline_media(&request, "default").unwrap();
+        assert!(result.ok);
+        assert_eq!(result.output["preview_only"], true);
+        assert!(result.output["file_id"].is_null());
+        assert_eq!(result.output["vision_block"]["type"], "image_preview");
+        assert_eq!(result.output["vision_block"]["width"], 2);
+        assert!(result.output["vision_block"].get("image_url").is_none());
+        assert!(result.output.get("attachments").is_none());
     }
 }
