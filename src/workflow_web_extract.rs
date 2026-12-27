@@ -707,7 +707,6 @@ pub fn web_research_digest_template() -> crate::workflow_resilience::WorkflowTem
             {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"},"position":{"x":40,"y":150}},
             {"id":"reader","kind":"web_extract","web_extract":{
                 "url":"{{input.url}}",
-                "html_input":"<html><head><title>Reddington Research Note</title><meta name=\"description\" content=\"Offline digest fixture\"></head><body><article><h1>Research Digest</h1><p>Clean markdown from a web page feeds the knowledge base.</p><p><a href=\"https://example.com/docs\">Docs</a></p></article></body></html>",
                 "mode":"markdown",
                 "max_chars":12000,
                 "timeout_s":12,
@@ -726,8 +725,6 @@ pub fn web_research_digest_template() -> crate::workflow_resilience::WorkflowTem
                 "provider_chain":["llama-local"],
                 "prompt":"Summarize this research page: {{markdown}}"
             },
-            "pin_enabled":true,
-            "pinned_output":{"reply":"Digest: the page explains feeding clean markdown into the knowledge base.","model":"standard"},
             "position":{"x":760,"y":140}},
             {"id":"alert","kind":"notify","notify":{
                 "channel":"in_app",
@@ -748,7 +745,7 @@ pub fn web_research_digest_template() -> crate::workflow_resilience::WorkflowTem
     crate::workflow_resilience::WorkflowTemplate {
         id: "web-research-digest-agent".into(),
         name: "Web Research & Digest Agent".into(),
-        summary: "Extract a page as markdown, ingest it into the knowledge base, sanitize it, summarize with the model router, and notify.".into(),
+        summary: "Fetch the supplied input.url, extract markdown, ingest it into the knowledge base, sanitize it, summarize with a configured model router, and preview an in-app alert.".into(),
         schema_version: 25,
         workflow,
         supporting: Vec::new(),
@@ -759,6 +756,32 @@ pub fn web_research_digest_template() -> crate::workflow_resilience::WorkflowTem
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn research_templates_require_live_sources_and_model_calls() {
+        for template in [
+            web_research_digest_template(),
+            crate::workflow_data_table::web_research_crm_template(),
+        ] {
+            let reader = template
+                .workflow
+                .nodes
+                .iter()
+                .find_map(|node| node.web_extract.as_ref())
+                .unwrap();
+            assert_eq!(reader.url, "{{input.url}}");
+            assert!(reader.html_input.is_none());
+            let document = serde_json::to_value(&template.workflow).unwrap();
+            let router = document["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["kind"] == "router")
+                .unwrap();
+            assert_ne!(router["pin_enabled"], true);
+            assert!(router["pinned_output"].is_null());
+        }
+    }
 
     #[test]
     fn binding_defaults_and_rejects_secrets() {

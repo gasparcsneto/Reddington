@@ -242,8 +242,11 @@ def main():
             )
             created = instantiated["workflow"]["workflow"]
             assert created["schema_version"] == 25, created
-            _, digest = run_workflow(base, created["id"], {"url": "https://example.com"})
-            assert digest["state"] == "succeeded", digest
+            reader = next(node for node in created["nodes"] if node["id"] == "reader")
+            router = next(node for node in created["nodes"] if node["id"] == "digest")
+            assert reader["web_extract"]["url"] == "{{input.url}}" and not reader["web_extract"].get("html_input")
+            assert not router.get("pin_enabled") and not router.get("pinned_output")
+            # Phase 90's smoke exercises this actual live template against a local page and model.
 
             generated = call(
                 base,

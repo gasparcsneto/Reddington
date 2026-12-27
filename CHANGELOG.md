@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Use live sources in research templates (Phase 90)
+- Newly instantiated Web Research & Digest Agent and Web Research → Data Table CRM templates fetch the supplied `input.url` and call the configured model router instead of embedding fixed HTML or pinning a canned reply. Knowledge ingestion and CRM writes use actual fetched results; in-app alerts remain previews. Existing saved workflows are unchanged. No schema or dependency change.
+
 ### Rehearse package table definitions before importing (Phase 89)
 - Package dry-run and apply share a table creation plan using the same definition validation as the direct table API. Reject malformed lists, invalid names/descriptions/columns, duplicate table names and cumulative capacity overflow before writing any bundle workflow. Existing tables retain their columns and rows. This is prevalidation, not a single atomic transaction across all package data. No schema change.
 

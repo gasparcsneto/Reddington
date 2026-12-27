@@ -101,6 +101,8 @@ are not the result of a call carry `simulated: true`. Still open:
   it answers.
 - **Media node (Phase 88)**: `vision_payload` now requires a MIME-matching recognized raster header, while `extract_text` can still report metadata for an unrecognized file. Header-only validation is not decoding or inference. Model preparation omits unrecognized images with a notice. Since Phase 73 `parse_table` keeps rows rather than text when a file does not fit; the Docker image installs `pdftotext` since Phase 70.
 
+- **Web research templates (D-P3 fixed in Phase 90)**: new instances of both research templates use the supplied URL and configured model instead of fixed HTML and a pinned reply. The smoke uses local HTTP and model stand-ins; in-app notifications remain explicitly dry-run previews. Existing saved instances are not rewritten.
+
 ### Found by the review of the interface and not fixed
 
 - **Panels the node editor hides.** The redesign hides every panel of the older

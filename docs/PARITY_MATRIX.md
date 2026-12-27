@@ -57,7 +57,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Custom execution data, execution annotations, time saved | Missing | — | Searched `custom_data`, `time_saved` |
 | Workflow settings (error workflow, timezone, save options, timeout, order) | Partial | `src/model.rs`, `src/run_limits.rs`, `src/schedule_zone.rs` | Error workflow and run ceilings; a time zone per schedule (Phase 78), not one setting for the whole workflow, and `$now` is still UTC |
 | Tags, folders, favorites; convert selection to sub-workflow; canvas-only mode | Missing | — | Searched `folder`, `favorite`; tags exist only on prompts, skills, knowledge |
-| Templates; JSON export/import; import from URL | Partial | `src/workflow_resilience_api.rs`, `web/workflow-templates.js` | Built-in gallery and file export/import; no custom library, no import from URL |
+| Templates; JSON export/import; import from URL | Partial | `src/workflow_resilience_api.rs`, `web/workflow-templates.js` | Built-in gallery and file export/import; Phase 90 research templates fetch the supplied URL and call the configured router (`src/workflow_web_extract.rs`, `src/workflow_data_table.rs`); no custom library, no import from URL |
 | Packages for moving workflows between instances | Has | `src/studio_packages.rs`, `src/workspace_tables.rs` | `.reddington.json`, hash-checked, providers remapped on import; new table definitions and aggregate capacity rehearsed before writes (Phase 89), not transactional |
 | AI Workflow Builder | Has | `src/workflow_generate.rs` | Replace or patch from a prompt; offline planner as fallback |
 | n8n Assistant (edits, tests, troubleshoots) and self-healing workflows | Partial | `src/workflow_generate.rs` | Generation only; nothing runs tests or proposes fixes for failed runs |
@@ -290,7 +290,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Toolsets and presets | Partial | `src/agent_tools.rs` | `allowed_tools` per node or profile; no named sets |
 | Terminal, background processes, remote backends | Partial | `src/agent_tools.rs` | `shell_run`: foreground, local, 1–60 s, off by default |
 | File tools and LSP diagnostics | Partial | `src/agent_tools.rs` | list, read, write; no patch, search or diagnostics |
-| Web extract | Has | `src/workflow_web_extract.rs` | Also the agent tool `web_fetch` |
+| Web extract | Has | `src/workflow_web_extract.rs` | Also the agent tool `web_fetch`; Phase 90 removes hidden inline HTML and pinned model replies from both research templates |
 | Web search and its backends, `x_search`, browser tools, credential vault, computer use | Missing | — | Searched `web_search`, `browser`, `computer_use` |
 | Vision and video analysis | Partial | `src/workflow_media.rs` | Images with recognized MIME-matching raster headers reach multimodal model paths; no full decoder, no real provider capability check, no agent tool, no video |
 | Image and video generation, TTS, speech-to-text, voice mode | Missing | — | Searched `tts`, `image_gen`, `whisper` |

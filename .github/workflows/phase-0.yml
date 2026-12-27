@@ -214,6 +214,7 @@ jobs:
           python3 tests/studio_phase87_routine_memory_smoke.py
           python3 tests/studio_phase88_vision_readiness_smoke.py
           python3 tests/studio_phase89_package_tables_smoke.py
+          python3 tests/studio_phase90_live_research_templates_smoke.py
           python3 tests/model_provider_api_smoke.py
           python3 tests/session_api_smoke.py
           python3 tests/workspace_api_smoke.py
