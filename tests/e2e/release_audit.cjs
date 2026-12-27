@@ -432,16 +432,38 @@ async function audit(browser) {
     const resumed = await openStudio(browser, config.base, 'checkpoint')
     try {
       await resumed.locator('[data-studio-view="chat"]').click()
-      await explorerTab(resumed, 'Checkpoints')
+      // Hold the Audit response while switching tabs. It must not replace
+      // Checkpoints after its network request finally completes.
+      let releaseAudit
+      const auditGate = new Promise(resolve => { releaseAudit = resolve })
+      const auditPath = /\/api\/audit\?/
+      await resumed.route(auditPath, async route => {
+        await auditGate
+        await route.continue()
+      })
+      try {
+        const requested = resumed.waitForRequest(auditPath)
+        await resumed.locator('[data-rail-panel="system"]').click()
+        await requested
+        await resumed.getByRole('button', { name: 'Checkpoints', exact: true }).click()
+        const item = resumed.locator('.explorer-item[data-tab="checkpoints"][data-id="' + config.checkpoint + '"]')
+        await item.getByRole('button', { name: 'Handoff', exact: true }).waitFor({ state: 'visible' })
+      } finally {
+        releaseAudit()
+      }
+      await resumed.waitForLoadState('networkidle')
+      await resumed.unroute(auditPath)
       const item = resumed.locator('.explorer-item[data-tab="checkpoints"][data-id="' + config.checkpoint + '"]')
-      check(await item.getByRole('button', { name: 'Handoff', exact: true }).isVisible(), 'handoff is not labelled')
-      const dialog = resumed.waitForEvent('dialog')
-      const clicked = item.getByRole('button', { name: 'Resume', exact: true }).click()
-      const confirmation = await dialog
-      check(confirmation.message().includes('side effects'), 'missing continuation warning')
+      check(await item.getByRole('button', { name: 'Handoff', exact: true }).isVisible(), 'late audit replaced checkpoints')
       const admission = resumed.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/checkpoints/' + config.checkpoint + '/resume')
-      await confirmation.accept()
-      await clicked
+      await Promise.all([
+        (async () => {
+          const confirmation = await resumed.waitForEvent('dialog')
+          check(confirmation.message().includes('side effects'), 'missing continuation warning')
+          await confirmation.accept()
+        })(),
+        item.getByRole('button', { name: 'Resume', exact: true }).click(),
+      ])
       const response = await admission
       check(response.status() === 202, 'continuation not admitted')
       const runId = (await response.json()).run_id

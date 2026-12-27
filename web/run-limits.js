@@ -1,15 +1,17 @@
-// Run ceilings of the open workflow: model tokens, estimated model cost and
-// step executions. A run that reaches one is stopped, and says which.
+// Run ceilings of the open workflow: model tokens, estimated model cost,
+// step executions and time. A run that reaches one is stopped, and says which.
 
 const FIELDS = [
   { key: 'max_tokens', id: 'run-limit-tokens', whole: true, label: 'Max tokens' },
   { key: 'max_cost_usd', id: 'run-limit-cost', whole: false, label: 'Max cost' },
   { key: 'max_steps', id: 'run-limit-steps', whole: true, label: 'Max steps' },
+  { key: 'max_seconds', id: 'run-limit-seconds', whole: true, label: 'Max seconds' },
 ]
 const STOPPED = {
   run_limit_tokens: 'token ceiling',
   run_limit_cost: 'cost ceiling',
   run_limit_steps: 'step ceiling',
+  run_limit_time: 'time ceiling',
 }
 
 export function ceilingOf(run) {
@@ -17,7 +19,14 @@ export function ceilingOf(run) {
   return step ? STOPPED[step.failure] : null
 }
 
-export function describeSpend(view) {
+// How long a run has taken, in whole seconds: until it ended, or until now.
+export function secondsOf(run, now = Date.now()) {
+  if (!Number.isFinite(run?.created_ms)) return null
+  const end = Number.isFinite(run.finished_ms) ? run.finished_ms : now
+  return Math.max(0, Math.round((end - run.created_ms) / 1000))
+}
+
+export function describeSpend(view, run) {
   const spent = view?.spent ?? {}
   const limits = view?.limits ?? {}
   const of = (used, max) => (max === undefined || max === null ? String(used) : used + ' of ' + max)
@@ -26,6 +35,7 @@ export function describeSpend(view) {
     '$' + of((spent.cost_usd ?? 0).toFixed(4), limits.max_cost_usd),
     of(spent.steps ?? 0, limits.max_steps) + ' steps',
     (spent.model_calls ?? 0) + ' model calls',
+    ...(secondsOf(run) === null ? [] : [of(secondsOf(run), limits.max_seconds) + ' s']),
   ].join(' · ')
 }
 
@@ -42,7 +52,7 @@ export function runLimits({ request, getWorkflow, markDirty }) {
     }
   }
 
-  // Reads the three inputs. An empty input is no ceiling; anything else must be a valid one.
+  // Reads the four inputs. An empty input is no ceiling; anything else must be a valid one.
   function read() {
     const limits = {}
     for (const field of FIELDS) {
@@ -86,7 +96,7 @@ export function runLimits({ request, getWorkflow, markDirty }) {
     if (!ceiling && !limited) return
     try {
       const view = await request('/api/runs/' + encodeURIComponent(run.id) + '/limits', undefined, 'GET')
-      if (pill.textContent.startsWith('#' + run.id + ' ')) pill.title = describeSpend(view)
+      if (pill.textContent.startsWith('#' + run.id + ' ')) pill.title = describeSpend(view, run)
     } catch {
       // The pill already names the ceiling; the spend is a detail.
     }
