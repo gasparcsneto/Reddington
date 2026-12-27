@@ -14,6 +14,7 @@ mod integrations_hub_api;
 mod mcp_catalog;
 mod mcp_connectors_api;
 mod mcp_preview;
+mod mcp_server_api;
 mod mcp_workflow;
 mod memory_semantic_api;
 mod memory_sharing_api;
@@ -296,6 +297,7 @@ fn inbound_path(path: &str) -> bool {
     path.starts_with("/api/webhooks/")
         || path.starts_with("/hooks/routines/")
         || path.starts_with("/api/run/")
+        || path.starts_with("/mcp/")
         || path.starts_with("/app/")
         || (path.starts_with("/api/channels/") && path.ends_with("/inbound"))
         || matches!(
@@ -1646,6 +1648,7 @@ fn app(
         .merge(workflow_webhook_http::delivery_routes(webhooks))
         .merge(workspace_api::webhook_routes())
         .merge(published_apps_api::public_routes())
+        .merge(mcp_server_api::public_routes())
         .merge(studio_triggers_api::public_routes())
         .merge(channel_gateways_api::public_routes())
         .merge(integrations_hub_api::public_routes());
@@ -1685,6 +1688,7 @@ fn app(
         .merge(workspace_vars_api::routes())
         .merge(workspace_knowledge_api::routes())
         .merge(published_apps_api::management_routes())
+        .merge(mcp_server_api::management_routes())
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
         .merge(workflow_code_api::routes())
@@ -3970,6 +3974,7 @@ mod tests {
             "/api/webhooks/local/v1/abc",
             "/hooks/routines/daily",
             "/api/run/my-app",
+            "/mcp/my-app",
             "/app/my-app",
             "/app-runner.js",
             "/v1/chat/completions",
@@ -3992,6 +3997,9 @@ mod tests {
             "/api/files/upload",
             "/api/webhooks",
             "/application",
+            // Every published workflow at once is the Studio's own API.
+            "/mcp",
+            "/mcpx/my-app",
         ] {
             assert!(!inbound_path(path), "{path}");
         }
