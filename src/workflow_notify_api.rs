@@ -49,9 +49,16 @@ async fn test_notify(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(request): Json<NotifyTestRequest>,
+    RawQuery(query): RawQuery,
+    Json(mut request): Json<NotifyTestRequest>,
 ) -> ApiResult<Json<NotifyResult>> {
     operator(&access, &identity)?;
+    // The Studio names the workspace in the address. Without this the request
+    // acted on the default workspace, whichever one was open.
+    if request.workspace_id.is_none() {
+        request.workspace_id =
+            crate::studio_live_api::query_value(query.as_deref(), "workspace_id");
+    }
     let prepared = {
         let request_for_prepare = request.clone();
         db(store.clone(), move |store| {

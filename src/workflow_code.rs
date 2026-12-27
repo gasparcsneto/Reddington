@@ -333,7 +333,14 @@ fn invoke_sandbox(request: Value) -> Result<SandboxReply> {
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_TIMEOUT_MS)
         .clamp(100, MAX_TIMEOUT_MS);
-    let mut child = Command::new("python3")
+    // The script gets none of the server's environment: that is where the
+    // keys of every provider and credential profile live.
+    let mut command = Command::new("python3");
+    command.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    let mut child = command
         .args(["-I", "-S", "-c", SANDBOX])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -1,8 +1,10 @@
 services:
   reddington:
     build: .
+    # Published on this machine only. Without sign-in the Studio obeys whoever
+    # can reach it: to open it to a network, set REDDINGTON_AUTH_FILE first.
     ports:
-      - "3217:3217"
+      - "127.0.0.1:3217:3217"
     environment:
       REDDINGTON_ADDR: 0.0.0.0:3217
       REDDINGTON_CONTAINER: "1"
@@ -18,7 +20,7 @@ services:
     image: ollama/ollama:latest
     profiles: ["local-ai"]
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama-data:/root/.ollama
 

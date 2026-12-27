@@ -12,6 +12,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# The server starts this helper in isolated mode, which leaves its own folder
+# off the import path.
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from net_guard import send_fixed  # noqa: E402
+
 MAX_REPLY = 65_536
 
 
@@ -76,7 +81,7 @@ def main():
         token_url, data=urllib.parse.urlencode(form).encode(), headers=headers, method="POST"
     )
     try:
-        with urllib.request.urlopen(outbound, timeout=15) as response:
+        with send_fixed(outbound, 15) as response:
             raw = response.read(MAX_REPLY)
     except urllib.error.HTTPError as error:
         # The provider's error code is safe to show; its body may echo secrets.

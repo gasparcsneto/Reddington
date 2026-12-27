@@ -451,3 +451,24 @@ CI runs the smoke twice: as the runner's user with `REDDINGTON_HARNESS_REQUIRE=n
 - Editors can run a harness and answer its requests; there is no per-person rule.
 
 **Measured.** Nothing was timed: the stand-in answers at once, so turn and start times here say nothing about a real harness. A turn adds one sandbox lock, one row update and one process start.
+
+## 14. What the whole-codebase review changed, and what it left (Phases 63 and 64)
+
+Fixed, with a test for each: see `CHANGELOG.md` under Phase 63 (runtime) and Phase 64 (security). The points below are the ones that change what this document claims.
+
+- **The code node is not an operating-system sandbox.** It is a Python process with an empty environment in which the script is checked before it runs, sees only copies of seven modules, and in which the interpreter refuses files, processes, the network and imports (`studio/code_sandbox.py`). Each of the three was tested alone. A flaw in CPython itself, or a way out that none of the three anticipates, would give the script the rights of the server's user. Running code nodes in the per-session sandbox of section 10 would close that; it is not done.
+- **File tools and links.** A link is refused when what it points at is outside the session's folder or does not exist. The check and the write are still two steps: a process running in the same sandbox at the same moment could swap a folder for a link between them. Closing that needs `openat`-style calls that the standard library does not offer; it would take a small dependency, which is the owner's decision.
+- **Outbound addresses.** The `http` and `web_extract` helpers connect to the address they checked. Through an HTTP proxy the proxy resolves the name, so there the check is the one made on the name before the request. MCP servers over HTTP are reached at whatever address their owner configured.
+
+Open, found by the review and not yet fixed:
+
+| Finding | Why it is open |
+| --- | --- |
+| Attachments named by file id in a workflow run are read from any workspace | Needs the run's workspace passed to the model, agent and router steps; chat is fixed |
+| A credential profile's `base_url` is not compared with the address of the request that uses it | A node's author chooses both; a mismatch should at least be a warning in the editor |
+| Installing an MCP preset that runs over stdio starts `npx -y <package>` at once | Should install without starting, and pin a version |
+| An unconfirmed GPU rental creation is booked as failed at no cost | Needs an "unconfirmed" state that counts against the ceilings |
+| A harness's output is searched for secret values chunk by chunk | A value split across two chunks is not hidden; needs a rolling window |
+| Python code nodes run while the store lock is held | A slow script delays every other request for up to its timeout |
+| Workspace bundle and package imports are not atomic | A failed import can leave part of itself behind |
+

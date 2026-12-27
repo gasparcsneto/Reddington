@@ -210,18 +210,33 @@ fn parse_host(url: &str) -> Result<(String, String)> {
 fn private_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(addr) => {
+            let [a, b, ..] = addr.octets();
             addr.is_loopback()
                 || addr.is_private()
                 || addr.is_link_local()
                 || addr.is_unspecified()
                 || addr.is_broadcast()
-                || addr.octets()[0] == 169 && addr.octets()[1] == 254
+                || addr.is_multicast()
+                // Carrier-grade NAT: the metadata service of some clouds, and tailnets.
+                || (a == 100 && (64..128).contains(&b))
+                || a == 0
+                || a >= 240
         }
         IpAddr::V6(addr) => {
+            // An IPv4 address written inside an IPv6 one is judged as IPv4.
+            if let Some(inner) = addr.to_ipv4_mapped() {
+                return private_ip(IpAddr::V4(inner));
+            }
+            let parts = addr.segments();
+            if parts[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let low = (u32::from(parts[6]) << 16) | u32::from(parts[7]);
+                return private_ip(IpAddr::V4(low.into()));
+            }
             addr.is_loopback()
                 || addr.is_unique_local()
                 || addr.is_unicast_link_local()
                 || addr.is_unspecified()
+                || addr.is_multicast()
         }
     }
 }
@@ -592,5 +607,30 @@ mod tests {
         config.allow_private_hosts = false;
         config.url = "http://127.0.0.1:9/status".into();
         assert!(resolve_request(&config, &BTreeMap::new(), &Payload::new()).is_err());
+    }
+
+    #[test]
+    fn shared_and_wrapped_addresses_are_private() {
+        for host in [
+            "100.64.0.1",
+            "100.100.100.200",
+            "100.127.255.254",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.8",
+            "64:ff9b::a9fe:a9fe",
+            "0.0.0.0",
+            "224.0.0.1",
+            "ff02::1",
+        ] {
+            assert!(host_is_private(host), "{host}");
+        }
+        for host in [
+            "100.63.255.255",
+            "100.128.0.1",
+            "93.184.216.34",
+            "2606:4700::1111",
+        ] {
+            assert!(!host_is_private(host), "{host}");
+        }
     }
 }

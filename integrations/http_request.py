@@ -4,15 +4,18 @@ The helper reads a JSON request from stdin. Bearer tokens are taken only from
 the named environment variable and are never written to stdout or stderr.
 """
 
-import ipaddress
 import json
 import os
-import socket
 import sys
 import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
+
+# The server starts this helper in isolated mode, which leaves its own folder
+# off the import path.
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from net_guard import guarded_opener, origin, private_host  # noqa: E402
 
 MAX_REQUEST = 65_536
 MAX_RESPONSE = 32_768
@@ -30,40 +33,6 @@ def fail(message):
     json.dump({"ok_helper": False, "error": message}, sys.stdout)
     sys.stdout.write("\n")
     return 1
-
-
-def private_host(host):
-    lowered = host.lower().strip("[]")
-    if lowered in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
-        return True
-    try:
-        address = ipaddress.ip_address(lowered)
-        return (
-            address.is_loopback
-            or address.is_private
-            or address.is_link_local
-            or address.is_unspecified
-        )
-    except ValueError:
-        pass
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except OSError:
-        return False
-    for info in infos:
-        ip = info[4][0]
-        try:
-            address = ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        if (
-            address.is_loopback
-            or address.is_private
-            or address.is_link_local
-            or address.is_unspecified
-        ):
-            return True
-    return False
 
 
 def redact_headers(headers):
@@ -128,10 +97,7 @@ class Redirects(urllib.request.HTTPRedirectHandler):
         if not self.allow_private and private_host(target.hostname):
             raise urllib.error.URLError("redirect to a private or loopback host")
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
-        origin = urlparse(req.full_url)
-        if redirected is not None and (target.scheme, target.hostname, target.port) != (
-            origin.scheme, origin.hostname, origin.port
-        ):
+        if redirected is not None and origin(newurl) != origin(req.full_url):
             for store in (redirected.headers, redirected.unredirected_hdrs):
                 for name in [name for name in store if name.lower() in self.secret_headers]:
                     del store[name]
@@ -202,7 +168,7 @@ def main():
     started = time.monotonic()
     http_request = urllib.request.Request(url, data=data, headers=outbound, method=method)
     try:
-        opener = urllib.request.build_opener(Redirects(secret_headers, allow_private))
+        opener = guarded_opener(Redirects(secret_headers, allow_private), allow_private=allow_private)
         with opener.open(http_request, timeout=timeout_ms / 1000) as response:
             payload = response.read(max_response + 1)
             status = response.status

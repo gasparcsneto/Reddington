@@ -1,7 +1,7 @@
 //! HTTP admission for web_extract node dry-runs.
 use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db};
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use reddington::model::Error;
@@ -31,9 +31,16 @@ async fn test_web_extract(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(request): Json<WebExtractTestRequest>,
+    RawQuery(query): RawQuery,
+    Json(mut request): Json<WebExtractTestRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     operator(&access, &identity)?;
+    // The Studio names the workspace in the address. Without this the request
+    // acted on the default workspace, whichever one was open.
+    if request.workspace_id.is_none() {
+        request.workspace_id =
+            crate::studio_live_api::query_value(query.as_deref(), "workspace_id");
+    }
     let started = Instant::now();
     let prepared = {
         let request_for_prepare = request.clone();

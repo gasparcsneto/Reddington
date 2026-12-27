@@ -49,7 +49,6 @@ pub fn routes() -> Router<Store> {
             "/api/integrations/oauth",
             get(oauth_list).post(oauth_create).layer(small()),
         )
-        .route("/api/integrations/oauth/callback", get(oauth_callback))
         .route(
             "/api/integrations/oauth/{id}",
             get(oauth_read).delete(oauth_remove),
@@ -527,6 +526,14 @@ async fn oauth_authorize(
 
 /// The provider redirects the operator's browser here. The unguessable
 /// `state` issued by `authorize` is what ties the code to a connection.
+/// Where the provider sends the browser back. It arrives as a plain page
+/// load, without the Studio's session, so it cannot sit behind sign-in: what
+/// admits it is the one-time `state` that only the browser which started the
+/// authorization was given.
+pub fn public_routes() -> Router<Store> {
+    Router::new().route("/api/integrations/oauth/callback", get(oauth_callback))
+}
+
 async fn oauth_callback(RawQuery(query): RawQuery) -> (StatusCode, Html<String>) {
     let page = |status: StatusCode, title: &str, detail: &str| {
         let escape = |text: &str| {

@@ -7,15 +7,18 @@ never accepted in the request and never written to stdout or stderr.
 
 from html.parser import HTMLParser
 from html import unescape
-import ipaddress
 import json
 import os
-import socket
 import sys
 import time
 import urllib.error
 import urllib.request
 from urllib.parse import urljoin, urlparse
+
+# The server starts this helper in isolated mode, which leaves its own folder
+# off the import path.
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from net_guard import guarded_opener, origin, private_host  # noqa: E402
 
 MAX_REQUEST = 262_144
 MAX_HTML = 524_288
@@ -38,41 +41,6 @@ def fail(message):
 
 def allow_local():
     return os.environ.get("REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT", "").strip() in {"1", "true", "yes"}
-
-
-def private_host(host):
-    lowered = (host or "").lower().strip("[]")
-    if lowered in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
-        return True
-    try:
-        address = ipaddress.ip_address(lowered)
-        return _private_address(address)
-    except ValueError:
-        pass
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except OSError:
-        return False
-    for info in infos:
-        ip = info[4][0]
-        try:
-            address = ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        if _private_address(address):
-            return True
-    return False
-
-
-def _private_address(address):
-    return (
-        address.is_loopback
-        or address.is_private
-        or address.is_link_local
-        or address.is_unspecified
-        or address.is_multicast
-        or address.is_reserved
-    )
 
 
 def enforce_url(url):
@@ -122,10 +90,13 @@ def credential_headers(spec):
 
 def fetch_html(url, timeout_s, extra_headers=None):
     current = enforce_url(url)
-    opener = urllib.request.build_opener(_NoRedirect)
+    first = origin(current)
+    opener = guarded_opener(_NoRedirect, allow_private=allow_local())
     for _ in range(4):
         headers = {"User-Agent": "ReddingtonWebExtract/0.1", "Accept": "text/html,application/xhtml+xml"}
-        if extra_headers:
+        # The credential belongs to the site that was asked for. A redirect to
+        # another one is followed without it.
+        if extra_headers and origin(current) == first:
             headers.update(extra_headers)
         request = urllib.request.Request(
             current,

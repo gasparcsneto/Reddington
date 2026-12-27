@@ -441,6 +441,16 @@ fn collect_file_ids(input: &Payload) -> Vec<String> {
 }
 
 pub fn multimodal_context(store: &SqliteStore, input: &Payload) -> (String, Vec<String>) {
+    multimodal_context_in(store, input, None)
+}
+
+/// As `multimodal_context`, reading only files of the named workspace: a file
+/// id from another workspace is passed over as if it did not exist.
+pub fn multimodal_context_in(
+    store: &SqliteStore,
+    input: &Payload,
+    workspace_id: Option<&str>,
+) -> (String, Vec<String>) {
     let mut texts = Vec::new();
     let mut images = Vec::new();
     let media_text = input.get("text").and_then(Value::as_str).unwrap_or("");
@@ -450,7 +460,7 @@ pub fn multimodal_context(store: &SqliteStore, input: &Payload) -> (String, Vec<
         texts.push(media_text.to_owned());
     }
     for file_id in collect_file_ids(input) {
-        if let Ok(file) = store.workspace_file(&file_id, None) {
+        if let Ok(file) = store.workspace_file(&file_id, workspace_id) {
             if file.kind == "image" {
                 if let Ok(uri) = store.workspace_file_data_uri(&file.id, Some(&file.workspace_id)) {
                     images.push(uri);

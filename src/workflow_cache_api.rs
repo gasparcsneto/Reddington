@@ -99,9 +99,16 @@ async fn test_cache(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(request): Json<CacheTestRequest>,
+    RawQuery(query): RawQuery,
+    Json(mut request): Json<CacheTestRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     operator(&access, &identity)?;
+    // The Studio names the workspace in the address. Without this the request
+    // acted on the default workspace, whichever one was open.
+    if request.workspace_id.is_none() {
+        request.workspace_id =
+            crate::studio_live_api::query_value(query.as_deref(), "workspace_id");
+    }
     Ok(Json(
         db(store, move |store| {
             store
@@ -128,9 +135,16 @@ async fn clear_cache(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(request): Json<CacheClearRequest>,
+    RawQuery(query): RawQuery,
+    Json(mut request): Json<CacheClearRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     operator(&access, &identity)?;
+    // The Studio names the workspace in the address. Without this the request
+    // acted on the default workspace, whichever one was open.
+    if request.workspace_id.is_none() {
+        request.workspace_id =
+            crate::studio_live_api::query_value(query.as_deref(), "workspace_id");
+    }
     let deleted = db(store, move |store| {
         store.clear_cache(
             request.workspace_id.as_deref(),

@@ -270,6 +270,21 @@ pub fn snapshot() -> Value {
     })
 }
 
+/// The warning to print when the server listens beyond this machine with
+/// sign-in off. That only happens in a container, where the address has to be
+/// the wildcard for the port to be published at all. Without sign-in the
+/// Studio obeys every request that names `localhost` as its host, and anyone
+/// who can reach the port can write that name: what keeps others out is
+/// publishing the port on 127.0.0.1, as `docker-compose.yml` does.
+pub fn open_without_sign_in(
+    address: std::net::SocketAddr,
+    signed_in: bool,
+) -> Option<&'static str> {
+    (!signed_in && !address.ip().is_loopback()).then_some(
+        "listening on every interface without sign-in: anyone who can reach this port controls the Studio. Publish it on 127.0.0.1 only (as docker-compose.yml does) or set REDDINGTON_AUTH_FILE",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +418,16 @@ mod tests {
             counted(Counter::JanitorPasses),
             snapshot["counters"]["janitor_passes"]
         );
+    }
+
+    #[test]
+    fn an_open_address_without_sign_in_is_warned_about() {
+        let local: std::net::SocketAddr = "127.0.0.1:3217".parse().unwrap();
+        let local6: std::net::SocketAddr = "[::1]:3217".parse().unwrap();
+        let open: std::net::SocketAddr = "0.0.0.0:3217".parse().unwrap();
+        assert!(open_without_sign_in(local, false).is_none());
+        assert!(open_without_sign_in(local6, false).is_none());
+        assert!(open_without_sign_in(open, true).is_none());
+        assert!(open_without_sign_in(open, false).is_some());
     }
 }

@@ -107,9 +107,16 @@ async fn create_table(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(request): Json<CreateTableRequest>,
+    RawQuery(query): RawQuery,
+    Json(mut request): Json<CreateTableRequest>,
 ) -> ApiResult<(StatusCode, Json<WorkspaceTable>)> {
     operator(&access, &identity)?;
+    // The Studio names the workspace in the address. Without this the request
+    // acted on the default workspace, whichever one was open.
+    if request.workspace_id.is_none() {
+        request.workspace_id =
+            crate::studio_live_api::query_value(query.as_deref(), "workspace_id");
+    }
     let table = db(store, move |store| store.create_workspace_table(&request)).await?;
     Ok((StatusCode::CREATED, Json(table)))
 }

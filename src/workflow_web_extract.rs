@@ -193,6 +193,8 @@ pub struct WebExtractTestRequest {
     pub knowledge_collection: String,
     #[serde(default)]
     pub input: Option<Payload>,
+    #[serde(default)]
+    pub credential_profile_id: Option<String>,
 }
 
 impl WebExtractTestRequest {
@@ -206,7 +208,7 @@ impl WebExtractTestRequest {
             timeout_s: self.timeout_s,
             auto_ingest_knowledge: self.auto_ingest_knowledge,
             knowledge_collection: self.knowledge_collection.clone(),
-            credential_profile_id: None,
+            credential_profile_id: self.credential_profile_id.clone(),
         }
     }
 }
@@ -579,7 +581,14 @@ impl SqliteStore {
             ));
         }
         let input = request.input.clone().unwrap_or_default();
-        resolve_binding(&binding, &BTreeMap::new(), &input)
+        let mut prepared = resolve_binding(&binding, &BTreeMap::new(), &input)?;
+        // The test sends what the node will: with the profile selected in the editor.
+        if let Some(profile_id) = binding.credential_profile_id.as_deref() {
+            let workspace_id =
+                crate::studio_workspaces::resolve_workspace_id(request.workspace_id.as_deref())?;
+            prepared.credential_auth = Some(self.credential_auth_spec(&workspace_id, profile_id)?);
+        }
+        Ok(prepared)
     }
 
     pub fn finish_web_extract_test(

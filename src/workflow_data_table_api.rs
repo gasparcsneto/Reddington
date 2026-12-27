@@ -1,7 +1,7 @@
 //! HTTP admission for data_table node dry-runs.
 use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db};
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use reddington::model::Error;
@@ -31,9 +31,16 @@ async fn test_data_table(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(request): Json<DataTableTestRequest>,
+    RawQuery(query): RawQuery,
+    Json(mut request): Json<DataTableTestRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     operator(&access, &identity)?;
+    // The Studio names the workspace in the address. Without this the request
+    // acted on the default workspace, whichever one was open.
+    if request.workspace_id.is_none() {
+        request.workspace_id =
+            crate::studio_live_api::query_value(query.as_deref(), "workspace_id");
+    }
     let started = Instant::now();
     match db(store, move |store| store.test_data_table_node(&request)).await {
         Ok(output) => {

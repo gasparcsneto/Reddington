@@ -11,11 +11,17 @@ import time
 import urllib.error
 import urllib.request
 
+# The server starts this helper in isolated mode, which leaves its own folder
+# off the import path.
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from net_guard import send_fixed  # noqa: E402
+
 MAX_REQUEST = 262_144
 MAX_RESPONSE = 32_768
 MAX_TEXT = 32_768
 MAX_IMAGES = 4
 MAX_STREAM_BYTES = 1_048_576
+MAX_LINE = 65_536
 MAX_STREAM_MS = 300_000
 
 
@@ -31,8 +37,9 @@ def stream_completion(http_request, timeout_ms):
     parts = []
     size = 0
     consumed = 0
+    finished = False
     try:
-        with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
+        with send_fixed(http_request, timeout_ms / 1000) as response:
             if "text/event-stream" not in (response.headers.get("Content-Type") or ""):
                 payload = response.read(MAX_RESPONSE + 1)
                 if len(payload) > MAX_RESPONSE:
@@ -47,19 +54,35 @@ def stream_completion(http_request, timeout_ms):
                     emit({"delta": text})
                 emit({"ok": True, "text": text})
                 return 0
-            for raw in response:
+            while True:
+                # One line at a time and never more than a line's worth: a
+                # stream without line breaks is not read into memory whole.
+                raw = response.readline(MAX_LINE + 1)
+                if not raw:
+                    break
                 consumed += len(raw)
-                if consumed > MAX_STREAM_BYTES or time.monotonic() > deadline:
+                if len(raw) > MAX_LINE or consumed > MAX_STREAM_BYTES or time.monotonic() > deadline:
                     return fail("provider stream exceeds its bounds")
                 line = raw.decode("utf-8", "replace").strip()
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    finished = True
                     break
                 try:
-                    delta = json.loads(data)["choices"][0].get("delta", {}).get("content")
-                except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError):
+                    frame = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(frame, dict) and frame.get("error"):
+                    # Sent in place of the rest of the answer. What came
+                    # before it is half an answer, not a result.
+                    return fail("provider reported an error while answering")
+                try:
+                    choice = frame["choices"][0]
+                    delta = choice.get("delta", {}).get("content")
+                    finished = finished or choice.get("finish_reason") is not None
+                except (KeyError, IndexError, TypeError, AttributeError):
                     continue
                 if not isinstance(delta, str) or not delta:
                     continue
@@ -72,6 +95,8 @@ def stream_completion(http_request, timeout_ms):
         return fail(f"provider returned HTTP {error.code}")
     except Exception:
         return fail("provider request failed")
+    if not finished:
+        return fail("provider stream ended before the answer was complete")
     emit({"ok": True, "text": "".join(parts)})
     return 0
 
@@ -143,7 +168,7 @@ def main():
     if stream:
         return stream_completion(http_request, timeout_ms)
     try:
-        with urllib.request.urlopen(http_request, timeout=timeout_ms / 1000) as response:
+        with send_fixed(http_request, timeout_ms / 1000) as response:
             payload = response.read(MAX_RESPONSE + 1)
     except urllib.error.HTTPError as error:
         return fail(f"provider returned HTTP {error.code}")
