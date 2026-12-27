@@ -37,7 +37,7 @@ pub struct Described {
     pub about: &'static str,
 }
 
-pub const CATALOG: [Described; 33] = [
+pub const CATALOG: [Described; 34] = [
     Described {
         name: "upper",
         group: "Text",
@@ -234,7 +234,13 @@ pub const CATALOG: [Described; 33] = [
         name: "date_add",
         group: "Date",
         usage: "date_add: 7, \"day\"",
-        about: "A date moved by an amount of second, minute, hour, day, week, month or year",
+        about: "A date moved by an amount of second, minute, hour, day, week, month or year; a time zone as a third value keeps the time of day on its clock",
+    },
+    Described {
+        name: "date_in",
+        group: "Date",
+        usage: "date_in: \"America/Sao_Paulo\"",
+        about: "The same moment on the clock of a time zone or offset; put it before date to format local time",
     },
 ];
 
@@ -492,8 +498,24 @@ fn date(value: &Value, args: &[Value], name: &str) -> Option<Value> {
             let moved = datetime::add(moment, amount.as_i64()?, unit)?;
             Some(json!(datetime::to_iso(moved)))
         }
+        ("date_add", [amount, Value::String(unit), Value::String(name)]) => {
+            let unit = serde_json::from_value(json!(unit)).ok()?;
+            let moved = datetime::add_in(moment, amount.as_i64()?, unit, &zone(name)?)?;
+            Some(json!(datetime::to_iso(moved)))
+        }
+        ("date_in", [Value::String(name)]) => {
+            Some(json!(datetime::to_iso(moment.in_zone(&zone(name)?))))
+        }
         _ => None,
     }
+}
+
+/// A time zone named in a function: an offset (`-03:00`) or a zone name
+/// (`America/Sao_Paulo`). `None` when there is no such zone on this machine.
+fn zone(name: &str) -> Option<crate::schedule_zone::Zone> {
+    (!name.is_empty() && name.len() <= 64)
+        .then(|| crate::schedule_zone::zone(name).ok())
+        .flatten()
 }
 
 fn call(value: Value, call: &Call) -> Option<Value> {
@@ -598,7 +620,7 @@ fn call(value: Value, call: &Call) -> Option<Value> {
             Some(whole) => whole.checked_abs().map(|whole| json!(whole)),
             None => number(float_of(&value)?.abs()),
         },
-        "date" | "date_add" => date(&value, args, &call.name),
+        "date" | "date_add" | "date_in" => date(&value, args, &call.name),
         _ => None,
     }
 }
@@ -918,5 +940,59 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), CATALOG.len());
+    }
+
+    #[test]
+    fn dates_are_read_on_the_clock_of_a_zone() {
+        let at = json!("2026-03-09T14:05:00Z");
+        assert_eq!(
+            run(at.clone(), "date_in: \"-03:00\""),
+            Some(json!("2026-03-09T11:05:00-03:00"))
+        );
+        // What follows keeps that clock.
+        assert_eq!(
+            run(
+                at.clone(),
+                "date_in: \"America/Sao_Paulo\" | date: \"dd/MM HH:mm ZZ\""
+            ),
+            Some(json!("09/03 11:05 -03:00"))
+        );
+        // The day in a zone is not always the day in UTC.
+        assert_eq!(
+            run(
+                json!("2026-03-09T01:30:00Z"),
+                "date_in: \"America/Sao_Paulo\" | date: \"yyyy-MM-dd\""
+            ),
+            Some(json!("2026-03-08"))
+        );
+        // New York moves its clock on 8 March 2026: a day later is the same
+        // time of day there, 23 hours on; 24 hours later is an hour further.
+        let before = json!("2026-03-07T15:00:00Z");
+        assert_eq!(
+            run(before.clone(), "date_add: 1, \"day\", \"America/New_York\""),
+            Some(json!("2026-03-08T10:00:00-04:00"))
+        );
+        assert_eq!(
+            run(
+                before.clone(),
+                "date_add: 24, \"hour\", \"America/New_York\""
+            ),
+            Some(json!("2026-03-08T11:00:00-04:00"))
+        );
+        assert_eq!(
+            run(before.clone(), "date_add: 1, \"day\""),
+            Some(json!("2026-03-08T15:00:00Z"))
+        );
+        for refused in [
+            "date_in: \"Nowhere/Missing\"",
+            "date_in: \"\"",
+            "date_in",
+            "date_in: 3",
+            "date_add: 1, \"day\", \"Nowhere/Missing\"",
+            "date_add: 1, \"day\", 3",
+        ] {
+            assert_eq!(run(before.clone(), refused), None, "{refused}");
+        }
+        assert_eq!(run(json!("not a date"), "date_in: \"-03:00\""), None);
     }
 }

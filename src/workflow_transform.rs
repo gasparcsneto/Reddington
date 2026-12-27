@@ -839,17 +839,14 @@ fn apply_value(binding: &TransformBinding, input: &Payload) -> Result<Value> {
         TransformOp::DateAdd => {
             let moment = date_at(binding, input, path)?;
             let unit = binding.unit.unwrap_or(DateUnit::Day);
-            let moved = crate::datetime::add(moment, binding.amount.unwrap_or(0), unit)
-                .ok_or_else(out_of_range)?;
+            let amount = binding.amount.unwrap_or(0);
             // In a time zone, hours and less are that long; a day and more
             // keep the time of day on the zone's clock.
-            let moved = match (zone_of(binding), unit) {
-                (Some(zone), DateUnit::Second | DateUnit::Minute | DateUnit::Hour) => {
-                    moved.in_zone(&zone)
-                }
-                (Some(zone), _) => moved.on_clock_of(&zone),
-                (None, _) => moved,
-            };
+            let moved = match zone_of(binding) {
+                Some(zone) => crate::datetime::add_in(moment, amount, unit, &zone),
+                None => crate::datetime::add(moment, amount, unit),
+            }
+            .ok_or_else(out_of_range)?;
             written(binding, moved)
         }
         TransformOp::DateDiff => {

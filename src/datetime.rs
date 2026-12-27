@@ -554,6 +554,17 @@ pub fn add(moment: Moment, amount: i64, unit: DateUnit) -> Option<Moment> {
     }
 }
 
+/// `add`, then read on the clock of `zone`: an hour or less is that long, and
+/// a day or more keeps the time of day the zone's clock showed, across a
+/// change of its offset too.
+pub fn add_in(moment: Moment, amount: i64, unit: DateUnit, zone: &Zone) -> Option<Moment> {
+    let moved = add(moment.in_zone(zone), amount, unit)?;
+    Some(match unit {
+        DateUnit::Second | DateUnit::Minute | DateUnit::Hour => moved.in_zone(zone),
+        _ => moved.on_clock_of(zone),
+    })
+}
+
 /// `end - start` in the unit. Seconds to weeks may have a fraction; months and
 /// years are whole calendar steps, counted in the start's offset.
 pub fn diff(start: Moment, end: Moment, unit: DateUnit) -> Value {
@@ -1011,5 +1022,17 @@ mod tests {
             shown(at("2027-03-14T12:00:00Z").in_zone(&fixed)),
             "2027-03-14T09:00:00-03:00"
         );
+    }
+
+    #[test]
+    fn a_step_in_a_zone_keeps_the_time_of_day_on_its_clock() {
+        let zone = crate::schedule_zone::zone("America/New_York").unwrap();
+        let before = parse_text("2026-03-07T15:00:00Z").unwrap();
+        let iso = |amount, unit| to_iso(add_in(before, amount, unit, &zone).unwrap());
+        assert_eq!(iso(1, DateUnit::Day), "2026-03-08T10:00:00-04:00");
+        assert_eq!(iso(24, DateUnit::Hour), "2026-03-08T11:00:00-04:00");
+        assert_eq!(iso(1, DateUnit::Month), "2026-04-07T10:00:00-04:00");
+        assert_eq!(iso(0, DateUnit::Day), "2026-03-07T10:00:00-05:00");
+        assert!(add_in(before, i64::MAX, DateUnit::Day, &zone).is_none());
     }
 }

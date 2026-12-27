@@ -23,9 +23,15 @@ class Phase79ContractTests(unittest.TestCase):
     def test_steps_keep_the_zones_clock(self):
         transform = read("src/workflow_transform.rs")
         add = transform[transform.index("TransformOp::DateAdd => {"):transform.index("TransformOp::DateDiff => {")]
-        self.assertIn("(Some(zone), DateUnit::Second | DateUnit::Minute | DateUnit::Hour) => {", add)
-        self.assertIn("(Some(zone), _) => moved.on_clock_of(&zone),", add)
-        self.assertIn("(None, _) => moved,", add)
+        # Since Phase 83 the rule lives in `datetime::add_in`, shared with the
+        # `date_add` function of expressions.
+        self.assertIn("Some(zone) => crate::datetime::add_in(moment, amount, unit, &zone),", add)
+        self.assertIn("None => crate::datetime::add(moment, amount, unit),", add)
+        shared = read("src/datetime.rs")
+        shared = shared[shared.index("pub fn add_in("):]
+        shared = shared[:shared.index("\n}\n")]
+        self.assertIn("DateUnit::Second | DateUnit::Minute | DateUnit::Hour => moved.in_zone(zone),", shared)
+        self.assertIn("_ => moved.on_clock_of(zone),", shared)
         round_ = transform[transform.index("TransformOp::DateRound => {"):transform.index("TransformOp::Hash => {")]
         self.assertIn("Some(zone) => rounded.on_clock_of(&zone),", round_)
         # A difference between two dates is counted as before.
