@@ -82,7 +82,7 @@ class Phase102ContractTests(unittest.TestCase):
         self.assertIn("### Limits of the live answer stream (Phase 102)", read("docs/RELEASE_READINESS.md"))
         self.assertNotIn("no streaming |", read("docs/PARITY_MATRIX.md").split("| API server |")[1].split("\n")[0])
         # No migration: the SQLite version the earlier phases pinned still stands.
-        self.assertIn('== 69', read("tests/studio_phase102_completion_stream_smoke.py"))
+        self.assertIn('== 70', read("tests/studio_phase102_completion_stream_smoke.py"))
 
 
 if __name__ == "__main__":

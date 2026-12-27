@@ -392,7 +392,7 @@ def main():
                 shown = json.dumps([call(base, "/api/compute"), audit])
                 assert "P54_KEY_FILE" not in shown.replace('"identity_file_env": "P54_KEY_FILE"', "")
                 version = sqlite3.connect(database).execute("PRAGMA user_version").fetchone()[0]
-                assert version == 69, version
+                assert version == 70, version
             for path in tmp.glob("phase54.sqlite*"):
                 stored = path.read_bytes()
                 assert private_key.splitlines()[1].encode() not in stored and str(keys).encode() not in stored, path.name

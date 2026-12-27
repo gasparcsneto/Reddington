@@ -113,6 +113,9 @@ def prompt(session, text, turn):
     # This fixture follows commands on the current request's final line only.
     last = text.strip().splitlines()[-1]
     words = last.split()
+    if "COMPACT-CHECK" in words:
+        say(session, "summary:yes " if "Reviewed compacted conversation context:" in text and "reviewed-summary-marker" in text else "summary:no ")
+        say(session, "old:present " if "old-history-marker" in text else "old:absent ")
     if "CONTEXT?" in last:
         say(session, "context:yes " if "Earlier in this conversation:" in text else "context:no ")
     if "PREVIEW-WINDOW-SMALL" in words or "PREVIEW-WINDOW-LARGE" in words:

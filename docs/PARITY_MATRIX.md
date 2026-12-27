@@ -184,7 +184,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Prompt queue while busy (edit, reorder, cancel) and steering a running turn | Partial | `src/harness_queue.rs`, `src/studio_chat_api.rs`, `web/cloudroom-chat.js` | Phase 118: bounded process-local FIFO for opted-in background ACP turns; actual admission, pending cancellation and origin revocation, no overtaking; Phase 119: original actor can edit waiting text, owners reorder waiting items and editors reorder adjacent own items; no restart survival or steering |
 | Interrupt a turn | Has | `src/token_streams.rs` | Stream cancel and run cancel stop the model call |
 | Idle sleep, wake and crash recovery of agent processes | Partial | `src/queue_workers.rs` | Steps of dead workers are reclaimed; no long-lived agent process to resume |
-| Compact, rewind, fork | Partial | `src/studio_chat.rs` | Fork from a message; no compaction, no in-place rewind |
+| Compact, rewind, fork | Partial | `src/studio_chat.rs`, `src/harness_compaction.rs`, `src/harness_api.rs` | Fork from a message; Phase 122: reviewed thread summary, optionally drafted by an explicitly selected local model, anchors earlier messages and starts a fresh ACP session while keeping full transcript and sandbox; no native in-place compaction, automatic compaction or rewind |
 | Child threads started by an agent, parent notified | Partial | `src/workflow_subworkflow.rs`, `src/workflow_crew.rs` | Child runs and crews are drawn on the canvas; an agent cannot spawn one |
 | Side chat on a copy of the conversation | Has | `src/side_chat.rs` | |
 | Attachments (files to 100 MiB, chunked) | Partial | `src/workspace_files.rs` | 10 MB per file, single upload |
