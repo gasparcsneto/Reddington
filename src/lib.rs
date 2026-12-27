@@ -43,6 +43,7 @@ pub mod model_turns;
 pub mod n8n_convert;
 mod node_preview;
 pub mod oauth_connections;
+pub mod openai_responses;
 pub mod ops_guard;
 pub mod permission;
 pub mod ports;
