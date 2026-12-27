@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Honest termination of agent tool loops (Phase 111)
+- A loop that reaches its tool/time limit or loses the model after a tool call no longer returns a canned successful completion. It settles the step as stopped (no automatic retry, since tools may have side effects), retaining run-budget failure codes and the attempted tool history where trace storage succeeds. A linked workflow chat reports the failed run. Configured error routes remain available.
+
 ### Portable SKILL.md interchange (Phase 110)
 - The Studio can preview and import a text-only SKILL.md with portable name and description scalar fields, and export the same subset. Imports are new disabled skills with no tools, tags or routing preference; creation and history are atomic. Unsupported front matter is rejected and duplicate identities never overwrite. Export omits Reddington-specific metadata. Editing through the Studio now preserves activation and records the edit atomically. No new dependency or migration.
 

@@ -268,7 +268,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| Tool-calling loop | Has | `src/agent_runtime.rs` | Plain-JSON tool protocol |
+| Tool-calling loop | Has | `src/agent_runtime.rs`, `src/main.rs` | Plain-JSON tool protocol; Phase 111 records incomplete loops as failures, with bounded follow-up calls and no automatic repeat of side effects |
 | API modes (chat completions, Responses, Anthropic, Bedrock, Codex app server) | Partial | `src/model_providers.rs` | OpenAI-compatible chat completions only |
 | Iteration limit and wall-clock budget | Has | `src/agent_tools.rs`, `src/agent_runtime.rs` | 1–16 tool calls, step time budget, run ceilings |
 | Parallel tool calls, `execute_code`, subagent options and receipts | Missing | — | One tool call per model reply |
@@ -409,7 +409,7 @@ Sizes: S = days, M = one phase, L = several phases.
 2. Expression functions and drag-to-map (n8n) — M. Done: 33 functions on template tokens, list positions and `$now` (Phase 62). Phase 105: binary arithmetic between numeric input fields. Phase 109: drag tokens from the Map Data picker onto supported fields. Left: generalized field operands, conditionals, drag from the separate input pane
 3. Webhook test URL and binary body, one-shot times (n8n, Hermes) — S. Done: response modes (Phase 60), cron lists and ranges (Phase 61), Basic/JWT, CORS preflight, IP list and raw body (Phase 76), schedule time zone, names and shortcuts (Phase 78)
 4. Editor ergonomics: selection of several nodes, run up to a node, tags and folders, convert to sub-workflow (n8n) — M. Done: deactivate, duplicate, copy/paste of one node (Phase 77), run up to node (Phase 82), multi-select and group movement (Phase 94)
-5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M
+5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M. Phase 111: incomplete tool loops fail honestly, bounded follow-up and no automatic re-execution after a loop stop
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M
 7. Agent tools: patch and search files, background processes, clarify, cron, session search, command blocklist (Hermes, Cloudroom) — M
 8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phase 110: portable two-field SKILL.md import/export; left: richer metadata, resource files, bundled skills and curator

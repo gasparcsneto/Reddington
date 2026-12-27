@@ -78,7 +78,7 @@ These are left for the visual design work; nothing here loses data.
 
 Found by the review. The first group is fixed (Phase 66): agent, compare and crew
 steps no longer invent a reply when their model fails, and the two outputs that
-are not the result of a call carry `simulated: true`. Still open:
+are not the result of a call carry `simulated: true`. Phase 111 also stops a tool loop without a final model answer instead of reporting successful canned prose. Still open:
 
 - **Published OpenAI-compatible endpoint** (fixed in Phase 68 for the answer,
   `usage` and `stream: true`): since Phase 102 a workflow that ends in one
@@ -516,3 +516,6 @@ Needs the owner:
 
 ### Limits of SKILL.md interchange (Phase 110)
 - Only portable name, description and Markdown instructions are exchanged, with deliberately limited scalar front matter. No external file or script is loaded; no authorization or activation is imported. Explicitly enabled skills remain governed by the existing tool allow-list. The import and its first version are atomic; Studio content edits now also preserve activation and record history atomically; legacy create/update/rollback paths retain their known limitations. Real external skill repositories were not exercised.
+
+### Limits of agent tool-loop failure settlement (Phase 111)
+- A limit, empty final answer or follow-up model failure becomes a failed step, never synthesized success. No automatic retry of a stopped loop, since tool actions may already have occurred. Existing explicit error routes and run-budget ceilings are preserved. Tool history is best effort after a fenced settlement; there is no distributed exactly-once or rollback guarantee.

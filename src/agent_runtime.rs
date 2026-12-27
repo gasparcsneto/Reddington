@@ -12,6 +12,7 @@ use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
 use reddington::compute;
 use reddington::model::{Error, Node, Payload};
 use reddington::permission::PermissionMode;
+use reddington::ports::Failure;
 use reddington::sandbox::{self, Session};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -599,6 +600,34 @@ async fn execute(
     }
 }
 
+pub struct LoopStop {
+    pub cause: Failure,
+    pub reason: String,
+}
+
+impl LoopStop {
+    fn stopped(reason: &str) -> Self {
+        Self {
+            cause: Failure::Stopped,
+            reason: reason.into(),
+        }
+    }
+
+    fn model_failure(cause: Failure) -> Self {
+        let reason = format!("agent model failed during the tool loop ({})", cause.code());
+        // A retry could repeat a tool's external side effect. The run's own
+        // budget refusal must still retain its stronger terminal semantics.
+        Self {
+            cause: if matches!(cause, Failure::LimitExceeded(_)) {
+                cause
+            } else {
+                Failure::Stopped
+            },
+            reason,
+        }
+    }
+}
+
 /// Drives the loop from the model's first reply to its final answer.
 /// `ask` sends the next transcript to the model and returns its reply.
 pub async fn run<F, Fut>(
@@ -607,21 +636,31 @@ pub async fn run<F, Fut>(
     prompt: &str,
     first_reply: String,
     mut ask: F,
-) -> (String, Vec<Invocation>)
+) -> (Result<String, LoopStop>, Vec<Invocation>)
 where
     F: FnMut(String) -> Fut,
-    Fut: Future<Output = Option<String>>,
+    Fut: Future<Output = Result<String, Failure>>,
 {
     let mut calls: Vec<Invocation> = Vec::new();
     let mut reply = first_reply;
     loop {
         let (tool, arguments) = match agent_tools::parse_turn(&reply, &context.tools) {
-            Turn::Final(answer) => return (answer, calls),
+            Turn::Final(answer) if answer.trim().is_empty() => {
+                return (
+                    Err(LoopStop::stopped("agent returned an empty final answer")),
+                    calls,
+                );
+            }
+            Turn::Final(answer) => return (Ok(answer), calls),
             Turn::Call { tool, arguments } => (tool, arguments),
         };
         if calls.len() as u32 >= context.max_iterations || Instant::now() >= context.deadline {
-            let note = "Stopped: the agent reached its tool iteration or time limit before a final answer.";
-            return (note.into(), calls);
+            return (
+                Err(LoopStop::stopped(
+                    "agent reached its tool iteration or time limit before a final answer",
+                )),
+                calls,
+            );
         }
         let started = Instant::now();
         let remaining = context.deadline.saturating_duration_since(started);
@@ -641,11 +680,17 @@ where
             duration_ms: started.elapsed().as_millis() as i64,
             refused,
         });
-        match ask(agent_tools::transcript(prompt, &calls)).await {
-            Some(next) => reply = next,
-            None => {
-                let note = "Stopped: the model stopped answering during the tool loop.";
-                return (note.into(), calls);
+        let remaining = context.deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(remaining, ask(agent_tools::transcript(prompt, &calls))).await {
+            Ok(Ok(next)) => reply = next,
+            Ok(Err(cause)) => return (Err(LoopStop::model_failure(cause)), calls),
+            Err(_) => {
+                return (
+                    Err(LoopStop::stopped(
+                        "agent reached its time limit before a final answer",
+                    )),
+                    calls,
+                );
             }
         }
     }
@@ -759,4 +804,21 @@ async fn rollback(
     })
     .await?;
     Ok(Json(json!({ "skill": skill, "version": version })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_tool_loop_is_never_an_ordinary_retry() {
+        let refused = LoopStop::model_failure(Failure::Transient);
+        assert_eq!(refused.cause.code(), "stopped");
+        assert!(!refused.cause.retryable());
+        assert!(refused.reason.contains("transient"));
+        let budget = LoopStop::model_failure(Failure::LimitExceeded(
+            reddington::run_limits::LimitKind::Tokens,
+        ));
+        assert_eq!(budget.cause.code(), "run_limit_tokens");
+    }
 }

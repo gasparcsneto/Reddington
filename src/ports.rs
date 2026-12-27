@@ -44,7 +44,7 @@ pub enum Failure {
     InvalidOutput,
     /// A model call was refused because the run is at one of its ceilings.
     LimitExceeded(crate::run_limits::LimitKind),
-    /// The workflow stopped itself on purpose (a `stop_error` step). Never retried.
+    /// An explicit stop or incomplete agent tool loop; never retried automatically.
     Stopped,
 }
 

@@ -445,7 +445,11 @@ impl SqliteStore {
             actor_name: route.agent_name.clone(),
             tool_name: None,
             input_summary: json!({ "prompt": sanitize_text(prompt) }),
-            output_summary: json!({ "reply": sanitize_text(reply) }),
+            output_summary: if final_status == "error" {
+                json!({ "error": sanitize_text(reply) })
+            } else {
+                json!({ "reply": sanitize_text(reply) })
+            },
             provider_id: Some(route.provider_id.clone()),
             model_id: Some(route.model_id.clone()),
             duration_ms,
