@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Date differences on an explicit calendar (Phase 108)
+- `date_diff` counts whole calendar months and years on the supplied named zone, including changes of UTC offset, using the same calendar movement as `date_add`. No zone and fixed offsets keep their previous semantics; seconds through weeks remain elapsed durations. The editor exposes the zone for date differences, and the converter retains a known n8n workflow zone for calendar differences only. No schema, migration or dependency change.
+
 ### Bounded evaluation regex dialects (Phase 107)
 - Existing regex assertions keep the legacy grammar; `regex_dialect: "grouped"` opts into grouping, alternation and quantified groups. Both now use a bounded non-backtracking state-set matcher. Unsupported grouped syntax is rejected on save, and input/work limits report evaluation incomplete rather than a false nonmatch. No dependency or SQLite schema change.
 

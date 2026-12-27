@@ -231,7 +231,7 @@ are not the result of a call carry `simulated: true`. Still open:
 - The zone is written in each token; there is no workflow-wide or
   instance-wide zone for expressions, and `{{$today}}` is always the UTC day.
 - `date` has no zone of its own: put `date_in` before it.
-- `date_diff` and the transform node's difference still take no zone.
+- At Phase 83, the transform node's difference did not use the zone's calendar. Phase 108 adds this to the transform; there is no `date_diff` expression function.
 - A zone name needs the operating system's time zone database, as schedules
   do; where it is missing, the token stays in the text as written.
 - The converter adds `date_in` only after `$now`; a date that n8n read from a
@@ -279,9 +279,7 @@ are not the result of a call carry `simulated: true`. Still open:
   comparisons.
 
 ### Limits of date operations in a time zone (Phase 79)
-- `date_diff` does not take a zone: months and years between two dates are
-  counted in the start date's own offset, so across a change of clock a
-  difference can be one unit short of what the zone's calendar says.
+- At Phase 79, `date_diff` counted months and years in the initial fixed offset. Phase 108 adds explicit named-zone calendar differences while preserving elapsed-unit and fixed-offset behavior.
 - `{{$now}}` and `{{$today}}` stay in UTC; since Phase 83 the function
   `date_in` reads a moment on a zone's clock.
 - "Nearest" rounding compares distances before the result is put back on the
@@ -478,3 +476,6 @@ Needs the owner:
 
 ### Limits of evaluation regex dialects (Phase 107)
 - Legacy cases keep their historical grammar, including literal parentheses and bars. Grouped mode adds groups and alternation but not full PCRE, JavaScript, counted repetitions, lookaround, backreferences or flags. Bounded state-set matching produces an explicit incomplete failure on input/work exhaustion. Actual matching uses the full supplied text within these bounds; no result is silently truncated to fit. Other evaluation assertions and model dispatch are unchanged.
+
+### Limits of date differences on a named calendar (Phase 108)
+- Only whole calendar months and years use the explicit zone's changing clock. Seconds through weeks are elapsed durations, not counts of wall-calendar days or weeks. An explicit named zone previously accepted manually now has corrected month/year results. A zone still needs the system's TZif database. The converter still accepts only one difference unit; no workflow-wide default zone or expression `date_diff` was added.

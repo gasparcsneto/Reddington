@@ -576,10 +576,33 @@ pub fn diff(start: Moment, end: Moment, unit: DateUnit) -> Value {
             json!(span as f64 / step as f64)
         };
     }
-    let (a, b) = (start.fields(), end.with_offset(start.offset).fields());
+    calendar_diff(start, end.with_offset(start.offset), unit, |months| {
+        add_months(start, months)
+    })
+}
+
+/// In an explicit zone, months and years are complete calendar steps on
+/// that clock, including changes of offset. Smaller units remain elapsed
+/// durations, exactly as in `diff` (one day is 24 hours).
+pub fn diff_in(start: Moment, end: Moment, unit: DateUnit, zone: &Zone) -> Value {
+    if unit_millis(unit).is_some() {
+        return diff(start, end, unit);
+    }
+    calendar_diff(start.in_zone(zone), end.in_zone(zone), unit, |months| {
+        add_in(start, months, DateUnit::Month, zone)
+    })
+}
+
+fn calendar_diff(
+    start: Moment,
+    end: Moment,
+    unit: DateUnit,
+    move_months: impl Fn(i64) -> Option<Moment>,
+) -> Value {
+    let (a, b) = (start.fields(), end.fields());
     let mut months = (b.year - a.year) * 12 + i64::from(b.month) - i64::from(a.month);
     // Step back when the last month is not complete.
-    let reached = |months: i64| add_months(start, months).map(|moment| moment.millis);
+    let reached = |months: i64| move_months(months).map(|moment| moment.millis);
     if months > 0 && reached(months).is_some_and(|at| at > end.millis) {
         months -= 1;
     } else if months < 0 && reached(months).is_some_and(|at| at < end.millis) {
@@ -660,6 +683,30 @@ mod tests {
 
     fn at(text: &str) -> Moment {
         parse_text(text).unwrap_or_else(|| panic!("{text} did not parse"))
+    }
+
+    #[test]
+    fn month_difference_uses_the_explicit_zones_calendar_not_its_first_offset() {
+        let zone = crate::schedule_zone::zone("America/New_York").unwrap();
+        let at = |text: &str| parse(&json!(text)).unwrap();
+        let start = at("2026-03-07T15:00:00Z"); // 10:00 EST
+        let end = at("2026-04-07T14:00:00Z"); // 10:00 EDT
+        assert_eq!(diff_in(start, end, DateUnit::Month, &zone), json!(1));
+        assert_eq!(diff_in(end, start, DateUnit::Month, &zone), json!(-1));
+        assert_eq!(
+            diff_in(start, at("2026-04-07T13:59:59Z"), DateUnit::Month, &zone),
+            json!(0)
+        );
+        assert_eq!(diff(start, end, DateUnit::Month), json!(0));
+        assert_eq!(diff_in(start, end, DateUnit::Hour, &zone), json!(743));
+        assert_eq!(diff_in(start, end, DateUnit::Day, &zone), diff(start, end, DateUnit::Day));
+        // Fixed offsets keep the old calendar semantics.
+        let fixed = crate::schedule_zone::zone("-05:00").unwrap();
+        assert_eq!(diff_in(start, end, DateUnit::Month, &fixed), json!(0));
+        // Year counting shares the month boundary and the leap-day clamp.
+        let leap = at("2024-02-29T15:00:00Z");
+        let next = at("2025-02-28T15:00:00Z");
+        assert_eq!(diff_in(leap, next, DateUnit::Year, &zone), json!(1));
     }
 
     #[test]
