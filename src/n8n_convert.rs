@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The schema a conversion without newer features is written in.
 const BASE_SCHEMA: u32 = 26;
+const MAX_JOIN_INPUTS: usize = 8;
 /// Where the list of a list operation is expected; n8n has no such field.
 const LIST_PLACE: &str = "items";
 /// Expression fields of one Set node that become steps of their own.
@@ -1541,8 +1542,13 @@ fn convert_node(
                 placeholder: true,
             }
         }
-        "merge" | "compareDatasets" => {
-            notes.add("n8n joined two inputs; here use a join node for two branches, or merge_lists / compare_lists on two lists of one payload");
+        // A join for now; `settle_joins` decides once the connections are known.
+        "merge" => {
+            Piece::one(json!({ "id": id, "kind": "join", "inputs": [join_port(0), join_port(1)] }))
+        }
+        "compareDatasets" => {
+            notes
+                .add("n8n compared two inputs; here use compare_lists on two lists of one payload");
             keep_placeholder(id, short)
         }
         "aggregate" | "itemLists" | "splitInBatches" | "executeWorkflow" => {
@@ -1588,8 +1594,9 @@ fn needed_schema(nodes: &[Value]) -> u32 {
         .fold(BASE_SCHEMA, u32::max)
 }
 
-/// The targets of each output of a node, in the export's order.
-fn outputs<'a>(source: &'a Value, name: &str) -> Vec<Vec<&'a str>> {
+/// The targets of each output of a node, in the export's order, each with
+/// the number of the input it enters (a Merge node has several).
+fn outputs<'a>(source: &'a Value, name: &str) -> Vec<Vec<(&'a str, usize)>> {
     source
         .pointer("/connections")
         .and_then(|connections| connections.get(name)?.get("main")?.as_array())
@@ -1600,7 +1607,10 @@ fn outputs<'a>(source: &'a Value, name: &str) -> Vec<Vec<&'a str>> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|target| target.get("node")?.as_str())
+                .filter_map(|target| {
+                    let input = target.get("index").and_then(Value::as_u64).unwrap_or(0);
+                    Some((target.get("node")?.as_str()?, usize::try_from(input).ok()?))
+                })
                 .collect()
         })
         .collect()
@@ -1609,21 +1619,107 @@ fn outputs<'a>(source: &'a Value, name: &str) -> Vec<Vec<&'a str>> {
 /// The nodes an output reaches, looking through nodes that were dropped.
 fn reach<'a>(
     source: &'a Value,
-    target: &'a str,
+    target: (&'a str, usize),
     dropped: &BTreeSet<String>,
     seen: &mut BTreeSet<&'a str>,
-    found: &mut Vec<&'a str>,
+    found: &mut Vec<(&'a str, usize)>,
 ) {
-    if !seen.insert(target) {
+    if !seen.insert(target.0) {
         return;
     }
-    if !dropped.contains(target) {
+    if !dropped.contains(target.0) {
         found.push(target);
         return;
     }
-    for next in outputs(source, target).into_iter().flatten() {
+    for next in outputs(source, target.0).into_iter().flatten() {
         reach(source, next, dropped, seen, found);
     }
+}
+
+/// The port of a join that stands for input `index` of an n8n Merge node.
+fn join_port(index: usize) -> String {
+    format!("input{}", index + 1)
+}
+
+/// Whether `to` can be reached from `from` along the edges.
+fn leads_to(edges: &[Value], from: &str, to: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut open = vec![from];
+    while let Some(at) = open.pop() {
+        if at == to {
+            return true;
+        }
+        if seen.insert(at) {
+            open.extend(
+                edges
+                    .iter()
+                    .filter(|edge| edge["from"] == json!(at))
+                    .filter_map(|edge| edge["to"].as_str()),
+            );
+        }
+    }
+    false
+}
+
+/// Settles the joins that Merge nodes became, once every connection is
+/// known. A join needs two or more inputs with one connection each, and no
+/// connection from a node that comes after it. A Merge that is left with
+/// fewer becomes a pass-through. Returns how many did.
+fn settle_joins(
+    converted: &mut [Value],
+    edges: &mut Vec<Value>,
+    pending: &mut Vec<Value>,
+) -> usize {
+    let mut passed = 0;
+    for node in converted.iter_mut().filter(|node| node["kind"] == "join") {
+        let id = node["id"].as_str().unwrap_or_default().to_owned();
+        // A connection that would close a loop cannot be an input of a join.
+        let looped: Vec<Value> = edges
+            .iter()
+            .filter(|edge| edge["to"] == json!(id))
+            .filter(|edge| leads_to(edges, &id, edge["from"].as_str().unwrap_or_default()))
+            .cloned()
+            .collect();
+        for edge in &looped {
+            pending.push(json!({ "node": id, "type": "connection",
+                "reason": format!("connection from `{}` dropped: it comes back from a node after the merge, and a workflow here has no loops; use a loop node",
+                    edge["from"].as_str().unwrap_or_default()) }));
+        }
+        edges.retain(|edge| !looped.contains(edge));
+        let mut ports: Vec<String> = edges
+            .iter()
+            .filter(|edge| edge["to"] == json!(id))
+            .filter_map(|edge| edge["to_port"].as_str().map(str::to_owned))
+            .collect();
+        ports.sort_by_key(|port| {
+            port.trim_start_matches("input")
+                .parse::<usize>()
+                .unwrap_or(0)
+        });
+        if ports.len() > MAX_JOIN_INPUTS {
+            let extra = ports.split_off(MAX_JOIN_INPUTS);
+            edges.retain(|edge| {
+                edge["to"] != json!(id) || !extra.iter().any(|port| edge["to_port"] == json!(port))
+            });
+            pending.push(json!({ "node": id, "type": "connection",
+                "reason": format!("a join takes {MAX_JOIN_INPUTS} inputs; {} more were dropped", extra.len()) }));
+        }
+        if ports.len() >= 2 {
+            node["inputs"] = json!(ports);
+            pending.push(json!({ "node": id, "type": "merge",
+                "reason": "n8n merged the items of its inputs; the join here waits for its branches and hands on what each produced under `inputs`, in order (`inputs.0.value`, `inputs.1.value`; a branch that did not run has `state: skipped`). Point the next step at the field it needs" }));
+            continue;
+        }
+        // Fewer than two inputs: what arrives passes through.
+        *node = json!({ "id": id, "kind": "set", "fields": { "converted_from": "merge" } });
+        for edge in edges.iter_mut().filter(|edge| edge["to"] == json!(id)) {
+            edge["to_port"] = json!("main");
+        }
+        pending.push(json!({ "node": id, "type": "merge",
+            "reason": "fewer than two inputs of this merge are connected here; it was kept as a pass-through" }));
+        passed += 1;
+    }
+    passed
 }
 
 /// Best-effort conversion of an exported n8n workflow. Returns the workflow
@@ -1712,6 +1808,12 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
         mapped.push(entry);
         pieces.insert(original, (first, last, piece.ports));
     }
+    let joins: BTreeSet<String> = converted
+        .iter()
+        .filter(|node| node["kind"] == "join")
+        .filter_map(|node| node["id"].as_str().map(str::to_owned))
+        .collect();
+    let mut join_inputs = BTreeSet::new();
     // Reddington steps have one predecessor: keep the first edge into each node.
     for source_node in nodes {
         let from = source_node
@@ -1727,10 +1829,21 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
             for target in targets {
                 reach(source, target, &dropped, &mut BTreeSet::new(), &mut found);
             }
-            for to in found {
+            for (to, input) in found {
                 let Some((to_id, ..)) = pieces.get(to) else {
                     continue;
                 };
+                // Each input of a Merge takes one connection of its own.
+                if joins.contains(to_id) {
+                    if to_id == from_id || !join_inputs.insert((to_id.clone(), input)) {
+                        pending.push(json!({ "node": to, "type": "connection",
+                            "reason": format!("extra connection from `{from}` into input {} of the merge dropped; an input takes one connection", input + 1) }));
+                        continue;
+                    }
+                    has_parent.insert(to_id.clone());
+                    edges.push(json!({ "from": from_id, "from_port": port, "to": to_id, "to_port": join_port(input) }));
+                    continue;
+                }
                 if to_id == from_id || !has_parent.insert(to_id.clone()) {
                     pending.push(json!({ "node": to, "type": "connection",
                         "reason": format!("extra incoming connection from `{from}` dropped; use a join node to merge branches") }));
@@ -1740,6 +1853,18 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
                     json!({ "from": from_id, "from_port": port, "to": to_id, "to_port": "main" }),
                 );
             }
+        }
+    }
+    let passed = settle_joins(&mut converted, &mut edges, &mut pending);
+    placeholders += passed;
+    // A merge left without any connection starts at the root like any other.
+    has_parent.retain(|id| !joins.contains(id) || edges.iter().any(|edge| edge["to"] == json!(id)));
+    for entry in mapped.iter_mut() {
+        let settled = converted.iter().find(|node| node["id"] == entry["id"]);
+        if let Some(node) = settled.filter(|node| entry["kind"] == "join" && node["kind"] != "join")
+        {
+            entry["kind"] = node["kind"].clone();
+            entry["placeholder"] = json!(true);
         }
     }
     // One trigger root: anything else without a parent hangs off it.
@@ -3229,5 +3354,187 @@ mod tests {
             .collect::<Vec<_>>();
         let over = branch(json!({ "conditions": { "conditions": many } }));
         assert!(find(&over, "check").get("predicate").is_none());
+    }
+
+    /// A connection into a numbered input of its target.
+    fn into(from: &str, outputs: &[&[(&str, usize)]]) -> (String, Value) {
+        let main: Vec<Vec<Value>> = outputs
+            .iter()
+            .map(|targets| {
+                targets
+                    .iter()
+                    .map(|(to, index)| json!({ "node": to, "type": "main", "index": index }))
+                    .collect()
+            })
+            .collect();
+        (from.to_owned(), json!({ "main": main }))
+    }
+
+    fn port(converted: &Value, from: &str, to: &str) -> Option<String> {
+        converted["workflow"]["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| edge["from"] == json!(from) && edge["to"] == json!(to))
+            .and_then(|edge| edge["to_port"].as_str().map(str::to_owned))
+    }
+
+    #[test]
+    fn a_merge_becomes_a_join_of_its_branches() {
+        let test = json!({ "conditions": { "conditions": [{ "leftValue": "={{ $json.paid }}", "rightValue": "",
+            "operator": { "type": "boolean", "operation": "true", "singleValue": true } }] } });
+        let nodes = |extra: Vec<Value>| {
+            let mut nodes = vec![
+                n8n("manualTrigger", "Go", json!({})),
+                n8n("if", "Check", test.clone()),
+                n8n("set", "Yes", json!({})),
+                n8n("set", "No", json!({})),
+                n8n("merge", "Merge", json!({})),
+                n8n("set", "After", json!({})),
+            ];
+            nodes.extend(extra);
+            nodes
+        };
+        let branches = convert_n8n(&export(
+            nodes(vec![]),
+            vec![
+                wire("Go", &[&["Check"]]),
+                wire("Check", &[&["Yes"], &["No"]]),
+                into("Yes", &[&[("Merge", 0)]]),
+                into("No", &[&[("Merge", 1)]]),
+                wire("Merge", &[&["After"]]),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(
+            branches["report"]["valid"],
+            json!(true),
+            "{}",
+            branches["report"]
+        );
+        assert_eq!(
+            find(&branches, "merge"),
+            &json!({ "id": "merge", "kind": "join", "inputs": ["input1", "input2"] })
+        );
+        assert_eq!(port(&branches, "yes", "merge").as_deref(), Some("input1"));
+        assert_eq!(port(&branches, "no", "merge").as_deref(), Some("input2"));
+        assert_eq!(port(&branches, "merge", "after").as_deref(), Some("main"));
+        assert_eq!(branches["report"]["placeholders"], json!(0));
+        let noted = reasons(&branches);
+        assert!(
+            noted.contains("hands on what each produced under `inputs`"),
+            "{noted}"
+        );
+        assert!(!noted.contains("dropped"), "{noted}");
+
+        // Three inputs, one of them reached through a node that is left out.
+        let three = convert_n8n(&export(
+            nodes(vec![
+                n8n("set", "Third", json!({})),
+                n8n("noOp", "Skip", json!({})),
+            ]),
+            vec![
+                wire("Go", &[&["Check", "Third"]]),
+                wire("Check", &[&["Yes"], &["No"]]),
+                into("Yes", &[&[("Merge", 0)]]),
+                into("No", &[&[("Merge", 2)]]),
+                wire("Third", &[&["Skip"]]),
+                into("Skip", &[&[("Merge", 1)]]),
+                wire("Merge", &[&["After"]]),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(three["report"]["valid"], json!(true), "{}", three["report"]);
+        assert_eq!(
+            find(&three, "merge")["inputs"],
+            json!(["input1", "input2", "input3"])
+        );
+        assert_eq!(port(&three, "third", "merge").as_deref(), Some("input2"));
+        assert_eq!(port(&three, "no", "merge").as_deref(), Some("input3"));
+
+        // One connected input: what arrives passes through.
+        let single = convert_n8n(&export(
+            nodes(vec![]),
+            vec![
+                wire("Go", &[&["Check"]]),
+                wire("Check", &[&["Yes"], &["No"]]),
+                into("Yes", &[&[("Merge", 0)]]),
+                into("No", &[&[("Merge", 0)]]),
+                wire("Merge", &[&["After"]]),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(
+            single["report"]["valid"],
+            json!(true),
+            "{}",
+            single["report"]
+        );
+        assert_eq!(
+            find(&single, "merge"),
+            &json!({ "id": "merge", "kind": "set", "fields": { "converted_from": "merge" } })
+        );
+        assert_eq!(port(&single, "yes", "merge").as_deref(), Some("main"));
+        assert_eq!(port(&single, "no", "merge"), None);
+        assert_eq!(single["report"]["placeholders"], json!(1));
+        let entry = single["report"]["mapped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == json!("merge"))
+            .unwrap();
+        assert_eq!(
+            (&entry["kind"], &entry["placeholder"]),
+            (&json!("set"), &json!(true))
+        );
+        let noted = reasons(&single);
+        assert!(
+            noted.contains("into input 1 of the merge dropped"),
+            "{noted}"
+        );
+        assert!(
+            noted.contains("fewer than two inputs of this merge are connected"),
+            "{noted}"
+        );
+
+        // A connection that comes back from after the merge would be a loop.
+        let looped = convert_n8n(&export(
+            nodes(vec![]),
+            vec![
+                wire("Go", &[&["Yes"]]),
+                into("Yes", &[&[("Merge", 0)]]),
+                wire("Merge", &[&["After"]]),
+                into("After", &[&[("Merge", 1)]]),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(
+            looped["report"]["valid"],
+            json!(true),
+            "{}",
+            looped["report"]
+        );
+        assert_eq!(find(&looped, "merge")["kind"], json!("set"));
+        assert_eq!(port(&looped, "after", "merge"), None);
+        assert!(
+            reasons(&looped).contains("a workflow here has no loops"),
+            "{}",
+            reasons(&looped)
+        );
+
+        // Both inputs from one node, and a merge nothing is connected to.
+        let twice = convert_n8n(&export(
+            nodes(vec![n8n("merge", "Alone", json!({}))]),
+            vec![
+                wire("Go", &[&["Yes"]]),
+                into("Yes", &[&[("Merge", 0), ("Merge", 1)]]),
+                wire("Merge", &[&["After"]]),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(twice["report"]["valid"], json!(true), "{}", twice["report"]);
+        assert_eq!(find(&twice, "merge")["inputs"], json!(["input1", "input2"]));
+        assert_eq!(find(&twice, "alone")["kind"], json!("set"));
+        assert_eq!(port(&twice, "go", "alone").as_deref(), Some("main"));
     }
 }
