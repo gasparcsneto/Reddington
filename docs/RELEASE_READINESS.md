@@ -89,10 +89,7 @@ are not the result of a call carry `simulated: true`. Still open:
 - **MCP v2 preview (H-P1 reviewed in Phase 87)**: intentionally limited to the authenticated, pinned pure fixture by ADR 0006; general MCP calls use `mcp_tool`. Do not broaden the legacy approval gate or claim arbitrary MCP dispatch through it.
 - **Routine memory summaries (A-P5 fixed in Phase 87)**: read/search and actual successful mutation receipts are distinguished; arbitrary output and simulated or restored steps do not prove an update. Failed steps may have uncertain effects and this summary is not an exhaustive audit of agent tools.
 - **Checkpoints**: Phase 86 adds a real local continuation for a succeeded, explicitly stopped linear workflow checkpoint, without repeating its prefix. Teleport and handoff prepare metadata; provider/harness migration, complex frontiers, portable restoration and cumulative budgets are not implemented.
-- **GPU rental, create call with no clear answer**: the person is told to look
-  in the provider's console; the rental is still booked `failed` at $0 and does
-  not count against the ceilings. A blocking "unconfirmed" state needs a schema
-  change and is not done.
+- **GPU rental, create call with no clear answer (Phase 95)**: `unconfirmed` blocks rent/edit/delete and retains an approved reserve or greater elapsed estimate. Owner console attestation is `reconciled`, not provider-confirmed `destroyed`. Historical failed rows are not reclassified; real invoices remain outside the application.
 - **Agent panel model `deterministic-local`** records the turn and answers
   "Recorded locally: …" by design; it is named as such in the model list.
   Registered providers cannot be chosen there (the chat threads can).

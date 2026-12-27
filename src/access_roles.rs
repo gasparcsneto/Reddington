@@ -81,6 +81,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/compute", Viewer, Owner),
     ("/api/compute/sessions", Viewer, Editor),
     ("/api/compute/rentals", Viewer, Editor),
+    ("/api/compute/rentals/{id}/reconcile", Owner, Owner),
     ("/api/studio-skills", Viewer, Editor),
     ("/api/workspace-memory", Viewer, Editor),
     // Workspace data.

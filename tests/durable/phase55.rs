@@ -222,9 +222,10 @@ fn an_approval_is_held_to_the_session_and_monthly_ceilings() {
         .approve_compute_rental("default", "gpu", 20, "ana", NOW + 61 * MINUTE)
         .unwrap();
     // A rental that never got an instance costs nothing and frees the provider.
-    let failed = store
-        .release_compute_rental(second.id, Some("the provider refused"), NOW + 62 * MINUTE)
+    store
+        .fail_uncreated_rental(second.id, "the provider refused", NOW + 62 * MINUTE)
         .unwrap();
+    let failed = store.compute_rental(second.id, NOW + 62 * MINUTE).unwrap();
     assert_eq!((failed.status.as_str(), failed.cost_usd), ("failed", 0.0));
     assert_eq!(failed.last_error.as_deref(), Some("the provider refused"));
     // Next month the count starts again.

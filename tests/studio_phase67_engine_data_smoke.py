@@ -278,7 +278,7 @@ def main():
                 webhook_query(base)
                 tables(base)
                 files_stay_in_their_workspace(base, f"http://127.0.0.1:{model.server_address[1]}/v1")
-            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 65
+            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 66
             inbound_hosts(binary, tmp)
     finally:
         model.shutdown()

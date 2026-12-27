@@ -40,7 +40,7 @@ class Phase57ContractTests(unittest.TestCase):
         transform = read("src/workflow_transform.rs")
         self.assertNotIn("Command::new", transform)
         self.assertNotIn("python", transform.lower())
-        self.assertIn("SCHEMA_VERSION: i64 = crate::harness::SCHEMA_VERSION", read("src/sqlite.rs"))
+        self.assertIn("SCHEMA_VERSION: i64 = crate::compute_rental::RECONCILIATION_SCHEMA_VERSION", read("src/sqlite.rs"))
 
     def test_the_scope_is_stripped_by_value(self):
         transform = read("src/workflow_transform.rs")

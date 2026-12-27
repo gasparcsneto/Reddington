@@ -223,6 +223,7 @@ jobs:
           python3 tests/studio_phase91_credential_configuration_smoke.py
           python3 tests/studio_phase92_node_previews_smoke.py
           python3 tests/studio_phase93_inline_media_preview_smoke.py
+          python3 tests/studio_phase95_gpu_reconciliation_smoke.py
           python3 tests/model_provider_api_smoke.py
           python3 tests/session_api_smoke.py
           python3 tests/workspace_api_smoke.py

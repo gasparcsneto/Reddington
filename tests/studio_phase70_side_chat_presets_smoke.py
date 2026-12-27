@@ -154,7 +154,7 @@ def main():
                 stdio_environment(base)
             raw = database.read_bytes()
             assert FIRST.encode() not in raw and SECOND.encode() not in raw, "a value is in the database file"
-            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 65
+            assert sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 66
     finally:
         model.shutdown()
     print(json.dumps({"studio_phase70_side_chat_presets": "passed"}))

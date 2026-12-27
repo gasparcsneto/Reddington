@@ -302,9 +302,14 @@ def main():
                 # for and cannot destroy, so the person is told to look for it by name.
                 CLOUD["create_status"] = 503
                 _, unsure = approve(base, 5)
-                lost = wait_rental(base, unsure["id"], {"failed"})
+                lost = wait_rental(base, unsure["id"], {"unconfirmed"})
                 assert "HTTP 503" in lost["last_error"] and "may have created an instance" in lost["last_error"], lost
                 assert lost["label"] in lost["last_error"], lost
+                assert lost["cost_usd"] >= unsure["reserve_usd"] > 0, lost
+                approve(base, 5, status=409)
+                reconciled = call(base, f"/api/compute/rentals/{lost['id']}/reconcile", method="POST",
+                                  payload={"label": lost["label"], "confirmed_absent": True})
+                assert reconciled["status"] == "reconciled" and "destroyed_ms" not in reconciled, reconciled
                 CLOUD["create_status"] = 200
 
                 # A redirect to another origin does not carry the key there.
@@ -362,7 +367,7 @@ def main():
                 assert "gpu" not in {host["id"] for host in call(base, "/api/compute")["hosts"]}
                 shown = json.dumps([call(base, "/api/compute/providers"), call(base, "/api/compute"), audit])
                 version = sqlite3.connect(database).execute("PRAGMA user_version").fetchone()[0]
-                assert version == 65, version
+                assert version == 66, version
             assert API_KEY not in shown and private_key.splitlines()[1] not in shown and str(keys / "client_key") not in shown
             for path in tmp.glob("phase55.sqlite*"):
                 stored = path.read_bytes()
