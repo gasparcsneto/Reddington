@@ -735,9 +735,8 @@ struct EventQuery {
 }
 
 fn event_query(raw: Option<&str>) -> Result<EventQuery, Error> {
-    let invalid = || {
-        Error::Invalid("expected one stream_id and optional unsigned after cursor".into())
-    };
+    let invalid =
+        || Error::Invalid("expected one stream_id and optional unsigned after cursor".into());
     let mut stream_id = None;
     let mut after = None;
     for pair in raw.unwrap_or_default().split('&') {
