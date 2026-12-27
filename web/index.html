@@ -101,6 +101,12 @@
         <label class="toolbar-field" for="run-limit-seconds" title="Seconds one run may take from when it is asked for until it ends, waits included. Empty: no ceiling.">Max seconds / run
           <input id="run-limit-seconds" type="number" min="1" step="1" inputmode="numeric" placeholder="No ceiling">
         </label>
+        <label class="toolbar-field" for="run-keep-success" title="Minutes a run that succeeded keeps its input and outputs after it ends. The run stays listed; it can no longer be replayed. Empty: as long as the instance keeps them.">Keep run data after success (min)
+          <input id="run-keep-success" type="number" min="1" max="5256000" step="1" inputmode="numeric" placeholder="As the instance">
+        </label>
+        <label class="toolbar-field" for="run-keep-failure" title="Minutes a run that failed, was cancelled or was stopped keeps its input and outputs after it ends. Empty: as long as the instance keeps them.">Keep run data after failure (min)
+          <input id="run-keep-failure" type="number" min="1" max="5256000" step="1" inputmode="numeric" placeholder="As the instance">
+        </label>
         <label class="toolbar-field" for="version-note">Note
           <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
         </label>
