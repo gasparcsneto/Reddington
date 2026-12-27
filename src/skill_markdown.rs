@@ -24,8 +24,7 @@ fn slug(name: &str) -> bool {
 fn scalar(value: &str) -> Result<String> {
     let value = value.trim();
     if value.starts_with('"') {
-        return serde_json::from_str::<String>(value)
-            .map_err(|_| invalid("invalid quoted scalar"));
+        return serde_json::from_str::<String>(value).map_err(|_| invalid("invalid quoted scalar"));
     }
     if value.is_empty()
         || value.starts_with(['[', '{', '&', '*', '!', '|', '>', '\'', '#', '%', '@', '`'])
@@ -66,7 +65,9 @@ pub fn parse(document: &str) -> Result<SkillDraft> {
     }
     let name = name.ok_or_else(|| invalid("missing name"))?;
     if !slug(&name) {
-        return Err(invalid("name must be a lowercase hyphen-separated identifier"));
+        return Err(invalid(
+            "name must be a lowercase hyphen-separated identifier",
+        ));
     }
     let description = description.ok_or_else(|| invalid("missing description"))?;
     if description.trim().is_empty() {
@@ -88,7 +89,9 @@ pub fn parse(document: &str) -> Result<SkillDraft> {
 
 pub fn export(skill: &StudioSkill) -> Result<String> {
     if !slug(&skill.id) || skill.description.trim().is_empty() {
-        return Err(invalid("export requires a portable id and nonempty description"));
+        return Err(invalid(
+            "export requires a portable id and nonempty description",
+        ));
     }
     // Revalidate the projected content before it can leave the registry.
     let description = serde_json::to_string(&skill.description)

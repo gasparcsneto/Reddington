@@ -6,9 +6,9 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::model::Error;
+use reddington::skill_registry::{SkillDraft, SkillQuery, SkillUpdate, StudioSkill};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use reddington::skill_registry::{SkillDraft, SkillQuery, SkillUpdate, StudioSkill};
 
 pub fn routes() -> Router<Store> {
     Router::new()
@@ -182,13 +182,19 @@ async fn import_markdown(
     let actor = operator(&access, &identity)?;
     let draft = reddington::skill_markdown::parse(&request.markdown)?;
     if !request.commit {
-        return Ok((StatusCode::OK, Json(json!({"draft": draft, "committed": false}))));
+        return Ok((
+            StatusCode::OK,
+            Json(json!({"draft": draft, "committed": false})),
+        ));
     }
     let skill = db(store, move |store| {
         store.import_skill_markdown(&request.markdown, &actor, now_ms())
     })
     .await?;
-    Ok((StatusCode::CREATED, Json(json!({"skill": skill, "committed": true}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"skill": skill, "committed": true})),
+    ))
 }
 
 async fn export_markdown(

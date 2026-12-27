@@ -339,7 +339,8 @@ impl SqliteStore {
     ) -> Result<StudioSkill> {
         draft.validate()?;
         let tx = self.write()?;
-        let count: i64 = tx.query_row("SELECT COUNT(*) FROM studio_skills", [], |row| row.get(0))?;
+        let count: i64 =
+            tx.query_row("SELECT COUNT(*) FROM studio_skills", [], |row| row.get(0))?;
         if count >= MAX_SKILLS {
             return Err(Error::Capacity);
         }
@@ -360,7 +361,8 @@ impl SqliteStore {
         );
         match inserted {
             Ok(_) => {
-                let skill = tx.query_row(&format!("{SELECT} WHERE id=?1"), [&draft.id], read_skill)?;
+                let skill =
+                    tx.query_row(&format!("{SELECT} WHERE id=?1"), [&draft.id], read_skill)?;
                 if let Some(author) = import_author {
                     crate::agent_memory::insert_skill_version(
                         &tx,
