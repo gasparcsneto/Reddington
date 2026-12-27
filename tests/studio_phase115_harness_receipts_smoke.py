@@ -83,6 +83,8 @@ def main():
                      method="POST", payload={"allow": True}, status=404)
                 stream, done, _ = turn(base, chat, "after recovery")
                 assert stream.named("session") == [{"resumed": False}], stream.events
+                assert not stream.named("permission"), stream.events
+                assert done["assistant"]["content"] == "turn 1: you said after recovery"
                 assert state(base, chat)["last_turn"]["state"] == "completed"
                 waiting = Turn(base, chat, "please USE-TOOL")
                 start = waiting.wait("start")
