@@ -392,8 +392,8 @@ mod tests {
     #[test]
     fn unsupported_syntax_is_refused_not_misinterpreted() {
         for pattern in [
-            "(a", "a)", "a||b", "()", "(?=a)", "(a)\\1", "a{2}", "a**",
-            "[z-a]", "[\\d]", "\\b", "^*",
+            "(a", "a)", "a||b", "()", "(?=a)", "(a)\\1", "a{2}", "a**", "[z-a]", "[\\d]", "\\b",
+            "^*",
         ] {
             assert!(Program::grouped(pattern).is_err(), "{pattern}");
         }

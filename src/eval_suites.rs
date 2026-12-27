@@ -254,7 +254,9 @@ impl EvalAssertions {
             }
             regex_program(pattern, self.regex_dialect)?;
         } else if self.regex_dialect.is_some() {
-            return Err(Error::Invalid("regex_dialect requires a regex assertion".into()));
+            return Err(Error::Invalid(
+                "regex_dialect requires a regex assertion".into(),
+            ));
         }
         if self
             .max_latency_ms
@@ -985,10 +987,7 @@ fn atom_matches(atom: &Atom, ch: char) -> bool {
     }
 }
 
-fn regex_program(
-    pattern: &str,
-    dialect: Option<RegexDialect>,
-) -> Result<grouped_regex::Program> {
+fn regex_program(pattern: &str, dialect: Option<RegexDialect>) -> Result<grouped_regex::Program> {
     if pattern.len() > MAX_REGEX {
         return Err(Error::Invalid("regex assertion exceeds 256 bytes".into()));
     }
@@ -1056,17 +1055,34 @@ mod tests {
         }
 
         for pattern in [
-            "a", "a*", "a?b", "^a.*b$", "[ab]+", "[^a]?", "(a|b)", "\\d+",
-            "^$", "a$", "a*ab", "^\\[a\\]$", "a**", "\\s", "a^b",
+            "a",
+            "a*",
+            "a?b",
+            "^a.*b$",
+            "[ab]+",
+            "[^a]?",
+            "(a|b)",
+            "\\d+",
+            "^$",
+            "a$",
+            "a*ab",
+            "^\\[a\\]$",
+            "a**",
+            "\\s",
+            "a^b",
         ] {
             let tokens = compile_regex(pattern).unwrap();
             for text in [
-                "", "a", "b", "aa", "ab", "ababa", "babab", "a\nb",
-                "(a|b)", "[a]", "1", "42", "x a b", "a*b", "a^b", "\t",
+                "", "a", "b", "aa", "ab", "ababa", "babab", "a\nb", "(a|b)", "[a]", "1", "42",
+                "x a b", "a*b", "a^b", "\t",
             ] {
                 let chars: Vec<char> = text.chars().collect();
                 let expected = (0..=chars.len()).any(|at| reference(&tokens, &chars, at));
-                assert_eq!(regex_is_match(pattern, text).unwrap(), expected, "{pattern} / {text}");
+                assert_eq!(
+                    regex_is_match(pattern, text).unwrap(),
+                    expected,
+                    "{pattern} / {text}"
+                );
             }
         }
     }
@@ -1086,10 +1102,22 @@ mod tests {
         assertions.regex = Some("^(a|aa)*b$".into());
         let scores = score_assertions(&assertions, &"a".repeat(8_000), 1);
         assert!(!scores[0].passed);
-        assert!(scores[0].detail.as_deref().unwrap().starts_with("did not match"));
+        assert!(
+            scores[0]
+                .detail
+                .as_deref()
+                .unwrap()
+                .starts_with("did not match")
+        );
         let scores = score_assertions(&assertions, &"a".repeat(32_769), 1);
         assert!(!scores[0].passed);
-        assert!(scores[0].detail.as_deref().unwrap().contains("evaluation incomplete"));
+        assert!(
+            scores[0]
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("evaluation incomplete")
+        );
         assertions.regex = Some("(?=x)".into());
         assert!(assertions.validate().is_err());
         assertions.regex = None;
