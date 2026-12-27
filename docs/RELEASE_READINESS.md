@@ -462,3 +462,6 @@ Needs the owner:
 - [ ] Confirm the license for the release (the repository declares Apache-2.0)
 - [ ] Try the integrations against real accounts: MCP presets, OAuth2 with a real provider, Telegram, Slack, Discord and WhatsApp (Evolution API). They were only run against local stand-ins
 - [ ] Decide on the known limits in `CHANGELOG.md` that need a new dependency (Discord inbound, signed packages, WASM plugins)
+
+### Limits of agent calculator (Phase 96)
+- Decimal arithmetic uses binary64, not exact decimal accounting; no functions or exponent notation, no code evaluation. Explicit tool allow-list, permission and iteration limits still apply. Direct-model chat is unchanged; linked workflow chat shares the canvas agent runtime. Tested against a local model stand-in.

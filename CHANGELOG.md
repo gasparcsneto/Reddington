@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Native bounded arithmetic for agents (Phase 96)
+- An opt-in `calculator` tool on the existing agent allow-list evaluates a small decimal arithmetic grammar (+, -, *, /, %, unary signs and parentheses), refusing executable syntax, nonfinite results, zero divisors, overlength and deep nesting. No filesystem or network access. The result is explicitly binary64, not exact decimal accounting. Canvas agent and chat linked to that workflow share the same implementation; direct-model chat does not gain a tool loop. No schema or dependency change.
+
 ### Fence uncertain GPU rental creation (Phase 95)
 - A lost, ambiguous or unusable creation answer now leaves the rental `unconfirmed`, including after restart, with the approved reserve (or greater elapsed estimate) charged against the provider budget; further rent/edit/delete operations are blocked. No create retry. Owner console attestation may mark it `reconciled`, separately from confirmed destruction, retaining the estimate and operator/time. The existing explicit refusal path remains failed at zero. SQLite migration 66 preserves earlier rows, whose historical failed records are not reclassified. No vendor account was used.
 

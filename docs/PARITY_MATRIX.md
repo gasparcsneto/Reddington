@@ -107,7 +107,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Vendor action nodes (image, audio, files) | Missing | — | |
 | Memory sub-nodes (window, Postgres, Redis, others) | Partial | `src/agent_memory.rs`, `src/studio_chat.rs` | SQLite only |
 | Vector stores, embeddings, retrievers, reranker | Partial | `src/workspace_knowledge.rs`, `src/memory_embeddings.rs` | Knowledge base is BM25 text search; one local embedding model serves private profile notes only |
-| Agent tool sub-nodes | Partial | `src/agent_tools.rs` | 16 native tools plus MCP; no workflow-as-tool, sub-agent, calculator or search tools |
+| Agent tool sub-nodes | Partial | `src/agent_tools.rs` | Native allow-listed tools plus MCP; Phase 96 adds bounded arithmetic `calculator` (`src/agent_calculator.rs`), also for linked workflow chat; no workflow-as-tool, sub-agent or search tools |
 | Tool approval and send-and-wait through chat apps | Partial | `src/approvals_inbox.rs` | In-app Approvals Inbox per node; nothing over Slack, Telegram or e-mail |
 | Guardrails node | Partial | `src/workflow_guardrail.rs` | PII, secrets, keywords, custom regex; no jailbreak, NSFW or topical checks |
 | MCP client (node, agent tool, registry) | Partial | `src/workflow_mcp_tool.rs`, `src/mcp_connectors.rs` | stdio and streamable HTTP with bearer; no automatic OAuth client registration; presets not verified. The older `mcp_pure` v2 preview is intentionally fixture-only (ADR 0006), not a general connector |

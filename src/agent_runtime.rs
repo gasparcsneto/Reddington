@@ -493,6 +493,7 @@ async fn execute(
     let author = format!("agent:{}", context.actor);
     let arguments_owned = arguments.clone();
     match tool {
+        "calculator" => reddington::agent_calculator::calculate(arguments),
         "fs_list" | "fs_read" | "fs_write" => {
             file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
