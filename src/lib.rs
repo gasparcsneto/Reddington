@@ -60,6 +60,7 @@ pub mod schedule_zone;
 pub mod session_checkpoints;
 pub mod shared_model_turns;
 pub mod side_chat;
+pub mod skill_markdown;
 pub mod skill_registry;
 pub mod skills;
 pub mod sqlite;

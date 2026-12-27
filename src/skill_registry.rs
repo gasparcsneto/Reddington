@@ -317,14 +317,33 @@ impl SqliteStore {
     }
 
     pub fn create_studio_skill(&mut self, draft: SkillDraft, now: i64) -> Result<StudioSkill> {
+        self.create_skill_inner(draft, None, now)
+    }
+
+    /// A portable import is a new, disabled skill and its first history entry.
+    pub fn import_skill_markdown(
+        &mut self,
+        document: &str,
+        author: &str,
+        now: i64,
+    ) -> Result<StudioSkill> {
+        let draft = crate::skill_markdown::parse(document)?;
+        self.create_skill_inner(draft, Some(author), now)
+    }
+
+    fn create_skill_inner(
+        &mut self,
+        draft: SkillDraft,
+        import_author: Option<&str>,
+        now: i64,
+    ) -> Result<StudioSkill> {
         draft.validate()?;
+        let tx = self.write()?;
         let count: i64 =
-            self.connection
-                .query_row("SELECT COUNT(*) FROM studio_skills", [], |row| row.get(0))?;
+            tx.query_row("SELECT COUNT(*) FROM studio_skills", [], |row| row.get(0))?;
         if count >= MAX_SKILLS {
             return Err(Error::Capacity);
         }
-        let tx = self.write()?;
         let inserted = tx.execute(
             "INSERT INTO studio_skills(id,name,description,prompt_template,tags,preferred_model_class,allowed_tool_ids,enabled,updated_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -342,8 +361,19 @@ impl SqliteStore {
         );
         match inserted {
             Ok(_) => {
+                let skill =
+                    tx.query_row(&format!("{SELECT} WHERE id=?1"), [&draft.id], read_skill)?;
+                if let Some(author) = import_author {
+                    crate::agent_memory::insert_skill_version(
+                        &tx,
+                        &skill,
+                        author,
+                        Some("imported SKILL.md"),
+                        now,
+                    )?;
+                }
                 tx.commit()?;
-                self.studio_skill(&draft.id)
+                Ok(skill)
             }
             Err(rusqlite::Error::SqliteFailure(error, _))
                 if error.code == rusqlite::ErrorCode::ConstraintViolation =>
@@ -360,13 +390,34 @@ impl SqliteStore {
         update: SkillUpdate,
         now: i64,
     ) -> Result<StudioSkill> {
+        self.update_skill_inner(id, update, None, now)
+    }
+
+    /// Editing instructions in the Studio cannot implicitly activate a skill.
+    pub fn edit_studio_skill_recorded(
+        &mut self,
+        id: &str,
+        update: SkillUpdate,
+        author: &str,
+        now: i64,
+    ) -> Result<StudioSkill> {
+        self.update_skill_inner(id, update, Some(author), now)
+    }
+
+    fn update_skill_inner(
+        &mut self,
+        id: &str,
+        update: SkillUpdate,
+        editor_author: Option<&str>,
+        now: i64,
+    ) -> Result<StudioSkill> {
         if !valid_id(id) {
             return Err(Error::Invalid("invalid skill id".into()));
         }
         update.validate()?;
         let tx = self.write()?;
         let changed = tx.execute(
-            "UPDATE studio_skills SET name=?2,description=?3,prompt_template=?4,tags=?5,preferred_model_class=?6,allowed_tool_ids=?7,enabled=?8,updated_ms=?9 WHERE id=?1",
+            "UPDATE studio_skills SET name=?2,description=?3,prompt_template=?4,tags=?5,preferred_model_class=?6,allowed_tool_ids=?7,enabled=CASE WHEN ?10 THEN enabled ELSE ?8 END,updated_ms=?9 WHERE id=?1",
             params![
                 id,
                 update.name,
@@ -376,14 +427,19 @@ impl SqliteStore {
                 update.preferred_model_class.as_str(),
                 encode_list(&update.allowed_tool_ids)?,
                 i64::from(update.enabled),
-                now
+                now,
+                editor_author.is_some()
             ],
         )?;
         if changed != 1 {
             return Err(Error::NotFound);
         }
+        let skill = tx.query_row(&format!("{SELECT} WHERE id=?1"), [id], read_skill)?;
+        if let Some(author) = editor_author {
+            crate::agent_memory::insert_skill_version(&tx, &skill, author, Some("edited"), now)?;
+        }
         tx.commit()?;
-        self.studio_skill(id)
+        Ok(skill)
     }
 
     pub fn set_studio_skill_enabled(

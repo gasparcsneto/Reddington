@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Portable SKILL.md interchange (Phase 110)
+- The Studio can preview and import a text-only SKILL.md with portable name and description scalar fields, and export the same subset. Imports are new disabled skills with no tools, tags or routing preference; creation and history are atomic. Unsupported front matter is rejected and duplicate identities never overwrite. Export omits Reddington-specific metadata. Editing through the Studio now preserves activation and records the edit atomically. No new dependency or migration.
+
 ### Drag expression mapping tokens into node fields (Phase 109)
 - The existing Map Data picker now allows real drag-and-drop of upstream, variable, input and clock tokens onto visible supported fields; a same-field drop replaces the saved selection, a different-field drop appends. Click mapping and function controls remain available. Only picker-originated tokens for the current editor context are accepted, not preview values or external custom drags. Whole-node catalog previews use the existing secret-shaped value mask. No runtime, schema or dependency change.
 

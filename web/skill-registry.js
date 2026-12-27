@@ -19,6 +19,12 @@ export function skillRegistry(request) {
     return saved
   }
 
+  async function editContent(id, draft) {
+    const saved = await request(`/api/studio-skills/${encodeURIComponent(id)}/content`, draft, 'PUT')
+    await refresh()
+    return saved
+  }
+
   async function setEnabled(id, enabled) {
     const saved = await request(`/api/studio-skills/${id}/${enabled ? 'enable' : 'disable'}`, {})
     await refresh()
@@ -46,6 +52,7 @@ export function skillRegistry(request) {
     refresh,
     create,
     update,
+    editContent,
     setEnabled,
     remove,
     skills: () => state.skills,

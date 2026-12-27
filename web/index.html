@@ -724,6 +724,10 @@
       </div>
       <details id="skill-create-panel" class="agent-create-panel" hidden>
         <summary>Create or edit skill</summary>
+        <label for="skill-markdown-file">Import SKILL.md (disabled until enabled)
+          <input id="skill-markdown-file" type="file" accept=".md,text/markdown">
+        </label>
+        <button id="skill-markdown-import" type="button">Review import</button>
         <form id="skill-create" class="agent-create">
           <label for="skill-create-id">Skill ID
             <input id="skill-create-id" maxlength="64" spellcheck="false" required>
