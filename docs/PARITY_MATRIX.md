@@ -107,7 +107,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Vendor action nodes (image, audio, files) | Missing | — | |
 | Memory sub-nodes (window, Postgres, Redis, others) | Partial | `src/agent_memory.rs`, `src/studio_chat.rs` | SQLite only |
 | Vector stores, embeddings, retrievers, reranker | Partial | `src/workspace_knowledge.rs`, `src/memory_embeddings.rs` | Knowledge base is BM25 text search; one local embedding model serves private profile notes only |
-| Agent tool sub-nodes | Partial | `src/agent_tools.rs` | Native allow-listed tools plus MCP; Phase 96 adds bounded arithmetic `calculator` (`src/agent_calculator.rs`), also for linked workflow chat; no workflow-as-tool, sub-agent or search tools |
+| Agent tool sub-nodes | Partial | `src/agent_tools.rs` | Native allow-listed tools plus MCP; Phase 96 adds bounded arithmetic `calculator` (`src/agent_calculator.rs`), also for linked workflow chat; Phase 97 imports the enabled Calculator attachment as an allow-listed native agent tool (`src/n8n_convert_ai.rs`); no workflow-as-tool, sub-agent or search tools |
 | Tool approval and send-and-wait through chat apps | Partial | `src/approvals_inbox.rs` | In-app Approvals Inbox per node; nothing over Slack, Telegram or e-mail |
 | Guardrails node | Partial | `src/workflow_guardrail.rs` | PII, secrets, keywords, custom regex; no jailbreak, NSFW or topical checks |
 | MCP client (node, agent tool, registry) | Partial | `src/workflow_mcp_tool.rs`, `src/mcp_connectors.rs` | stdio and streamable HTTP with bearer; no automatic OAuth client registration; presets not verified. The older `mcp_pure` v2 preview is intentionally fixture-only (ADR 0006), not a general connector |
@@ -262,7 +262,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Gateway: one process for channels, schedules and API | Has | `src/main.rs`, `src/channel_gateways.rs` | No service installer |
 | Install methods and platforms | Partial | `Dockerfile` | cargo and Docker; no install script, Nix, Windows or Termux packages |
 | Hermes Cloud | Not planned | — | |
-| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer (Phase 61: triggers, conditions, expressions that read one field, list, date, hash, stop and respond nodes; Phase 80: If nodes with several tests; Phase 81: Merge as a join; AI and app nodes stay placeholders); UI is English; Phase 84: AI Agent, Basic LLM Chain and OpenAI message nodes become `llm` nodes, `src/n8n_convert_ai.rs`) |
+| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer (Phase 61: triggers, conditions, expressions that read one field, list, date, hash, stop and respond nodes; Phase 80: If nodes with several tests; Phase 81: Merge as a join; Phase 84: AI Agent, Basic LLM Chain and OpenAI message nodes become `llm` nodes; Phase 97: AI Agent with enabled Calculator becomes `agent` with the native calculator only, `src/n8n_convert_ai.rs`; other integrations remain partial); UI is English |
 
 ### 2. Agent loop
 

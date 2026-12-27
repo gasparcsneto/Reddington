@@ -1,5 +1,6 @@
 //! n8n's AI nodes (its `langchain` package). An agent or a chain, with the
-//! model, tools and memory connected under it, becomes one `llm` node.
+//! model, tools and memory connected under it, becomes one `llm` node,
+//! or an `agent` when it has a supported calculator tool.
 use super::{Expr, Notes, Piece, fits, keep_placeholder, read_expression};
 use crate::model_providers::contains_secret_material;
 use serde_json::{Value, json};
@@ -221,7 +222,7 @@ fn asked(kind: &str, parameters: &Value, version: f64, chat: bool) -> Option<Ask
     Some(asked)
 }
 
-/// An n8n AI node as an `llm` node. `None` for a node that is not one of the
+/// An n8n AI node as an `llm` or a bounded-tool `agent` node. `None` for a node that is not one of the
 /// AI nodes read here; a placeholder, with the reason, for one that is but
 /// cannot be written.
 pub(super) fn convert(
@@ -311,10 +312,27 @@ pub(super) fn convert(
         }
     };
 
-    let node = json!({ "id": id, "kind": "llm",
-        "model": { "provider_id": provider, "prompt": prompt, "output_field": asked.output } });
+    // The Calculator sub-node has no external credentials or side effects.
+    // Do not infer permission to use general MCP, web or shell tools from
+    // any attached tool definition.
+    let tools = of("ai_tool");
+    let is_calculator = |node: &Value| {
+        kind == "@n8n/n8n-nodes-langchain.agent"
+            && node.get("type").and_then(Value::as_str)
+                == Some("@n8n/n8n-nodes-langchain.toolCalculator")
+            && matches!(node.get("disabled"), None | Some(Value::Bool(false)))
+    };
+    let supports_calculator = tools.iter().any(|node| is_calculator(node));
+    let node = if supports_calculator {
+        json!({ "id": id, "kind": "agent",
+            "agent": { "provider_id": provider, "prompt": prompt,
+                "output_field": asked.output, "allowed_tools": ["calculator"] } })
+    } else {
+        json!({ "id": id, "kind": "llm",
+            "model": { "provider_id": provider, "prompt": prompt, "output_field": asked.output } })
+    };
     if !fits(&node) {
-        notes.add("AI node kept as a pass-through: its prompt is not one an llm node takes; write it on an llm node");
+        notes.add("AI node kept as a pass-through: its prompt is not accepted by the selected Reddington node; rebuild it in the node editor");
         return Some(keep_placeholder(id, short(kind)));
     }
 
@@ -332,8 +350,21 @@ pub(super) fn convert(
             "the reply is written to `{output}`, where n8n wrote it"
         )),
     }
-    let tools = of("ai_tool");
-    if !tools.is_empty() {
+    if supports_calculator {
+        notes.add("the attached Calculator is converted to the explicitly allow-listed native calculator (decimal arithmetic subset, binary64); other tools are not enabled");
+        let unsupported: Vec<_> = tools
+            .iter()
+            .copied()
+            .filter(|tool| !is_calculator(tool))
+            .collect();
+        if !unsupported.is_empty() {
+            notes.add(&format!(
+                "{} unsupported or disabled tool(s) connected in n8n ({}) are left out",
+                unsupported.len(),
+                named(&unsupported)
+            ));
+        }
+    } else if !tools.is_empty() {
         notes.add(&format!(
             "{} tool(s) connected in n8n ({}) are not called by an llm node; use an agent node whose profile has them",
             tools.len(),
@@ -355,4 +386,59 @@ pub(super) fn convert(
         ));
     }
     Some(Piece::one(node))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_enabled_exact_calculator_attached_to_agent_grants_tool() {
+        let converted = |kind: &str, tool: Value, connection: &str| {
+            let source = json!({
+                "name": "Tool conversion",
+                "nodes": [
+                    {"name": "Start", "type": "n8n-nodes-base.manualTrigger"},
+                    {"name": "Agent", "type": kind, "parameters": {"text": "Calculate"}},
+                    tool
+                ],
+                "connections": {
+                    "Start": {"main": [[{"node": "Agent", "type": "main", "index": 0}]]},
+                    "Tool": { (connection): [[{"node": "Agent", "type": connection, "index": 0}]]}
+                }
+            });
+            let result = super::super::convert_n8n(&source).unwrap();
+            assert_eq!(result["report"]["valid"], true, "{}", result);
+            result["workflow"]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["id"] == "agent")
+                .unwrap()
+                .clone()
+        };
+        let agent = "@n8n/n8n-nodes-langchain.agent";
+        let tool = json!({"name": "Tool", "type": "@n8n/n8n-nodes-langchain.toolCalculator"});
+        let mapped = converted(agent, tool.clone(), "ai_tool");
+        assert_eq!(mapped["kind"], "agent");
+        assert_eq!(mapped["agent"]["allowed_tools"], json!(["calculator"]));
+        assert_eq!(mapped["agent"]["output_field"], "output");
+
+        for disabled in [json!(true), json!("false"), Value::Null] {
+            let mut node = tool.clone();
+            node["disabled"] = disabled;
+            assert_eq!(converted(agent, node, "ai_tool")["kind"], "llm");
+        }
+        let mut spoofed = tool.clone();
+        spoofed["type"] = json!("other.toolCalculator");
+        assert_eq!(converted(agent, spoofed, "ai_tool")["kind"], "llm");
+        assert_eq!(
+            converted(agent, tool.clone(), "ai_memory")["kind"],
+            "llm"
+        );
+        assert_eq!(
+            converted("@n8n/n8n-nodes-langchain.chainLlm", tool, "ai_tool")["kind"],
+            "llm"
+        );
+    }
 }
