@@ -23,9 +23,11 @@ pub struct TimelineStep {
     /// The node was deactivated: the step handed on what it received.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deactivated: bool,
-    /// The step was outside what the run was asked for (`stop_after`).
+    /// Outside the requested scope or restored from a checkpoint.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_run: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restored: bool,
     pub retries: u32,
     pub input_preview: Value,
     pub output_preview: Value,
@@ -160,6 +162,7 @@ impl SqliteStore {
                         && event.node_id.as_deref() == Some(step.node_id.as_str())
                 }),
                 not_run: step.not_run,
+                restored: step.restored,
                 retries,
                 input_preview: preview_payload(&input),
                 output_preview: step

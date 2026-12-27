@@ -1593,3 +1593,13 @@ An enabled ACP provider is valid for direct harness chat, but is not callable by
 This is a static check: it does not establish network availability or change direct harness chat, the workflow schema or SQLite. See `src/workflow_preflight.rs` and `tests/studio_phase85_preflight_acp_smoke.py`.
 
 The full Phase 0 workflow can also validate pushes to `claude/phase-*` branches before a PR is opened; it checks out the push SHA (or the PR head SHA for PR events). The existing PR checks and merge gate are unchanged.
+
+## Phase 86: continue a stopped workflow checkpoint
+
+Previously `teleport` with `resume: true` queued the root of the workflow again: even notifications or other external actions before the checkpoint were repeated. Teleport now prepares handoff metadata only; this request returns 409 without creating a new checkpoint or run.
+
+To continue locally, execute up to an actual **Save checkpoint** node in a single active linear workflow. After the source succeeds, open the shared **Explorer → Checkpoints** from canvas or chat, choose **Resume**, and confirm the remaining steps may have side effects. The API is `POST /api/checkpoints/{id}/resume?workspace_id=…`. It validates the source run, original step output and workspace, restores the completed prefix atomically in a new queued run pinned to the original revision, and uses the normal permission gates for the remaining steps. The request is idempotent per checkpoint (202 new, 200 reused). The run has `resume_after` and a source `replay_of`; restored steps have `restored: true`, `not_run: true`, zero attempts and skipped telemetry. No old approval, lease or model spending record is copied.
+
+Only an engine-created checkpoint whose run explicitly stopped at that node is accepted. A run that already executed downstream, a branch/join, a deactivated node, imported or manual checkpoint, teleport child, or configured run limits is refused. Cumulative budgets and complex frontiers require further design. The restored data comes from the verified original local run, not editable or redacted exported snapshots; secret-shaped values are refused. The original run is untouched. Direct replay and DLQ replay of the continuation are refused rather than rerunning the saved prefix. No harness transfer or provider substitution is claimed.
+
+Implementation: `src/workflow_checkpoint_resume.rs`, `src/sqlite.rs`, `src/session_api.rs`. Tests: `tests/studio_phase86_checkpoint_resume_smoke.py`, the unit test of the supported topology, and the browser audit's real click and confirmation from the Chat explorer (`tests/e2e/release_audit.cjs`).

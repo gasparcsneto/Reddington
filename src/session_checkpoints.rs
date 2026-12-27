@@ -1,6 +1,6 @@
 //! Persistent session checkpoints, teleport handoff, and portable redacted bundles.
 use crate::agent_profiles::AgentProfile;
-use crate::model::{Error, Node, Payload, Result, StartRun, Workflow, valid_id, valid_text};
+use crate::model::{Error, Node, Payload, Result, Workflow, valid_id, valid_text};
 use crate::model_providers::{
     Classification, Locality, ModelProvider, contains_secret_material, valid_env_name,
 };
@@ -519,17 +519,6 @@ fn infer_binding(workflow: &Workflow) -> (Option<String>, Option<String>) {
     (provider, agent)
 }
 
-fn payload_from_state(state: &Value) -> Payload {
-    match state {
-        Value::Object(map) => map.clone(),
-        other => {
-            let mut payload = Payload::new();
-            payload.insert("checkpoint_state".into(), other.clone());
-            payload
-        }
-    }
-}
-
 impl SqliteStore {
     pub fn list_session_checkpoints(&self, query: &CheckpointQuery) -> Result<Vec<CheckpointView>> {
         let workspace_id =
@@ -810,6 +799,11 @@ impl SqliteStore {
         now: i64,
     ) -> Result<TeleportResult> {
         let source = self.session_checkpoint(id)?;
+        if request.resume == Some(true) {
+            return Err(Error::Conflict(
+                "Teleport prepares a handoff; it cannot change a pinned workflow's provider during execution. Continue a verified workflow checkpoint using its resume action instead.".into(),
+            ));
+        }
         let mut draft = CheckpointDraft {
             label: request
                 .label
@@ -866,15 +860,10 @@ impl SqliteStore {
             ));
         }
         let checkpoint = self.create_session_checkpoint(draft, now)?;
-        let resumed_run_id = if request.resume.unwrap_or(false) {
-            Some(self.resume_checkpoint(&checkpoint, now)?)
-        } else {
-            None
-        };
         Ok(TeleportResult {
             source,
             checkpoint,
-            resumed_run_id,
+            resumed_run_id: None,
         })
     }
 
@@ -981,10 +970,10 @@ impl SqliteStore {
         })?;
         binding.validate()?;
         let view = ExecutionQueue::run(self, claim.run_id)?;
-        let workflow =
-            WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
-        let dry_run = is_plan(crate::permission::effective_mode(&workflow, &claim.node));
-        match self.apply_checkpoint_node(&workflow, &claim.node, claim, binding, now, dry_run) {
+        let revision = WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?;
+        let workflow = &revision.workflow;
+        let dry_run = is_plan(crate::permission::effective_mode(workflow, &claim.node));
+        match self.apply_checkpoint_node(&revision, &claim.node, claim, binding, now, dry_run) {
             Ok(output) => self.finish(claim, &output, now),
             Err(_) => self.fail(claim, crate::ports::Failure::InvalidOutput, now),
         }
@@ -992,13 +981,14 @@ impl SqliteStore {
 
     fn apply_checkpoint_node(
         &mut self,
-        workflow: &Workflow,
+        revision: &crate::model::Revision,
         node: &Node,
         claim: &crate::model::Claim,
         binding: &CheckpointBinding,
         now: i64,
         dry_run: bool,
     ) -> Result<Payload> {
+        let workflow = &revision.workflow;
         let mut output = claim.input.clone();
         output.insert("checkpoint_label".into(), json!(binding.label));
         output.insert("checkpoint_action".into(), json!(binding.action.as_str()));
@@ -1049,7 +1039,7 @@ impl SqliteStore {
             CheckpointDraft {
                 label: binding.label.clone(),
                 workflow_id: Some(workflow.id.clone()),
-                workflow_revision: None,
+                workflow_revision: Some(revision.revision),
                 run_id: Some(claim.run_id),
                 active_node_id: Some(node.id.clone()),
                 paused_node_id: Some(node.id.clone()),
@@ -1095,34 +1085,6 @@ impl SqliteStore {
         }
         crate::model::validate_payload(&output)?;
         Ok(output)
-    }
-
-    fn resume_checkpoint(&mut self, checkpoint: &CheckpointView, now: i64) -> Result<i64> {
-        let workflow_id = checkpoint
-            .workflow_id
-            .clone()
-            .ok_or_else(|| Error::Invalid("checkpoint has no workflow to resume".into()))?;
-        let mut input = payload_from_state(&checkpoint.state);
-        input.insert("checkpoint_id".into(), json!(checkpoint.id));
-        if let Some(provider) = &checkpoint.provider_id {
-            input.insert("teleport_provider".into(), json!(provider));
-        }
-        if let Some(agent) = &checkpoint.agent_profile_id {
-            input.insert("teleport_agent".into(), json!(agent));
-        }
-        crate::model::validate_payload(&input)?;
-        Ok(self
-            .submit(
-                StartRun {
-                    stop_after: None,
-                    workflow_id,
-                    input,
-                    idempotency_key: None,
-                    revision: checkpoint.workflow_revision,
-                },
-                now,
-            )?
-            .run_id)
     }
 
     fn resolve_checkpoint_targets(&self, draft: &mut CheckpointDraft) -> Result<()> {

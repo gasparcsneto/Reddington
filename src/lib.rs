@@ -74,6 +74,7 @@ pub mod worker;
 pub mod workflow_annotations;
 mod workflow_batch;
 pub mod workflow_cache;
+mod workflow_checkpoint_resume;
 pub mod workflow_code;
 pub mod workflow_compare;
 pub mod workflow_conditions;

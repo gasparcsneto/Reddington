@@ -238,6 +238,10 @@ impl SqliteStore {
 
     pub fn dismiss_dlq(&mut self, id: &str, now: i64) -> Result<DlqEntry> {
         let entry = self.dlq_entry(id)?;
+        crate::workflow_checkpoint_resume::require_not_continuation(
+            &self.connection,
+            entry.run_id,
+        )?;
         if entry.status == "dismissed" {
             return Ok(entry);
         }

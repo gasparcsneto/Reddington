@@ -47,6 +47,10 @@ pub fn routes() -> Router<Store> {
             "/api/checkpoints/{id}/teleport",
             post(teleport_checkpoint).layer(DefaultBodyLimit::max(8 * 1024)),
         )
+        .route(
+            "/api/checkpoints/{id}/resume",
+            post(resume_checkpoint).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/api/checkpoints/{id}/export", get(export_checkpoint))
         .route(
             "/api/side-chat/threads",
@@ -183,6 +187,27 @@ async fn teleport_checkpoint(
         })
         .await?,
     ))
+}
+
+async fn resume_checkpoint(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<(StatusCode, Json<reddington::model::Admission>)> {
+    operator(&access, &identity)?;
+    let workspace = crate::studio_live_api::query_workspace(query.as_deref())?;
+    let admission = db(store, move |store| {
+        store.continue_workflow_checkpoint(&id, &workspace, now_ms())
+    })
+    .await?;
+    let status = if admission.reused {
+        StatusCode::OK
+    } else {
+        StatusCode::ACCEPTED
+    };
+    Ok((status, Json(admission)))
 }
 
 async fn export_checkpoint(

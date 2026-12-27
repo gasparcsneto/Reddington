@@ -23,10 +23,13 @@ class Phase82ContractTests(unittest.TestCase):
         enqueue = store[store.index("fn enqueue_run("):]
         enqueue = enqueue[:enqueue.index("\n}\n")]
         # Recorded where the run is queued, before its first step is looked at.
-        queued = enqueue.index('event(tx, run_id, None, "run.queued", now)?;')
-        recorded = enqueue.index("crate::workflow_stop_after::record(tx, run_id, node, now)?;")
+        seed = store[store.index("fn seed_run("):]
+        seed = seed[:seed.index("\n}\n")]
+        queued = seed.index('event(tx, run_id, None, "run.queued", now)?;')
+        recorded = seed.index("crate::workflow_stop_after::record(tx, run_id, node, now)?;")
         self.assertLess(queued, recorded)
-        self.assertLess(recorded, enqueue.index("settle_run("))
+        self.assertNotIn("settle_run(", seed)
+        self.assertLess(enqueue.index("seed_run("), enqueue.index("settle_run("))
         self.assertIn("crate::workflow_stop_after::validate(&selected.workflow, node)?;", store)
         self.assertIn("|| crate::workflow_stop_after::target(&tx, run_id)? != request.stop_after", store)
 
