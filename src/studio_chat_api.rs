@@ -212,6 +212,7 @@ struct AdmittedMessage {
     attachments: Value,
     harness: Option<HarnessAdmission>,
     receipt: bool,
+    background: bool,
 }
 
 /// Reserve a harness thread before storing its next user message. Both this
@@ -223,6 +224,7 @@ async fn admit_user_message(
     streaming: bool,
 ) -> ApiResult<AdmittedMessage> {
     let id = id.to_owned();
+    let background = draft.background;
     let attachments = draft.attachments.unwrap_or_else(|| json!([]));
     let content = draft.content.trim().to_owned();
     if content.is_empty() {
@@ -244,6 +246,13 @@ async fn admit_user_message(
         } else {
             None
         };
+        if background && (!streaming || !provider.as_ref().is_some_and(|provider| provider.enabled))
+        {
+            return Err(Error::Invalid(
+                "background turns require an enabled ACP provider and the streaming endpoint"
+                    .into(),
+            ));
+        }
         let harness = match provider {
             Some(provider) => Some(HarnessAdmission {
                 reservation: crate::harness_api::Turn::claim(&id)?,
@@ -278,6 +287,7 @@ async fn admit_user_message(
             attachments,
             harness,
             receipt,
+            background,
         })
     })
     .await
@@ -755,7 +765,8 @@ async fn stream_workflow_turn(
 /// (stream id and stored user message), `run` (workflow mode), `token`
 /// deltas, then `done` or `error`. Cancelling through
 /// `/api/streams/{id}/cancel` or closing the connection stops the provider
-/// call; text received until then is stored as the assistant reply.
+/// call (except an explicitly detached ACP turn); text received until then
+/// is stored as the assistant reply.
 async fn post_message_stream(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
@@ -778,11 +789,17 @@ async fn stream_message(
         user,
         content,
         attachments,
-        harness,
+        mut harness,
         receipt,
+        background,
     } = admit_user_message(store.clone(), &id, draft, true).await?;
     let user_message_id = user.id.clone();
     let mut handle = token_streams::register();
+    if let Some(admission) = &mut harness {
+        admission
+            .reservation
+            .attach(&handle.id, access.clone(), background);
+    }
     let (sender, receiver) = mpsc::channel(1024);
     crate::spawn_as_caller(async move {
         forward(

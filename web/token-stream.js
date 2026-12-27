@@ -14,7 +14,9 @@ export function tokenStreams({ apiFetch, request }) {
     if (!response.ok) {
       let detail = null
       try { detail = await response.json() } catch { /* not JSON */ }
-      throw new Error(detail?.message ?? `Request failed (${response.status})`)
+      const error = new Error(detail?.message ?? `Request failed (${response.status})`)
+      error.status = response.status
+      throw error
     }
     const reader = response.body.getReader()
     const decoder = new TextDecoder()

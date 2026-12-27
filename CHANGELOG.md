@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 68.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Detached ACP turns (Phase 116)
+- Optional `background: true` on enabled ACP streaming chat; browser disconnect no longer stops that opted-in turn. The original login authority, explicit cancellation, permission cards and durable receipt remain in force. The chat polls status and loads the final stored reply after reconnecting. No event replay, prompt queue or restart continuation; no schema or dependency change.
+
 ### Durable ACP turn receipts (Phase 115)
 - Record actual streaming ACP admission with the user message, and terminal state with the scrubbed reply; fence one running receipt per thread. A per-database Studio authority lock fences startup recovery (workers are unaffected). Startup marks interrupted attempts and resets their ambiguous resume identifiers, without replaying. Chat deletion cascades receipts. Harness state shows the last receipt and flags interrupted turns. SQLite user_version 68; no detached execution or event replay yet.
 

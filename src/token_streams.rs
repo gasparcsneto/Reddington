@@ -540,7 +540,6 @@ impl StreamHandle {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn is_cancelled(&self) -> bool {
         *self.receiver.borrow()
     }

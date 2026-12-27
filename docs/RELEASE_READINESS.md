@@ -642,3 +642,22 @@ A completed or stopped harness stores its scrubbed reply and terminal receipt in
 The existing thread harness state returns its most recent receipt as `last_turn`; the existing Harness field identifies an interrupted attempt. SQLite user_version 68; no new workflow schema or dependencies. The transport is still tied to its browser stream: durable token/event history, reconnection to a running turn and detached execution are NOT delivered by this phase. Nor is survival of an external process across restart, cross-machine migration or the Hermes isolation gate claimed.
 
 Validation target: Rust transaction and fence tests, contract checks, and a server smoke with a fake ACP peer that kills the server while a permission is pending, verifies that a second server cannot recover the live receipt, then verifies interrupted receipt and stale-permission refusal at restart, starts a new session, exercises successful and cancelled terminal receipts and deletion. No external account or paid resources.
+
+### Phase 116 — ACP turns that outlive the browser
+
+A streaming chat request can opt into `background: true` only for an enabled
+ACP provider. The Studio uses this option for harness threads; ordinary model
+and workflow streams, and ACP clients that omit it, retain their previous
+disconnect behaviour. The turn holds its thread reservation and the original
+login authority while it runs. The server checks revocation/expiry during the
+turn and refuses new permission answers once that authority is revoked.
+Explicit stream cancellation remains available. The harness state returns
+`background_stream` and current pending permission cards to an authorized
+Studio caller. After reload the UI polls that state, offers the pending cards
+and Stop, and loads the stored transcript when the turn settles. The Phase 115
+receipt still records process interruption rather than automatically launching
+a replacement. No live replay or historical token/thought recovery, queue,
+steering, restart continuation, real harness account or new service. Tested
+with a stand-in ACP peer on the real Studio server, disconnecting the client
+while permission is pending, approving through another request, stopping and
+revoking the original login. No schema, migration or dependency change.
