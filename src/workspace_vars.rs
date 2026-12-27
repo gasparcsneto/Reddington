@@ -212,6 +212,19 @@ pub fn interpolate(
     vars: &BTreeMap<String, String>,
     input: &Payload,
 ) -> Result<String> {
+    interpolate_with(template, vars, input, |_| None)
+}
+
+/// Renders a template in which the caller answers some tokens itself: `own`
+/// gets each token first, and what it returns goes into the text as it is.
+/// One pass: text that came out of a token is never read as a template again,
+/// so data cannot ask for a variable or a field by containing `{{...}}`.
+pub fn interpolate_with(
+    template: &str,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+    own: impl Fn(&str) -> Option<String>,
+) -> Result<String> {
     if template.len() > MAX_TEMPLATE {
         return Err(Error::Invalid("template exceeds 16 KiB".into()));
     }
@@ -222,7 +235,10 @@ pub fn interpolate(
         let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
             let raw = after[..end].trim();
-            output.push_str(&resolve_token(raw, vars, input));
+            match own(raw) {
+                Some(text) => output.push_str(&text),
+                None => output.push_str(&resolve_token(raw, vars, input)),
+            }
             rest = &after[end + 2..];
         } else {
             output.push_str(&rest[start..]);

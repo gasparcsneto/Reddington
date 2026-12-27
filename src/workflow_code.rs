@@ -188,10 +188,9 @@ impl SqliteStore {
         self.variable_map(workspace_id)
     }
 
-    pub fn prepare_code_claim(
-        &self,
-        claim: &crate::model::Claim,
-    ) -> Result<(CodeBinding, BTreeMap<String, String>, bool)> {
+    /// What a code step needs from the store, read once so that its script
+    /// can run with the store free.
+    pub fn prepare_code_claim(&self, claim: &crate::model::Claim) -> Result<CodeJob> {
         let view = ExecutionQueue::run(self, claim.run_id)?;
         let workflow =
             WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
@@ -202,8 +201,25 @@ impl SqliteStore {
             .code
             .clone()
             .ok_or_else(|| Error::Invalid("code nodes require a code binding".into()))?;
-        let vars = self.vars_for_workflow(&view.workflow_id)?;
-        Ok((binding, vars, dry_run))
+        let vars = safe_vars(&self.vars_for_workflow(&view.workflow_id)?);
+        Ok(CodeJob {
+            binding,
+            vars,
+            dry_run,
+        })
+    }
+
+    /// Writes what the script gave. `outcome` is `None` when it could not be run at all.
+    pub fn settle_code_claim(
+        &mut self,
+        claim: &crate::model::Claim,
+        outcome: Option<Result<Payload>>,
+        now: i64,
+    ) -> Result<()> {
+        match outcome {
+            Some(Ok(output)) => self.finish(claim, &output, now),
+            _ => self.fail(claim, Failure::InvalidOutput, now),
+        }
     }
 
     pub fn execute_code_claim(&mut self, claim: &crate::model::Claim, now: i64) -> Result<()> {
@@ -211,11 +227,22 @@ impl SqliteStore {
             let output = crate::workflow_pin::pinned_payload(&claim.node)?;
             return self.finish(claim, &output, now);
         }
-        let (binding, vars, dry_run) = self.prepare_code_claim(claim)?;
-        match apply_code(&binding, &safe_vars(&vars), &claim.input, dry_run) {
-            Ok(output) => self.finish(claim, &output, now),
-            Err(_) => self.fail(claim, Failure::InvalidOutput, now),
-        }
+        let job = self.prepare_code_claim(claim)?;
+        let outcome = job.run(&claim.input);
+        self.settle_code_claim(claim, Some(outcome), now)
+    }
+}
+
+/// A code step ready to run: nothing in it reads the store.
+pub struct CodeJob {
+    binding: CodeBinding,
+    vars: BTreeMap<String, String>,
+    dry_run: bool,
+}
+
+impl CodeJob {
+    pub fn run(&self, input: &Payload) -> Result<Payload> {
+        apply_code(&self.binding, &self.vars, input, self.dry_run)
     }
 }
 

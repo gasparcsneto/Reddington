@@ -512,6 +512,17 @@ impl SqliteStore {
         table_id: &str,
         query: &RowQuery,
     ) -> Result<(WorkspaceTable, Vec<WorkspaceTableRow>)> {
+        self.rows_matching(table_id, query, clamp_limit(query.limit) as usize)
+    }
+
+    /// The rows a query matches, up to `limit`. Listing is paged; counting
+    /// and deleting pass the size of a full table, so they see every row.
+    fn rows_matching(
+        &self,
+        table_id: &str,
+        query: &RowQuery,
+        limit: usize,
+    ) -> Result<(WorkspaceTable, Vec<WorkspaceTableRow>)> {
         let table = self.get_workspace_table(table_id)?;
         if let Some(field) = query
             .filter_field
@@ -527,7 +538,6 @@ impl SqliteStore {
             "{ROW_SELECT} WHERE table_id=?1 ORDER BY updated_at DESC, id"
         ))?;
         let mapped = statement.query_map([table_id], stored_row)?;
-        let limit = clamp_limit(query.limit) as usize;
         let mut rows = Vec::new();
         for item in mapped {
             let row = item?;
@@ -662,15 +672,8 @@ impl SqliteStore {
         table_id: &str,
         query: &RowQuery,
     ) -> Result<Vec<WorkspaceTableRow>> {
-        let (_, rows) = self.list_workspace_table_rows(
-            table_id,
-            &RowQuery {
-                q: query.q.clone(),
-                filter_field: query.filter_field.clone(),
-                filter_value: query.filter_value.clone(),
-                limit: Some(MAX_LIMIT),
-            },
-        )?;
+        // Every matching row, not the first page of them.
+        let (_, rows) = self.rows_matching(table_id, query, MAX_ROWS as usize)?;
         for row in &rows {
             self.connection
                 .execute("DELETE FROM workspace_table_rows WHERE id=?1", [&row.id])?;
@@ -682,15 +685,8 @@ impl SqliteStore {
     }
 
     pub fn count_workspace_table_rows(&self, table_id: &str, query: &RowQuery) -> Result<i64> {
-        let (_, rows) = self.list_workspace_table_rows(
-            table_id,
-            &RowQuery {
-                q: query.q.clone(),
-                filter_field: query.filter_field.clone(),
-                filter_value: query.filter_value.clone(),
-                limit: Some(MAX_LIMIT),
-            },
-        )?;
+        // Every matching row, not the first page of them.
+        let (_, rows) = self.rows_matching(table_id, query, MAX_ROWS as usize)?;
         Ok(rows.len() as i64)
     }
 

@@ -440,6 +440,13 @@ impl SqliteStore {
         self.step_spend = spend;
     }
 
+    /// The workspace of the run whose step is in progress, if one is.
+    pub fn step_workspace(&self) -> Option<String> {
+        let run_id = self.step_spend.as_ref()?.run_id;
+        let view = crate::ports::ExecutionQueue::run(self, run_id).ok()?;
+        self.workflow_workspace_id(&view.workflow_id).ok()
+    }
+
     /// The spend handed over for exactly this attempt, if any.
     pub(crate) fn step_spend_for(&self, claim: &crate::model::Claim) -> Option<StepSpend> {
         self.step_spend

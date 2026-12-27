@@ -237,8 +237,94 @@ fn trusted_origin(headers: &HeaderMap) -> bool {
     })
 }
 
+/// Host names, other than this machine's own, under which the routes made
+/// for outside callers answer. Set by the operator in
+/// `REDDINGTON_PUBLIC_HOSTS`; empty unless they do.
+static PUBLIC_HOSTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Reads `REDDINGTON_PUBLIC_HOSTS`: up to eight host names separated by
+/// commas, no scheme, port, path or wildcard. A bad value stops the start.
+fn parse_public_hosts(raw: Option<&str>) -> Result<Vec<String>, String> {
+    let mut hosts = Vec::new();
+    for item in raw.unwrap_or("").split(',') {
+        let host = item.trim().to_ascii_lowercase();
+        if host.is_empty() {
+            continue;
+        }
+        let label = |label: &str| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        };
+        if host.len() > 253 || !host.contains('.') || !host.split('.').all(label) {
+            return Err(format!(
+                "REDDINGTON_PUBLIC_HOSTS: `{item}` is not a host name (no scheme, port, path or wildcard)"
+            ));
+        }
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    if hosts.len() > 8 {
+        return Err("REDDINGTON_PUBLIC_HOSTS takes at most eight host names".into());
+    }
+    Ok(hosts)
+}
+
+/// The routes made to be called from outside this machine: each checks its
+/// caller by itself (a secret, a signature, a published key) or is public by
+/// what it is. The Studio and its own API are not among them.
+fn inbound_path(path: &str) -> bool {
+    path.starts_with("/api/webhooks/")
+        || path.starts_with("/hooks/routines/")
+        || path.starts_with("/api/run/")
+        || path.starts_with("/app/")
+        || (path.starts_with("/api/channels/") && path.ends_with("/inbound"))
+        || matches!(
+            path,
+            "/app-runner.js"
+                | "/v1/chat/completions"
+                | "/v1/models"
+                | "/api/integrations/oauth/callback"
+        )
+}
+
+/// A request for an inbound route under a host name the operator listed.
+fn public_origin(headers: &HeaderMap, path: &str) -> bool {
+    let Some(hosts) = PUBLIC_HOSTS.get().filter(|hosts| !hosts.is_empty()) else {
+        return false;
+    };
+    if !inbound_path(path) {
+        return false;
+    }
+    let Some(host) = headers.get("host").and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    if !hosts
+        .iter()
+        .any(|listed| authority.host().eq_ignore_ascii_case(listed))
+    {
+        return false;
+    }
+    // A page may call these routes only from the same host it was served under.
+    headers.get("origin").is_none_or(|origin| {
+        origin.to_str().is_ok_and(|value| {
+            value.eq_ignore_ascii_case(&format!("https://{host}"))
+                || value.eq_ignore_ascii_case(&format!("http://{host}"))
+        })
+    })
+}
+
 async fn local_guard(request: Request, next: Next) -> Response {
-    if !trusted_origin(request.headers()) {
+    if !trusted_origin(request.headers()) && !public_origin(request.headers(), request.uri().path())
+    {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"error":"origin","message":"Use a local host and same origin"})),
@@ -1628,6 +1714,10 @@ fn app(
 /// Keeps a worker's heartbeat fresh while it runs a step. Never returns.
 /// Resolves on Ctrl+C or SIGTERM (what `docker stop` sends), so workers can
 /// sign off and release their leases instead of waiting to be declared dead.
+/// How long requests in hand get to finish once the server is asked to stop.
+/// Shorter than the ten seconds a container runtime waits before it kills.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
 async fn shutdown_signal() {
     #[cfg(unix)]
     {
@@ -2102,10 +2192,32 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             }
         }
         Ok(Some(claim)) if claim.node.kind == NodeKind::Code => {
-            let finished = db(store.clone(), move |s| {
-                s.execute_code_claim(&claim, now_ms())
-            })
-            .await;
+            // The script runs with the store free: it can take seconds, and
+            // the store is one lock that every request and worker waits on.
+            let finished = if reddington::workflow_pin::is_pinned(&claim.node) {
+                db(store.clone(), move |s| {
+                    s.execute_code_claim(&claim, now_ms())
+                })
+                .await
+            } else {
+                let prepared = {
+                    let claim = claim.clone();
+                    db(store.clone(), move |s| s.prepare_code_claim(&claim)).await
+                };
+                match prepared {
+                    Ok(job) => {
+                        let input = claim.input.clone();
+                        let outcome = tokio::task::spawn_blocking(move || job.run(&input))
+                            .await
+                            .ok();
+                        db(store.clone(), move |s| {
+                            s.settle_code_claim(&claim, outcome, now_ms())
+                        })
+                        .await
+                    }
+                    Err(error) => Err(error),
+                }
+            };
             if finished.is_err() {
                 eprintln!("worker could not settle a code step");
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -2374,10 +2486,24 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             } else {
-                let finished = db(store.clone(), move |s| {
-                    s.execute_loop_claim(&claim, now_ms())
-                })
-                .await;
+                // As for a code step: the iterations run with the store free.
+                let prepared = {
+                    let claim = claim.clone();
+                    db(store.clone(), move |s| s.prepare_loop_claim(&claim)).await
+                };
+                let finished = match prepared {
+                    Ok(job) => {
+                        let input = claim.input.clone();
+                        let outcome = tokio::task::spawn_blocking(move || job.run(&input))
+                            .await
+                            .ok();
+                        db(store.clone(), move |s| {
+                            s.settle_loop_claim(&claim, outcome, now_ms())
+                        })
+                        .await
+                    }
+                    Err(error) => Err(error),
+                };
                 if finished.is_err() {
                     eprintln!("worker could not settle a loop step");
                     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -3339,6 +3465,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     reddington::ops_guard::configure()?;
+    let public_hosts =
+        parse_public_hosts(std::env::var("REDDINGTON_PUBLIC_HOSTS").ok().as_deref())?;
+    let _ = PUBLIC_HOSTS.set(public_hosts);
     let identity = identity::Identity::load()?;
     let routine_profiles = profile_routines_supervisor::load(identity.as_deref())?;
     let workflow_scheduling = workflow_schedule_supervisor::load(identity.is_some())?;
@@ -3440,6 +3569,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     delegation_owner.clone(),
                 ))
             });
+    let (stopping, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(
         listener,
         app(
@@ -3456,8 +3586,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_state(store)
         .into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal());
-    let result = server.await;
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        let _ = stopping.send(());
+    });
+    let server = server.into_future();
+    tokio::pin!(server);
+    let result = tokio::select! {
+        result = &mut server => result,
+        _ = stopped => {
+            // Asked to stop: take no more work, then give requests in hand a
+            // bounded time. An open event stream never ends by itself, and
+            // waiting for it would leave the stop to a kill, with every lease
+            // of this process still held.
+            for worker in &workers {
+                worker.abort();
+            }
+            tokio::time::timeout(SHUTDOWN_GRACE, &mut server)
+                .await
+                .unwrap_or(Ok(()))
+        }
+    };
     collector.abort();
     if let Some(trigger_scheduler) = trigger_scheduler {
         trigger_scheduler.abort();
@@ -3559,5 +3708,67 @@ mod tests {
         let _ = collector.await;
         first.unwrap();
         second.unwrap();
+    }
+
+    #[test]
+    fn public_hosts_are_plain_host_names() {
+        assert_eq!(parse_public_hosts(None).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            parse_public_hosts(Some(
+                " Hooks.Example.com, bot.example.org ,hooks.example.com,"
+            ))
+            .unwrap(),
+            vec!["hooks.example.com".to_owned(), "bot.example.org".to_owned()]
+        );
+        for bad in [
+            "https://hooks.example.com",
+            "hooks.example.com:443",
+            "hooks.example.com/path",
+            "*.example.com",
+            "localhost",
+            "-bad.example.com",
+            "a..b",
+        ] {
+            assert!(parse_public_hosts(Some(bad)).is_err(), "{bad}");
+        }
+        let nine = (1..=9)
+            .map(|n| format!("h{n}.example.com"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(parse_public_hosts(Some(&nine)).is_err());
+    }
+
+    #[test]
+    fn only_inbound_routes_answer_outside_callers() {
+        for path in [
+            "/api/webhooks/orders/new",
+            "/api/webhooks/local/v1/abc",
+            "/hooks/routines/daily",
+            "/api/run/my-app",
+            "/app/my-app",
+            "/app-runner.js",
+            "/v1/chat/completions",
+            "/v1/models",
+            "/api/channels/telegram-main/inbound",
+            "/api/integrations/oauth/callback",
+        ] {
+            assert!(inbound_path(path), "{path}");
+        }
+        for path in [
+            "/",
+            "/editor.js",
+            "/api/workflows",
+            "/api/runs",
+            "/api/session",
+            "/api/channels",
+            "/api/channels/telegram-main",
+            "/api/channels/telegram-main/inbound/extra",
+            "/api/integrations/oauth/connections",
+            "/api/files/upload",
+            "/api/webhooks",
+            "/application",
+        ] {
+            assert!(!inbound_path(path), "{path}");
+        }
     }
 }

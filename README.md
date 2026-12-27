@@ -72,6 +72,7 @@ cargo run --locked -- run --workflow summarise-docs --attach report.pdf --attach
 | Variable | Purpose |
 |---|---|
 | `REDDINGTON_ADDR` | Bind address. Loopback unless `REDDINGTON_CONTAINER=1`. |
+| `REDDINGTON_PUBLIC_HOSTS` | Host names (comma-separated, up to eight) under which webhooks, channel inbound routes, published apps and the OAuth callback answer callers from outside. Unset: only `localhost` and `127.0.0.1` are answered. The editor and the rest of the API never answer under these names. |
 | `REDDINGTON_DB` | SQLite path |
 | `REDDINGTON_DATA_DIR` | Data directory; used when `REDDINGTON_DB` is unset (`$REDDINGTON_DATA_DIR/workflows.sqlite`) |
 | `REDDINGTON_LLAMA_PORT` | Optional local llama.cpp port for `llama-local` |

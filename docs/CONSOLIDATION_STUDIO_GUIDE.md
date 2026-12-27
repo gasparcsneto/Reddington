@@ -1299,3 +1299,13 @@ Still open in the interface, recorded in `docs/RELEASE_READINESS.md`: panels of 
 - **Agent trace.** A refused tool call shows `invoked: false`.
 
 Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers from a fixed template, `POST /api/agents/{profile}/{session}/turns` records the input instead of asking a model, the published OpenAI-compatible endpoint reports zero token usage, a loop in `parallel` mode over model steps runs them one after another, and the connector **Check** does not contact the server.
+
+## Phase 67 fixes from the review of the whole codebase, part 5: the engine and its data
+
+`CHANGELOG.md` lists each fix. What changes for someone running the Studio:
+
+- **Webhooks, channels and published apps behind a public name.** Set `REDDINGTON_PUBLIC_HOSTS=hooks.example.com` (comma-separated, up to eight, no scheme, port or wildcard) on the server. Under those names only the routes made for outside callers answer: `/api/webhooks/...`, `/hooks/routines/...`, `/api/channels/{id}/inbound`, `/api/run/{slug}`, `/app/{slug}`, `/v1/chat/completions`, `/v1/models` and the OAuth callback. Each of them checks its caller by itself (a secret, a signature, a published key) or is public by what it is. The editor and the rest of the API keep answering `localhost` and `127.0.0.1` only. Put TLS in front (a reverse proxy or a tunnel); the Studio speaks plain HTTP.
+- **`docker stop` is quick.** The server stops within about five seconds even with tabs open, and its workers' leases are released.
+- **Slow scripts no longer freeze the Studio.** A code node, or a loop of code, runs beside everything else.
+- **Loop templates** print an item as it is. To apply a variable, write the token in the template, not in the data.
+- **Data table delete** needs a filter value. When the value comes from the input (`{{input.customer}}`) and the input has no such field, the step fails instead of deleting.

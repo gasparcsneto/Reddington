@@ -16,6 +16,15 @@ Cutting a release, choosing its version and tagging it are the owner's decisions
 | API smokes, one per phase | `python3 tests/studio_phase*_smoke.py` and the earlier process smokes |
 | Browser audit | `python3 tests/studio_release_e2e.py` |
 
+### Tests in the repository that nothing runs
+
+Twenty-four older browser smokes (`tests/browser_smoke.py`, `tests/studio_workflow_*_smoke.py`,
+`tests/studio_profile_*_smoke.py`, `tests/studio_memory_*_smoke.py` and others) import
+Playwright for Python, which CI does not install; they were written for the interface
+before the redesign and have not been run since. `tests/acp_isolation_smoke.py` needs
+Bubblewrap with user namespaces and `tests/mcp_sdk_smoke.py` needs a prepared runtime.
+Treat what they cover as unverified, apart from what the browser audit below repeats.
+
 ## Browser audit
 
 `tests/studio_release_e2e.py` starts three local instances and a stand-in model

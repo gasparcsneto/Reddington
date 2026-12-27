@@ -464,9 +464,14 @@ pub fn parse_query(raw: Option<&str>) -> Map<String, Value> {
         if key.is_empty() || contains_secret_material(key) {
             continue;
         }
+        // What the sender wrote, not its encoding: `name=Jo%C3%A3o` is "João".
+        let key = percent_decode(&key.replace('+', " "));
+        if key.is_empty() || contains_secret_material(&key) {
+            continue;
+        }
         query.insert(
-            key.replace('+', " "),
-            json!(sanitize_text(&value.replace('+', " "))),
+            key,
+            json!(sanitize_text(&percent_decode(&value.replace('+', " ")))),
         );
     }
     query
@@ -1503,5 +1508,20 @@ mod tests {
         assert_eq!(next, 61_000);
         let cron = next_trigger_fire_ms("0 9 * * *", 0).unwrap();
         assert!(cron > 0);
+    }
+
+    #[test]
+    fn query_values_are_decoded() {
+        let query = parse_query(Some(
+            "name=Jo%C3%A3o+Silva&city%20name=S%C3%A3o%20Paulo&bad=%zz&flag",
+        ));
+        assert_eq!(query["name"], json!("João Silva"));
+        assert_eq!(query["city name"], json!("São Paulo"));
+        assert_eq!(query["bad"], json!("%zz"));
+        assert_eq!(query["flag"], json!(""));
+        // An encoded key is judged as it reads, not as it was sent.
+        let query = parse_query(Some("api%5Fkey%3Dx=1&ok=Bearer%20abc"));
+        assert!(query.get("api_key=x").is_none(), "{query:?}");
+        assert_eq!(query["ok"], json!("[redacted]"));
     }
 }

@@ -247,6 +247,9 @@ fn resolve_record(
     }
 }
 
+/// How many deleted rows a delete step lists in its output; `count` has the total.
+const DELETED_ROWS_LISTED: usize = 50;
+
 fn resolved_query(
     binding: &DataTableBinding,
     vars: &BTreeMap<String, String>,
@@ -432,9 +435,26 @@ pub fn apply_data_table(
                     "data_table delete requires filter_field or key_field".into(),
                 ));
             }
+            // A filter value that resolved to nothing (a field the input does
+            // not have) would match every row that lacks the column.
+            if query
+                .filter_value
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty())
+            {
+                return Err(Error::Invalid(
+                    "data_table delete needs a filter value: it resolved to nothing".into(),
+                ));
+            }
             let deleted = store.delete_workspace_table_rows_matching(&table.id, &query)?;
-            let payloads: Vec<Value> = deleted.iter().map(row_payload).collect();
-            let count = payloads.len() as i64;
+            let count = deleted.len() as i64;
+            // The rows are gone once this returns: the output must fit, so it
+            // lists the first of them and counts them all.
+            let payloads: Vec<Value> = deleted
+                .iter()
+                .take(DELETED_ROWS_LISTED)
+                .map(row_payload)
+                .collect();
             merge_output(
                 input,
                 extra_output(

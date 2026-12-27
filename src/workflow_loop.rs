@@ -6,7 +6,7 @@ use crate::sqlite::SqliteStore;
 use crate::workflow_code::{self, CodeBinding};
 use crate::workflow_resilience::redact_summary;
 use crate::workflow_router::RouterBinding;
-use crate::workspace_vars::interpolate;
+use crate::workspace_vars::interpolate_with;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -281,6 +281,14 @@ impl SqliteStore {
             let output = crate::workflow_pin::pinned_payload(&claim.node)?;
             return self.finish(claim, &output, now);
         }
+        let job = self.prepare_loop_claim(claim)?;
+        let outcome = job.run(&claim.input);
+        self.settle_loop_claim(claim, Some(outcome), now)
+    }
+
+    /// What a loop over templates or code needs from the store, read once so
+    /// that its iterations can run with the store free.
+    pub fn prepare_loop_claim(&self, claim: &crate::model::Claim) -> Result<LoopJob> {
         let view = ExecutionQueue::run(self, claim.run_id)?;
         let workflow =
             WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
@@ -302,12 +310,27 @@ impl SqliteStore {
         }
         let vars = self.vars_for_workflow(&view.workflow_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
-        match apply_scoped_loop(&binding, &vars, &claim.input, &scoped, dry_run) {
-            Ok(output) => {
+        Ok(LoopJob {
+            binding,
+            vars,
+            scoped,
+            dry_run,
+        })
+    }
+
+    /// Writes what the loop gave. `outcome` is `None` when it could not be run at all.
+    pub fn settle_loop_claim(
+        &mut self,
+        claim: &crate::model::Claim,
+        outcome: Option<Result<Payload>>,
+        now: i64,
+    ) -> Result<()> {
+        match outcome {
+            Some(Ok(output)) => {
                 self.record_loop_progress(claim.run_id, &claim.node.id, &output, now)?;
                 self.finish(claim, &output, now)
             }
-            Err(_) => self.fail(claim, Failure::InvalidOutput, now),
+            _ => self.fail(claim, Failure::InvalidOutput, now),
         }
     }
 
@@ -326,6 +349,21 @@ impl SqliteStore {
             rusqlite::params![run_id, node_id, now, preview],
         )?;
         Ok(())
+    }
+}
+
+/// A loop over templates or code, ready to run: nothing in it reads the store.
+pub struct LoopJob {
+    binding: LoopBinding,
+    vars: BTreeMap<String, String>,
+    scoped: Payload,
+    dry_run: bool,
+}
+
+impl LoopJob {
+    /// `base` is what the step was given; the result is written onto it.
+    pub fn run(&self, base: &Payload) -> Result<Payload> {
+        apply_scoped_loop(&self.binding, &self.vars, base, &self.scoped, self.dry_run)
     }
 }
 
@@ -528,40 +566,23 @@ pub fn interpolate_loop(
     input: &Payload,
     item_var: &str,
 ) -> Result<String> {
-    let mut rewritten = template.to_owned();
-    rewritten = replace_payload_tokens(&rewritten, input, item_var);
-    rewritten = replace_payload_tokens(&rewritten, input, "item");
-    rewritten = replace_payload_tokens(&rewritten, input, "index");
-    rewritten = replace_payload_tokens(&rewritten, input, "total");
-    interpolate(&rewritten, vars, input)
-}
-
-fn replace_payload_tokens(template: &str, input: &Payload, root: &str) -> String {
-    let mut output = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        if let Some(end) = after.find("}}") {
-            let raw = after[..end].trim();
-            // A token with functions (`item.name | upper`) is left for the
-            // template renderer, which reads the same fields.
-            if !raw.contains('|') && (raw == root || raw.starts_with(&format!("{root}."))) {
-                output.push_str(&lookup_text(input, raw));
-            } else {
-                output.push_str("{{");
-                output.push_str(raw);
-                output.push_str("}}");
-            }
-            rest = &after[end + 2..];
-        } else {
-            output.push_str(&rest[start..]);
-            rest = "";
-            break;
-        }
-    }
-    output.push_str(rest);
-    output
+    // The item, its position and the total are answered here, in the same
+    // pass as every other token. They used to be pasted into the template
+    // first, and the result rendered again: an item whose text held
+    // `{{vars.NAME}}` or `{{input.field}}` had that evaluated.
+    let roots = [item_var, "item", "index", "total"];
+    interpolate_with(template, vars, input, |raw| {
+        // A token with functions (`item.name | upper`) is left for the
+        // template renderer, which reads the same fields.
+        let own = !raw.contains('|')
+            && roots.iter().any(|root| {
+                raw == *root
+                    || raw
+                        .strip_prefix(root)
+                        .is_some_and(|rest| rest.starts_with('.'))
+            });
+        own.then(|| lookup_text(input, raw))
+    })
 }
 
 fn lookup_text(input: &Payload, path: &str) -> String {
@@ -727,5 +748,35 @@ mod tests {
         assert_eq!(output["processed"], json!(2));
         assert_eq!(output["truncated"], json!(true));
         assert_eq!(output["results"][0]["output"]["id"], json!("a"));
+    }
+
+    #[test]
+    fn item_text_is_never_read_as_a_template() {
+        let vars = BTreeMap::from([("REGION".to_owned(), "eu-west".to_owned())]);
+        let mut input = Payload::new();
+        input.insert(
+            "item".into(),
+            json!({"name": "{{vars.REGION}} {{input.private}} {{index}}", "plain": "ok"}),
+        );
+        input.insert("row".into(), json!("{{total}}"));
+        input.insert("index".into(), json!(3));
+        input.insert("total".into(), json!(9));
+        input.insert("private".into(), json!("kept out"));
+        let rendered = interpolate_loop(
+            "{{item.name}} / {{row}} / {{item.plain}} / {{index}} of {{total}} / {{vars.REGION}} / {{item.plain | upper}}",
+            &vars,
+            &input,
+            "row",
+        )
+        .unwrap();
+        assert_eq!(
+            rendered,
+            "{{vars.REGION}} {{input.private}} {{index}} / {{total}} / ok / 3 of 9 / eu-west / OK"
+        );
+        // A name that only starts like the item's is another token.
+        assert_eq!(
+            interpolate_loop("{{itemized}}|{{vars.REGION}}", &vars, &input, "item").unwrap(),
+            "|eu-west"
+        );
     }
 }
