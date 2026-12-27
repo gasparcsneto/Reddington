@@ -1384,3 +1384,16 @@ Still pretending, recorded in `docs/RELEASE_READINESS.md`: the side chat answers
 
 - **Agent sandboxes**: a sandbox holding something the server cannot read (folders nested too deep to open) shows as over its disk allowance; remove it under **Agent sandboxes** in the System Health panel.
 - **A sandbox per run**: when 900 of the 1,000 slots are in use, the files of the runs that ended longest ago are removed before the idle time is up. Lower `REDDINGTON_SANDBOX_IDLE_HOURS` to keep fewer of them in the first place.
+
+## Phase 76: webhook options
+
+Four more fields on a trigger node whose type is **Webhook**, under the existing ones in its Parameters panel. Setting any of them saves the workflow as `schema_version` 30; a webhook that sets none is saved as before.
+
+- **Callers sign in with**: the secret itself (as before: `X-Reddington-Secret` or `Authorization: Bearer`), **Basic** (the environment variable holds `user:password`; a caller that sends none is answered 401 with `WWW-Authenticate: Basic`), or **JWT** (a token signed with the variable's value, HS256). Basic and JWT need the **Secret environment variable** field filled. With JWT, what the token claims reaches the workflow as `webhook.jwt` (for example `{{webhook.jwt.sub}}`).
+- **Allowed addresses**: addresses or CIDR ranges separated by commas (`203.0.113.7, 10.0.0.0/8`). Empty means any. A refused caller gets 403 and appears in the trigger's events as `address not allowed`. The address checked is that of the connection: behind a reverse proxy every caller has the proxy's address, so keep the list at the proxy instead.
+- **Allowed browser origins**: the pages that may call the webhook from a browser (`https://app.example`), or `*` for any page. Empty means none: a page served elsewhere is refused, as before. Listing an origin lets that page fire the webhook from the browser of anyone who opens it, so pair it with a sign-in.
+- **Hand the body on as the text sent**: the workflow receives the body unparsed under `body` and `webhook.body`. Use it when a signature must be checked over the exact bytes, or the body is a form or XML. The body is still limited to 64 KiB of text; a body that reads as carrying a credential is replaced by `[redacted]`.
+
+The curl example under **Webhook URL** follows the sign-in chosen. For JWT it names a `$TOKEN_SIGNED_WITH_...` placeholder: the caller makes the token.
+
+Converting an n8n export keeps a Webhook node's IP list, allowed origins and raw-body setting. Its Basic or JWT authentication is listed in the report: name the variable on the trigger and choose the sign-in.

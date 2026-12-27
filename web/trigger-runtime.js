@@ -14,10 +14,15 @@ function webhookUrl(path) {
   return `${window.location.origin}/api/webhooks/${path.replace(/^\/+/, '')}`
 }
 
-function curlSnippet(path, method, authEnv) {
+function curlSnippet(path, method, authEnv, auth) {
   const url = webhookUrl(path)
   const verb = method || 'POST'
-  const secret = authEnv ? ` \\\n  -H "X-Reddington-Secret: $${authEnv}"` : ''
+  // How the caller signs in follows the trigger: the secret itself, a
+  // user:password pair, or a token the caller signs with the secret.
+  const secret = !authEnv ? ''
+    : auth === 'basic' ? ` \\\n  -u "$${authEnv}"`
+    : auth === 'jwt' ? ` \\\n  -H "Authorization: Bearer $TOKEN_SIGNED_WITH_${authEnv}"`
+    : ` \\\n  -H "X-Reddington-Secret: $${authEnv}"`
   if (verb === 'GET') return `curl -X GET "${url}"${secret}`
   return `curl -X ${verb} "${url}" \\\n  -H "Content-Type: application/json"${secret} \\\n  -d '{"prompt":"triage this inbound event"}'`
 }
@@ -88,7 +93,7 @@ export function triggerRuntime({
     const method = binding.method ?? 'POST'
     const auth = binding.secret_env ?? ''
     if (byId('trigger-webhook-url')) byId('trigger-webhook-url').value = path ? webhookUrl(path) : ''
-    if (byId('trigger-curl-snippet')) byId('trigger-curl-snippet').value = path ? curlSnippet(path, method, auth) : ''
+    if (byId('trigger-curl-snippet')) byId('trigger-curl-snippet').value = path ? curlSnippet(path, method, auth, binding.options?.auth) : ''
     if (byId('trigger-next-run')) {
       byId('trigger-next-run').textContent = registration?.next_run_preview
         || (binding.schedule ? `Next run after register · ${binding.schedule}` : 'Register a schedule to preview the next run.')

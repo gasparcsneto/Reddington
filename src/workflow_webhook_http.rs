@@ -62,12 +62,17 @@ pub fn management_routes(enabled: bool) -> Router<Store> {
         )
 }
 
+/// Where the deliveries of local workflow webhooks arrive. These share the
+/// `/api/webhooks/` prefix with the Studio's triggers and never answer a page
+/// served elsewhere: the origin guard reads this to keep them apart.
+pub(crate) const DELIVERY_PREFIX: &str = "/api/webhooks/local/v1/";
+
 pub fn delivery_routes(enabled: bool) -> Router<Store> {
     if !enabled {
         return Router::new();
     }
     Router::new()
-        .route("/api/webhooks/local/v1/{endpoint}", post(deliver))
+        .route(&format!("{DELIVERY_PREFIX}{{endpoint}}"), post(deliver))
         .layer(Extension(Arc::new(Semaphore::new(MAX_IN_FLIGHT))))
 }
 

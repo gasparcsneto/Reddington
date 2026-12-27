@@ -217,7 +217,7 @@ pub fn valid_id(value: &str) -> bool {
 }
 
 /// The newest workflow schema this runtime reads. Older documents stay valid.
-pub const MAX_SCHEMA: u32 = 29;
+pub const MAX_SCHEMA: u32 = 30;
 
 /// Makes a step's output fit what a step may hand on, by cutting the fields
 /// named in `order`, most expendable first: a text is cut from its end, a
@@ -498,6 +498,14 @@ impl Workflow {
                         return Err(Error::Invalid(format!(
                             "trigger response_mode requires workflow schema_version {}",
                             crate::workflow_transform::FLOW_VERSION
+                        )));
+                    }
+                    if binding.options.is_some()
+                        && expected_version < crate::webhook_options::IR_VERSION
+                    {
+                        return Err(Error::Invalid(format!(
+                            "trigger options require workflow schema_version {}",
+                            crate::webhook_options::IR_VERSION
                         )));
                     }
                     root = Some(node.id.as_str())

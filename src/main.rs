@@ -336,9 +336,34 @@ fn public_origin(headers: &HeaderMap, path: &str) -> bool {
     })
 }
 
-async fn local_guard(request: Request, next: Next) -> Response {
-    if !trusted_origin(request.headers()) && !public_origin(request.headers(), request.uri().path())
-    {
+/// Marks a webhook call from a page served elsewhere, under a host this
+/// server answers under. The guard lets it through to the webhook's own
+/// handler, which refuses it unless the trigger lists the page's origin.
+#[derive(Clone, Copy)]
+pub(crate) struct ForeignOrigin;
+
+/// The paths the Studio's trigger webhooks answer on: the one handler that
+/// reads `ForeignOrigin`. Anything else under the prefix is another handler's.
+fn trigger_webhook_path(path: &str) -> bool {
+    path.starts_with("/api/webhooks/") && !path.starts_with(workflow_webhook_http::DELIVERY_PREFIX)
+}
+
+/// A trigger webhook call that fails the guard for its origin alone.
+fn foreign_webhook_call(headers: &HeaderMap, path: &str) -> bool {
+    if !trigger_webhook_path(path) || !headers.contains_key("origin") {
+        return false;
+    }
+    let mut bare = headers.clone();
+    bare.remove("origin");
+    trusted_origin(&bare) || public_origin(&bare, path)
+}
+
+async fn local_guard(mut request: Request, next: Next) -> Response {
+    let trusted =
+        trusted_origin(request.headers()) || public_origin(request.headers(), request.uri().path());
+    if !trusted && foreign_webhook_call(request.headers(), request.uri().path()) {
+        request.extensions_mut().insert(ForeignOrigin);
+    } else if !trusted {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"error":"origin","message":"Use a local host and same origin"})),
@@ -3850,5 +3875,45 @@ mod tests {
         ] {
             assert!(!inbound_path(path), "{path}");
         }
+    }
+
+    #[test]
+    fn a_page_elsewhere_is_passed_on_only_to_trigger_webhooks() {
+        let call = |host: &str, origin: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert("host", host.parse().unwrap());
+            if let Some(origin) = origin {
+                headers.insert("origin", origin.parse().unwrap());
+            }
+            headers
+        };
+        let page = call("127.0.0.1:7070", Some("https://app.example"));
+        assert!(foreign_webhook_call(&page, "/api/webhooks/orders/new"));
+        // The local workflow webhooks, and every other route, stay shut to it.
+        for path in [
+            "/api/webhooks/local/v1/abc",
+            "/api/webhooks/local/v1/abc/more",
+            "/api/webhooks",
+            "/api/workflows",
+            "/api/triggers",
+            "/api/run/my-app",
+            "/hooks/routines/daily",
+            "/v1/chat/completions",
+            "/",
+        ] {
+            assert!(!foreign_webhook_call(&page, path), "{path}");
+        }
+        // Nothing to pass on without an Origin, and nothing under a host the server does not answer under.
+        assert!(!foreign_webhook_call(
+            &call("127.0.0.1:7070", None),
+            "/api/webhooks/orders/new"
+        ));
+        assert!(!foreign_webhook_call(
+            &call("evil.example", Some("https://app.example")),
+            "/api/webhooks/orders/new"
+        ));
+        // A call the guard already trusts is not marked: it is not foreign.
+        let own = call("127.0.0.1:7070", Some("http://127.0.0.1:7070"));
+        assert!(trusted_origin(&own));
     }
 }

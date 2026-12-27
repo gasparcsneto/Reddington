@@ -2,8 +2,8 @@
 use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, RawQuery, State};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
@@ -13,12 +13,14 @@ use reddington::published_apps::{duration_ms, terminal_state};
 use reddington::studio_triggers::{
     PreparedFire, RunHistoryItem, TriggerEvent, TriggerEventDraft, TriggerFireResult, TriggerPatch,
     TriggerRegisterRequest, TriggerRegistration, TriggerSyncRequest, TriggerTestRequest,
-    TriggerTickRequest, TriggerTickResult, authorize_webhook, fire_status, history_filters,
-    outputs_from_run, parse_body, parse_query, query_limit, query_workspace_optional,
-    sanitize_headers, schedule_payload,
+    TriggerTickRequest, TriggerTickResult, attach_claims, authorize_webhook, fire_status,
+    history_filters, outputs_from_run, parse_body, parse_query, query_limit,
+    query_workspace_optional, raw_body, sanitize_headers, schedule_payload,
 };
+use reddington::webhook_options::{WebhookAuth, WebhookOptions};
 use reddington::webhook_response::{Reply, ResponseMode, reply_from};
 use serde_json::{Value, json};
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -54,11 +56,12 @@ pub fn management_routes() -> Router<Store> {
 pub fn public_routes() -> Router<Store> {
     Router::new().route(
         "/api/webhooks/{*webhook_path}",
-        get(deliver_webhook_get)
-            .post(deliver_webhook_post)
-            .put(deliver_webhook_put)
-            .patch(deliver_webhook_patch)
-            .delete(deliver_webhook_delete)
+        get(deliver)
+            .post(deliver)
+            .put(deliver)
+            .patch(deliver)
+            .delete(deliver)
+            .options(preflight)
             .layer(DefaultBodyLimit::max(64 * 1024)),
     )
 }
@@ -279,61 +282,139 @@ async fn tick_triggers(
     }
 }
 
-async fn deliver_webhook_get(
+/// Every method a webhook answers to arrives here.
+async fn deliver(
     State(store): State<Store>,
     Path(webhook_path): Path<String>,
     RawQuery(query): RawQuery,
+    method: Method,
+    extensions: Extensions,
     headers: HeaderMap,
+    body: Bytes,
 ) -> Response {
-    deliver_webhook(
-        store,
-        webhook_path,
-        Method::GET,
-        query,
-        headers,
-        Bytes::new(),
+    let caller = Caller::of(&extensions);
+    // A GET carries no body worth reading.
+    let body = if method == Method::GET {
+        Bytes::new()
+    } else {
+        body
+    };
+    deliver_webhook(store, webhook_path, method, query, headers, caller, body).await
+}
+
+/// Where a call came from, as far as the connection and the guard tell.
+#[derive(Clone, Copy)]
+struct Caller {
+    /// The address of the connection. Behind a proxy this is the proxy's.
+    address: Option<IpAddr>,
+    /// The call came from a page served elsewhere (see `crate::ForeignOrigin`).
+    foreign: bool,
+}
+
+impl Caller {
+    fn of(extensions: &Extensions) -> Self {
+        Self {
+            address: extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|info| info.0.ip()),
+            foreign: extensions.get::<crate::ForeignOrigin>().is_some(),
+        }
+    }
+}
+
+fn origin_refused() -> Response {
+    json_error(
+        StatusCode::FORBIDDEN,
+        "origin",
+        "Use a local host and same origin",
     )
-    .await
 }
 
-async fn deliver_webhook_post(
-    State(store): State<Store>,
-    Path(webhook_path): Path<String>,
-    RawQuery(query): RawQuery,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    deliver_webhook(store, webhook_path, Method::POST, query, headers, body).await
+/// The registration behind a path with what its trigger asks of callers, and
+/// what to answer a page at the request's origin, if anything. A page served
+/// elsewhere is refused here unless the trigger lists its origin.
+async fn admitted(
+    store: &Store,
+    path: &str,
+    headers: &HeaderMap,
+    caller: Caller,
+) -> Result<(TriggerRegistration, WebhookOptions, Option<String>), Response> {
+    let found = db(store.clone(), {
+        let path = path.to_owned();
+        move |store| {
+            let registration = store.trigger_registration_by_path(&path)?;
+            let options = store.webhook_options(&registration)?;
+            Ok((registration, options))
+        }
+    })
+    .await;
+    let (registration, options) = match found {
+        Ok(found) => found,
+        Err(_) if caller.foreign => return Err(origin_refused()),
+        Err(error) => return Err(error.into_response()),
+    };
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    let allow = options.allow_origin(origin);
+    if caller.foreign && allow.is_none() {
+        return Err(origin_refused());
+    }
+    Ok((registration, options, allow))
 }
 
-async fn deliver_webhook_put(
-    State(store): State<Store>,
-    Path(webhook_path): Path<String>,
-    RawQuery(query): RawQuery,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    deliver_webhook(store, webhook_path, Method::PUT, query, headers, body).await
+fn with_origin(mut response: Response, allow: Option<String>) -> Response {
+    if let Some(value) = allow.and_then(|allow| allow.parse().ok()) {
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+        headers.append(header::VARY, header::ORIGIN.into());
+    }
+    response
 }
 
-async fn deliver_webhook_patch(
+/// A browser asking, before the call itself, whether a page may make it.
+async fn preflight(
     State(store): State<Store>,
     Path(webhook_path): Path<String>,
-    RawQuery(query): RawQuery,
+    extensions: Extensions,
     headers: HeaderMap,
-    body: Bytes,
 ) -> Response {
-    deliver_webhook(store, webhook_path, Method::PATCH, query, headers, body).await
-}
-
-async fn deliver_webhook_delete(
-    State(store): State<Store>,
-    Path(webhook_path): Path<String>,
-    RawQuery(query): RawQuery,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    deliver_webhook(store, webhook_path, Method::DELETE, query, headers, body).await
+    let path = webhook_path.trim_matches('/').to_owned();
+    let (registration, _, allow) =
+        match admitted(&store, &path, &headers, Caller::of(&extensions)).await {
+            Ok(admitted) => admitted,
+            Err(refused) => return refused,
+        };
+    if allow.is_none() {
+        return origin_refused();
+    }
+    // The headers the page says it will send, if they read as header names.
+    let asked = headers
+        .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        .and_then(|value| value.to_str().ok())
+        .filter(|names| {
+            names.len() <= 512
+                && names.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b',' | b' ')
+                })
+        })
+        .unwrap_or("authorization, content-type, x-reddington-secret")
+        .to_owned();
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let answer = response.headers_mut();
+    for (name, value) in [
+        (
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            format!("{}, OPTIONS", registration.http_method),
+        ),
+        (header::ACCESS_CONTROL_ALLOW_HEADERS, asked),
+        (header::ACCESS_CONTROL_MAX_AGE, "600".to_owned()),
+    ] {
+        if let Ok(value) = value.parse() {
+            answer.insert(name, value);
+        }
+    }
+    with_origin(response, allow)
 }
 
 async fn deliver_webhook(
@@ -342,21 +423,58 @@ async fn deliver_webhook(
     method: Method,
     query: Option<String>,
     headers: HeaderMap,
+    caller: Caller,
     body: Bytes,
 ) -> Response {
     let path = webhook_path.trim_matches('/').to_owned();
-    let registration = match db(store.clone(), {
-        let path = path.clone();
-        move |store| store.trigger_registration_by_path(&path)
-    })
-    .await
-    {
-        Ok(item) => item,
-        Err(error) => return error.into_response(),
+    let (registration, options, allow) = match admitted(&store, &path, &headers, caller).await {
+        Ok(admitted) => admitted,
+        Err(refused) => return refused,
     };
+    let response = deliver_admitted(
+        store,
+        path,
+        method,
+        query,
+        headers,
+        caller,
+        body,
+        registration,
+        options,
+    )
+    .await;
+    with_origin(response, allow)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn deliver_admitted(
+    store: Store,
+    path: String,
+    method: Method,
+    query: Option<String>,
+    headers: HeaderMap,
+    caller: Caller,
+    body: Bytes,
+    registration: TriggerRegistration,
+    options: WebhookOptions,
+) -> Response {
     if !registration.enabled {
         let _ = record_rejected(store, registration, "trigger is paused", None).await;
         return json_error(StatusCode::CONFLICT, "paused", "Trigger is paused");
+    }
+    // Only the addresses the trigger lists, when it lists any. The address is
+    // the connection's own: a caller whose address is not known is not let in.
+    if !options.allowed_ips.is_empty()
+        && !caller
+            .address
+            .is_some_and(|address| options.allows_address(address))
+    {
+        let _ = record_rejected(store, registration, "address not allowed", None).await;
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "address",
+            "This address may not call the webhook",
+        );
     }
     let secret = headers
         .get("x-reddington-secret")
@@ -364,14 +482,26 @@ async fn deliver_webhook(
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
-    if authorize_webhook(&registration, secret, authorization).is_err() {
-        let _ = record_rejected(store, registration, "unauthorized", None).await;
-        return json_error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "Valid webhook secret required",
-        );
-    }
+    let claims =
+        match authorize_webhook(&registration, options.auth, secret, authorization, now_ms()) {
+            Ok(claims) => claims,
+            Err(_) => {
+                let _ = record_rejected(store, registration, "unauthorized", None).await;
+                let mut refused = json_error(
+                    StatusCode::UNAUTHORIZED,
+                    "unauthorized",
+                    "Valid webhook secret required",
+                );
+                if options.auth == WebhookAuth::Basic {
+                    // What makes a browser or an HTTP client ask for the pair.
+                    refused.headers_mut().insert(
+                        header::WWW_AUTHENTICATE,
+                        header::HeaderValue::from_static("Basic realm=\"webhook\""),
+                    );
+                }
+                return refused;
+            }
+        };
     let header_pairs = headers
         .iter()
         .filter_map(|(name, value)| {
@@ -386,9 +516,23 @@ async fn deliver_webhook(
         let method_name = method.as_str().to_owned();
         let sanitized = sanitize_headers(&header_pairs);
         let query_map = parse_query(query.as_deref());
-        let body_value = parse_body(&body);
+        let body_value = if options.raw_body {
+            raw_body(&body)
+        } else {
+            parse_body(&body)
+        };
         db(store.clone(), move |store| {
-            store.prepare_webhook_fire(&path, &method_name, sanitized, query_map, body_value)
+            let mut prepared = store.prepare_webhook_fire(
+                &path,
+                &method_name,
+                sanitized,
+                query_map,
+                body_value,
+            )?;
+            if let Some(claims) = claims {
+                attach_claims(&mut prepared.input, claims);
+            }
+            Ok(prepared)
         })
         .await
     };
