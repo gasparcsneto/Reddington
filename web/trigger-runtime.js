@@ -106,9 +106,8 @@ export function triggerRuntime({
     state.triggers = triggers ?? []
     state.history = history ?? []
     renderPanel()
+    // Redrawing fills the trigger section for the selected node, and hides it for any other kind.
     draw?.()
-    const selected = getDoc?.()?.nodes?.find(node => node.kind === 'trigger')
-    if (selected) fillInspector(selected)
     return state
   }
 

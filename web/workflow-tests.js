@@ -186,6 +186,10 @@ export function workflowTests({
 
   async function refresh() {
     const id = workflowId()
+    if (state.workflow !== id) {
+      state.workflow = id
+      if (state.editing) fillForm(null)
+    }
     updatePill()
     if (!id) {
       state.tests = []

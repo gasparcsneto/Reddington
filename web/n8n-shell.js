@@ -30,7 +30,7 @@ function clickId(id) {
   byId(id)?.click()
 }
 
-export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, views } = {}) {
+export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, views, commit, message } = {}) {
   document.body.classList.add('n8n-shell')
   const layout = byId('workspace')
   layout?.classList.add('n8n-layout')
@@ -100,9 +100,18 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     refreshEditorPanes()
   }
 
+  // Leaving the node editor keeps what was typed in it. A field that cannot be
+  // stored keeps the editor open, with the reason in the status line.
   function closeEditor() {
-    if (!inspector) return
+    if (!inspector || inspector.dataset.open !== 'true') return true
+    try {
+      commit?.()
+    } catch (error) {
+      message?.(error.message, true)
+      return false
+    }
     inspector.dataset.open = 'false'
+    return true
   }
 
   function selectedGraphNode() {
@@ -151,10 +160,17 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     await previewActiveExpression()
   }
 
+  // Clicking a pill takes the focus away from the field it is meant for, so the
+  // last field that had it is remembered. A hidden field is never the target.
+  let lastField = null
+  const shown = (field) => Boolean(field?.isConnected && !field.disabled && field.getClientRects().length)
+
   function activeField() {
     const pane = document.querySelector('.node-editor-pane[data-pane="center"]')
-    return pane?.querySelector('textarea:focus, input:focus')
-      || pane?.querySelector('textarea, input[type="text"], input:not([type])')
+    const focused = pane?.querySelector('textarea:focus, input:focus')
+    if (focused) return focused
+    if (shown(lastField) && pane?.contains(lastField)) return lastField
+    return [...(pane?.querySelectorAll('textarea, input[type="text"], input:not([type])') ?? [])].find(shown) ?? null
   }
 
   function insertExpression(token) {
@@ -164,6 +180,9 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     const end = field.selectionEnd ?? field.value.length
     field.value = `${field.value.slice(0, start)}${token}${field.value.slice(end)}`
     field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+    field.focus()
+    try { field.setSelectionRange(start + token.length, start + token.length) } catch { /* not a text field */ }
     previewActiveExpression()
   }
 
@@ -217,6 +236,10 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
         button.addEventListener('click', (event) => {
           event.preventDefault()
           event.stopPropagation()
+          // The buttons of the node editor act on the selected node: select this one first,
+          // and do nothing when the selection could not move (a field of the other node is invalid).
+          element.click()
+          if (getSelected?.()?.id !== element.dataset.node) return
           handler()
         })
         actions.append(button)
@@ -340,12 +363,20 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       overflow.dataset.open = 'false'
     })
 
-    const edgeLayer = byId('edge-inserts')
-    edgeLayer?.addEventListener('click', (event) => {
-      const pill = event.target.closest('button, .edge-insert')
-      if (!pill) return
-      openDrawer(null)
-    }, true)
+    inspector?.addEventListener('focusin', (event) => {
+      if (event.target.matches?.('textarea, input[type="text"], input:not([type])')) lastField = event.target
+    })
+    // The node editor covers the canvas: whatever the header or the rail opens goes
+    // behind it, so opening one of them leaves the editor first.
+    for (const host of [document.querySelector('.n8n-header'), byId('studio-rail')]) {
+      host?.addEventListener('click', (event) => {
+        if (!event.target.closest('button, a') || event.target.closest('#header-overflow-toggle, #save')) return
+        if (inspector?.dataset.open === 'true' && !closeEditor()) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }, true)
+    }
 
     const observer = new MutationObserver(() => enhanceNodes())
     const graph = byId('nodes')

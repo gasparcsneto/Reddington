@@ -112,7 +112,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       env.value = preset.api_key_env ?? ''
       const controls = preset.installed
         ? [button('Discover tools', async () => {
-            const found = await request(`/api/integrations/mcp-connectors/${preset.id}/discover`)
+            const found = await request(`/api/integrations/mcp-connectors/${preset.id}/discover`, {})
             message(`${preset.name}: ${found.saved} tools discovered.`)
             await refresh()
           })]
@@ -183,7 +183,7 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
           window.open(begun.authorize_url, '_blank', 'noopener')
         })] : []),
         button('Refresh', async () => {
-          await request(`/api/integrations/oauth/${item.id}/refresh`)
+          await request(`/api/integrations/oauth/${item.id}/refresh`, {})
           await refresh()
         }),
         button('Remove', async () => {

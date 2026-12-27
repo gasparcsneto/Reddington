@@ -123,7 +123,9 @@ class Phase52ContractTests(unittest.TestCase):
         save = save[:save.index("\n}\n")]
         # The document that would be sent decides, compared before anything is sent.
         self.assertLess(save.index("documentText(state.doc) === state.saved"), save.index("request(scoped('/api/workflows')"))
-        self.assertIn("state.saved = documentText(state.doc)", save)
+        # What was sent is what counts as saved, not what the document became meanwhile.
+        self.assertIn("const sent = documentText(state.doc)", save)
+        self.assertIn("state.saved = sent", save)
         self.assertIn("state.saved = revision ? documentText(doc) : null", editor)
         audit = (ROOT / "tests" / "e2e" / "release_audit.cjs").read_text()
         self.assertIn("executing an untouched workflow left it at revision", audit)

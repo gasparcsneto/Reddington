@@ -202,9 +202,16 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     message(`Forked thread from ${messageId}.`)
   }
 
-  function exportThread(format) {
+  // Fetched with the session (a new tab would not carry it) and handed over as a file.
+  async function exportThread(format) {
     if (!state.activeId) return
-    window.open(`/api/chat/sessions/${state.activeId}/export?format=${format}`, '_blank')
+    const text = await request(`/api/chat/sessions/${state.activeId}/export?format=${format}`, undefined, 'GET', undefined, body => body)
+    const url = URL.createObjectURL(new Blob([text], { type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `thread-${state.activeId}.${format === 'json' ? 'json' : 'md'}`
+    link.click()
+    URL.revokeObjectURL(url)
   }
 
   function renderThreadButton(session) {
@@ -508,8 +515,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       state.collapsed = !state.collapsed
       render()
     })
-    byId('cloudroom-export-md')?.addEventListener('click', () => exportThread('markdown'))
-    byId('cloudroom-export-json')?.addEventListener('click', () => exportThread('json'))
+    byId('cloudroom-export-md')?.addEventListener('click', () => exportThread('markdown').catch(error => message(error.message, true)))
+    byId('cloudroom-export-json')?.addEventListener('click', () => exportThread('json').catch(error => message(error.message, true)))
     byId('cloudroom-mode')?.addEventListener('change', () => {
       const mode = byId('cloudroom-mode').value
       const update = { mode }

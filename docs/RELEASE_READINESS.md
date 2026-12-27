@@ -34,6 +34,10 @@ endpoint, then drives Chromium through `tests/e2e/release_audit.cjs`:
 11. Executions: the header view lists the run that just finished.
 12. Explorer: every tab of every rail panel renders without a page error or a failed request, and each drawer a tab opens can be closed.
 13. Phone: at 390 px wide the page does not scroll sideways and Save and Execute workflow are on screen.
+14. Editor, on two workflows of their own: the hover Delete of a node removes that node and not the selected one; leaving unsaved edits asks first and answering no keeps them.
+15. Run input and workflow JSON: the dialog is reached from the `•••` menu, the typed input is what the run is sent, an export is shown and a pasted bundle is imported.
+16. Node editor: the `•••` menu opens above it, a field pill goes in at the caret, Back to canvas keeps what was typed, an invalid field keeps the editor open with the reason in sight.
+17. A memory node bound to a path can be left and is saved with its path; a node put on a connection of a new workflow saves.
 
 The audit fails on any page error or unexpected 4xx/5xx response. To run it locally:
 
@@ -58,6 +62,28 @@ These are left for the visual design work; nothing here loses data.
 - Drawers opened from Explorer tabs (Tables, Tests, Prompts, Evals, Variables,
   Cache, Analytics) stay open when the view or the rail panel changes, and can
   cover **Execute workflow** or each other's Close button.
+- The header shows the workspace label over the start of the workflow name when
+  the name is long.
+
+### Found by the review of the interface and not fixed
+
+- **Panels the node editor hides.** The redesign hides every panel of the older
+  layout that sat in the inspector, and nothing else shows these yet: profile
+  goals, kanban and routines, the local agent panel with profile memory, skill
+  administration (saved revisions), the effect panel, the MCP catalog and the MCP
+  preview. Their APIs work and have smokes; in the Studio they cannot be reached.
+  Where they should live is a design decision.
+- **Chat while a reply streams.** A refresh of the thread list redraws the open
+  thread, which detaches the reply being written and a pending permission card;
+  a send that fails loses the typed text; searching threads can change which
+  conversation is open.
+- **Published app page with sign-in on.** Its file upload calls a route that
+  needs a session, so it fails; with sign-in off the file goes to the default
+  workspace.
+- **Explorer lists** for credential profiles, published apps, knowledge and
+  variables are not redrawn after a create or delete until the tab is reopened.
+- **Human input.** Pending forms are rebuilt on every run event, which can
+  reset a form somebody is filling in.
 
 ## Measured runtime figures
 

@@ -1276,3 +1276,15 @@ Not changed in this part, and still open: the security findings (code-node sandb
 - **OAuth2 connections.** Ids that differ only in case or punctuation are refused. With sign-in on, the authorization-code flow now completes.
 
 Still open after this part, and recorded in `docs/OPERATIONAL_PROTECTION.md`: the race between a sandboxed process and the server's file tools, attachments named by id in a workflow run, a credential profile used on a site other than its `base_url`, an MCP server installed from a preset being started at once, and the editor findings.
+
+## Phase 65 fixes from the review of the whole codebase, part 3: the editor
+
+`CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Run input.** `••• → Run input` opens the JSON object that **Execute workflow** sends to the trigger. The same dialog holds the workflow JSON box: **Export JSON** fills it (and copies it), and a pasted bundle is imported with **Import this bundle**.
+- **Leaving edits.** The Studio asks before another workflow replaces one with unsaved edits, and the browser asks before the tab is closed.
+- **Node editor.** **Back to canvas** stores what was typed. If a field cannot be stored (for example JSON that does not parse), the editor stays open and the status line at the bottom says which field.
+- **Hover buttons** on a node act on that node.
+- **The `+` on a connection** opens its own small picker and inserts the node there.
+
+Still open in the interface, recorded in `docs/RELEASE_READINESS.md`: panels of the older layout that the node editor hides and nothing else shows yet (profile goals, kanban and routines, the local agent panel, skill administration, the effect panel, the MCP catalog and preview), a chat thread redrawn while a reply is streaming, and uploads from a published app's page when sign-in is on.

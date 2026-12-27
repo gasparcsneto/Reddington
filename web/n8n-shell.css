@@ -46,7 +46,8 @@ body.n8n-shell #workspace {
   border-bottom: 1px solid var(--n8n-border);
   overflow: visible;
   position: relative;
-  z-index: 30;
+  /* Above the node editor (45), so the overflow menu opens over it. */
+  z-index: 50;
 }
 
 .n8n-header-left,
@@ -651,8 +652,9 @@ body.logs-open #canvas-logs-panel {
 
 .inspector.node-editor-modal[data-open="true"] { display: grid; }
 .inspector.node-editor-modal > details,
-.inspector.node-editor-modal > .agent-panel,
-.inspector.node-editor-modal .initial-input { display: none; }
+.inspector.node-editor-modal > .agent-panel { display: none; }
+/* The status line is the one place errors are shown: the node editor leaves it in sight. */
+.inspector.node-editor-modal { padding-bottom: 28px; }
 
 #node-editor-input-fields {
   display: flex;
@@ -735,6 +737,8 @@ body.logs-open #canvas-logs-panel {
 }
 
 #status {
+  position: relative;
+  z-index: 46;
   background: #fff;
   color: var(--n8n-muted);
   border-top: 1px solid var(--n8n-border);

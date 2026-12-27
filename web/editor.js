@@ -453,6 +453,8 @@ n8nShell({
   getSelected: () => selectedNode(),
   getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
   views,
+  commit: () => storeInspector(),
+  message,
 })
 studioHealth = systemHealth({ request, message })
 mapper = expressionPicker({
@@ -934,6 +936,14 @@ function moveNode(element, node, x, y) {
   markDirty()
 }
 
+// Set while the canvas is redrawn for a run event and a field of the node editor has the focus.
+let holdInspector = false
+
+function typingInNodeEditor() {
+  const active = document.activeElement
+  return Boolean(active?.matches?.('input, textarea, select') && byId('node-editor-modal')?.contains(active))
+}
+
 function select(node) {
   if (state.selected === node.id) return
   storeInspector()
@@ -1258,7 +1268,7 @@ function draw() {
   canvasGroupFrames?.render()
   annotations?.render()
   drawWires()
-  renderInspector()
+  if (!holdInspector) renderInspector()
   resilience.paint()
   replay?.paint()
   profiler?.paint()
@@ -1697,10 +1707,23 @@ function documentText(doc) {
     : value))
 }
 
+function unsavedEdits() {
+  if (!state.doc || !state.dirty) return false
+  return documentText(state.doc) !== (state.saved ?? state.opened)
+}
+
+// Asked before another document takes the place of one with edits that were not saved.
+function leaveDocument() {
+  if (!state.doc) return true
+  try { storeInspector() } catch { /* a field that cannot be stored is an edit too */ return window.confirm('This workflow has a field that could not be stored. Leave it without saving?') }
+  return !unsavedEdits() || window.confirm(`"${state.doc.name}" has changes that were not saved. Leave it without saving?`)
+}
+
 function useDocument(doc, revision) {
   resetRun()
   state.doc = doc
   state.saved = revision ? documentText(doc) : null
+  state.opened = documentText(doc)
   replay?.close()
   resilience.clear(graph)
   state.revision = revision
@@ -1735,6 +1758,7 @@ function newDocument() {
 }
 
 async function openWorkflow(id) {
+  if (!leaveDocument()) return
   const revision = await readWorkflowApi(`/api/workflows/${id}`)
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
     const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'workflows with LLM models' }[revision.workflow.schema_version]
@@ -2383,6 +2407,10 @@ function storeAgent() {
     ...(skills.length ? { skill_ids: skills } : {}),
     ...(instructions ? { system_instructions: instructions } : {}),
     ...(prompt ? { prompt } : {}),
+    // The form has no field for these three; a node that has them keeps them.
+    ...(!prompt && node.agent?.prompt_path?.length ? { prompt_path: node.agent.prompt_path } : {}),
+    ...(node.agent?.timeout_ms ? { timeout_ms: node.agent.timeout_ms } : {}),
+    ...(node.agent?.allowed_skills ? { allowed_skills: node.agent.allowed_skills } : {}),
     ...(depth ? { max_depth: Number(depth) } : {}),
     ...(agentTools.length ? { allowed_tools: agentTools } : {}),
     ...(toolTurns ? { max_tool_iterations: Number(toolTurns) } : {}),
@@ -2437,8 +2465,10 @@ function storeMemory() {
   if (tags.length) memory.tags = tags
   if (operation === 'write') {
     const raw = byId('memory-node-value').value.trim()
-    if (!raw) throw new Error('Enter a memory value.')
-    try { memory.value = JSON.parse(raw) } catch { memory.value = raw }
+    // A node that writes a field of its input has a path and no value: it stays as it is.
+    if (!raw && node.memory?.value_path?.length) memory.value_path = node.memory.value_path
+    else if (!raw) throw new Error('Enter a memory value.')
+    else try { memory.value = JSON.parse(raw) } catch { memory.value = raw }
   }
   if (operation === 'search') {
     const query = byId('memory-node-query').value.trim()
@@ -2471,6 +2501,7 @@ function storeCheckpoint() {
   if (byId('checkpoint-agent').value) checkpoint.target_agent_id = byId('checkpoint-agent').value
   if (byId('checkpoint-class').value) checkpoint.target_classification = byId('checkpoint-class').value
   if (byId('checkpoint-locality').value) checkpoint.target_locality = byId('checkpoint-locality').value
+  if (node.checkpoint?.memory_keys) checkpoint.memory_keys = node.checkpoint.memory_keys
   node.checkpoint = checkpoint
   markDirty()
 }
@@ -2902,11 +2933,13 @@ async function save() {
     showRevision()
     return
   }
+  const sent = documentText(state.doc)
   const saved = await request(scoped('/api/workflows'), { workflow: state.doc, expected_revision: state.revision, ...(versionNote ? { version_note: versionNote } : {}) })
   state.revision = saved.revision
-  state.saved = documentText(state.doc)
-  state.dirty = false
-  showRevision()
+  state.saved = sent
+  state.dirty = documentText(state.doc) !== sent
+  if (state.dirty) markDirty()
+  else showRevision()
   await listWorkflows()
   await explorer.refresh()
   if (byId('version-note')) byId('version-note').value = ''
@@ -2949,8 +2982,9 @@ function drawRun(run) {
   loopNode?.renderRun(run)
   outputSchema?.renderRun(run)
   humanInput?.refreshTasks().catch(() => {})
-  draw()
-  renderInspector()
+  // A run changes nothing in the document: the form somebody is typing in is left alone.
+  holdInspector = typingInNodeEditor()
+  try { draw() } finally { holdInspector = false }
   if (profiler?.active() && ['succeeded', 'failed', 'dead_letter'].includes(run.state)) {
     profiler.load(run.id).catch(() => {})
   }
@@ -3216,7 +3250,10 @@ byId('replay-run').onclick = action(async () => {
   message(`Replay #${replay.run_id} submitted using revision ${replay.revision}.`)
 })
 
-byId('new').onclick = () => newDocument()
+byId('new').onclick = () => { if (leaveDocument()) newDocument() }
+window.addEventListener('beforeunload', (event) => {
+  if (unsavedEdits()) event.preventDefault()
+})
 byId('workflow-name').oninput = markDirty
 byId('fields').onchange = action(() => storeFields())
 byId('condition-path').onchange = action(storePredicate)
@@ -3520,7 +3557,7 @@ function defaultConfigForKind(kind) {
 }
 function bumpForKind(kind) {
   const versions = { wait: 4, join: 5, batch: 6, llm: 7, agent: 8, trigger: 9, memory: 9, checkpoint: 10, switch: 11, subworkflow: 11, compare: 13, http: 14, transform: 14, knowledge: 15, crew: 16, router: 17, human_input: 18, code: 19, loop: 20, guardrail: 21, media: 22, notify: 23, cache: 24, web_extract: 25, data_table: 26 }
-  if (versions[kind]) bumpSchema(versions[kind])
+  bumpSchema(Math.max(5, versions[kind] ?? 0))
 }
 edgeInsertUi = edgeInsert({
   getDoc: () => state.doc,
@@ -3536,6 +3573,7 @@ edgeInsertUi = edgeInsert({
     state.selected = id
     renderInspector()
   },
+  commit: () => storeInspector(),
 })
 annotations = canvasAnnotations({
   getDoc: () => state.doc,
@@ -3981,7 +4019,7 @@ function addExplorerNode(entry, position) {
   } else if (entry.tab === 'tools') {
     addNode({
       kind: 'mcp_tool',
-      mcp_tool: { connector_id: entry.id, tool_name: entry.connector?.name },
+      mcp_tool: { connector_id: entry.id },
     })
   }
   if (position && state.selected) {
@@ -4420,13 +4458,45 @@ byId('toggle-run-overlay').onclick = () => {
   byId('toggle-run-overlay').setAttribute('aria-pressed', String(visible))
 }
 byId('clear-run-overlay').onclick = () => resilience.clear(graph)
+// The run input and the workflow JSON box live in a dialog, so they can be read and
+// typed in whatever else is open.
+function openWorkflowIo(note, focus) {
+  const dialog = byId('workflow-io-dialog')
+  byId('workflow-io-status').textContent = note
+  byId('workflow-io-status').dataset.error = 'false'
+  byId('header-overflow-menu').dataset.open = 'false'
+  if (!dialog.open) dialog.showModal()
+  byId(focus)?.focus()
+}
+async function importWorkflowJson() {
+  const bundle = object(byId('workflow-import-json').value, 'Workflow JSON bundle', workflowJson)
+  if (!leaveDocument()) return
+  const imported = await templates.importWorkflow(bundle)
+  useDocument(imported.workflow, imported.revision)
+  await listWorkflows()
+  await explorer.refresh()
+  byId('workflow-io-dialog').close()
+  message(`Imported workflow ${imported.workflow.id}.`)
+}
+byId('run-input-open').onclick = () => openWorkflowIo('Execute workflow sends this object to the trigger.', 'input')
+byId('workflow-io-close').onclick = () => byId('workflow-io-dialog').close()
+byId('workflow-io-import').onclick = async () => {
+  try {
+    await importWorkflowJson()
+  } catch (error) {
+    byId('workflow-io-status').textContent = error.message
+    byId('workflow-io-status').dataset.error = 'true'
+  }
+}
 byId('export-workflow').onclick = action(async () => {
   await save()
   const bundle = await templates.exportWorkflow(state.doc.id, state.revision)
   const encoded = JSON.stringify(bundle, null, 2)
   byId('workflow-import-json').value = encoded
-  try { await navigator.clipboard.writeText(encoded) } catch { /* clipboard may be unavailable */ }
+  let copied = true
+  try { await navigator.clipboard.writeText(encoded) } catch { copied = false }
   message(`Exported workflow ${state.doc.id}.`)
+  openWorkflowIo(`Exported workflow ${state.doc.id}${copied ? ' and copied it to the clipboard' : ''}.`, 'workflow-import-json')
 })
 byId('mcp-tool-discover').onclick = action(discoverMcpTools)
 byId('copy-cli-command').onclick = action(async () => {
@@ -4438,16 +4508,17 @@ byId('copy-cli-command').onclick = action(async () => {
   message(`Headless command ready: ${command}`)
 })
 byId('import-workflow').onclick = action(async () => {
-  const bundle = object(byId('workflow-import-json').value, 'Workflow JSON bundle', workflowJson)
-  const imported = await templates.importWorkflow(bundle)
-  useDocument(imported.workflow, imported.revision)
-  await listWorkflows()
-  await explorer.refresh()
-  message(`Imported workflow ${imported.workflow.id}.`)
+  // With nothing pasted yet, the menu entry shows where to paste.
+  if (!byId('workflow-import-json').value.trim() || byId('workflow-import-json').value.startsWith('reddington run ')) {
+    byId('workflow-import-json').value = ''
+    openWorkflowIo('Paste an exported workflow bundle, then press Import this bundle.', 'workflow-import-json')
+    return
+  }
+  await importWorkflowJson()
 })
 for (const id of ['node-max-retries', 'node-backoff-ms', 'node-on-error']) {
   byId(id).onchange = action(() => {
-    storeResilience()
+    storeInspector()
     draw()
   })
 }
@@ -4463,7 +4534,7 @@ byId('permission-mode').onchange = action(() => {
   draw()
 })
 byId('node-permission-mode').onchange = action(() => {
-  storeNodePermission()
+  storeInspector()
   draw()
 })
 byId('toggle-explorer').onclick = () => {

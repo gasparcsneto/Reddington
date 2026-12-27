@@ -5,7 +5,7 @@ function lastOutput(run, nodeId) {
 
 function containsSecret(value) {
   const encoded = JSON.stringify(value ?? '')
-  return encoded.includes('sk-') || encoded.includes('Bearer ') || /api_key=/i.test(encoded) || /authorization:/i.test(encoded)
+  return /(^|[^A-Za-z0-9])sk-/.test(encoded) || encoded.includes('Bearer ') || /api_key=/i.test(encoded) || /authorization:/i.test(encoded)
 }
 
 export function nodePinning({ getSelected, getRun, markDirty, draw, message }) {
