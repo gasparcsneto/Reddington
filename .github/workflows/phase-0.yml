@@ -228,6 +228,7 @@ jobs:
           python3 tests/studio_phase97_n8n_calculator_agent_smoke.py
           python3 tests/studio_phase98_pinned_routine_permissions_smoke.py
           python3 tests/studio_phase99_profile_route_resolution_smoke.py
+          python3 tests/studio_phase105_numeric_expression_references_smoke.py
           python3 tests/model_provider_api_smoke.py
           python3 tests/session_api_smoke.py
           python3 tests/workspace_api_smoke.py

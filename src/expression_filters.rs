@@ -2,9 +2,10 @@
 //!
 //! A token is a value followed by functions, each after a `|`. A function
 //! takes the value on its left and, after a colon, fixed arguments:
-//! `{{input.total | times: 1.2 | round: 2}}`. Everything here is plain
-//! deterministic code over JSON values: no evaluation of user code, no access
-//! to anything but the value itself, and bounded work and output.
+//! `{{input.total | times: 1.2 | round: 2}}`. Binary arithmetic also accepts a
+//! numeric input field, e.g. `{{input.price | times: input.quantity}}`.
+//! Everything here is plain deterministic code over supplied JSON values:
+//! no evaluation of user code, no external access, and bounded work/output.
 //!
 //! A token whose function is unknown, gets the wrong kind of value or fails
 //! (a division by zero, a text that is not a date) is left in the text as it
@@ -26,7 +27,14 @@ const MAX_ITEMS: usize = 1_000;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     pub name: String,
-    pub args: Vec<Value>,
+    pub args: Vec<Argument>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Argument {
+    Literal(Value),
+    /// Path within the current input. Only binary arithmetic accepts it.
+    NumericInput(String),
 }
 
 /// What the Studio lists for people to pick from.
@@ -174,31 +182,31 @@ pub const CATALOG: [Described; 34] = [
         name: "plus",
         group: "Number",
         usage: "plus: 1",
-        about: "Addition",
+        about: "Addition; the second operand may be an input field",
     },
     Described {
         name: "minus",
         group: "Number",
         usage: "minus: 1",
-        about: "Subtraction",
+        about: "Subtraction; the second operand may be an input field",
     },
     Described {
         name: "times",
         group: "Number",
         usage: "times: 2",
-        about: "Multiplication",
+        about: "Multiplication; the second operand may be an input field",
     },
     Described {
         name: "divided_by",
         group: "Number",
         usage: "divided_by: 2",
-        about: "Division",
+        about: "Division; the second operand may be an input field",
     },
     Described {
         name: "modulo",
         group: "Number",
         usage: "modulo: 2",
-        about: "Remainder of a division of whole numbers",
+        about: "Remainder; the second operand may be an input field",
     },
     Described {
         name: "round",
@@ -311,6 +319,26 @@ fn argument(text: &str) -> Option<Value> {
     text.parse::<f64>().ok().and_then(number)
 }
 
+fn binary_arithmetic(name: &str) -> bool {
+    matches!(name, "plus" | "minus" | "times" | "divided_by" | "modulo")
+}
+
+fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
+    if binary_arithmetic(name)
+        && let Some(path) = text.trim().strip_prefix("input.")
+        && path.len() <= 256
+        && path.split('.').all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+                })
+        })
+    {
+        return Some(Argument::NumericInput(path.to_owned()));
+    }
+    argument(text).map(Argument::Literal)
+}
+
 /// Splits a token into the value it starts with and its functions. `None`
 /// when the token has no function; `Some(Err(()))` when it has functions that
 /// cannot be read.
@@ -341,7 +369,7 @@ pub fn split(raw: &str) -> Option<Result<(&str, Vec<Call>), ()>> {
                 let args = match rest {
                     Some(rest) => cut(rest, ',')?
                         .into_iter()
-                        .map(argument)
+                        .map(|text| parsed_argument(text, name))
                         .collect::<Option<Vec<_>>>()?,
                     None => Vec::new(),
                 };
@@ -518,10 +546,9 @@ fn zone(name: &str) -> Option<crate::schedule_zone::Zone> {
         .flatten()
 }
 
-fn call(value: Value, call: &Call) -> Option<Value> {
-    let args = call.args.as_slice();
+fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {
     let none = args.is_empty();
-    match call.name.as_str() {
+    match name {
         "default" if args.len() == 1 => Some(match &value {
             Value::Null => args[0].clone(),
             Value::String(text) if text.is_empty() => args[0].clone(),
@@ -613,14 +640,14 @@ fn call(value: Value, call: &Call) -> Option<Value> {
             _ => None,
         },
         "plus" | "minus" | "times" | "divided_by" | "modulo" => {
-            arithmetic(&value, args, &call.name)
+            arithmetic(&value, args, name)
         }
-        "round" | "floor" | "ceil" => rounded(&value, args, &call.name),
+        "round" | "floor" | "ceil" => rounded(&value, args, name),
         "abs" if none => match value.as_i64() {
             Some(whole) => whole.checked_abs().map(|whole| json!(whole)),
             None => number(float_of(&value)?.abs()),
         },
-        "date" | "date_add" | "date_in" => date(&value, args, &call.name),
+        "date" | "date_add" | "date_in" => date(&value, args, name),
         _ => None,
     }
 }
@@ -639,10 +666,38 @@ fn holds_secret(value: &Value) -> bool {
 /// A value that holds something shaped like a key is refused: a function
 /// could cut or rewrite it into a text the checks on outputs no longer know.
 pub fn apply(value: Value, calls: &[Call]) -> Option<Value> {
+    apply_with(value, calls, |_| None)
+}
+
+/// Resolve numeric references exactly once from the supplied input; never
+/// interpret a value as another expression or convert numeric-looking text.
+pub fn apply_with(
+    value: Value,
+    calls: &[Call],
+    mut lookup: impl FnMut(&str) -> Option<Value>,
+) -> Option<Value> {
     if calls.len() > MAX_CALLS || holds_secret(&value) {
         return None;
     }
-    calls.iter().try_fold(value, call)
+    calls.iter().try_fold(value, |value, current| {
+        if current.args.len() > MAX_ARGS {
+            return None;
+        }
+        let args = current
+            .args
+            .iter()
+            .map(|argument| match argument {
+                Argument::Literal(value) => Some(value.clone()),
+                Argument::NumericInput(path) if binary_arithmetic(&current.name) => {
+                    let number = lookup(path)?;
+                    float_of(&number)?;
+                    Some(number)
+                }
+                Argument::NumericInput(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        call(value, &current.name, &args)
+    })
 }
 
 /// The catalog as the API gives it.
@@ -673,6 +728,40 @@ mod tests {
     }
 
     #[test]
+    fn numeric_input_arguments_are_resolved_without_evaluation() {
+        let (_, calls) = split("input.a | times: input.rows.0.quantity | plus: 2")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            calls[0].args,
+            vec![Argument::NumericInput("rows.0.quantity".into())]
+        );
+        assert_eq!(
+            apply_with(json!(3), &calls, |path| {
+                (path == "rows.0.quantity").then(|| json!(4))
+            }),
+            Some(json!(14))
+        );
+        assert!(apply(json!(3), &calls).is_none());
+        for value in [json!("4"), json!(true), Value::Null, json!([4])] {
+            assert!(apply_with(json!(3), &calls, |_| Some(value.clone())).is_none());
+        }
+        for token in [
+            "input.a | replace: input.b, '-'",
+            "input.a | plus: vars.B",
+            "input.a | plus: input.x()",
+            "input.a | plus: input.",
+            "input.a | plus: input.b + 1",
+        ] {
+            assert!(split(token).unwrap().is_err(), "{token}");
+        }
+        let (_, zero) = split("input.a | divided_by: input.b").unwrap().unwrap();
+        assert!(apply_with(json!(3), &zero, |_| Some(json!(0))).is_none());
+        let (_, overflow) = split("input.a | plus: input.b").unwrap().unwrap();
+        assert!(apply_with(json!(i64::MAX), &overflow, |_| Some(json!(1))).is_none());
+    }
+
+    #[test]
     fn tokens_are_split_into_a_value_and_its_functions() {
         assert!(split("input.name").is_none());
         assert!(split("input.name.upper").is_none());
@@ -688,15 +777,21 @@ mod tests {
                 args: vec![]
             }
         );
-        assert_eq!(calls[1].args, vec![json!("a|b"), json!("c, d")]);
-        assert_eq!(calls[2].args, vec![json!(-3), json!(2)]);
+        assert_eq!(
+            calls[1].args,
+            vec![Argument::Literal(json!("a|b")), Argument::Literal(json!("c, d"))]
+        );
+        assert_eq!(
+            calls[2].args,
+            vec![Argument::Literal(json!(-3)), Argument::Literal(json!(2))]
+        );
         assert_eq!(
             split("x | default: 1.5 | default: true | default: null")
                 .unwrap()
                 .unwrap()
                 .1[0]
                 .args,
-            vec![json!(1.5)]
+            vec![Argument::Literal(json!(1.5))]
         );
         for unreadable in [
             "| upper",
