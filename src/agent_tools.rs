@@ -40,6 +40,12 @@ pub struct ToolSpec {
 
 pub const NATIVE_TOOLS: &[ToolSpec] = &[
     ToolSpec {
+        id: "calculator",
+        description: "Evaluate bounded decimal arithmetic (+, -, *, /, %, parentheses); binary64, not exact decimal accounting.",
+        arguments: r#"{"expression": "2 + 3 * (4 - 1)"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
         id: "fs_list",
         description: "List a directory inside the agent workspace.",
         arguments: r#"{"path": "relative dir, default ."}"#,
@@ -612,6 +618,11 @@ mod tests {
         assert!(permits(shell, PermissionMode::Auto).is_err());
         assert!(permits(write, PermissionMode::Auto).is_ok());
         assert!(permits(spec("fs_read").unwrap(), PermissionMode::Plan).is_err());
+        let calculator = spec("calculator").unwrap();
+        assert!(permits(calculator, PermissionMode::Auto).is_ok());
+        assert!(permits(calculator, PermissionMode::Plan).is_err());
+        assert!(enabled(&[]).is_empty());
+        assert_eq!(enabled(&["calculator".into()])[0].id, "calculator");
     }
 
     #[test]
