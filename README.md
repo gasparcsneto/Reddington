@@ -112,6 +112,7 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 | `POST /api/system/self-check` | In-process DB read/write, starter-template validation, node registry check |
 | `POST /api/run/{slug}` | Run a published workflow |
 | `POST /v1/chat/completions` | OpenAI-compatible published chat |
+| `POST /mcp`, `POST /mcp/{slug}` | Published workflows as MCP tools (Streamable HTTP) |
 | `GET /app/{slug}` | Standalone published runner |
 | `POST /api/webhooks/{path}` | Live webhook trigger |
 | `GET /api/runs/history` | Run history for replay and diffs |

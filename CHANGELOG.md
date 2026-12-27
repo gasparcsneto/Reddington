@@ -121,6 +121,17 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Published workflows as MCP tools (Phase 150)
+- The server speaks the Model Context Protocol over Streamable HTTP. A published workflow is a tool named by its slug, with the publication's title, description and input fields; a call runs the workflow and returns its output (as text, and as data when it is an object).
+- `POST /mcp` lists every published workflow of a workspace (`?workspace_id=` for another). It belongs to the Studio's API: with sign-in on it needs an editor, by a person's session or an API key (Phase 107).
+- `POST /mcp/{slug}` serves one published workflow to a caller outside the Studio, under the key of that publication (`auth_env_var`), like `/api/run/{slug}`. It answers under `REDDINGTON_PUBLIC_HOSTS` too.
+- A call waits up to 50 seconds. A run that is not over by then, or that waits for a person, is named in the answer and read later with the `run_result` tool, which every endpoint has. The answer carries a `run_ref` (128 random bits) and `run_result` reads by it alone, never by the run's number, so one caller cannot read the run of another by counting.
+- Runs started this way are ordinary runs with the trigger source `mcp`.
+- The publish dialog shows a client entry for the workflow, with the key named by its variable.
+- Tools only: no resources, prompts, sampling, server-sent stream, session or batch. Protocol versions 2025-11-25, 2025-06-18 and 2025-03-26.
+- No schema or SQLite change, no new dependency.
+- Phase numbers of this line of work jump from 108 to 150: the numbers in between are used by the other line of work.
+
 ### A workflow's own keep time for run data (Phase 108)
 - A workflow may set `run_keep: {"success_minutes": N, "failure_minutes": M}` (each optional, 1 to 5,256,000): how long its runs keep their input and outputs after they end, apart for runs that succeeded and runs that ended any other way. In the editor: `•••` > **Keep run data after success (min)** and **Keep run data after failure (min)**. Empty leaves those runs to the instance.
 - Past its minutes a run is treated as a run past `REDDINGTON_RETAIN_RUN_DAYS` (Phase 100): it stays listed with its state, times and steps, loses what it carried, and can no longer be replayed. With a keep time on the instance too, a run goes at whichever comes first.

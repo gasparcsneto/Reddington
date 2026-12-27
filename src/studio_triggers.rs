@@ -1258,7 +1258,10 @@ impl SqliteStore {
     }
 
     pub fn set_run_trigger_source(&mut self, run_id: i64, source: &str) -> Result<()> {
-        if !matches!(source, "manual" | "webhook" | "schedule" | "api" | "app") {
+        if !matches!(
+            source,
+            "manual" | "webhook" | "schedule" | "api" | "app" | "mcp"
+        ) {
             return Err(Error::Invalid("invalid trigger source".into()));
         }
         self.connection.execute(
