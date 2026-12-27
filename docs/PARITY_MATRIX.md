@@ -392,7 +392,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Plugin system | Partial | `src/integrations_hub.rs` | Declarative HTTP, MCP and script operations; no code plugins |
 | Plugin SDK, catalog, desktop plugin SDK | Missing | — | |
 | Hooks (lifecycle, shell, signed webhooks) | Missing | — | Searched `hook`: only webhooks |
-| API server | Partial | `src/published_apps_api.rs` | `/v1/chat/completions` and `/v1/models` for published workflows; Phase 102: `stream: true` sends the answer as the model writes it when the workflow ends in one model node; no `/v1/responses` |
+| API server | Partial | `src/published_apps_api.rs` | `/v1/chat/completions` and `/v1/models` for published workflows; Phase 102: `stream: true` sends the answer as the model writes it when the workflow ends in one model node; Phase 151: `/v1/responses` for text in and one text message out, plain or as typed events (`src/openai_responses.rs`); responses are not stored, no tools of the caller's own |
 | ACP server, TUI protocol, Python library, A2A | Missing | — | Searched `a2a` |
 | Observability (OpenTelemetry, Langfuse) | Missing | — | |
 | Open WebUI as a front end; Buzz; Teams pipeline | Unverified | `src/published_apps_api.rs` | An OpenAI-compatible endpoint exists; not tried with Open WebUI; no Buzz or Teams code |
@@ -415,7 +415,7 @@ Sizes: S = days, M = one phase, L = several phases.
 8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phase 110: portable two-field SKILL.md import/export; left: richer metadata, resource files, bundled skills and curator
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M. Done: published workflows as tools at `/mcp` and `/mcp/{slug}` (Phase 150). Left: agents as tools, a stream with progress, OAuth for clients
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
-11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102), API keys with a role and an end (Phase 107)
+11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102), API keys with a role and an end (Phase 107), `/v1/responses` for published workflows (Phase 151). Left: an OpenAPI file, stored responses
 12. Housekeeping: save options, custom execution data, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103), run keep count (Phase 105), Prometheus metrics at `/api/system/metrics` (Phase 106; a read-only API key for a scraper since Phase 107), a keep time for run data per workflow, apart for success and failure (Phase 108; the run stays listed, unlike n8n's "do not save")
 13. Git work: branch or worktree per agent session, repo sync (Cloudroom) — L. Phase 113: independent local seeded repositories in isolated ACP threads; repository sync and setup/teardown scripts remain missing
 14. Session teleport and enrolment of other machines (Cloudroom) — L

@@ -208,6 +208,27 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of the responses route (Phase 151)
+- Text in, one text message out. No images, files or audio; no tool calls
+  of the caller's own, no `function_call` items in the output, no
+  reasoning items, no structured output by schema.
+- Nothing is stored: no `GET /v1/responses/{id}`, no cancel, no
+  `previous_response_id`, no conversations. The id is the run's number
+  with a prefix; the run itself is read in the Studio.
+- Request settings a workflow does not take (`temperature`,
+  `max_output_tokens`, `reasoning`, `text.format`, `metadata`…) are read
+  past without a warning.
+- `cached_tokens` and `reasoning_tokens` always read 0: they are not
+  counted apart.
+- A caller who waits gets `504` after 20 seconds without the answer; with
+  `stream: true` the wait is extended while the model writes.
+- `x-should-retry: false` stops the official OpenAI SDKs from retrying.
+  Another client that retries a `502` by itself still starts another run.
+- A stream that ends in `response.failed` has already sent text; a client
+  has to drop it.
+- Checked by hand with one client (the official Python SDK, 3.76.1). Not
+  checked with the JavaScript SDK or an agent framework.
+
 ### Limits of the MCP endpoints (Phase 150)
 - Tools only. No resources, prompts, completions, sampling, elicitation,
   logging, progress notifications or tool-list change notices.
