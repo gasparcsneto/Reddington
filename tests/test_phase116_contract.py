@@ -9,7 +9,7 @@ class Phase116Contract(unittest.TestCase):
     def test_admission_and_cancellation(self):
         chat = (ROOT / "src/studio_chat_api.rs").read_text()
         self.assertIn("background turns require an enabled ACP provider", chat)
-        self.assertIn("reservation.attach(", chat)
+        self.assertRegex(chat, r"\.reservation\s*\.attach\(")
         harness = (ROOT / "src/harness_api.rs").read_text()
         self.assertIn("live.owner.active()", harness)
         self.assertIn("sender.closed(), if !self.background()", harness)

@@ -126,12 +126,18 @@ impl Turn {
         self.live.as_ref().is_some_and(|live| live.background)
     }
 
-    fn check_ready(&self, sender: &mpsc::Sender<SseEvent>, handle: &StreamHandle) -> Result<(), Error> {
+    fn check_ready(
+        &self,
+        sender: &mpsc::Sender<SseEvent>,
+        handle: &StreamHandle,
+    ) -> Result<(), Error> {
         if !self.authorized() {
             return Err(Error::Forbidden);
         }
         if handle.is_cancelled() || (!self.background() && sender.is_closed()) {
-            return Err(Error::Conflict("the harness turn was stopped before launch".into()));
+            return Err(Error::Conflict(
+                "the harness turn was stopped before launch".into(),
+            ));
         }
         Ok(())
     }
@@ -271,12 +277,8 @@ async fn prepare_project(
         "notice",
         json!({"message":"Preparing the thread's Git project."}),
     );
-    let prepared = harness_git::initialize(
-        sandboxed,
-        seed,
-        reservation.stop_requested(sender, handle),
-    )
-    .await;
+    let prepared =
+        harness_git::initialize(sandboxed, seed, reservation.stop_requested(sender, handle)).await;
     let (stopped, bytes, over) = tokio::task::spawn_blocking({
         let sandboxed = sandboxed.clone();
         move || {
@@ -384,7 +386,8 @@ pub(crate) async fn stream_turn(
     reservation.check_ready(sender, handle)?;
     let (sandboxed, guard) = place(&store, &session.workspace_id, &session.id).await?;
     reservation.check_ready(sender, handle)?;
-    let project = prepare_project(&store, &sandboxed, definition, sender, handle, reservation).await?;
+    let project =
+        prepare_project(&store, &sandboxed, definition, sender, handle, reservation).await?;
     let thread = db(store.clone(), {
         let (id, harness_id) = (session.id.clone(), definition.id.clone());
         move |store| store.open_harness_thread(&id, &harness_id, now_ms())
@@ -591,7 +594,13 @@ async fn state(
         let live = active.and_then(|active| active.live.as_ref());
         let pending: Vec<Value> = active
             .filter(|_| live.is_some_and(|live| live.owner.active()))
-            .map(|active| active.waiting.values().map(|waiting| waiting.card.clone()).collect())
+            .map(|active| {
+                active
+                    .waiting
+                    .values()
+                    .map(|waiting| waiting.card.clone())
+                    .collect()
+            })
             .unwrap_or_default();
         let background_stream = live
             .filter(|live| live.background && live.owner.active())
@@ -755,12 +764,14 @@ mod tests {
         let (sender, receiver) = mpsc::channel(1);
         drop(receiver);
         assert!(turn.check_ready(&sender, &handle).is_ok());
-        assert!(tokio::time::timeout(
-            Duration::from_millis(30),
-            turn.stop_requested(&sender, &mut handle),
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(30),
+                turn.stop_requested(&sender, &mut handle),
+            )
+            .await
+            .is_err()
+        );
         revoked.store(true, Ordering::SeqCst);
         tokio::time::timeout(
             Duration::from_secs(1),

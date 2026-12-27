@@ -246,8 +246,12 @@ async fn admit_user_message(
         } else {
             None
         };
-        if background && (!streaming || !provider.as_ref().is_some_and(|provider| provider.enabled)) {
-            return Err(Error::Invalid("background turns require an enabled ACP provider and the streaming endpoint".into()));
+        if background && (!streaming || !provider.as_ref().is_some_and(|provider| provider.enabled))
+        {
+            return Err(Error::Invalid(
+                "background turns require an enabled ACP provider and the streaming endpoint"
+                    .into(),
+            ));
         }
         let harness = match provider {
             Some(provider) => Some(HarnessAdmission {
@@ -792,7 +796,9 @@ async fn stream_message(
     let user_message_id = user.id.clone();
     let mut handle = token_streams::register();
     if let Some(admission) = &mut harness {
-        admission.reservation.attach(&handle.id, access.clone(), background);
+        admission
+            .reservation
+            .attach(&handle.id, access.clone(), background);
     }
     let (sender, receiver) = mpsc::channel(1024);
     crate::spawn_as_caller(async move {
