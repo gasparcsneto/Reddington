@@ -166,7 +166,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Backups | Has | `src/backup.rs` | `reddington backup <destination>` |
 | Environments and Git source control `[paid in n8n]` | Partial | `src/studio_packages.rs`, `src/workspace_bundle.rs` | File-based packages and bundles; no Git push/pull |
 | Embedding (OEM, iframe sign-in) | Missing | — | |
-| Monitoring, logging levels, OpenTelemetry | Partial | `src/studio_system.rs` | `/healthz` and `/api/system/health`; no Prometheus endpoint, log levels or tracing (searched `prometheus`, `otlp`) |
+| Monitoring, logging levels, OpenTelemetry | Partial | `src/studio_system.rs` | `/healthz` and `/api/system/health`; Phase 106: `/api/system/metrics` in the Prometheus text format (`src/metrics.rs`), without labels per workflow; no log levels or tracing (searched `otlp`) |
 | Released versions and update path | Missing | — | `CHANGELOG.md`: 0.1.0, nothing released; needs owner approval |
 
 ## Cloudroom
@@ -416,7 +416,7 @@ Sizes: S = days, M = one phase, L = several phases.
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
 11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102)
-12. Housekeeping: save options, custom execution data, Prometheus metrics, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103), run keep count (Phase 105)
+12. Housekeeping: save options, custom execution data, log levels (n8n) — M. Done: run keep time (Phase 100), workflow timeout (Phase 103), run keep count (Phase 105), Prometheus metrics at `/api/system/metrics` (Phase 106; no long-lived key for a scraper under sign-in)
 13. Git work: branch or worktree per agent session, repo sync (Cloudroom) — L
 14. Session teleport and enrolment of other machines (Cloudroom) — L
 15. Localhost previews and published static sites (Cloudroom) — L
