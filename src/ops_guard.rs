@@ -39,6 +39,8 @@ pub struct Limits {
     pub retain_trace_days: Option<u64>,
     /// Days audit events are kept. `None`: for ever.
     pub retain_audit_days: Option<u64>,
+    /// Days the input and outputs of a run are kept after it ended. `None`: for ever.
+    pub retain_run_days: Option<u64>,
     /// Model tokens any one run may use. `None`: no instance ceiling.
     pub run_max_tokens: Option<u64>,
     /// Estimated model cost any one run may reach, in US cents. `None`: no instance ceiling.
@@ -63,6 +65,7 @@ impl Default for Limits {
             retain_chat_days: None,
             retain_trace_days: None,
             retain_audit_days: None,
+            retain_run_days: None,
             run_max_tokens: None,
             run_max_cost_cents: None,
             run_max_steps: None,
@@ -86,6 +89,7 @@ pub const VARIABLES: &[(&str, u64, u64)] = &[
     ("REDDINGTON_RETAIN_CHAT_DAYS", 1, 3_650),
     ("REDDINGTON_RETAIN_TRACE_DAYS", 1, 3_650),
     ("REDDINGTON_RETAIN_AUDIT_DAYS", 1, 3_650),
+    ("REDDINGTON_RETAIN_RUN_DAYS", 1, 3_650),
     // Ceilings for every run. Unset is no instance ceiling, which is the default.
     ("REDDINGTON_RUN_MAX_TOKENS", 1, 10_000_000_000),
     ("REDDINGTON_RUN_MAX_COST_CENTS", 1, 100_000_000),
@@ -127,6 +131,7 @@ impl Limits {
                 "REDDINGTON_RETAIN_CHAT_DAYS" => limits.retain_chat_days = Some(value),
                 "REDDINGTON_RETAIN_TRACE_DAYS" => limits.retain_trace_days = Some(value),
                 "REDDINGTON_RETAIN_AUDIT_DAYS" => limits.retain_audit_days = Some(value),
+                "REDDINGTON_RETAIN_RUN_DAYS" => limits.retain_run_days = Some(value),
                 "REDDINGTON_RUN_MAX_TOKENS" => limits.run_max_tokens = Some(value),
                 "REDDINGTON_RUN_MAX_COST_CENTS" => limits.run_max_cost_cents = Some(value),
                 "REDDINGTON_RUN_MAX_STEPS" => limits.run_max_steps = Some(value),
@@ -147,6 +152,7 @@ impl Limits {
             self.retain_trace_days,
             self.retain_audit_days,
         )
+        .with_run_days(self.retain_run_days)
     }
 
     /// The ceilings every run is under, whatever its workflow sets.
@@ -344,9 +350,22 @@ mod tests {
         assert_eq!(policy.chat_ms, Some(30 * 86_400_000));
         assert_eq!(policy.trace_ms, None);
         assert_eq!(policy.audit_ms, Some(365 * 86_400_000));
+        assert_eq!(policy.run_ms, None);
         assert_eq!(
             policy.days(),
-            json!({"chat_days": 30, "trace_days": null, "audit_days": 365})
+            json!({"chat_days": 30, "trace_days": null, "audit_days": 365, "run_days": null})
+        );
+        // The keep time of run data is one more of them, off like the rest.
+        let limits =
+            Limits::from_lookup(|name| (name == "REDDINGTON_RETAIN_RUN_DAYS").then(|| "14".into()))
+                .unwrap();
+        let policy = limits.history_policy();
+        assert!(!policy.is_off());
+        assert_eq!(policy.run_ms, Some(14 * 86_400_000));
+        assert_eq!(policy.days()["run_days"], json!(14));
+        assert_eq!(
+            (policy.chat_ms, policy.trace_ms, policy.audit_ms),
+            (None, None, None)
         );
         for bad in ["0", "3651", "ever", ""] {
             assert!(
@@ -400,11 +419,11 @@ mod tests {
 
     #[test]
     fn every_variable_and_counter_has_a_name_in_the_snapshot() {
-        assert_eq!(VARIABLES.len(), 16);
+        assert_eq!(VARIABLES.len(), 17);
         assert_eq!(NAMES.len(), COUNTERS);
         count(Counter::JanitorPasses, 2);
         let snapshot = snapshot();
-        // Every variable shows in the snapshot: resource limits, the three keep
+        // Every variable shows in the snapshot: resource limits, the four keep
         // times, then the three run ceilings.
         assert_eq!(
             snapshot["limits"].as_object().unwrap().len()

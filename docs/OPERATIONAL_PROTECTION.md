@@ -203,16 +203,45 @@ Phase 50 left history that never expires. Phase 51 adds keep times for the parts
 | `REDDINGTON_RETAIN_CHAT_DAYS` | 1–3650 | Chat threads that are not pinned, with their messages, that many days after their last activity |
 | `REDDINGTON_RETAIN_TRACE_DAYS` | 1–3650 | Agent step traces, trigger history, notifications, channel messages, closed dead-letter entries, and Arena, eval and workflow test runs |
 | `REDDINGTON_RETAIN_AUDIT_DAYS` | 1–3650 | Audit events |
+| `REDDINGTON_RETAIN_RUN_DAYS` | 1–3650 | Since Phase 100: the input and outputs of runs, that many days after the run ended. The run itself stays listed (see "Run data" below) |
 
 Rules, all deterministic and in `src/history_retention.rs`:
 
-- **Never removed, whatever their age**: pinned chat threads; dead-letter entries still open; runs and their step outputs.
+- **Never removed, whatever their age**: pinned chat threads; dead-letter entries still open; runs that have not ended. The rows of runs, steps and events are never removed either: a run past its keep time loses what it carried, not its place in the list.
 - **Goes with its age, like the rest**: unread notifications, and the last result of a workflow test suite (its PASS/FAIL badge goes with the run that produced it). A fork of a removed chat thread stays, without its parent.
 - **Bounded passes**: at most 2,000 rows per table per janitor pass, oldest first. A large backlog is cleared over several passes.
 - **All or nothing, and audited**: the deletes of a pass and its audit entries are one transaction. Each workspace that lost rows gets one entry (`History retention`, actor `system`) with the number of rows per table and the policy in force. If the entry cannot be written, nothing is removed. The entry holds numbers only.
 - **Same deletion as in section 6**: freed pages are overwritten and the write-ahead log is emptied; the same limits on what that proves apply.
 - **Visible**: `protection.retention` in `/api/system/health` shows the days in force (`null` means kept for ever), with counters `history_rows_purged` and `janitor_failures`. The System Health panel shows a "History retention" line.
 - A keep time that is not a whole number of days from 1 to 3650 stops the server from starting.
+
+### Run data (Phase 100)
+
+`REDDINGTON_RETAIN_RUN_DAYS` is a keep time for what a run carried, counted from when the run ended. It is off by default. The rules are in `src/run_expiry.rs`.
+
+This is **removal of content, not of the run**. In the terms of section 6: the run is not logically deleted (it stays listed and can be opened), its content is physically overwritten in the live database files like every other retention delete here, and nothing is said about backups or copies made before.
+
+| | |
+| --- | --- |
+| Removed | The run's input; the output and failure of every step; what other tables copied from them: batch slices, summaries of compare candidates, error and output summaries of node telemetry, steps and output of sub-workflow traces, summary and output of delegation traces, what was shown to and typed into a `human_input` form (the decision stays), the summary of a routine run, the run's agent step traces and any relayed model text |
+| Kept | The run row (workflow, revision, state, start and end time, what started it, token counts, estimated cost); every step row (state, attempts, chosen branch); every event; the spend ledger that budgets read; permission gates and approvals |
+| Left alone, whatever the age | Runs that have not ended (queued, running, paused on a form or an approval); a child run whose parent has not ended; a dead-letter run that has no entry in the dead-letter queue yet |
+| Not covered by this keep time | Dead-letter entries, which hold their own copy of the input and are replayed from it (closed ones follow `REDDINGTON_RETAIN_TRACE_DAYS`, open ones stay); trigger history, notifications and chat messages that mention the run (their own keep times); session checkpoints, whether saved by hand or by a `checkpoint` node: a checkpoint keeps its own copy of the context it saved, and stays until it is deleted; files in the File Vault |
+
+What follows from it:
+
+- The run carries a `run.expired` event and `GET /api/runs/{id}` returns `expired_ms`, an empty `input` and `output`, and steps without output. Every other page that reads a run still opens.
+- A replay of such a run is refused with 409 and says why; so is a new request that reuses its idempotency key, because whether it is the same request can no longer be told. A replay from the dead-letter queue still works: the entry has its own copy.
+- Continuing from a checkpoint of such a run (Phase 86) is refused with 409: the outputs it would carry over are gone. The checkpoint is still listed.
+- Run diff, the profiler and the timeline show the run's shape and timings, without content. Pinning data from it or reading its fields in the expression picker finds nothing.
+- Counts, cost, analytics and monthly budgets do not change: nothing they read is removed.
+- Passes are bounded (2,000 runs per pass, oldest first), audited (`"removed": {"runs": N}` per workspace, numbers only) and all or nothing with their audit entry, like the rest of this section.
+
+Cost. Finding the runs that are due means reading the run table. To keep that cheap, a server process remembers how far its passes have come and an ordinary pass only looks at runs that ended after that point; every 120th pass (about once an hour at the default 30 s) and the first pass after a start look at every ended run. Measured with SQLite on the development container on 200,000 ended runs that had all expired already: about 11 ms for an ordinary pass and about 220–240 ms for a look at every run. During that time the pass holds the store. A run that was left alone when its turn came (a child of an open parent, a dead-letter run not yet in the queue) is therefore picked up by the next look at every run, up to an hour later.
+
+Not included: keeping only the newest N runs, a different keep time per workflow or per outcome (n8n has both), and removing the rows of runs.
+
+Tests: `tests/durable/phase100.rs` (5 tests: nothing changes without a keep time; what goes and what stays, with the removed text no longer in the live database files; runs something still reads are left alone and found later; bounded passes, oldest first; a pass that cannot be recorded changes no run) and `tests/studio_phase100_run_keep_time_smoke.py` (a real server left idle expires the run, every read route still answers, replay and a reused idempotency key are refused, the audit entry and the health report).
 
 An audit log with a keep time is no longer a complete record. Operators who must keep an audit trail should leave `REDDINGTON_RETAIN_AUDIT_DAYS` unset or export the log (`/api/audit?format=csv`) before it expires.
 

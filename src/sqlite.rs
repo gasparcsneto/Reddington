@@ -122,6 +122,8 @@ pub struct SqliteStore {
     pub(crate) announces_streams: bool,
     /// What the step being settled spent on model calls, handed over by the worker.
     pub(crate) step_spend: Option<crate::run_limits::StepSpend>,
+    /// Where this process's passes over runs past their keep time stand.
+    pub(crate) run_expiry: crate::run_expiry::Progress,
 }
 
 impl From<rusqlite::Error> for Error {
@@ -384,6 +386,7 @@ impl SqliteStore {
             audit_actor: None,
             announces_streams: false,
             step_spend: None,
+            run_expiry: crate::run_expiry::Progress::default(),
         })
     }
 
@@ -765,6 +768,12 @@ impl SqliteStore {
                 |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)),
             ).optional()?;
             if let Some((run_id, revision, previous_input)) = prior {
+                // Whether this is the same request can no longer be told.
+                crate::run_expiry::require_content(
+                    &tx,
+                    run_id,
+                    "its idempotency key cannot be used again",
+                )?;
                 if previous_input != input
                     || request.revision.is_some_and(|value| value != revision)
                     || crate::workflow_stop_after::target(&tx, run_id)? != request.stop_after
@@ -823,6 +832,11 @@ impl SqliteStore {
                 "finish or cancel the source run before replay".into(),
             ));
         }
+        crate::run_expiry::require_content(
+            &self.connection,
+            id,
+            "it cannot be replayed; start a new run",
+        )?;
         // A replay runs what the source run ran: one that stopped after a
         // node stops after it again.
         let stop_after = crate::workflow_stop_after::target(&self.connection, id)?;
@@ -905,6 +919,7 @@ impl ExecutionQueue for SqliteStore {
             run_row(&tx, id)?;
         let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
         let stop_after = crate::workflow_stop_after::target(&tx, id)?;
+        let expired_ms = crate::run_expiry::expired_ms(&tx, id)?;
         let not_run = crate::workflow_stop_after::not_run(&tx, id)?;
         let resume_after = crate::workflow_checkpoint_resume::resume_after(&tx, id)?;
         let restored = crate::workflow_checkpoint_resume::restored(&tx, id)?;
@@ -996,6 +1011,7 @@ impl ExecutionQueue for SqliteStore {
         Ok(RunView {
             stop_after,
             resume_after,
+            expired_ms,
             id,
             workflow_id,
             revision: number,

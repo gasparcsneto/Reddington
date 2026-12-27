@@ -844,6 +844,8 @@ mod phase7;
 #[path = "durable/phase8.rs"]
 mod phase8;
 
+#[path = "durable/phase100.rs"]
+mod phase100;
 #[path = "durable/phase37.rs"]
 mod phase37;
 #[path = "durable/phase38.rs"]

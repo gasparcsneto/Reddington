@@ -151,6 +151,29 @@ are not the result of a call carry `simulated: true`. Still open:
   against a running n8n. Checked in a headless browser by hand (8 of 8
   checks); no browser test for it runs in CI.
 
+### Limits of the run keep time (Phase 100)
+- It is off by default: with nothing set, runs keep their input and outputs
+  for ever, as before.
+- It goes by age only. There is no "keep the newest N runs", no keep time
+  per workflow and none per outcome.
+- The rows of runs, steps and events are never removed, so those tables keep
+  growing; only their content is.
+- Dead-letter entries, trigger history, notifications and chat messages keep
+  their own copies under their own keep times. With only the run keep time
+  set, a payload can outlive its run there.
+- Session checkpoints and File Vault files are not covered. A checkpoint
+  saved by a `checkpoint` node keeps a copy of the context it saved after
+  the run's data is gone (seen in a probe), and continuing from it is then
+  refused.
+- A run left alone when its turn came is picked up up to 120 janitor passes
+  later (an hour at the default interval).
+- Removed content is overwritten in the live database files; nothing is
+  claimed about backups or copies made before.
+- The cost of a pass was measured with SQLite on the development container
+  (200,000 ended runs), not through a running server under load.
+- How the Studio shows such a run was checked in a headless browser by hand
+  (10 of 10 checks); no browser test for it runs in CI.
+
 ### Limits of date functions in a time zone (Phase 83)
 - The zone is written in each token; there is no workflow-wide or
   instance-wide zone for expressions, and `{{$today}}` is always the UTC day.

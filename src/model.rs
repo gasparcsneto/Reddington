@@ -972,6 +972,9 @@ pub struct RunView {
     /// The checkpoint node after which this new run continues.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_after: Option<String>,
+    /// When the run's keep time removed its input and outputs, if it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_ms: Option<i64>,
     pub workflow_id: String,
     pub revision: i64,
     pub state: String,
