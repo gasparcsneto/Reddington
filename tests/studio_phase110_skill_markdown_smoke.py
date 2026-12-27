@@ -74,6 +74,11 @@ def main():
                 assert exported["filename"] == "SKILL.md"
                 roundtrip = call(base, route, method="POST", payload={"markdown": exported["markdown"]})["draft"]
                 assert roundtrip == preview["draft"], roundtrip
+                edited = call(base, path + "/content", method="PUT", payload={
+                    "name": "Reviewed skill", "description": imported["description"],
+                    "prompt_template": BODY, "enabled": True})
+                assert edited["enabled"] is False, edited
+                assert call(base, path + "/versions")["versions"][0]["snapshot"] == edited
                 enabled = call(base, path + "/enable", method="POST", payload={})
                 assert enabled["enabled"]
                 call(base, "/api/model-providers", method="POST", status=201, payload={
@@ -93,7 +98,7 @@ def main():
                 assert "portable skill read" in turn["assistant"]["content"] and turn["assistant"]["run_id"], turn
             with launch(test_binary(), database) as base:
                 assert call(base, path) == enabled
-                assert len(call(base, path + "/versions")["versions"]) == 2
+                assert len(call(base, path + "/versions")["versions"]) == 3
     finally:
         mock.shutdown()
 

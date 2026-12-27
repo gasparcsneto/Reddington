@@ -30,6 +30,10 @@ pub fn routes() -> Router<Store> {
             post(import_markdown).layer(DefaultBodyLimit::max(80 * 1024)),
         )
         .route("/api/studio-skills/{id}/markdown", get(export_markdown))
+        .route(
+            "/api/studio-skills/{id}/content",
+            axum::routing::put(edit_content).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/api/studio-skills/{id}/enable", post(enable))
         .route("/api/studio-skills/{id}/disable", post(disable))
 }
@@ -209,4 +213,20 @@ async fn export_markdown(
     })
     .await?;
     Ok(Json(json!({"filename": "SKILL.md", "markdown": markdown})))
+}
+
+async fn edit_content(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    Json(update): Json<SkillUpdate>,
+) -> ApiResult<Json<StudioSkill>> {
+    let actor = operator(&access, &identity)?;
+    Ok(Json(
+        db(store, move |store| {
+            store.edit_studio_skill_recorded(&id, update, &actor, now_ms())
+        })
+        .await?,
+    ))
 }

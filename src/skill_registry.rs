@@ -390,13 +390,34 @@ impl SqliteStore {
         update: SkillUpdate,
         now: i64,
     ) -> Result<StudioSkill> {
+        self.update_skill_inner(id, update, None, now)
+    }
+
+    /// Editing instructions in the Studio cannot implicitly activate a skill.
+    pub fn edit_studio_skill_recorded(
+        &mut self,
+        id: &str,
+        update: SkillUpdate,
+        author: &str,
+        now: i64,
+    ) -> Result<StudioSkill> {
+        self.update_skill_inner(id, update, Some(author), now)
+    }
+
+    fn update_skill_inner(
+        &mut self,
+        id: &str,
+        update: SkillUpdate,
+        editor_author: Option<&str>,
+        now: i64,
+    ) -> Result<StudioSkill> {
         if !valid_id(id) {
             return Err(Error::Invalid("invalid skill id".into()));
         }
         update.validate()?;
         let tx = self.write()?;
         let changed = tx.execute(
-            "UPDATE studio_skills SET name=?2,description=?3,prompt_template=?4,tags=?5,preferred_model_class=?6,allowed_tool_ids=?7,enabled=?8,updated_ms=?9 WHERE id=?1",
+            "UPDATE studio_skills SET name=?2,description=?3,prompt_template=?4,tags=?5,preferred_model_class=?6,allowed_tool_ids=?7,enabled=CASE WHEN ?10 THEN enabled ELSE ?8 END,updated_ms=?9 WHERE id=?1",
             params![
                 id,
                 update.name,
@@ -406,14 +427,19 @@ impl SqliteStore {
                 update.preferred_model_class.as_str(),
                 encode_list(&update.allowed_tool_ids)?,
                 i64::from(update.enabled),
-                now
+                now,
+                editor_author.is_some()
             ],
         )?;
         if changed != 1 {
             return Err(Error::NotFound);
         }
+        let skill = tx.query_row(&format!("{SELECT} WHERE id=?1"), [id], read_skill)?;
+        if let Some(author) = editor_author {
+            crate::agent_memory::insert_skill_version(&tx, &skill, author, Some("edited"), now)?;
+        }
         tx.commit()?;
-        self.studio_skill(id)
+        Ok(skill)
     }
 
     pub fn set_studio_skill_enabled(

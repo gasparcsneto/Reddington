@@ -215,7 +215,7 @@ const explorer = visualExplorer({
     const { editing, ...payload } = draft
     if (editing) {
       const { id, ...update } = payload
-      await skills.update(id, update)
+      await skills.editContent(id, update)
     } else {
       await skills.create(payload)
     }
