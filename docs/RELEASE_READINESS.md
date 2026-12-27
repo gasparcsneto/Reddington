@@ -472,3 +472,6 @@ Needs the owner:
 
 ### Limits of numeric input expression arguments (Phase 105)
 - Only the five existing binary arithmetic functions accept an unquoted `input.path` second operand; it must be a JSON number. No coercion, arbitrary expressions, variable-reference arguments, JavaScript, new n8n arithmetic translation or conditional execution. Existing literal behavior and arithmetic bounds remain.
+
+### Limits of explicit skill activation history (Phase 106)
+- Enables and disables are recorded atomically and repeated same-state requests are no-ops. Historical gaps are not backfilled. Creation, content editing and rollback still use their existing separate snapshot path; this phase does not claim atomicity for those paths. Rollback never changes activation.

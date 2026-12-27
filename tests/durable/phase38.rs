@@ -195,3 +195,65 @@ fn skills_are_versioned_and_roll_back() {
         1
     );
 }
+
+#[test]
+fn explicit_skill_toggles_are_idempotent_and_recorded_atomically() {
+    let database = Database::new();
+    let mut store = database.open();
+    let arguments = json!({
+        "id": "switch",
+        "name": "Switch",
+        "prompt_template": "Write a short note."
+    });
+    store
+        .agent_skill_save(arguments.as_object().unwrap(), true, "writer", 10)
+        .unwrap();
+    let disabled = store
+        .set_studio_skill_enabled_recorded("switch", false, "operator", 20)
+        .unwrap();
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.updated_at, 20);
+    assert_eq!(
+        store
+            .set_studio_skill_enabled_recorded("switch", false, "operator", 30)
+            .unwrap(),
+        disabled
+    );
+    let versions = store.list_skill_versions("switch").unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0].note.as_deref(), Some("disabled"));
+    assert_eq!(versions[0].author, "operator");
+    assert_eq!(versions[0].snapshot["enabled"], json!(false));
+    assert_eq!(versions[1].snapshot["enabled"], json!(true));
+
+    let control = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    control
+        .execute_batch(
+            "CREATE TRIGGER refuse_skill_history BEFORE INSERT ON studio_skill_versions
+             BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+        )
+        .unwrap();
+    assert!(
+        store
+            .set_studio_skill_enabled_recorded("switch", true, "operator", 40)
+            .is_err()
+    );
+    assert_eq!(store.studio_skill("switch").unwrap(), disabled);
+    assert_eq!(store.list_skill_versions("switch").unwrap().len(), 2);
+    control
+        .execute_batch("DROP TRIGGER refuse_skill_history")
+        .unwrap();
+
+    let (rolled, _) = store.rollback_skill("switch", 1, "operator", 50).unwrap();
+    assert!(!rolled.enabled);
+    let enabled = store
+        .set_studio_skill_enabled_recorded("switch", true, "operator", 60)
+        .unwrap();
+    assert!(enabled.enabled);
+    let versions = store.list_skill_versions("switch").unwrap();
+    assert_eq!(versions.len(), 4);
+    assert_eq!(versions[0].note.as_deref(), Some("enabled"));
+    assert_eq!(versions[0].snapshot["enabled"], json!(true));
+    assert_eq!(versions[1].note.as_deref(), Some("rollback to v1"));
+    assert_eq!(versions[1].snapshot["enabled"], json!(false));
+}

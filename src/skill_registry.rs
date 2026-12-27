@@ -392,20 +392,41 @@ impl SqliteStore {
         enabled: bool,
         now: i64,
     ) -> Result<StudioSkill> {
-        let current = self.studio_skill(id)?;
-        self.update_studio_skill(
-            id,
-            SkillUpdate {
-                name: current.name,
-                description: current.description,
-                prompt_template: current.prompt_template,
-                tags: current.tags,
-                preferred_model_class: current.preferred_model_class,
-                allowed_tool_ids: current.allowed_tool_ids,
-                enabled,
-            },
-            now,
-        )
+        self.set_studio_skill_enabled_recorded(id, enabled, "local", now)
+    }
+
+    /// A person's explicit toggle records a version on the same connection
+    /// and in the same transaction as the state change. Repeated requests
+    /// for the same state do not change the timestamp or create a version.
+    pub fn set_studio_skill_enabled_recorded(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        author: &str,
+        now: i64,
+    ) -> Result<StudioSkill> {
+        if !valid_id(id) {
+            return Err(Error::Invalid("invalid skill id".into()));
+        }
+        let tx = self.write()?;
+        let mut skill = tx
+            .query_row(&format!("{SELECT} WHERE id=?1"), [id], read_skill)
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        if skill.enabled == enabled {
+            tx.commit()?;
+            return Ok(skill);
+        }
+        tx.execute(
+            "UPDATE studio_skills SET enabled=?2,updated_ms=?3 WHERE id=?1",
+            params![id, i64::from(enabled), now],
+        )?;
+        skill.enabled = enabled;
+        skill.updated_at = now;
+        let note = if enabled { "enabled" } else { "disabled" };
+        crate::agent_memory::insert_skill_version(&tx, &skill, author, Some(note), now)?;
+        tx.commit()?;
+        Ok(skill)
     }
 
     pub fn delete_studio_skill(&mut self, id: &str) -> Result<()> {

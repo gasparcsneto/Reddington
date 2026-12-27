@@ -63,6 +63,36 @@ pub struct SkillVersion {
     pub snapshot: Value,
 }
 
+/// Appends the supplied skill state within the caller's write transaction.
+/// A failed insert must roll back the state change as well.
+pub(crate) fn insert_skill_version(
+    tx: &Transaction<'_>,
+    skill: &StudioSkill,
+    author: &str,
+    note: Option<&str>,
+    now: i64,
+) -> Result<i64> {
+    let skill_id = &skill.id;
+    let author: String = author.chars().take(120).collect();
+    let note = note
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && !contains_secret_material(text))
+        .map(|text| text.chars().take(240).collect::<String>());
+    let snapshot = serde_json::to_string(skill)
+        .map_err(|_| Error::Storage("skill snapshot could not be encoded".into()))?;
+    let version: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(version),0)+1 FROM studio_skill_versions WHERE skill_id=?1",
+        [skill_id],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO studio_skill_versions(skill_id,version,snapshot,author,note,created_ms)
+         VALUES (?1,?2,?3,?4,?5,?6)",
+        params![skill_id, version, snapshot, author, note, now],
+    )?;
+    Ok(version)
+}
+
 fn scope(workspace_id: &str, agent_id: &str) -> Result<()> {
     if valid_id(workspace_id) && valid_id(agent_id) {
         Ok(())
@@ -233,24 +263,8 @@ impl SqliteStore {
         now: i64,
     ) -> Result<SkillVersion> {
         let skill = self.studio_skill(skill_id)?;
-        let author: String = author.chars().take(120).collect();
-        let note = note
-            .map(str::trim)
-            .filter(|text| !text.is_empty() && !contains_secret_material(text))
-            .map(|text| text.chars().take(240).collect::<String>());
-        let snapshot = serde_json::to_string(&skill)
-            .map_err(|_| Error::Storage("skill snapshot could not be encoded".into()))?;
         let tx = self.write()?;
-        let version: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(version),0)+1 FROM studio_skill_versions WHERE skill_id=?1",
-            [skill_id],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "INSERT INTO studio_skill_versions(skill_id,version,snapshot,author,note,created_ms)
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            params![skill_id, version, snapshot, author, note, now],
-        )?;
+        let version = insert_skill_version(&tx, &skill, author, note, now)?;
         tx.commit()?;
         self.skill_version(skill_id, version)
     }
