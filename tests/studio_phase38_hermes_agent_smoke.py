@@ -136,7 +136,7 @@ def agent_flow(workflow_id, scenario, tools, mode="full_access", **extra):
     }
 
 
-def run_agent(base, workflow_id, scenario, tools, mode="full_access", **extra):
+def run_agent(base, workflow_id, scenario, tools, mode="full_access", expected_state="succeeded", **extra):
     call(base, "/api/workflows", method="POST", status=201, payload={
         "expected_revision": None, "workflow": agent_flow(workflow_id, scenario, tools, mode, **extra)})
     run_id = call(base, "/api/runs", method="POST", status=202,
@@ -147,8 +147,8 @@ def run_agent(base, workflow_id, scenario, tools, mode="full_access", **extra):
         if run["state"] in {"succeeded", "dead_letter", "cancelled"}:
             break
         time.sleep(0.05)
-    assert run["state"] == "succeeded", run
-    output = next(step for step in run["steps"] if step["node_id"] == "worker")["output"]
+    assert run["state"] == expected_state, run
+    output = next(step for step in run["steps"] if step["node_id"] == "worker").get("output")
     trace = call(base, f"/api/runs/{run_id}/agent-steps?node_id=worker")["steps"]
     invoked = [step for step in trace if step["output_summary_json"].get("invoked") is True]
     assert SECRET not in json.dumps([run, trace]), "secret leaked into the run or its trace"
@@ -252,8 +252,10 @@ def main():
                 assert "Tool loops are real." in json.dumps(invoked[2]["output_summary_json"]["result"]), invoked[2]
 
                 # The loop is bounded.
-                output, invoked, _ = run_agent(base, "p38-spin", "spin", ["fs_list"], max_tool_iterations=2)
-                assert len(invoked) == 2 and output["reply"].startswith("Stopped:"), (output, invoked)
+                output, invoked, trace = run_agent(base, "p38-spin", "spin", ["fs_list"],
+                                                    expected_state="dead_letter", max_tool_iterations=2)
+                assert len(invoked) == 2 and output is None, (output, invoked)
+                assert trace[-1]["step_type"] == "error" and trace[-1]["status"] == "error", trace
 
                 # Agents without tools behave as before: one call, no tool protocol.
                 before = len(SEEN["system"])

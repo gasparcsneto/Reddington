@@ -2043,7 +2043,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         (Ok(first), Some(context)) => {
                             let fallback = used_fallback;
                             let dispatch_ref = &dispatch;
-                            let (answer, calls) = agent_runtime::run(
+                            let (answer, calls) = Box::pin(agent_runtime::run(
                                 &store,
                                 context,
                                 &dispatch.prompt,
@@ -2054,11 +2054,51 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                         fallback,
                                     );
                                     request.prompt = transcript;
-                                    reddington::workflow_model::dispatch(&request).await.ok()
+                                    reddington::workflow_model::dispatch(&request).await
                                 },
-                            )
+                            ))
                             .await;
-                            (Ok(answer), calls)
+                            match answer {
+                                Ok(answer) => (Ok(answer), calls),
+                                Err(stop) => {
+                                    let route = dispatch.route.clone();
+                                    let prompt = dispatch.prompt.clone();
+                                    let failed_claim = claim.clone();
+                                    let duration = now_ms().saturating_sub(started);
+                                    let settled = db(store.clone(), move |s| {
+                                        // Fence the failure with the claim's lease before
+                                        // recording any diagnostic tool history.
+                                        s.fail_with_reason(
+                                            &failed_claim,
+                                            stop.cause,
+                                            &stop.reason,
+                                            now_ms(),
+                                        )?;
+                                        let _ = s.record_agent_node_steps(
+                                            reddington::run_agent_steps::AgentNodeTrace {
+                                                run_id: failed_claim.run_id,
+                                                node: &failed_claim.node,
+                                                route: &route,
+                                                prompt: &prompt,
+                                                reply: &stop.reason,
+                                                duration_ms: duration,
+                                                status: "error",
+                                                now: now_ms(),
+                                                tool_calls: &calls,
+                                            },
+                                        );
+                                        Ok(())
+                                    })
+                                    .await;
+                                    if settled.is_err() {
+                                        eprintln!(
+                                            "worker could not settle an incomplete agent tool loop"
+                                        );
+                                        tokio::time::sleep(Duration::from_millis(250)).await;
+                                    }
+                                    return;
+                                }
+                            }
                         }
                         (reply, _) => (reply, Vec::new()),
                     };
