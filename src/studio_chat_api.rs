@@ -13,8 +13,8 @@ use reddington::model::{Error, StartRun};
 use reddington::model_providers::{ModelProvider, ProviderKind};
 use reddington::ports::ExecutionQueue;
 use reddington::studio_chat::{
-    ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession, ChatSessionDetail,
-    ChatSessionDraft, ChatSessionUpdate, TraceNode, workflow_input_from_message,
+    ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession,
+    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, TraceNode, workflow_input_from_message,
 };
 use reddington::workflow_model::{self, DispatchRequest, StreamEnd};
 use serde_json::{Value, json};
@@ -156,7 +156,8 @@ async fn update_session(
         db(store, move |store| {
             if crate::harness_api::running(&id) {
                 return Err(Error::Conflict(
-                    "a harness turn is running in this thread; change the thread between turns".into(),
+                    "a harness turn is running in this thread; change the thread between turns"
+                        .into(),
                 ));
             }
             store.update_chat_session(&id, update)
@@ -176,7 +177,8 @@ async fn delete_session(
     db(store.clone(), move |store| {
         if crate::harness_api::running(&id) {
             return Err(Error::Conflict(
-                "a harness turn is running in this thread; stop it before deleting the thread".into(),
+                "a harness turn is running in this thread; stop it before deleting the thread"
+                    .into(),
             ));
         }
         store.delete_chat_session(&id)

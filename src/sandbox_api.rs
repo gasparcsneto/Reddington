@@ -120,7 +120,9 @@ pub(crate) async fn discard(store: &Store, row: SandboxRow) -> Result<(), Error>
             let maintenance = crate::harness_api::maintenance(&expected.session_key)?;
             let current = store.sandbox(&expected.session_key)?;
             if current != expected {
-                return Err(Error::Conflict("the chat sandbox changed before removal; retry if it is still idle".into()));
+                return Err(Error::Conflict(
+                    "the chat sandbox changed before removal; retry if it is still idle".into(),
+                ));
             }
             Ok(maintenance)
         })

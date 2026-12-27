@@ -297,7 +297,9 @@ pub(crate) async fn stream_turn(
     reservation: &Turn,
 ) -> ApiResult<Finished> {
     if !reservation.matches(&session.id) {
-        return Err(Error::Conflict("the harness turn was not reserved in this thread".into()).into());
+        return Err(
+            Error::Conflict("the harness turn was not reserved in this thread".into()).into(),
+        );
     }
     let definition = harness_of(provider)?;
     // Refused before anything is created for the turn.
