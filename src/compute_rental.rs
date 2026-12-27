@@ -872,7 +872,8 @@ impl SqliteStore {
         )?;
         if busy {
             return Err(Error::Conflict(
-                "this provider already has an instance or an unconfirmed creation: one at a time".into(),
+                "this provider already has an instance or an unconfirmed creation: one at a time"
+                    .into(),
             ));
         }
         tx.execute(
@@ -959,7 +960,13 @@ impl SqliteStore {
             ("creating", false) => {
                 self.connection.execute(
                     "UPDATE compute_rentals SET status='unconfirmed',last_error=?2 WHERE id=?1",
-                    params![id, clip(why.unwrap_or("creation not confirmed: check the provider console"), 300)],
+                    params![
+                        id,
+                        clip(
+                            why.unwrap_or("creation not confirmed: check the provider console"),
+                            300
+                        )
+                    ],
                 )?;
             }
             _ => {}
@@ -1010,7 +1017,9 @@ impl SqliteStore {
             return Err(Error::NotFound);
         }
         if rental.label != label || rental.status != "unconfirmed" {
-            return Err(Error::Conflict("unconfirmed rental or label changed".into()));
+            return Err(Error::Conflict(
+                "unconfirmed rental or label changed".into(),
+            ));
         }
         self.connection.execute(
             "UPDATE compute_rentals SET status='reconciled',reconciled_ms=?2,reconciled_by=?3 WHERE id=?1 AND status='unconfirmed'",
@@ -1375,8 +1384,11 @@ mod tests {
         let tx = connection.transaction().unwrap();
         migrate(&tx).unwrap();
         migrate_reconciliation(&tx).unwrap();
-        tx.execute("UPDATE compute_rentals SET status='unconfirmed' WHERE id=10", [])
-            .unwrap();
+        tx.execute(
+            "UPDATE compute_rentals SET status='unconfirmed' WHERE id=10",
+            [],
+        )
+        .unwrap();
         let row = tx
             .query_row(&format!("{RENTAL_SELECT} WHERE id=10"), [], |row| {
                 rental_row(row, 1)
@@ -1391,7 +1403,9 @@ mod tests {
             [],
         ).is_err());
         let old: String = tx
-            .query_row("SELECT status FROM compute_rentals WHERE id=3", [], |r| r.get(0))
+            .query_row("SELECT status FROM compute_rentals WHERE id=3", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(old, "failed");
         let version: i64 = tx
