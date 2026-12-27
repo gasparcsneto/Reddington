@@ -429,14 +429,15 @@ fn count(store: &SqliteStore, sql: &str) -> Result<i64> {
         .unwrap_or(0))
 }
 
-fn database_size(store: &SqliteStore) -> u64 {
-    store
-        .connection
-        .path()
-        .map(Path::new)
-        .and_then(|path| std::fs::metadata(path).ok())
-        .map(|meta| meta.len())
-        .unwrap_or(0)
+/// Bytes the database holds on disk: its file and its write-ahead log.
+/// Until a checkpoint, what was written last is only in the log, so the
+/// file alone can read as one page for a database that holds much more.
+pub(crate) fn database_size(store: &SqliteStore) -> u64 {
+    let Some(path) = store.connection.path() else {
+        return 0;
+    };
+    let size = |path: &Path| std::fs::metadata(path).map_or(0, |meta| meta.len());
+    size(Path::new(path)) + size(Path::new(&format!("{path}-wal")))
 }
 
 fn python_version() -> String {
