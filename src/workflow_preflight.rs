@@ -186,7 +186,8 @@ fn check_topology(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
 }
 
 fn check_bindings(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
-    for node in &graph.nodes {
+    // A deactivated node does not run: what it would need is not checked.
+    for node in graph.nodes.iter().filter(|node| !node.disabled) {
         match node.kind {
             NodeKind::Crew => {
                 let empty = node
@@ -340,7 +341,7 @@ fn check_providers(
         .iter()
         .map(|provider| (provider.id.as_str(), provider))
         .collect();
-    for node in &graph.nodes {
+    for node in graph.nodes.iter().filter(|node| !node.disabled) {
         for provider_id in referenced_providers(node) {
             match known.get(provider_id.as_str()) {
                 None => checks.push(fail(
@@ -421,7 +422,8 @@ fn check_providers(
 }
 
 fn check_http_env(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
-    for node in &graph.nodes {
+    // A deactivated node does not run: what it would need is not checked.
+    for node in graph.nodes.iter().filter(|node| !node.disabled) {
         let Some(binding) = node.http.as_ref() else {
             continue;
         };

@@ -6,10 +6,19 @@ owner's approval (see `AGENTS.md`).
 
 ## Unreleased — `consolidate/v0.1-editor`
 
-Workflows use schema-30 (28 Studio node kinds); documents written for an
+Workflows use schema-31 (28 Studio node kinds); documents written for an
 earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Deactivate, duplicate, copy and paste a node (Phase 77)
+- **Deactivated nodes.** A node can be kept in a workflow and switched off (`disabled: true`): a run skips it and hands on what it received, unchanged. It is skipped before anything else is decided about it, so it is not planned, its pinned output is not used, nobody is asked to approve it and no worker picks it up. The run's timeline marks the step `deactivated` and its events carry `step.deactivated`. A root, a condition, a switch and a join cannot be deactivated (there is no single input to hand on) and are refused at save with the reason.
+- **Editor.** `D` on the canvas, the power button that appears on a node, the checkbox in the node editor and the command palette switch the selected node off and on; a deactivated node is drawn faded with a dashed border and an `OFF` badge.
+- **Duplicate.** `Ctrl/Cmd+D`, the button in the node editor or the command palette add a copy of the selected node on a branch of its own from the same node before it, so the flow that was there is unchanged.
+- **Copy and paste.** `Ctrl/Cmd+C` keeps the selected node in the browser; `Ctrl/Cmd+V` adds it after the selected node, in the same workflow or another one (which then takes the schema the node needs). Undo takes each of these back.
+- **Preflight** does not check what a deactivated node would need (a missing provider, an unset variable).
+- **Converter.** A node deactivated in n8n stays deactivated; where a node of its kind cannot be, the report says it will run.
+- Workflow schema 31. `disabled` on a node needs `schema_version` 31 and is refused in an older document with the version it needs; a document without it is unchanged and the editor writes 31 only when a node is deactivated. No SQLite migration.
 
 ### Webhook options: sign-in, addresses, browser origins and the raw body (Phase 76)
 - **Basic and JWT sign-in.** A webhook trigger can ask its callers for a user and password (`options.auth: "basic"`; the variable named by `secret_env` holds `user:password`) or for a token signed with the secret (`options.auth: "jwt"`; HS256 only, `exp` and `nbf` are honoured, an unsigned token or another algorithm is refused). What a verified token claims is handed to the workflow as `webhook.jwt`; the token is not. Without `options.auth` a webhook signs callers in as before.

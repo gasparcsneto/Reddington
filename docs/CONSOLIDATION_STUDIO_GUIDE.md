@@ -1397,3 +1397,15 @@ Four more fields on a trigger node whose type is **Webhook**, under the existing
 The curl example under **Webhook URL** follows the sign-in chosen. For JWT it names a `$TOKEN_SIGNED_WITH_...` placeholder: the caller makes the token.
 
 Converting an n8n export keeps a Webhook node's IP list, allowed origins and raw-body setting. Its Basic or JWT authentication is listed in the report: name the variable on the trigger and choose the sign-in.
+
+## Phase 77: deactivate, duplicate, copy and paste a node
+
+All four act on the node selected on the canvas, and each is also in the command palette (`Ctrl/Cmd+K`). The shortcuts work on the canvas (Editor and Split views), not while typing in a field or with the node editor open.
+
+- **Deactivate** (`D`, the power button shown on a node, or **Deactivate** at the top of the node editor): the node stays in the workflow, drawn faded with an `OFF` badge, and a run skips it — the next node receives exactly what the deactivated node received. Use it to take a step out for a while without rewiring. Setting it saves the workflow as `schema_version` 31. A trigger, a condition, a switch and a join cannot be deactivated. **Execute step** and the run button on a node start a run of the workflow, so they skip a deactivated node too.
+- **Duplicate** (`Ctrl/Cmd+D` or **Duplicate node** in the node editor): adds a copy named `<id>-copy` below the original, connected to the same node before it as a branch of its own. The original flow is not changed; drag connections to move the copy where it belongs. A copy does not keep "route failures to the error output", because its error output is not connected.
+- **Copy** (`Ctrl/Cmd+C`) and **paste** (`Ctrl/Cmd+V`): the copied node is kept in this browser and pasted after the node selected at the time, in this workflow or in another one opened afterwards. A trigger or a join cannot be duplicated or copied.
+
+Undo (`Ctrl/Cmd+Z`) takes back each of these.
+
+In a run's timeline a skipped step is marked `deactivated`, and the run's events show `step.deactivated` for it. Preflight leaves a deactivated node's needs unchecked. A node deactivated in an n8n export stays deactivated when converted.

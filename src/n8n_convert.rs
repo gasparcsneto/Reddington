@@ -1466,6 +1466,9 @@ fn needed_schema(nodes: &[Value]) -> u32 {
     nodes
         .iter()
         .map(|node| {
+            if node["disabled"] == json!(true) {
+                return crate::workflow_disabled::IR_VERSION;
+            }
             if node.pointer("/trigger/options").is_some() {
                 return crate::webhook_options::IR_VERSION;
             }
@@ -1557,8 +1560,20 @@ pub fn convert_n8n(source: &Value) -> Result<Value> {
             continue;
         };
         placeholders += usize::from(piece.placeholder);
+        // A node switched off in n8n stays switched off, where a node of its
+        // kind can be: otherwise it would run here, so the report says so.
+        let off = source_node.get("disabled") == Some(&json!(true));
         let mut ids = Vec::new();
         for (step, mut value) in piece.nodes.into_iter().enumerate() {
+            if off {
+                let written = serde_json::from_value(value["kind"].clone()).ok();
+                if written.is_some_and(crate::workflow_disabled::can_deactivate) {
+                    value["disabled"] = json!(true);
+                } else if step == 0 {
+                    pending.push(json!({ "node": original, "type": kind,
+                        "reason": "this node was deactivated in n8n and a node of its kind cannot be deactivated here: it will run" }));
+                }
+            }
             let mut own = id.clone();
             if step > 0 {
                 let stem: String = id.chars().take(52).collect();
@@ -2839,6 +2854,50 @@ mod tests {
             converted["report"]
                 .to_string()
                 .contains("could not be read")
+        );
+    }
+
+    #[test]
+    fn a_node_deactivated_in_n8n_stays_deactivated() {
+        let mut flow = export(
+            vec![
+                n8n("manualTrigger", "Start", json!({})),
+                n8n(
+                    "set",
+                    "Mark",
+                    json!({"assignments": {"assignments": [{"name": "a", "value": "1", "type": "string"}]}}),
+                ),
+                n8n(
+                    "if",
+                    "Check",
+                    json!({"conditions": {"combinator": "and", "conditions": [
+                    {"leftValue": "={{ $json.a }}", "rightValue": "1", "operator": {"type": "string", "operation": "equals"}}]}}),
+                ),
+            ],
+            vec![wire("Start", &[&["Mark"]]), wire("Mark", &[&["Check"]])],
+        );
+        for node in flow["nodes"].as_array_mut().unwrap() {
+            if node["name"] != "Start" {
+                node["disabled"] = json!(true);
+            }
+        }
+        let converted = convert_n8n(&flow).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        assert_eq!(converted["workflow"]["schema_version"], json!(31));
+        assert_eq!(find(&converted, "mark")["disabled"], json!(true));
+        // A condition chooses between two outputs: it cannot be skipped, and the report says it will run.
+        assert_eq!(find(&converted, "check").get("disabled"), None);
+        assert!(
+            converted["report"]["pending"]
+                .to_string()
+                .contains("it will run"),
+            "{}",
+            converted["report"]
         );
     }
 }

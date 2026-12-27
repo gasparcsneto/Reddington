@@ -20,6 +20,9 @@ pub struct TimelineStep {
     pub status: String,
     pub duration_ms: i64,
     pub pinned: bool,
+    /// The node was deactivated: the step handed on what it received.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
     pub retries: u32,
     pub input_preview: Value,
     pub output_preview: Value,
@@ -149,6 +152,10 @@ impl SqliteStore {
                 status,
                 duration_ms,
                 pinned,
+                deactivated: events.iter().any(|event| {
+                    event.kind == "step.deactivated"
+                        && event.node_id.as_deref() == Some(step.node_id.as_str())
+                }),
                 retries,
                 input_preview: preview_payload(&input),
                 output_preview: step
@@ -294,7 +301,11 @@ fn timestamps(
                 event.node_id.as_deref() == Some(node_id)
                     && matches!(
                         event.kind.as_str(),
-                        "step.claimed" | "step.planned" | "step.pinned" | "run.started"
+                        "step.claimed"
+                            | "step.planned"
+                            | "step.pinned"
+                            | "step.deactivated"
+                            | "run.started"
                     )
             })
             .map(|event| event.time_ms)

@@ -966,6 +966,7 @@ function draw() {
     element.className = node.id === failedNodeHalo ? 'graph-node dlq-failed' : 'graph-node'
     element.dataset.node = node.id
     element.dataset.kind = node.kind
+    if (node.disabled) element.dataset.deactivated = 'true'
     element.setAttribute('aria-pressed', String(node.id === state.selected))
     const name = document.createElement('strong')
     name.textContent = node.id
@@ -1210,6 +1211,13 @@ function draw() {
       pinBadge.className = 'node-badge node-badge-pin'
       pinBadge.textContent = 'PIN'
       badges.append(pinBadge)
+    }
+    if (node.disabled) {
+      const offBadge = document.createElement('span')
+      offBadge.className = 'node-badge node-badge-off'
+      offBadge.textContent = 'OFF'
+      offBadge.title = 'Deactivated: a run skips this node and hands on what it received'
+      badges.append(offBadge)
     }
     element.append(badges)
     const switchPorts = node.kind === 'switch'
@@ -1561,6 +1569,9 @@ function renderInspector() {
   }
   renderJoin(isJoin ? selected : null)
   byId('remove-node').disabled = !editable
+  byId('node-deactivated').checked = selected?.disabled === true
+  byId('node-deactivated').disabled = !editable || !selected || CANNOT_DEACTIVATE.includes(selected.kind)
+  byId('duplicate-node').disabled = !editable || !selected || CANNOT_COPY.includes(selected.kind)
   mapper?.attach()
 }
 
@@ -3524,6 +3535,24 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault()
     finishConnect(false)
   }
+  // Node shortcuts act on the canvas only: not while typing, in a dialog, in
+  // the node editor or in a view that does not show the canvas.
+  if (isTypingTarget(event.target) || event.altKey || !state.doc
+    || !['canvas', 'split'].includes(byId('workspace')?.dataset.view)
+    || document.querySelector('dialog[open]') || byId('node-editor-modal')?.dataset.open === 'true') return
+  const key = event.key.toLowerCase()
+  const withCommand = event.metaKey || event.ctrlKey
+  if (withCommand && !event.shiftKey && key === 'd') {
+    event.preventDefault()
+    action(duplicateNode)()
+  } else if (withCommand && !event.shiftKey && key === 'c' && !String(window.getSelection() ?? '')) {
+    action(copyNode)()
+  } else if (withCommand && !event.shiftKey && key === 'v') {
+    action(pasteNode)()
+  } else if (!withCommand && !event.shiftKey && key === 'd') {
+    event.preventDefault()
+    action(toggleDeactivated)()
+  }
 })
 
 window.addEventListener('keyup', (event) => {
@@ -3733,6 +3762,10 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
+    { group: 'Actions', title: 'Deactivate or Activate Selected Node', hint: 'A run skips a deactivated node and hands on what it received (D)', keywords: ['deactivate', 'disable', 'activate', 'enable', 'skip', 'off'], run: action(toggleDeactivated) },
+    { group: 'Actions', title: 'Duplicate Selected Node', hint: 'A copy on a branch of its own (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
+    { group: 'Actions', title: 'Copy Selected Node', hint: 'Keep the node to paste here or in another workflow (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
+    { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add the copied node after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
     { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
     { group: 'Actions', title: 'Copy Headless CLI Command', hint: 'reddington run --workflow for terminals and CI', keywords: ['cli', 'headless', 'terminal', 'run'], run: () => byId('copy-cli-command')?.click() },
@@ -3885,6 +3918,93 @@ byId('source-port').onchange = action(({ target }) => {
   drawWires()
   markDirty()
 })
+// A root has nothing to hand on, and a node that chooses between outputs or
+// gathers inputs has no single thing to pass through (the server says the same).
+const CANNOT_DEACTIVATE = ['manual', 'trigger', 'condition', 'switch', 'join', 'mcp_pure']
+// A copy needs one node before it: a root has none, a join has several.
+const CANNOT_COPY = ['manual', 'trigger', 'join', 'mcp_pure']
+const NODE_CLIPBOARD = 'reddington.node-clipboard'
+
+function toggleDeactivated() {
+  const node = selectedNode()
+  if (!node) return
+  if (CANNOT_DEACTIVATE.includes(node.kind)) {
+    throw new Error('A trigger, condition, switch or join cannot be deactivated: remove it or change what follows it.')
+  }
+  storeInspector()
+  ergonomics?.record()
+  if (node.disabled) {
+    delete node.disabled
+  } else {
+    node.disabled = true
+    // Deactivated nodes arrived with schema 31.
+    bumpSchema(31)
+  }
+  markDirty()
+  draw()
+  message(node.disabled ? `${node.id} is deactivated: a run skips it and hands on what it received.` : `${node.id} is active again.`)
+}
+
+function freeNodeId(wanted) {
+  const stem = wanted.slice(0, 56)
+  if (!state.doc.nodes.some(node => node.id === stem)) return stem
+  let count = 2
+  while (state.doc.nodes.some(node => node.id === `${stem}-${count}`)) count++
+  return `${stem}-${count}`
+}
+
+// What of a node is carried to its copy: everything but where it sits and
+// what ties it to edges the copy does not have.
+function copyOfNode(node) {
+  const copy = structuredClone(node)
+  delete copy.id
+  delete copy.position
+  // Routing failures to an error output needs that output connected.
+  if (copy.on_error === 'route_error') delete copy.on_error
+  return copy
+}
+
+// A second node like the selected one, on a branch of its own from the same
+// node before it: the flow that was there is not changed.
+function duplicateNode() {
+  const node = selectedNode()
+  if (!node) return
+  if (CANNOT_COPY.includes(node.kind)) throw new Error('A trigger or a join cannot be duplicated.')
+  storeInspector()
+  const incoming = state.doc.edges.find(edge => edge.to === node.id)
+  if (!incoming) throw new Error('Connect this node before duplicating it.')
+  const at = point(node)
+  const copy = { id: freeNodeId(`${node.id}-copy`), ...copyOfNode(node), position: { x: at.x + 24, y: at.y + 130 } }
+  ergonomics?.record()
+  state.doc.nodes.push(copy)
+  state.doc.edges.push(edgeFrom(incoming.from, copy.id, incoming.from_port, 'main'))
+  state.selected = copy.id
+  markDirty()
+  draw()
+  message(`Duplicated ${node.id} as ${copy.id}, on a branch of its own.`)
+}
+
+// Kept in this browser, so a node can be pasted into another workflow.
+function copyNode() {
+  const node = selectedNode()
+  if (!node) return
+  if (CANNOT_COPY.includes(node.kind)) throw new Error('A trigger or a join cannot be copied.')
+  storeInspector()
+  localStorage.setItem(NODE_CLIPBOARD, JSON.stringify({ schema_version: state.doc.schema_version, node: copyOfNode(node) }))
+  message(`Copied ${node.id}. Select the node it should follow and paste.`)
+}
+
+function pasteNode() {
+  let held = null
+  try { held = JSON.parse(localStorage.getItem(NODE_CLIPBOARD) ?? 'null') } catch { held = null }
+  if (!held?.node?.kind) throw new Error('Nothing to paste: copy a node first.')
+  if (state.doc.schema_version === 2) throw new Error('This workflow cannot take another node.')
+  // What the node uses may be newer than this workflow's schema.
+  if (Number.isInteger(held.schema_version)) bumpSchema(held.schema_version)
+  addNode(held.node)
+  message(`Pasted after ${state.doc.edges.find(edge => edge.to === state.selected)?.from ?? 'the selected node'}.`)
+}
+
 function addNode(config) {
   storeInspector()
   const previousVersion = state.doc.schema_version
@@ -4476,6 +4596,8 @@ byId('remove-node').onclick = action(() => {
   markDirty()
   draw()
 })
+byId('node-deactivated').onchange = action(toggleDeactivated)
+byId('duplicate-node').onclick = action(duplicateNode)
 byId('save').onclick = action(save)
 byId('toggle-run-overlay').onclick = () => {
   const visible = resilience.toggle(graph)

@@ -2156,10 +2156,14 @@ mod tests {
             assert_eq!(op.min_schema(), FLOW_VERSION, "{operation}");
             assert_eq!(op.as_str(), operation);
         }
-        // The newest schema the runtime reads is the one after the flow
-        // operations: the webhook options'.
+        // Two schemas came after the flow operations: the webhook options'
+        // and the deactivated nodes', the newest the runtime reads.
         assert_eq!(FLOW_VERSION + 1, crate::webhook_options::IR_VERSION);
-        assert_eq!(crate::webhook_options::IR_VERSION, crate::model::MAX_SCHEMA);
+        assert_eq!(FLOW_VERSION + 2, crate::workflow_disabled::IR_VERSION);
+        assert_eq!(
+            crate::workflow_disabled::IR_VERSION,
+            crate::model::MAX_SCHEMA
+        );
         assert_eq!(TransformOp::Hash.min_schema(), VALUE_VERSION);
     }
 }

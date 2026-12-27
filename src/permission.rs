@@ -570,6 +570,13 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
             let Some(node) = workflow.node(&node_id) else {
                 continue;
             };
+            // A deactivated node is skipped before anything else is decided
+            // about it: it is not planned, approved or handed to a worker.
+            if node.disabled && crate::workflow_disabled::can_deactivate(node.kind) {
+                crate::workflow_disabled::settle_step(tx, run, &node_id, parent.as_deref(), now)?;
+                planned = true;
+                break;
+            }
             if matches!(
                 node.kind,
                 NodeKind::McpPure | NodeKind::Subworkflow | NodeKind::McpTool
