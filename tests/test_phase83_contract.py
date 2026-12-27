@@ -14,7 +14,7 @@ class Phase83ContractTests(unittest.TestCase):
         filters = read("src/expression_filters.rs")
         self.assertIn("pub const CATALOG: [Described; 34]", filters)
         self.assertIn('name: "date_in",', filters)
-        self.assertIn('"date" | "date_add" | "date_in" => date(&value, args, &call.name),', filters)
+        self.assertIn('"date" | "date_add" | "date_in" => date(&value, args, name),', filters)
         self.assertIn('("date_in", [Value::String(name)]) => {', filters)
         self.assertIn('("date_add", [amount, Value::String(unit), Value::String(name)]) => {', filters)
         self.assertIn("datetime::add_in(moment, amount.as_i64()?, unit, &zone(name)?)?", filters)
