@@ -125,7 +125,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| Credential types (324 documented) | Partial | `src/integrations_hub.rs` | 36 header/base-URL templates, none verified against the vendor |
+| Credential types (324 documented) | Partial | `src/integrations_hub.rs` | 36 header/base-URL templates, none verified against the vendor; configuration check explicitly reports no remote authentication (Phase 91, `src/credential_profiles.rs`) |
 | Encrypted credential store, secrets entered in the product | Partial | `src/credential_profiles.rs` | By design only env-var names are stored; no in-product entry; encryption at rest is open (`docs/OPERATIONAL_PROTECTION.md` §7) |
 | OAuth1 and OAuth2 | Partial | `src/oauth_connections.rs` | OAuth2 code+PKCE, client credentials, refresh; tokens in memory only; no OAuth1 |
 | User management (owner setup, e-mail invitations) | Partial | `src/identity.rs` | Members created with a CLI-issued token; no invitations |

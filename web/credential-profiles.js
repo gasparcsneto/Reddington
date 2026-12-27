@@ -42,7 +42,8 @@ export function credentialProfiles({ request, scoped, message }) {
   async function testProfile(id) {
     const report = await request(`/api/credentials/${id}/test`, {})
     const preview = JSON.stringify(report.header_preview ?? {})
-    message(report.ready ? `Credential ready · ${preview}` : report.message, !report.ready)
+    const blocked = report.base_url_status === 'ssrf_blocked'
+    message(report.ready && !blocked ? `${report.message} · ${preview}` : report.message, !report.ready || blocked)
     return report
   }
 
@@ -202,7 +203,7 @@ export function credentialProfiles({ request, scoped, message }) {
       actions.className = 'explorer-actions'
       const test = document.createElement('button')
       test.type = 'button'
-      test.textContent = 'Test'
+      test.textContent = 'Check configuration'
       test.onclick = event => {
         event.stopPropagation()
         testProfile(profile.id).catch(error => message(error.message, true))
