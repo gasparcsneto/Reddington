@@ -1454,6 +1454,7 @@ impl SqliteStore {
         user_message_id: &str,
         mut insert: ChatMessageInsert,
         outcome: crate::harness_turns::Outcome,
+        archive: Option<&crate::harness_event_archive::Archive>,
     ) -> Result<ChatMessage> {
         insert.role = "assistant".into();
         insert.content = scrub(&insert.content, crate::studio_chat::MAX_CONTENT);
@@ -1461,7 +1462,8 @@ impl SqliteStore {
             insert.content = "(the harness ended the turn without text)".into();
         }
         self.insert_chat_message_with(session_id, insert, |tx, id, now| {
-            crate::harness_turns::finish(tx, session_id, user_message_id, Some(id), outcome, now)
+            crate::harness_turns::finish(tx, session_id, user_message_id, Some(id), outcome, now)?;
+            crate::harness_event_archive::record(tx, session_id, user_message_id, archive)
         })
     }
 

@@ -19,6 +19,7 @@ pub mod effects;
 pub mod eval_suites;
 pub mod expression_filters;
 pub mod harness;
+pub mod harness_event_archive;
 pub mod harness_git;
 pub mod harness_turns;
 pub mod hermes;

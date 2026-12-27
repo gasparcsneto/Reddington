@@ -870,6 +870,10 @@ fn start_admitted(
             )
             .await
         };
+        let archive = harness
+            .as_ref()
+            .and_then(|admission| admission.reservation.archive());
+        let primary_archive = archive.clone();
         use reddington::harness_turns::Outcome;
         let settle_session = id.clone();
         let settle_user = user_message_id.clone();
@@ -884,6 +888,7 @@ fn start_admitted(
                                 &user_message_id,
                                 outcome,
                                 now_ms(),
+                                primary_archive.as_ref(),
                             )?;
                         }
                         None
@@ -903,6 +908,7 @@ fn start_admitted(
                                 &user_message_id,
                                 insert,
                                 outcome,
+                                primary_archive.as_ref(),
                             )?
                         } else {
                             store.insert_chat_reply(&id, insert)?
@@ -923,15 +929,32 @@ fn start_admitted(
         if receipt && stored.is_err() {
             // Setup/dispatch or storage failed. If the reply transaction did
             // not already settle it, end the receipt; never fabricate a reply.
-            let _ = db(store, move |store| {
+            let fallback_session = settle_session.clone();
+            let fallback_user = settle_user.clone();
+            let archived = db(store.clone(), move |store| {
                 store.finish_harness_turn_without_reply(
-                    &settle_session,
-                    &settle_user,
+                    &fallback_session,
+                    &fallback_user,
                     Outcome::Failed,
                     now_ms(),
+                    archive.as_ref(),
                 )
             })
             .await;
+            if archived.is_err() {
+                // Archive storage failure must not leave a running receipt.
+                // The original error remains visible; this is not a success.
+                let _ = db(store, move |store| {
+                    store.finish_harness_turn_without_reply(
+                        &settle_session,
+                        &settle_user,
+                        Outcome::Failed,
+                        now_ms(),
+                        None,
+                    )
+                })
+                .await;
+            }
         }
         let last = match stored {
             Ok(payload) => token_streams::event("done", payload),

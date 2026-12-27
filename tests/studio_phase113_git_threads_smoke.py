@@ -94,7 +94,7 @@ def main():
                 assert not (source / "local.txt").exists()
                 assert git(source, "rev-parse", "HEAD") == revision
                 with sqlite3.connect(database) as connection:
-                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 68
+                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 69
                     assert connection.execute("SELECT COUNT(*) FROM chat_git_projects").fetchone()[0] == 2
         finally:
             restore(saved)

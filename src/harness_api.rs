@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::agent_tools;
 use reddington::harness::{self, Definition, Event, Mode, PermissionRequest, TurnInput};
+use reddington::harness_event_archive::{Archive, Entry};
 use reddington::harness_git;
 use reddington::model::Error;
 use reddington::model_providers::{ModelProvider, ProviderKind};
@@ -32,6 +33,10 @@ pub fn routes() -> Router<Store> {
             get(state).patch(set_mode),
         )
         .route("/api/chat/sessions/{id}/harness/events", get(events))
+        .route(
+            "/api/chat/sessions/{id}/harness/turns/{user}/events",
+            get(archived_events),
+        )
         .route(
             "/api/chat/sessions/{id}/harness/permissions/{request_id}",
             post(answer),
@@ -222,6 +227,19 @@ impl Turn {
             window.push(name, &payload);
         }
         let _ = sender.try_send(token_streams::event(name, payload));
+    }
+
+    pub(crate) fn archive(&self) -> Option<Archive> {
+        let turns = turns().lock().unwrap();
+        let window = turns.get(&self.thread)?.window.as_ref()?;
+        Archive::capture(
+            window.tail,
+            window
+                .events
+                .iter()
+                .map(|event| Entry::project(event.sequence, &event.name, &event.payload))
+                .collect(),
+        )
     }
 
     fn authorized(&self) -> bool {
@@ -683,7 +701,7 @@ async fn state(
     let definition = provider
         .as_ref()
         .and_then(|provider| harness_of(provider).ok());
-    let (thread, sandboxed, project, last_turn) = db(store, {
+    let (thread, sandboxed, project, last_turn, archive_ids) = db(store, {
         let id = session.id.clone();
         move |store| {
             Ok((
@@ -691,6 +709,7 @@ async fn state(
                 store.sandbox(&id).ok(),
                 store.chat_git_project(&id)?,
                 store.last_harness_turn(&id)?,
+                store.harness_event_archive_ids(&id)?,
             ))
         }
     })
@@ -732,6 +751,7 @@ async fn state(
         "thread": thread,
         "running": running,
         "pending": pending,
+        "archive_ids": archive_ids,
         "sandbox": sandboxed.map(|row| json!({ "level": row.level, "bytes": row.bytes, "over_quota": row.over_quota })),
         "isolation": { "offered": sandbox::offered(), "require": harness::required() },
     });
@@ -804,6 +824,18 @@ async fn events(
     let mut page = window.since(query.after)?;
     page["stream_id"] = json!(live.stream_id);
     Ok(Json(page))
+}
+
+// Historical metadata is inert: there are no replayable permission cards.
+async fn archived_events(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((id, user)): Path<(String, String)>,
+) -> ApiResult<Json<Archive>> {
+    operator(&access, &identity)?;
+    let archive = db(store, move |store| store.harness_event_archive(&id, &user)).await?;
+    Ok(Json(archive))
 }
 
 #[derive(Deserialize)]
