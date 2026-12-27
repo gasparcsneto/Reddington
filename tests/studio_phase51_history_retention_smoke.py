@@ -144,6 +144,10 @@ def main():
                                       ("arena_runs", "ar"), ("eval_runs", "ev"), ("workflow_test_runs", "wt")):
                     assert ids(database, table) == [f"{prefix}-new"], (table, ids(database, table))
                 assert ids(database, "channel_messages", "text") == ["PRIVATE-new"]
+                # The log is emptied right after the removal is committed: a short wait, then it must be gone.
+                gone_by = time.monotonic() + 2
+                while in_files(database, "PRIVATE-old") and time.monotonic() < gone_by:
+                    time.sleep(0.05)
                 assert not in_files(database, "PRIVATE-old"), "removed text is still in the live database files"
                 assert in_files(database, "PRIVATE-new") and in_files(database, "PRIVATE-pinned")
 

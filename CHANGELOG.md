@@ -142,6 +142,15 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### An OpenAPI document of the API (Phase 152)
+- `GET /api/openapi.json` serves an OpenAPI 3.1 document of the routes a program uses: signing in, workflows (list, save, read), runs (start, read, list, events, cancel, replay), publications (list, publish, read, take back), what a publication answers (`/api/run/{slug}`, `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/mcp`, `/mcp/{slug}`), health and metrics. 21 paths, 24 operations. The file is `src/openapi.json`, built into the binary; with sign-in on, anyone who may read may read it.
+- It is checked, not only written: a smoke test calls every operation on a running server, with and without sign-in, and each answer has to be a status the document lists with a body that fits the schema given for it. 92 of the 116 answers the document lists are provoked this way; the other 24 (a full queue, the test gate, a run past its keep time, a run longer than the wait, a member with no role of the Studio) are named in the test.
+- Writing it against the server corrected the description in four places before it was published: cancelling a run that is over answers `409`, not the run; taking a publication back keeps it, disabled, and is `204` again the second time; publishing is the owner's, not an editor's; `/api/run/{slug}` takes a bare text as the prompt and counts a text twice against the 64 KiB input limit.
+- The file is in `src/` and not in `docs/` because it is compiled in: the Docker image and a fixture build of the tests copy `src/` and leave `docs/` out, and neither compiled while it was there. A test now holds it in a directory every build copies.
+- The publish dialog has a **Download OpenAPI** button.
+- It does not list every route: the Studio's own routes (the editor, chat, arena, integrations, tables, files and the rest) are left out and may change with the editor.
+- No schema or SQLite change, no new dependency, no change to what any route answers.
+
 ### Published workflows answer the Responses API (Phase 151)
 - `POST /v1/responses` runs a published workflow asked for in the newer OpenAI shape: `model` (`reddington/{slug}`), `input` (a text, or a list of messages with text parts) and `instructions` (sent first, as the system's message). It is the same run as a chat completion, under the same key of the publication.
 - The answer is one `response` object with one assistant message, its text and the token counts of the run. With `stream: true` it is the typed events of that API (`response.created` … `response.output_text.delta` … `response.completed`) while the model writes, under the rules of the chat stream (Phase 102): whole words, redacted as the stored answer is, completed only when what was sent is how the stored answer reads, `response.failed` otherwise.
