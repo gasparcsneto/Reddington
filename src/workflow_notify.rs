@@ -511,6 +511,7 @@ pub async fn dispatch_live(prepared: &PreparedNotify) -> std::result::Result<u16
         headers: BTreeMap::from([("Content-Type".into(), "application/json".into())]),
         body: Some(body),
         parts: Vec::new(),
+        response_file: None,
         auth_env_var: None,
         credential_auth: prepared.credential_auth.clone(),
         timeout_ms: NOTIFY_TIMEOUT_MS,

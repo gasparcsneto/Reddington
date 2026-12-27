@@ -825,6 +825,39 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 155: a response kept as a file
+
+No schema change and no SQLite change. The rule is in `src/workflow_http.rs` (`keep_response_file`); the body is written by `integrations/http_request.py`.
+
+An HTTP step reads up to 32 KiB of a response into its output. That is right for an API's JSON and wrong for a download. In the **Response file** block of the node's parameters, tick **Keep the response as a file in the File Vault**:
+
+```json
+"http": {
+  "method": "GET", "url": "https://api.example.com/reports/{{input.id}}/pdf",
+  "credential_profile_id": "example-api",
+  "response_file": { "filename": "report-{{input.id}}.pdf" }
+}
+```
+
+The step's output is then:
+
+```json
+{
+  "status": 200, "ok": true, "body_json_or_text": null,
+  "file_id": "file-…",
+  "file": { "file_id": "file-…", "filename": "report-42.pdf", "mime_type": "application/pdf",
+            "size_bytes": 48213, "sha256": "…", "kind": "document" }
+}
+```
+
+- **Where it goes.** Into the File Vault of the workflow's workspace, like an upload: it is listed in the vault, read by a `media` node, and can be sent on by another HTTP node as a multipart part (`"file_id": "{{input.file_id}}"`).
+- **Its name.** `filename` if the node gives one (a template); else the name in the response's `Content-Disposition`; else the end of the address; else `response`. Only a file name is taken: `../../x` from the other side becomes `x`, and from the node's own template fails the step (`response_file: "…" is not a file name`).
+- **Its type.** The response's `Content-Type`, when it is one; else from the name's extension.
+- **What is kept.** A success (2xx) only. Another status is an ordinary answer: `ok: false`, the body in the output, no file.
+- **Limits.** 10 MiB (`response_file: the response is larger than the 10 MiB a File Vault file may be`), not empty, and room in the vault (256 files per workspace). The download has the node's `timeout_ms`, 30 s at most.
+- **Each run adds a file.** Files are not removed with the run: delete them in the File Vault, or the vault fills and the step fails with `response_file: workspace file vault is full`.
+- A paged request cannot be kept as a file.
+
 ## Phase 154: form bodies in the HTTP node
 
 No schema change and no SQLite change. The rule is in `src/workflow_http.rs`; the body is built by `integrations/http_request.py`.
