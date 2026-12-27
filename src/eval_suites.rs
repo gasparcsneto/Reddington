@@ -19,7 +19,15 @@ const MAX_DESCRIPTION: usize = 512;
 const MAX_ASSERT_TEXT: usize = 512;
 const MAX_OUTPUT: usize = 8_192;
 const MAX_REGEX: usize = 256;
-const REGEX_STEP_LIMIT: usize = 80_000;
+#[path = "eval_grouped_regex.rs"]
+mod grouped_regex;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegexDialect {
+    Legacy,
+    Grouped,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +38,9 @@ pub struct EvalAssertions {
     pub not_contains: Option<StringList>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regex: Option<String>,
+    /// Opt-in grouped syntax; absent preserves all historical pattern semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regex_dialect: Option<RegexDialect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_valid: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,7 +252,9 @@ impl EvalAssertions {
             if pattern.len() > MAX_REGEX {
                 return Err(Error::Invalid("regex assertion exceeds 256 bytes".into()));
             }
-            compile_regex(pattern)?;
+            regex_program(pattern, self.regex_dialect)?;
+        } else if self.regex_dialect.is_some() {
+            return Err(Error::Invalid("regex_dialect requires a regex assertion".into()));
         }
         if self
             .max_latency_ms
@@ -393,11 +406,21 @@ pub fn score_assertions(
         }
     }
     if let Some(pattern) = &assertions.regex {
-        let passed = regex_is_match(pattern, output).unwrap_or(false);
+        let result = regex_program(pattern, assertions.regex_dialect)
+            .and_then(|program| program.is_match(output));
+        let (passed, detail) = match result {
+            Ok(true) => (true, None),
+            Ok(false) => (false, Some(format!("did not match {pattern}"))),
+            Err(Error::Invalid(reason)) => (
+                false,
+                Some(format!("regex evaluation incomplete: {reason}")),
+            ),
+            Err(_) => (false, Some("regex evaluation incomplete".into())),
+        };
         scores.push(AssertionScore {
             kind: "regex".into(),
             passed,
-            detail: (!passed).then(|| format!("did not match {pattern}")),
+            detail,
         });
     }
     if assertions.json_valid == Some(true) {
@@ -962,75 +985,22 @@ fn atom_matches(atom: &Atom, ch: char) -> bool {
     }
 }
 
-fn regex_is_match(pattern: &str, text: &str) -> Result<bool> {
-    let tokens = compile_regex(pattern)?;
-    let chars: Vec<char> = text.chars().collect();
-    let anchored = matches!(tokens.first().map(|token| &token.atom), Some(Atom::Start));
-    let start_index = usize::from(anchored);
-    let mut steps = 0;
-    if anchored {
-        return Ok(match_tokens(&tokens, start_index, &chars, 0, &mut steps));
+fn regex_program(
+    pattern: &str,
+    dialect: Option<RegexDialect>,
+) -> Result<grouped_regex::Program> {
+    if pattern.len() > MAX_REGEX {
+        return Err(Error::Invalid("regex assertion exceeds 256 bytes".into()));
     }
-    for offset in 0..=chars.len() {
-        if match_tokens(&tokens, 0, &chars, offset, &mut steps) {
-            return Ok(true);
-        }
-        if steps > REGEX_STEP_LIMIT {
-            return Ok(false);
-        }
+    match dialect.unwrap_or(RegexDialect::Legacy) {
+        RegexDialect::Legacy => Ok(grouped_regex::Program::legacy(compile_regex(pattern)?)),
+        RegexDialect::Grouped => grouped_regex::Program::grouped(pattern),
     }
-    Ok(false)
 }
 
-fn match_tokens(
-    tokens: &[Token],
-    token_index: usize,
-    chars: &[char],
-    text_index: usize,
-    steps: &mut usize,
-) -> bool {
-    *steps += 1;
-    if *steps > REGEX_STEP_LIMIT {
-        return false;
-    }
-    if token_index >= tokens.len() {
-        return true;
-    }
-    let token = &tokens[token_index];
-    match token.atom {
-        Atom::Start => {
-            text_index == 0 && match_tokens(tokens, token_index + 1, chars, text_index, steps)
-        }
-        Atom::End => {
-            text_index == chars.len()
-                && match_tokens(tokens, token_index + 1, chars, text_index, steps)
-        }
-        _ => {
-            let mut consumed = 0;
-            while consumed < token.max
-                && text_index + consumed < chars.len()
-                && atom_matches(&token.atom, chars[text_index + consumed])
-            {
-                consumed += 1;
-            }
-            let mut take = consumed;
-            loop {
-                if take >= token.min
-                    && match_tokens(tokens, token_index + 1, chars, text_index + take, steps)
-                {
-                    return true;
-                }
-                if take == 0 {
-                    break;
-                }
-                take -= 1;
-                if take < token.min {
-                    break;
-                }
-            }
-            false
-        }
-    }
+#[cfg(test)]
+fn regex_is_match(pattern: &str, text: &str) -> Result<bool> {
+    regex_program(pattern, None)?.is_match(text)
 }
 
 #[cfg(test)]
@@ -1043,6 +1013,7 @@ mod tests {
             contains: Some(StringList::Many(vec!["reviewed".into()])),
             not_contains: Some(StringList::One("sk-".into())),
             regex: Some("\"verdict\"".into()),
+            regex_dialect: None,
             json_valid: Some(true),
             max_latency_ms: Some(5_000),
         };
@@ -1062,6 +1033,67 @@ mod tests {
         assert!(regex_is_match("^\\{.*\\}$", "{\"ok\":true}").unwrap());
         assert!(!regex_is_match("^safe$", "unsafe").unwrap());
         assert!(regex_is_match("\\d+", "latency 12 ms").unwrap());
+    }
+
+    #[test]
+    fn legacy_nfa_matches_the_old_small_pattern_semantics() {
+        fn reference(tokens: &[Token], chars: &[char], at: usize) -> bool {
+            let Some((token, rest)) = tokens.split_first() else {
+                return true;
+            };
+            match token.atom {
+                Atom::Start => at == 0 && reference(rest, chars, at),
+                Atom::End => at == chars.len() && reference(rest, chars, at),
+                _ => {
+                    let count = chars[at..]
+                        .iter()
+                        .take(token.max)
+                        .take_while(|ch| atom_matches(&token.atom, **ch))
+                        .count();
+                    (token.min..=count).any(|take| reference(rest, chars, at + take))
+                }
+            }
+        }
+
+        for pattern in [
+            "a", "a*", "a?b", "^a.*b$", "[ab]+", "[^a]?", "(a|b)", "\\d+",
+            "^$", "a$", "a*ab", "^\\[a\\]$", "a**", "\\s", "a^b",
+        ] {
+            let tokens = compile_regex(pattern).unwrap();
+            for text in [
+                "", "a", "b", "aa", "ab", "ababa", "babab", "a\nb",
+                "(a|b)", "[a]", "1", "42", "x a b", "a*b", "a^b", "\t",
+            ] {
+                let chars: Vec<char> = text.chars().collect();
+                let expected = (0..=chars.len()).any(|at| reference(&tokens, &chars, at));
+                assert_eq!(regex_is_match(pattern, text).unwrap(), expected, "{pattern} / {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn dialect_is_opt_in_and_incomplete_is_not_reported_as_a_nonmatch() {
+        let mut assertions = EvalAssertions {
+            regex: Some("(red|blue)".into()),
+            ..Default::default()
+        };
+        assert!(assertions.validate().is_ok());
+        assert!(score_assertions(&assertions, "(red|blue)", 1)[0].passed);
+        assert!(!score_assertions(&assertions, "red", 1)[0].passed);
+        assertions.regex_dialect = Some(RegexDialect::Grouped);
+        assert!(assertions.validate().is_ok());
+        assert!(score_assertions(&assertions, "red", 1)[0].passed);
+        assertions.regex = Some("^(a|aa)*b$".into());
+        let scores = score_assertions(&assertions, &"a".repeat(8_000), 1);
+        assert!(!scores[0].passed);
+        assert!(scores[0].detail.as_deref().unwrap().starts_with("did not match"));
+        let scores = score_assertions(&assertions, &"a".repeat(32_769), 1);
+        assert!(!scores[0].passed);
+        assert!(scores[0].detail.as_deref().unwrap().contains("evaluation incomplete"));
+        assertions.regex = Some("(?=x)".into());
+        assert!(assertions.validate().is_err());
+        assertions.regex = None;
+        assert!(assertions.validate().is_err());
     }
 
     #[test]

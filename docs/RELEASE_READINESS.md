@@ -475,3 +475,6 @@ Needs the owner:
 
 ### Limits of explicit skill activation history (Phase 106)
 - Enables and disables are recorded atomically and repeated same-state requests are no-ops. Historical gaps are not backfilled. Creation, content editing and rollback still use their existing separate snapshot path; this phase does not claim atomicity for those paths. Rollback never changes activation.
+
+### Limits of evaluation regex dialects (Phase 107)
+- Legacy cases keep their historical grammar, including literal parentheses and bars. Grouped mode adds groups and alternation but not full PCRE, JavaScript, counted repetitions, lookaround, backreferences or flags. Bounded state-set matching produces an explicit incomplete failure on input/work exhaustion. Actual matching uses the full supplied text within these bounds; no result is silently truncated to fit. Other evaluation assertions and model dispatch are unchanged.

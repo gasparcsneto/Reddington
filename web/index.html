@@ -611,7 +611,7 @@
       <label for="eval-suite-prompt">Prompt template
         <select id="eval-suite-prompt"></select>
       </label>
-      <label for="eval-suite-cases">Cases (JSON)
+      <label for="eval-suite-cases">Cases (JSON; regex_dialect: grouped enables groups and alternatives)
         <textarea id="eval-suite-cases" rows="8" maxlength="16384" spellcheck="false">[{"id":"review-ok","name":"JSON review","variables":{"language":"rust","code":"fn main() {}"},"assertions":{"contains":["reviewed"],"not_contains":["secret-token"],"json_valid":true,"max_latency_ms":15000}}]</textarea>
       </label>
       <button class="primary" type="submit">Save suite</button>

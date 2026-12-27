@@ -116,7 +116,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Agent channels | Partial | `src/channel_gateways.rs` | Telegram, Slack, WhatsApp (Evolution), Discord relay; text only; never run against the real services |
 | Chat Hub | Has | `src/studio_chat.rs`, `web/cloudroom-chat.js` | Threads, direct-model and workflow modes; no chat-only role |
 | Apps built on workflows | Partial | `src/published_apps.rs` | Chat or form runner page; no dashboards or trackers |
-| Evaluations | Partial | `src/eval_suites.rs`, `src/workflow_tests.rs` | Rule assertions; no model-judged metrics, no datasets from tables |
+| Evaluations | Partial | `src/eval_suites.rs`, `src/workflow_tests.rs` | Rule assertions; Phase 107 opt-in grouped regex with alternatives, bounded state-set matcher and explicit incomplete result (`src/eval_grouped_regex.rs`); no model-judged metrics, no datasets from tables |
 | Gateway credits `[cloud]` | Not planned | — | Paid hosted service |
 | LangSmith tracing | Missing | — | Searched `langsmith`, `langfuse` |
 | Self-hosted AI starter kit | Has | `docker-compose.yml` | Compose with an optional Ollama profile |
