@@ -4,7 +4,6 @@ use crate::model_providers::contains_secret_material;
 use crate::ports::WorkflowStore;
 use crate::sqlite::{SqliteStore, decode, encode};
 use crate::studio_workspaces::resolve_workspace_id;
-use crate::workflow_resilience::redact_summary;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -243,14 +242,15 @@ fn validate_assertions(assertions: &[WorkflowAssertion]) -> Result<()> {
     Ok(())
 }
 
+/// What `contains` and `not_contains` search: everything the run produced, in
+/// full. The test's own input is left out, or a test would find in the run
+/// whatever it had put there itself. This text is only searched, never stored.
 fn haystack(view: &RunView) -> String {
-    let encoded = serde_json::to_string(&json!({
+    serde_json::to_string(&json!({
         "state": view.state,
-        "input": view.input,
         "output": view.output,
     }))
-    .unwrap_or_default();
-    redact_summary(&encoded)
+    .unwrap_or_default()
 }
 
 fn document(view: &RunView) -> Value {
@@ -559,12 +559,19 @@ impl SqliteStore {
         if !description.is_empty() && !valid_text(&description, MAX_DESCRIPTION, true) {
             return Err(Error::Invalid("test description is too large".into()));
         }
+        if !description.is_empty() {
+            reject_secrets(&description, "test description")?;
+        }
         let payload = if update.input_payload.is_some() || update.input_payload_json.is_some() {
             payload_from_draft(update.input_payload, update.input_payload_json)?
         } else {
             current.input_payload
         };
         crate::model::validate_payload(&payload)?;
+        reject_secrets(
+            &serde_json::to_string(&payload).unwrap_or_default(),
+            "input payload",
+        )?;
         let assertions = update.assertions.unwrap_or(current.assertions);
         validate_assertions(&assertions)?;
         let tx = self.write()?;

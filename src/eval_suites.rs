@@ -780,13 +780,20 @@ pub fn case_result(
         crate::model_providers::Locality::Local => "local",
         crate::model_providers::Locality::Cloud => "cloud",
     };
+    // What the model answered is scored as it came; only the copy that is
+    // stored and shown is redacted and clipped. Scoring the stored copy would
+    // pass `not_contains` and fail everything else exactly when the answer
+    // held something sensitive.
+    let scored = output
+        .as_deref()
+        .map(|raw| score_assertions(&case.assertions, raw, latency_ms));
     let (status, text) = match (output, error) {
         (Some(text), _) => ("ok", redact_eval_output(&text)),
         (None, Some(detail)) => ("error", redact_summary(detail)),
         (None, None) => ("error", "provider request failed".into()),
     };
-    let assertions = if status == "ok" {
-        score_assertions(&case.assertions, &text, latency_ms)
+    let assertions = if let Some(scored) = scored {
+        scored
     } else {
         vec![AssertionScore {
             kind: "dispatch".into(),

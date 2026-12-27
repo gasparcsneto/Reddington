@@ -807,6 +807,11 @@ pub fn slug(text: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn yaml_scalar(raw: &str) -> Value {
+    yaml_scalar_at(raw, 0)
+}
+
+/// Flow sequences are read a few levels deep; what is nested further stays text.
+fn yaml_scalar_at(raw: &str, depth: usize) -> Value {
     let text = raw.trim();
     if text.len() >= 2
         && ((text.starts_with('"') && text.ends_with('"'))
@@ -814,12 +819,17 @@ fn yaml_scalar(raw: &str) -> Value {
     {
         return Value::String(text[1..text.len() - 1].to_owned());
     }
-    if text.starts_with('[') && text.ends_with(']') {
+    if depth < 8 && text.starts_with('[') && text.ends_with(']') {
         let inner = text[1..text.len() - 1].trim();
         if inner.is_empty() {
             return json!([]);
         }
-        return Value::Array(inner.split(',').map(yaml_scalar).collect());
+        return Value::Array(
+            inner
+                .split(',')
+                .map(|item| yaml_scalar_at(item, depth + 1))
+                .collect(),
+        );
     }
     match text {
         "" | "~" | "null" => Value::Null,
@@ -2110,5 +2120,13 @@ paths:
                 .all(|preset| valid_id(preset.id) && preset.api_key_env.is_none_or(valid_env_name))
         );
         assert_eq!(slug("Pet Store (v2)!"), "pet-store-v2");
+    }
+
+    #[test]
+    fn deeply_nested_flow_sequences_do_not_recurse_without_bound() {
+        let nested = format!("{}{}", "[".repeat(200_000), "]".repeat(200_000));
+        assert!(yaml_scalar(&nested).is_array());
+        assert_eq!(yaml_scalar("[a, [b, c]]")[0], json!("a"));
+        assert_eq!(yaml_scalar("[1, 2]"), json!([1, 2]));
     }
 }

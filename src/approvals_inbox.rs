@@ -128,7 +128,38 @@ pub fn action_preview(node: &crate::model::Node) -> String {
     if let Some(id) = &node.agent_id {
         parts.push(id.clone());
     }
-    redact_preview(&parts.join(" · "))
+    // Each part is redacted on its own. A credential-shaped word in a prompt
+    // hides that word, not the method, host and provider beside it; and the
+    // name of an environment variable is a name, shown as it is.
+    let preview = parts
+        .iter()
+        .map(|part| crate::workspace_knowledge::redact_secrets(part.trim()))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    preview.chars().take(MAX_PREVIEW).collect()
+}
+
+/// Closes the gates of a run that ended before anyone decided. Left open
+/// they would stay in the inbox for ever, asking about a run that is over.
+pub(crate) fn void_gates(tx: &rusqlite::Transaction<'_>, run_id: i64, now: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE workflow_permission_gates
+         SET state='denied', resolved_ms=?2, reviewer_note='run ended before a decision'
+         WHERE run_id=?1 AND state='awaiting_approval'",
+        params![run_id, now],
+    )?;
+    Ok(())
+}
+
+/// Whether a gate's step still waits for its decision in a run that is open.
+fn decision_pending(tx: &rusqlite::Transaction<'_>, run_id: i64, node_id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM steps s JOIN runs r ON r.id=s.run_id
+         WHERE s.run_id=?1 AND s.node_id=?2 AND s.state='awaiting_approval'
+           AND r.state IN ('queued','running','waiting_human'))",
+        params![run_id, node_id],
+        |row| row.get(0),
+    )?)
 }
 
 fn node_kind_name(kind: NodeKind) -> String {
@@ -185,7 +216,15 @@ fn read_gate_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GateRow> {
 
 impl SqliteStore {
     fn approval_item(&self, row: GateRow) -> Result<ApprovalInboxItem> {
-        let revision = WorkflowStore::revision(self, &row.workflow_id, None)?;
+        // What is approved is what will run: the revision the run is pinned
+        // to, not whatever the workflow was edited into since.
+        let pinned: Option<i64> = self
+            .connection
+            .query_row("SELECT revision FROM runs WHERE id=?1", [row.run_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let revision = WorkflowStore::revision(self, &row.workflow_id, pinned)?;
         let node = revision.workflow.node(&row.node_id);
         let (provider_id, model_class) = node
             .map(|node| self.approval_route(&revision.workflow, node))
@@ -298,6 +337,22 @@ impl SqliteStore {
         now: i64,
     ) -> Result<ApprovalInboxItem> {
         let note = validate_note(&note)?;
+        {
+            let tx = self.write()?;
+            let waiting: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workflow_permission_gates
+                 WHERE run_id=?1 AND node_id=?2 AND state='awaiting_approval')",
+                params![run_id, node_id],
+                |row| row.get(0),
+            )?;
+            if waiting && !decision_pending(&tx, run_id, node_id)? {
+                void_gates(&tx, run_id, now)?;
+                tx.commit()?;
+                return Err(Error::Conflict(
+                    "the run ended before this approval; there is nothing left to approve".into(),
+                ));
+            }
+        }
         self.approve_permission_gate(run_id, node_id, actor, now)?;
         if let Some(note) = note {
             self.connection.execute(
@@ -340,6 +395,13 @@ impl SqliteStore {
             return Err(Error::Conflict(
                 "permission gate is not awaiting approval".into(),
             ));
+        }
+        if !decision_pending(&tx, run_id, node_id)? {
+            // The run is over. Its gate is closed, and the run is left as it
+            // ended: a finished run is not rewritten into a failed one.
+            void_gates(&tx, run_id, now)?;
+            tx.commit()?;
+            return self.approval_by_target(run_id, node_id);
         }
         tx.execute(
             "UPDATE workflow_permission_gates

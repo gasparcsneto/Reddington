@@ -53,19 +53,33 @@ fn exact_integer(value: &Value) -> Option<i64> {
         .filter(|value| value.unsigned_abs() <= MAX_EXACT_INTEGER)
 }
 
+/// `*` stands for any run of characters and `?` for one. The work is bounded
+/// by pattern length times text length, whatever the pattern.
 fn glob_matches(pattern: &str, text: &str) -> bool {
-    fn rec(pattern: &[u8], text: &[u8]) -> bool {
-        match (pattern.first(), text.first()) {
-            (None, None) => true,
-            (Some(b'*'), _) => {
-                rec(&pattern[1..], text) || (!text.is_empty() && rec(pattern, &text[1..]))
-            }
-            (Some(b'?'), Some(_)) => rec(&pattern[1..], &text[1..]),
-            (Some(left), Some(right)) if left == right => rec(&pattern[1..], &text[1..]),
-            _ => false,
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut p, mut t) = (0, 0);
+    // The last `*` seen, and how much of the text it has taken so far.
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if pattern.get(p) == Some(&'*') {
+            star = Some((p, t));
+            p += 1;
+        } else if pattern
+            .get(p)
+            .is_some_and(|wanted| *wanted == '?' || *wanted == text[t])
+        {
+            p += 1;
+            t += 1;
+        } else if let Some((at, taken)) = star {
+            p = at + 1;
+            t = taken + 1;
+            star = Some((at, taken + 1));
+        } else {
+            return false;
         }
     }
-    rec(pattern.as_bytes(), text.as_bytes())
+    pattern[p..].iter().all(|rest| *rest == '*')
 }
 
 impl SwitchRule {
@@ -384,5 +398,30 @@ mod tests {
         assert_eq!(binding.select(&missing), ("fallback".into(), None));
         let glob = serde_json::from_value(json!({"title":"note-one"})).unwrap();
         assert_eq!(binding.select(&glob).0, "pattern");
+    }
+
+    #[test]
+    fn glob_matching_is_bounded_and_reads_characters() {
+        for (pattern, text, expected) in [
+            ("*", "", true),
+            ("", "", true),
+            ("", "a", false),
+            ("a*c", "abc", true),
+            ("a*c", "ac", true),
+            ("a*c", "abd", false),
+            ("*error*timeout*", "an error then a timeout here", true),
+            ("*error*timeout*", "a timeout then an error", false),
+            ("caf?", "caf\u{e9}", true),
+            ("?", "", false),
+            ("a**b", "ab", true),
+            ("*a", "ba", true),
+            ("*a", "ab", false),
+        ] {
+            assert_eq!(glob_matches(pattern, text), expected, "{pattern} / {text}");
+        }
+        // Four stars over a long run of one letter: this used to take hours.
+        let started = std::time::Instant::now();
+        assert!(!glob_matches("*a*a*a*a*b", &"a".repeat(60_000)));
+        assert!(started.elapsed().as_secs() < 5);
     }
 }

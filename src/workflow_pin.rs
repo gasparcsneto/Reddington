@@ -100,11 +100,30 @@ fn settle_pinned_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
             if is_plan(mode) {
                 continue;
             }
-            let mut output = pinned_payload(node)?;
-            crate::workflow_output_schema::attach(node, &mut output)?;
+            let output = pinned_payload(node).and_then(|mut output| {
+                crate::workflow_output_schema::attach(node, &mut output)?;
+                Ok(output)
+            });
             crate::workflow_resilience::mark_started(tx, run, &node_id, now)?;
-            finish_step(tx, run, &node_id, &output, now)?;
-            event(tx, run, Some(&node_id), "step.pinned", now)?;
+            match output {
+                Ok(output) => {
+                    finish_step(tx, run, &node_id, &output, now)?;
+                    event(tx, run, Some(&node_id), "step.pinned", now)?;
+                }
+                // Pinned data that cannot be stored fails its own run. Passed
+                // up, the error would fail the claim itself, and with it
+                // every run of every workflow, for as long as this one waits.
+                Err(_) => {
+                    crate::sqlite::terminal_failure(
+                        tx,
+                        run,
+                        &node_id,
+                        "invalid_output: pinned output cannot be stored",
+                        now,
+                    )?;
+                    crate::workflow_resilience::refresh_run_telemetry(tx, run, now)?;
+                }
+            }
             settled = true;
             break;
         }

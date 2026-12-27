@@ -54,6 +54,17 @@ PRAGMA user_version=40;
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
+    // What the run continues from once a person has answered: the step's
+    // input as it was. `input_json` is the copy people are shown, with long
+    // texts cut and credentials replaced; it is not what the next node gets.
+    let has_resume: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('human_tasks') WHERE name='resume_json')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_resume {
+        tx.execute_batch("ALTER TABLE human_tasks ADD COLUMN resume_json TEXT;")?;
+    }
     Ok(())
 }
 
@@ -316,12 +327,13 @@ pub(crate) fn arm_if_human_input(
     tx.execute(
         "INSERT INTO human_tasks(
             id,workspace_id,workflow_id,run_id,node_id,status,title,instructions,fields_json,
-            require_decision,on_reject,input_json,created_at
-         ) VALUES (?1,?2,?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12)
+            require_decision,on_reject,input_json,created_at,resume_json
+         ) VALUES (?1,?2,?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13)
          ON CONFLICT(run_id,node_id) DO UPDATE SET
             status='pending', title=excluded.title, instructions=excluded.instructions,
             fields_json=excluded.fields_json, require_decision=excluded.require_decision,
             on_reject=excluded.on_reject, input_json=excluded.input_json,
+            resume_json=excluded.resume_json,
             decision=NULL, values_json=NULL, comment=NULL, responded_at=NULL",
         params![
             id,
@@ -335,7 +347,8 @@ pub(crate) fn arm_if_human_input(
             i64::from(binding.require_decision),
             binding.on_reject.as_str(),
             encode(&redact_payload(&claim.input))?,
-            now
+            now,
+            encode(&claim.input)?
         ],
     )?;
     tx.execute(
@@ -360,7 +373,8 @@ pub(crate) fn arm_if_human_input(
 
 pub(crate) fn cancel_pending(tx: &Transaction<'_>, run: i64) -> Result<()> {
     tx.execute(
-        "UPDATE human_tasks SET status='cancelled' WHERE run_id=?1 AND status='pending'",
+        "UPDATE human_tasks SET status='cancelled', resume_json=NULL
+         WHERE run_id=?1 AND status='pending'",
         [run],
     )?;
     Ok(())
@@ -450,7 +464,7 @@ impl SqliteStore {
             .query_row(
                 "SELECT id,workspace_id,workflow_id,run_id,node_id,status,title,instructions,fields_json,
                         require_decision,on_reject,decision,values_json,comment,created_at,responded_at,
-                        input_json
+                        COALESCE(resume_json, input_json)
                  FROM human_tasks WHERE id=?1",
                 [id],
                 |row| {
@@ -492,12 +506,14 @@ impl SqliteStore {
             ));
         }
         tx.execute(
-            "UPDATE human_tasks SET status='responded', decision=?2, values_json=?3, comment=?4, responded_at=?5
+            "UPDATE human_tasks SET status='responded', decision=?2, values_json=?3, comment=?4,
+                responded_at=?5, resume_json=NULL
              WHERE id=?1 AND status='pending'",
             params![
                 id,
                 decision,
-                serde_json::to_string(&values).map_err(|_| Error::Invalid("invalid values".into()))?,
+                serde_json::to_string(&values)
+                    .map_err(|_| Error::Invalid("invalid values".into()))?,
                 comment,
                 now
             ],
@@ -627,10 +643,18 @@ fn write_response(
 ) -> Result<()> {
     output.insert("kind".into(), json!("human_input"));
     output.insert("decision".into(), json!(decision));
-    output.insert("values".into(), Value::Object(redact_map(values)));
+    // What the person typed goes on whole: it was checked when it came in.
+    output.insert(
+        "values".into(),
+        crate::workflow_resilience::redact_output(Value::Object(values.clone())),
+    );
     output.insert(
         "comment".into(),
-        json!(comment.map(redact_summary).unwrap_or_default()),
+        json!(
+            comment
+                .map(|text| crate::workflow_resilience::redact_reply(text, MAX_COMMENT))
+                .unwrap_or_default()
+        ),
     );
     output.insert("responded_at".into(), json!(responded_at));
     crate::model::validate_payload(output)

@@ -4,12 +4,12 @@ use crate::model::{
     Error, Node, NodeKind, Payload, Result, Workflow, payload_at_path, valid_id,
     valid_payload_path, valid_text,
 };
-use crate::model_providers::{Classification, ModelBinding, ModelProvider, ProviderKind};
+use crate::model_providers::{Classification, ModelProvider, ProviderKind};
 use crate::permission::{PermissionMode, action_class_for, effective_mode, requires_approval};
 use crate::ports::WorkflowStore;
 use crate::sqlite::{SqliteStore, decode, encode};
 use crate::workflow_model::{self, DispatchRequest};
-use crate::workflow_resilience::redact_summary;
+use crate::workflow_resilience::{redact_reply, redact_summary};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ pub const MAX_CANDIDATES: usize = 8;
 pub const MIN_CANDIDATES: usize = 2;
 const MAX_PROMPT: usize = 4_096;
 const MAX_SUMMARY: usize = 240;
+const MAX_REPLY: usize = 8_192;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS workflow_compare_results (
@@ -277,26 +278,6 @@ pub fn assemble_prompt(binding: &CompareBinding, input: &Payload) -> Result<Stri
     Ok(prompt)
 }
 
-fn synthetic_llm(node: &Node, candidate: &CompareCandidate, prompt: &str) -> Result<Node> {
-    let provider_id = candidate.provider_id.clone().ok_or_else(|| {
-        Error::Invalid("compare provider candidate is missing provider_id".into())
-    })?;
-    let mut llm = node.clone();
-    llm.kind = NodeKind::Llm;
-    llm.compare = None;
-    llm.agent = None;
-    llm.agent_id = None;
-    llm.model = Some(ModelBinding {
-        provider_id,
-        model_id: candidate.model_id.clone(),
-        skill_id: None,
-        prompt: Some(prompt.to_owned()),
-        prompt_path: None,
-        output_field: Some("reply".into()),
-    });
-    Ok(llm)
-}
-
 fn synthetic_agent(node: &Node, candidate: &CompareCandidate, prompt: &str) -> Result<Node> {
     let agent_id = candidate
         .agent_id
@@ -481,8 +462,17 @@ impl SqliteStore {
                     },
                 });
             } else {
-                let llm = synthetic_llm(node, candidate, &prompt)?;
-                let request = workflow_model::prepare(self, &llm, input)?;
+                let provider_id = candidate.provider_id.as_deref().ok_or_else(|| {
+                    Error::Invalid("compare provider candidate is missing provider_id".into())
+                })?;
+                let request = workflow_model::prepare_assembled(
+                    self,
+                    provider_id,
+                    candidate.model_id.clone(),
+                    None,
+                    &prompt,
+                    input,
+                )?;
                 prepared.push(PreparedCandidate {
                     resolved,
                     kind: CandidateKind::Provider(Box::new(request)),
@@ -1082,7 +1072,7 @@ pub fn apply_strategy(
         {
             output.insert(
                 binding.output_key().to_owned(),
-                Value::String(redact_summary(&reply)),
+                Value::String(redact_reply(&reply, MAX_REPLY)),
             );
         }
     } else if binding.strategy == CompareStrategy::All
@@ -1093,7 +1083,7 @@ pub fn apply_strategy(
     {
         output.insert(
             binding.output_key().to_owned(),
-            Value::String(redact_summary(&reply)),
+            Value::String(redact_reply(&reply, MAX_REPLY)),
         );
     }
     if binding.strategy == CompareStrategy::ManualPick {

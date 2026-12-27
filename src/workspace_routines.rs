@@ -435,6 +435,16 @@ impl SqliteStore {
         if !routine.enabled && source != "manual" && source != "plan" {
             return Err(Error::Conflict("routine is disabled".into()));
         }
+        if source == "schedule" {
+            // The slot is used up before anything can go wrong with it. A
+            // routine in plan mode, or one whose run cannot be queued, would
+            // otherwise stay due and be fired again twice a second for ever.
+            let next = next_due(&routine.trigger, routine.enabled, now).unwrap_or(None);
+            self.connection.execute(
+                "UPDATE workspace_routines SET next_ms=?2 WHERE id=?1",
+                params![id, next],
+            )?;
+        }
         if routine.permission_mode == PermissionMode::Plan {
             return self.plan_workspace_routine(id, now);
         }

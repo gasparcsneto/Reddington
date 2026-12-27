@@ -201,26 +201,38 @@ fn normalize_tags(tags: &[String]) -> Result<Vec<String>> {
     Ok(unique.into_iter().collect())
 }
 
+/// Replaces what looks like a credential, and what a label announces as one:
+/// the word after `Bearer`, and the rest of a line that starts an
+/// `Authorization:` header. What comes out never counts as secret material,
+/// so a workspace that holds it can still be exported.
 pub fn redact_secrets(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
+    let mut announced = false;
+    let mut rest_of_line = false;
     for token in text.split_inclusive(|ch: char| ch.is_whitespace()) {
-        let trimmed = token.trim();
-        let redacted = contains_secret_material(trimmed)
-            || trimmed.to_ascii_lowercase().starts_with("sk-")
-            || trimmed.to_ascii_lowercase().starts_with("ghp_")
-            || trimmed.to_ascii_lowercase().starts_with("bearer ");
-        if redacted {
-            output.push_str("[redacted]");
-            if token.ends_with(|ch: char| ch.is_whitespace()) {
-                output.push(token.chars().last().unwrap_or(' '));
-            }
-        } else {
-            output.push_str(token);
+        let word = token.trim_end();
+        let gap = &token[word.len()..];
+        if word.is_empty() {
+            rest_of_line &= !gap.contains('\n');
+            output.push_str(gap);
+            continue;
         }
+        let lowered = word.to_ascii_lowercase();
+        let label = lowered.contains("authorization:");
+        let scheme = word.ends_with("Bearer");
+        let secret = announced
+            || rest_of_line
+            || label
+            || scheme
+            || contains_secret_material(word)
+            || lowered.starts_with("sk-")
+            || lowered.starts_with("ghp_");
+        announced = scheme;
+        rest_of_line = (rest_of_line || label) && !gap.contains('\n');
+        output.push_str(if secret { "[redacted]" } else { word });
+        output.push_str(gap);
     }
     output
-        .replace("api_key=", "api_key=[redacted]")
-        .replace("Authorization:", "Authorization: [redacted]")
 }
 
 fn slug_id(title: &str, now: i64) -> String {
@@ -332,7 +344,11 @@ fn overlap_tail(text: &str) -> String {
     if text.len() <= CHUNK_OVERLAP {
         return text.to_owned();
     }
-    let start = text.len().saturating_sub(CHUNK_OVERLAP);
+    // A byte offset can land inside a character: move on to where the next one starts.
+    let mut start = text.len().saturating_sub(CHUNK_OVERLAP);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
     let slice = &text[start..];
     slice
         .char_indices()
@@ -834,6 +850,46 @@ mod tests {
         let chunks = chunk_text(&content);
         assert!(chunks.len() >= 2);
         assert!(chunks.iter().all(|chunk| chunk.len() <= CHUNK_MAX + 40));
+    }
+
+    #[test]
+    fn a_chunk_boundary_inside_a_character_does_not_panic() {
+        // 721 bytes: the overlap would start at byte 601, the second byte of the accent.
+        let first = format!("{}\u{e9}{}", "a".repeat(600), "b".repeat(119));
+        let content = format!("{first}\n\n{}", "c".repeat(100));
+        let chunks = chunk_text(&content);
+        assert_eq!(chunks.len(), 2);
+        assert!(chunks[1].ends_with(&"c".repeat(100)));
+        let accents = "\u{e7}\u{e3}o ".repeat(400);
+        assert!(!chunk_text(&format!("{accents}\n\n{accents}")).is_empty());
+    }
+
+    #[test]
+    fn redaction_takes_the_value_a_label_announces() {
+        for (text, gone) in [
+            (
+                "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc",
+                "eyJhbGciOiJIUzI1NiJ9.abc",
+            ),
+            (
+                "authorization: Basic dXNlcjpwYXNz\nnext line stays",
+                "dXNlcjpwYXNz",
+            ),
+            ("send it as Bearer abc123def456 please", "abc123def456"),
+            ("url?api_key=abcdef&x=1 and more", "abcdef"),
+        ] {
+            let redacted = redact_secrets(text);
+            assert!(!redacted.contains(gone), "{redacted}");
+            assert!(!contains_secret_material(&redacted), "{redacted}");
+        }
+        assert!(
+            redact_secrets("authorization: Basic abc\nnext line stays")
+                .ends_with("\nnext line stays")
+        );
+        assert_eq!(
+            redact_secrets("a risk-free  task-1\tstays"),
+            "a risk-free  task-1\tstays"
+        );
     }
 
     #[test]

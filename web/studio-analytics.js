@@ -113,7 +113,7 @@ export function studioAnalytics({ request, scoped = path => path, onInspectRun }
     const costs = state.costs
     if (!costs) return
     if (budgetStatus) {
-      budgetStatus.textContent = `Spend ${money(costs.estimated_cost_usd)} · ${costs.total_tokens ?? 0} tokens · local $0 runs ${costs.local_zero_cost_runs ?? 0} · budget ${costs.budget_status ?? 'ok'}`
+      budgetStatus.textContent = `Spend ${money(costs.estimated_cost_usd)} (this month ${money(costs.month_cost_usd ?? 0)}) · ${costs.total_tokens ?? 0} tokens · local $0 runs ${costs.local_zero_cost_runs ?? 0} · budget ${costs.budget_status ?? 'ok'}`
       budgetStatus.dataset.status = costs.budget_status ?? 'ok'
     }
     if (budgetFill) {

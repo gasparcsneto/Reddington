@@ -100,7 +100,7 @@ async fn delete_dlq(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     operator(&access, &identity)?;
-    db(store, move |store| store.delete_dlq(&id)).await?;
+    db(store, move |store| store.delete_dlq(&id, now_ms())).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

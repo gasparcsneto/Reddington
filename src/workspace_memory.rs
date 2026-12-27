@@ -206,17 +206,26 @@ impl SqliteStore {
         update: MemoryUpdate,
         now: i64,
     ) -> Result<MemoryEntry> {
+        // The entry is changed where it stands: its workspace and its scope
+        // are part of its id, so neither is taken from the request.
         let current = self.workspace_memory(id)?;
-        self.upsert_workspace_memory(
-            MemoryDraft {
-                namespace: current.namespace,
-                key: current.key,
-                value: update.value,
-                tags: update.tags,
-                scope: update.scope,
-            },
-            now,
-        )
+        let draft = MemoryDraft {
+            namespace: current.namespace,
+            key: current.key,
+            value: update.value,
+            tags: update.tags,
+            scope: current.scope,
+        };
+        draft.validate()?;
+        let value = serde_json::to_string(&draft.value)
+            .map_err(|_| Error::Invalid("invalid memory value".into()))?;
+        let tags = serde_json::to_string(&draft.tags)
+            .map_err(|_| Error::Invalid("invalid memory tags".into()))?;
+        self.connection.execute(
+            "UPDATE workspace_memory SET value=?2, tags=?3, updated_ms=?4 WHERE id=?1",
+            params![id, value, tags, now],
+        )?;
+        self.workspace_memory(id)
     }
 
     pub fn delete_workspace_memory(&mut self, id: &str) -> Result<()> {

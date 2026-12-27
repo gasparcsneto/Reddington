@@ -21,6 +21,8 @@ const MAX_INSTRUCTIONS: usize = 4_096;
 const MAX_SKILLS: usize = 16;
 const MAX_TOOLS: usize = 16;
 const MAX_SUMMARY: usize = 2_048;
+/// What an agent answers is kept whole up to here, like a router's reply.
+const MAX_REPLY: usize = 8_192;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE agent_profiles (
@@ -1104,7 +1106,10 @@ impl SqliteStore {
             .as_ref()
             .map(AgentBinding::output_key)
             .unwrap_or("reply");
-        input.insert(field.to_owned(), Value::String(redact_text(reply)));
+        input.insert(
+            field.to_owned(),
+            Value::String(crate::workflow_resilience::redact_reply(reply, MAX_REPLY)),
+        );
         input.insert(
             "agent_id".into(),
             Value::String(route.agent_id.clone().unwrap_or_else(|| node.id.clone())),
@@ -1319,8 +1324,11 @@ pub(crate) fn write_trace(tx: &Transaction<'_>, update: &TraceWrite<'_>) -> Resu
             provider_id=excluded.provider_id, fallback_provider_id=excluded.fallback_provider_id,
             model_id=excluded.model_id, classification=excluded.classification, locality=excluded.locality,
             permission_mode=excluded.permission_mode, status=excluded.status, depth=excluded.depth,
-            duration_ms=excluded.duration_ms, summary=excluded.summary, output=excluded.output,
-            finished_ms=excluded.finished_ms",
+            duration_ms=COALESCE(excluded.duration_ms, agent_delegation_traces.duration_ms),
+            summary=COALESCE(excluded.summary, agent_delegation_traces.summary),
+            output=COALESCE(excluded.output, agent_delegation_traces.output),
+            finished_ms=CASE WHEN excluded.finished_ms IS NULL THEN NULL
+                ELSE COALESCE(agent_delegation_traces.finished_ms, excluded.finished_ms) END",
         params![
             run_id,
             node_id,

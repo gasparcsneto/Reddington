@@ -282,7 +282,9 @@ pub struct CronSpec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CronField {
     Any,
-    Step(u32),
+    /// `*/N`: every Nth value counted from the field's first one, as one bit
+    /// per value. Days and months start at 1, so `*/2` there is 1, 3, 5…
+    Step(u64),
     Value(u32),
     /// A list or a range (`1,3`, `1-5`, `0-30/10`): one bit per value.
     Set(u64),
@@ -364,7 +366,10 @@ fn parse_cron_field(value: &str, min: u32, max: u32) -> Result<CronField> {
             .ok()
             .filter(|step| *step > 0 && *step <= max)
             .ok_or_else(|| Error::Invalid("invalid cron step".into()))?;
-        return Ok(CronField::Step(step));
+        let set = (min..=max)
+            .step_by(step as usize)
+            .fold(0u64, |set, item| set | (1 << item));
+        return Ok(CronField::Step(set));
     }
     if value.contains([',', '-', '/']) {
         return parse_cron_set(value, min, max).map(CronField::Set);
@@ -416,12 +421,33 @@ impl CronField {
     fn matches(&self, value: u32) -> bool {
         match self {
             Self::Any => true,
-            Self::Step(step) => value.is_multiple_of(*step),
             Self::Value(expected) => value == *expected,
-            Self::Set(set) => value < 64 && set & (1 << value) != 0,
+            Self::Step(set) | Self::Set(set) => value < 64 && set & (1 << value) != 0,
+        }
+    }
+
+    /// A field written with a leading `*` names no particular values.
+    fn open(&self) -> bool {
+        matches!(self, Self::Any | Self::Step(_))
+    }
+}
+
+impl CronSpec {
+    /// The day rule of cron: when both the day of the month and the weekday
+    /// name values, either one matching is enough (`0 9 13 * 5` is the 13th
+    /// and every Friday). When one of them is open, the other decides.
+    fn on_day(&self, day: u32, weekday: u32) -> bool {
+        if self.day.open() || self.weekday.open() {
+            self.day.matches(day) && self.weekday.matches(weekday)
+        } else {
+            self.day.matches(day) || self.weekday.matches(weekday)
         }
     }
 }
+
+/// How far ahead a fire time is looked for, in days. Eight years reach the
+/// next 29 February from anywhere, also across a century without a leap year.
+const CRON_HORIZON_DAYS: i64 = 8 * 366 + 1;
 
 pub fn next_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
     match parse_schedule(expression)? {
@@ -431,24 +457,29 @@ pub fn next_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
 }
 
 fn next_cron_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
-    let mut cursor = after_ms.saturating_add(60_000) / 60_000 * 60_000;
-    for _ in 0..(366 * 24 * 60) {
-        let minutes = cursor / 60_000;
-        let minute = (minutes % 60) as u32;
-        let hour = ((minutes / 60) % 24) as u32;
-        let days = minutes / (24 * 60);
-        let weekday = ((days + 4) % 7) as u32; // 1970-01-01 was Thursday = 4
-        let (year, month, day) = civil_from_days(days);
-        let _ = year;
-        if spec.minute.matches(minute)
-            && spec.hour.matches(hour)
-            && spec.day.matches(day)
-            && spec.month.matches(month)
-            && spec.weekday.matches(weekday)
-        {
-            return Ok(cursor);
+    const DAY: i64 = 24 * 60;
+    let start = after_ms.saturating_add(60_000).div_euclid(60_000);
+    let first_day = start.div_euclid(DAY);
+    // Days are tried one at a time, and minutes only within a day that fits:
+    // a schedule years away costs a few thousand steps, not millions.
+    for days in first_day..first_day.saturating_add(CRON_HORIZON_DAYS) {
+        let (_, month, day) = civil_from_days(days);
+        let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday = 4
+        if !spec.month.matches(month) || !spec.on_day(day, weekday) {
+            continue;
         }
-        cursor = cursor.saturating_add(60_000);
+        let from = if days == first_day {
+            start - first_day * DAY
+        } else {
+            0
+        };
+        for minute_of_day in from..DAY {
+            if spec.hour.matches((minute_of_day / 60) as u32)
+                && spec.minute.matches((minute_of_day % 60) as u32)
+            {
+                return Ok((days * DAY + minute_of_day).saturating_mul(60_000));
+            }
+        }
     }
     Err(Error::Invalid(
         "cron expression has no upcoming fire time".into(),
@@ -611,5 +642,37 @@ mod tests {
         let encoded = serde_json::to_string(&binding).unwrap();
         assert!(encoded.contains("ROUTINE_WEBHOOK_SECRET"));
         assert!(!encoded.contains("sk-"));
+    }
+
+    #[test]
+    fn cron_steps_count_from_the_first_value_and_days_follow_the_cron_rule() {
+        const DAY: i64 = 86_400_000;
+        // 2026-12-26 00:00 UTC, a Saturday.
+        let start = 20_813 * DAY;
+        assert_eq!(civil_from_days(20_813), (2026, 12, 26));
+        // `*/2` in the day field is the 1st, 3rd, 5th… so the 27th comes next.
+        assert_eq!(next_fire_ms("0 0 */2 * *", start).unwrap(), start + DAY);
+        // `*/3` in the month field is January, April, July, October.
+        let january = next_fire_ms("0 0 1 */3 *", start).unwrap();
+        assert_eq!(civil_from_days(january / DAY), (2027, 1, 1));
+        // The 13th or any Friday: the next one is Friday 1 January 2027.
+        let either = next_fire_ms("0 9 13 * 5", start).unwrap();
+        assert_eq!(civil_from_days(either / DAY), (2027, 1, 1));
+        let then = next_fire_ms("0 9 13 * 5", either).unwrap();
+        assert_eq!(civil_from_days(then / DAY), (2027, 1, 8));
+        let thirteenth = next_fire_ms("0 9 13 * 5", then).unwrap();
+        assert_eq!(civil_from_days(thirteenth / DAY), (2027, 1, 13));
+        // An open weekday leaves the day of the month to decide alone.
+        let only_day = next_fire_ms("0 9 13 * *", start).unwrap();
+        assert_eq!(civil_from_days(only_day / DAY), (2027, 1, 13));
+        // A fire time more than a year away is found, and found quickly.
+        let leap = next_fire_ms("0 0 29 2 *", start).unwrap();
+        assert_eq!(civil_from_days(leap / DAY), (2028, 2, 29));
+        assert_eq!(
+            civil_from_days(next_fire_ms("0 0 29 2 *", leap).unwrap() / DAY),
+            (2032, 2, 29)
+        );
+        // A date that does not exist is refused, not searched for ever.
+        assert!(next_fire_ms("0 0 31 2 *", start).is_err());
     }
 }

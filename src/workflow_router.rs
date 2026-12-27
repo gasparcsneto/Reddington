@@ -1,12 +1,12 @@
 //! Schema-17 smart model router with fallback, content routing, and local-first escalation.
 use crate::model::{Error, Node, NodeKind, Payload, Result, valid_id, valid_text};
 use crate::model_providers::{
-    Classification, Locality, ModelBinding, ModelProvider, ProviderKind, contains_secret_material,
+    Classification, Locality, ModelProvider, ProviderKind, contains_secret_material,
 };
 use crate::ports::{ExecutionQueue, Failure};
 use crate::sqlite::SqliteStore;
 use crate::workflow_model::{self, DispatchRequest};
-use crate::workflow_resilience::redact_summary;
+use crate::workflow_resilience::redact_reply;
 use crate::workspace_vars::{interpolate, vars_for_run_tx};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
@@ -254,7 +254,7 @@ fn payload_text(input: &Payload) -> String {
 }
 
 fn clip(text: &str) -> String {
-    redact_summary(text).chars().take(MAX_OUTPUT).collect()
+    redact_reply(text, MAX_OUTPUT)
 }
 
 pub fn planned_router_tx(
@@ -498,26 +498,6 @@ fn redact_value(value: &mut Value) {
     }
 }
 
-fn synthetic_llm(node: &Node, provider_id: &str, prompt: &str) -> Node {
-    let mut llm = node.clone();
-    llm.kind = NodeKind::Llm;
-    llm.router = None;
-    llm.crew = None;
-    llm.compare = None;
-    llm.agent = None;
-    llm.agent_id = None;
-    llm.knowledge = None;
-    llm.model = Some(ModelBinding {
-        provider_id: provider_id.to_owned(),
-        model_id: None,
-        prompt: Some(prompt.to_owned()),
-        prompt_path: None,
-        skill_id: None,
-        output_field: Some("reply".into()),
-    });
-    llm
-}
-
 pub async fn dispatch_provider(request: &DispatchRequest) -> std::result::Result<String, String> {
     match workflow_model::dispatch(request).await {
         Ok(text) => Ok(text),
@@ -591,8 +571,8 @@ impl SqliteStore {
         prompt: &str,
         input: &Payload,
     ) -> Result<DispatchRequest> {
-        let llm = synthetic_llm(node, provider_id, prompt);
-        workflow_model::prepare(self, &llm, input)
+        let _ = node;
+        workflow_model::prepare_assembled(self, provider_id, None, None, prompt, input)
     }
 
     pub fn router_execution_order(

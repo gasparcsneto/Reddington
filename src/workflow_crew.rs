@@ -1,10 +1,10 @@
 //! Schema-16 multi-agent crew / team orchestration node.
 use crate::model::{Error, Node, NodeKind, Payload, Result, valid_id, valid_text};
-use crate::model_providers::{ModelBinding, ProviderKind, contains_secret_material};
+use crate::model_providers::{ProviderKind, contains_secret_material};
 use crate::ports::ExecutionQueue;
 use crate::sqlite::SqliteStore;
 use crate::workflow_model::{self, DispatchRequest};
-use crate::workflow_resilience::redact_summary;
+use crate::workflow_resilience::redact_reply;
 use crate::workspace_vars::{interpolate, vars_for_run_tx};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
@@ -186,8 +186,7 @@ fn payload_text(input: &Payload) -> String {
 }
 
 fn clip(text: &str) -> String {
-    let redacted = redact_summary(text);
-    redacted.chars().take(MAX_TURN).collect()
+    redact_reply(text, MAX_TURN)
 }
 
 fn interpolate_task(
@@ -443,25 +442,6 @@ fn redact_value(value: &mut Value) {
     }
 }
 
-fn synthetic_llm(node: &Node, member: &CrewMember, prompt: &str) -> Node {
-    let mut llm = node.clone();
-    llm.kind = NodeKind::Llm;
-    llm.crew = None;
-    llm.compare = None;
-    llm.agent = None;
-    llm.agent_id = None;
-    llm.knowledge = None;
-    llm.model = Some(ModelBinding {
-        provider_id: member.provider_id.clone(),
-        model_id: None,
-        skill_id: member.skill_id.clone(),
-        prompt: Some(prompt.to_owned()),
-        prompt_path: None,
-        output_field: Some("reply".into()),
-    });
-    llm
-}
-
 fn member_prompt(
     member: &CrewMember,
     task: &str,
@@ -556,8 +536,15 @@ impl SqliteStore {
         prompt: &str,
         input: &Payload,
     ) -> Result<DispatchRequest> {
-        let llm = synthetic_llm(node, member, prompt);
-        workflow_model::prepare(self, &llm, input)
+        let _ = node;
+        workflow_model::prepare_assembled(
+            self,
+            &member.provider_id,
+            None,
+            member.skill_id.as_deref(),
+            prompt,
+            input,
+        )
     }
 
     pub fn bind_crew_template_providers(

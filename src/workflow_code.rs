@@ -5,7 +5,7 @@ use crate::ports::{ExecutionQueue, Failure, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::workflow_resilience::redact_summary;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -15,6 +15,7 @@ pub const IR_VERSION: u32 = 19;
 pub const DEFAULT_TIMEOUT_MS: u64 = 2_000;
 pub const MAX_TIMEOUT_MS: u64 = 5_000;
 const MAX_SCRIPT: usize = 16_384;
+const MAX_STDOUT: usize = 4_096;
 const SANDBOX: &str = include_str!("../studio/code_sandbox.py");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,7 +248,12 @@ pub fn apply_code(
     );
     output.insert("duration_ms".into(), json!(response.duration_ms));
     if let Some(stdout) = response.stdout.filter(|text| !text.is_empty()) {
-        output.insert("stdout".into(), Value::String(redact_summary(&stdout)));
+        output.insert(
+            "stdout".into(),
+            Value::String(crate::workflow_resilience::redact_reply(
+                &stdout, MAX_STDOUT,
+            )),
+        );
     }
     let encoded = serde_json::to_string(&output).unwrap_or_default();
     if contains_secret_material(&encoded) {
@@ -275,10 +281,10 @@ fn write_plan(output: &mut Payload, binding: &CodeBinding, node_id: &str) -> Res
 
 fn preview_script(script: &str) -> String {
     let compact = script.split_whitespace().collect::<Vec<_>>().join(" ");
-    if compact.len() <= 96 {
+    if compact.chars().count() <= 96 {
         compact
     } else {
-        format!("{}…", &compact[..96])
+        format!("{}…", compact.chars().take(96).collect::<String>())
     }
 }
 
@@ -299,7 +305,9 @@ fn run_or_error(
         Ok(reply) => CodeTestResponse {
             ok: reply.ok,
             result: reply.result.map(redact_value),
-            stdout: reply.stdout.map(|text| redact_summary(&text)),
+            stdout: reply
+                .stdout
+                .map(|text| crate::workflow_resilience::redact_reply(&text, MAX_STDOUT)),
             duration_ms: reply
                 .duration_ms
                 .unwrap_or_else(|| started.elapsed().as_millis() as u64),
@@ -375,25 +383,7 @@ fn safe_vars(vars: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 }
 
 fn redact_value(value: Value) -> Value {
-    match value {
-        Value::String(text) => Value::String(redact_summary(&text)),
-        Value::Array(items) => Value::Array(items.into_iter().map(redact_value).collect()),
-        Value::Object(map) => {
-            let mut next = Map::new();
-            for (key, item) in map {
-                if matches!(
-                    key.to_ascii_lowercase().as_str(),
-                    "api_key" | "secret" | "token" | "password" | "authorization"
-                ) {
-                    next.insert(key, Value::String("[redacted]".into()));
-                } else {
-                    next.insert(key, redact_value(item));
-                }
-            }
-            Value::Object(next)
-        }
-        other => other,
-    }
+    crate::workflow_resilience::redact_output(value)
 }
 
 pub fn data_pipeline_template() -> crate::workflow_resilience::WorkflowTemplate {
@@ -467,5 +457,14 @@ mod tests {
         assert!(validate_script("result = eval('1')", 2_000).is_err());
         assert!(validate_script("result = ().__class__", 2_000).is_err());
         assert!(validate_script("open('x')\nresult = 1", 2_000).is_err());
+    }
+
+    #[test]
+    fn a_script_preview_is_cut_between_characters() {
+        let script = format!("result = 'x{}'", "\u{e1}".repeat(120));
+        let preview = preview_script(&script);
+        assert!(preview.ends_with('\u{2026}'));
+        assert_eq!(preview.chars().count(), 97);
+        assert_eq!(preview_script("result = 1"), "result = 1");
     }
 }

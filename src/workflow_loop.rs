@@ -9,7 +9,7 @@ use crate::workflow_router::RouterBinding;
 use crate::workspace_vars::interpolate;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -302,7 +302,7 @@ impl SqliteStore {
         }
         let vars = self.vars_for_workflow(&view.workflow_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
-        match apply_loop(&binding, &vars, &scoped, dry_run) {
+        match apply_scoped_loop(&binding, &vars, &claim.input, &scoped, dry_run) {
             Ok(output) => {
                 self.record_loop_progress(claim.run_id, &claim.node.id, &output, now)?;
                 self.finish(claim, &output, now)
@@ -335,6 +335,20 @@ pub fn apply_loop(
     input: &Payload,
     planned: bool,
 ) -> Result<Payload> {
+    apply_scoped_loop(binding, vars, input, input, planned)
+}
+
+/// Runs the loop with the run's other outputs in reach of its expressions
+/// (`input`), and writes its result onto what the step was actually given
+/// (`base`). The scope is context the loop reads; written into the output it
+/// would be stored with every step and grow with every run.
+pub fn apply_scoped_loop(
+    binding: &LoopBinding,
+    vars: &BTreeMap<String, String>,
+    base: &Payload,
+    input: &Payload,
+    planned: bool,
+) -> Result<Payload> {
     binding.validate()?;
     let items = resolve_items(binding, input)?;
     let items_total = items.len();
@@ -360,7 +374,7 @@ pub fn apply_loop(
                 .unwrap_or_else(|| "loop item failed".into()),
         ));
     }
-    write_output(input, binding, items_total, truncated, results, planned)
+    write_output(base, binding, items_total, truncated, results, planned)
 }
 
 pub fn item_payload(
@@ -626,25 +640,7 @@ fn write_output(
 }
 
 fn redact_value(value: Value) -> Value {
-    match value {
-        Value::String(text) => Value::String(redact_summary(&text)),
-        Value::Array(items) => Value::Array(items.into_iter().map(redact_value).collect()),
-        Value::Object(map) => {
-            let mut next = Map::new();
-            for (key, item) in map {
-                if matches!(
-                    key.to_ascii_lowercase().as_str(),
-                    "api_key" | "secret" | "token" | "password" | "authorization"
-                ) {
-                    next.insert(key, Value::String("[redacted]".into()));
-                } else {
-                    next.insert(key, redact_value(item));
-                }
-            }
-            Value::Object(next)
-        }
-        other => other,
-    }
+    crate::workflow_resilience::redact_output(value)
 }
 
 pub fn classifier_template() -> crate::workflow_resilience::WorkflowTemplate {

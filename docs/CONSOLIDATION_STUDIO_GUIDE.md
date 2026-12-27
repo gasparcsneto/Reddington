@@ -1201,7 +1201,7 @@ The converter was written from the shape of exported files and checked against e
 | `0-30/10 6 * * *` | 06:00, 06:10, 06:20, 06:30 |
 | `0 0 1,15 * *` | midnight on the 1st and the 15th |
 
-Sunday is `0` or `7`. Month and weekday names are not read. Times are UTC. When both the day of the month and the weekday are given, both must match.
+Sunday is `0` or `7`. Month and weekday names are not read. Times are UTC. When both the day of the month and the weekday name values, either one matching is enough, as in cron (`0 9 13 * 5` is the 13th and every Friday). `*/N` counts from the field's first value, so `*/2` in the day field is the 1st, 3rd, 5th and so on.
 
 ## Phase 62 functions in templates
 
@@ -1248,3 +1248,18 @@ Rules worth knowing:
 
 `GET /api/expressions/functions` returns the list the picker shows.
 
+
+## Phase 63 fixes from the review of the whole codebase, part 1: the runtime
+
+Every file under `src/`, `web/`, `integrations/` and `studio/` was read for defects. This part fixes the runtime ones: what crashed the server, cut or lost data, ran a step twice, or reported a result it did not have. `CHANGELOG.md` lists each fix. What changes for someone using the Studio:
+
+- **Long answers arrive whole.** Router, crew, compare, Arena and agent answers, code results, loop items and human-input values are no longer cut at 240 characters. The limits are now 8,192 characters for a router, compare, Arena or agent answer and 2,000 for one crew turn.
+- **A step sees its own run only.** `{{node_id.field}}` at run time reads what that node produced in this run. A node that has not run yet in this run reads as missing (the token stays in the text), where it used to be filled from an earlier run. The **Map Data** preview still shows the latest output of any run, so a field can be picked before the workflow has run again.
+- **Cron.** `*/N` counts from the field's first value. When both the day of the month and the weekday name values, either one matching fires the schedule, as in cron. This is a change: until now both had to match. A schedule that can never fire (`0 0 31 2 *`) can be saved in a workflow, and is refused with `cron expression has no upcoming fire time` when its trigger is registered.
+- **Published APIs.** A caller of `POST /v1/chat/completions` must read the status: `504` with `error.code = "run_unfinished"` means the run is still going (its id is in `reddington_run_id`; read it later from `GET /api/runs/{id}`), and `502` with `run_failed` means it ended without succeeding. `POST /api/run/{slug}` answers `202` with `output: null` for a run that is still going.
+- **Workflow tests.** `contains` and `not_contains` now search everything the run produced and nothing of the test's own input. A test that only passed because the needle was in its input will now fail, and that is the correct result; since the publish gate relies on these tests, run each suite once after upgrading.
+- **Guardrail.** A pattern that cannot be run to the end of a long text now fails the step (`invalid_output`) where it used to let the rest of the text through unchecked. Prefer patterns without a leading `.*`.
+- **Costs.** Totals no longer count one model call once per downstream node, so the figures in Analytics drop to what was actually spent. `month_cost_usd` is the spend of runs started in the current calendar month (UTC), and the monthly budget is measured against it.
+- **Dead-letter queue and approvals.** A deleted entry stays deleted. Cancelling a run closes its open approval requests, and the inbox shows the step as the run will execute it.
+
+Not changed in this part, and still open: the security findings (code-node sandbox, file tools and links, redirects carrying credentials, the Docker ports), the editor findings, and the smaller ones. They are fixed in the parts that follow.

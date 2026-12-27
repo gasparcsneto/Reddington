@@ -11,6 +11,32 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TITLE: usize = 120;
 pub const MAX_CONTENT: usize = 16_384;
+
+/// An answer as the store takes it: line ends normalised, other control
+/// characters dropped, credential-shaped words replaced, cut to fit.
+fn storable_reply(reply: &str) -> String {
+    const CUT: &str = "\n\n[reply cut to fit]";
+    let plain: String = reply
+        .replace("\r\n", "\n")
+        .chars()
+        .map(|ch| if ch == '\r' { '\n' } else { ch })
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+        .collect();
+    // Not trimmed: the stored reply is the text that was streamed, to the letter.
+    let mut text = crate::workspace_knowledge::redact_secrets(&plain);
+    if text.len() > MAX_CONTENT {
+        let mut end = MAX_CONTENT - CUT.len();
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str(CUT);
+    }
+    if text.trim().is_empty() {
+        return "(empty reply)".into();
+    }
+    text
+}
 const MAX_LIST: usize = 200;
 const MAX_QUERY: usize = 80;
 const UNTITLED: &str = "Untitled thread";
@@ -463,6 +489,20 @@ impl SqliteStore {
         self.insert_chat_message_scrubbed(session_id, insert)
     }
 
+    /// Stores what a model or a workflow answered. A person's message that
+    /// cannot be stored is refused before anything runs; an answer that has
+    /// already been produced is made storable instead, for refusing it here
+    /// would throw the answer away after it was paid for.
+    pub fn insert_chat_reply(
+        &mut self,
+        session_id: &str,
+        mut insert: ChatMessageInsert,
+    ) -> Result<ChatMessage> {
+        insert.role = "assistant".into();
+        insert.content = storable_reply(&insert.content);
+        self.insert_chat_message_scrubbed(session_id, insert)
+    }
+
     /// Stores a message whose text was already scrubbed of credential-shaped
     /// strings (`crate::harness::scrub`), so the broad substring test that
     /// refuses a person's message is not applied to it.
@@ -536,11 +576,20 @@ impl SqliteStore {
         if count != 1 {
             return Ok(());
         }
-        let mut title: String = content.chars().take(48).collect();
-        if title.trim().is_empty() {
-            title = UNTITLED.into();
+        // A title is one line: a message's first line break would make a
+        // title that no later edit of the session could keep.
+        let mut title: String = content
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(48)
+            .collect();
+        while title.len() > MAX_TITLE {
+            title.pop();
         }
-        if contains_secret_material(&title) {
+        if title.trim().is_empty() || contains_secret_material(&title) {
             title = UNTITLED.into();
         }
         let now = now_ms().max(session.updated_at);
@@ -565,7 +614,12 @@ impl SqliteStore {
         let now = now_ms();
         let tx = self.write()?;
         let id = new_id(&tx, "chat")?;
-        let title = format!("{} (fork)", source.title);
+        // Cut to fit in bytes, as the title check counts them.
+        let mut stem = source.title.clone();
+        while stem.len() + " (fork)".len() > MAX_TITLE {
+            stem.pop();
+        }
+        let title = format!("{} (fork)", stem.trim_end());
         tx.execute(
             "INSERT INTO chat_sessions(
                 id, workspace_id, title, mode, workflow_id, provider_id, model_id, pinned,
@@ -727,4 +781,28 @@ pub fn workflow_input_from_message(content: &str, attachments: &Value) -> Payloa
         input.insert("attachments".into(), attachments.clone());
     }
     input
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_is_made_storable_instead_of_refused() {
+        let long = "resposta ".repeat(4_000);
+        let stored = storable_reply(&long);
+        assert!(stored.len() <= MAX_CONTENT);
+        assert!(stored.ends_with("[reply cut to fit]"));
+        assert!(valid_text(&stored, MAX_CONTENT, true));
+
+        let windows = storable_reply("line one\r\nline two\rline three\u{7} ");
+        assert_eq!(windows, "line one\nline two\nline three ");
+
+        let header = storable_reply("Send the header Authorization: Bearer abc123 with it.\nDone.");
+        assert!(!contains_secret_material(&header));
+        assert!(header.contains("Done."));
+        assert!(!header.contains("abc123"));
+
+        assert_eq!(storable_reply("  \r\n "), "(empty reply)");
+    }
 }

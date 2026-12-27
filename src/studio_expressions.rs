@@ -70,9 +70,20 @@ pub struct UpstreamFields {
 }
 
 impl SqliteStore {
+    /// What a running step's expressions may read: the run's own trigger
+    /// input and the outputs of its own steps, under the revision the run is
+    /// pinned to. Nothing comes from another run: a node that has produced
+    /// nothing in this run reads as missing, never as what it produced for
+    /// someone else last time.
     pub fn scoped_input_for_run(&self, run_id: i64, input: &Payload) -> Payload {
         match self.run(run_id) {
-            Ok(view) => self.enrich_expression_input(&view.workflow_id, Some(run_id), input),
+            Ok(view) => self.scope(
+                &view.workflow_id,
+                Some(view.revision),
+                Some(run_id),
+                input,
+                false,
+            ),
             Err(_) => input.clone(),
         }
     }
@@ -96,14 +107,28 @@ impl SqliteStore {
             .optional()?)
     }
 
+    /// The scope the editor previews an expression in: as at run time, and
+    /// where a node has no output in the run looked at, its latest output
+    /// from any run, so that a field can be picked before the workflow ran.
     pub fn enrich_expression_input(
         &self,
         workflow_id: &str,
         run_id: Option<i64>,
         input: &Payload,
     ) -> Payload {
+        self.scope(workflow_id, None, run_id, input, true)
+    }
+
+    fn scope(
+        &self,
+        workflow_id: &str,
+        revision: Option<i64>,
+        run_id: Option<i64>,
+        input: &Payload,
+        from_earlier_runs: bool,
+    ) -> Payload {
         let mut scoped = input.clone();
-        let workflow = WorkflowStore::revision(self, workflow_id, None)
+        let workflow = WorkflowStore::revision(self, workflow_id, revision)
             .ok()
             .map(|revision| revision.workflow);
         if !scoped.contains_key("trigger") {
@@ -139,7 +164,7 @@ impl SqliteStore {
                 }
             }
         }
-        if let Some(workflow) = workflow {
+        if let Some(workflow) = workflow.filter(|_| from_earlier_runs) {
             for node in workflow.nodes {
                 if nodes.contains_key(&node.id) {
                     continue;

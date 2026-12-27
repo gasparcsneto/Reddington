@@ -57,6 +57,9 @@ pub struct AnalyticsCosts {
     pub completion_tokens: u64,
     pub total_tokens: u64,
     pub estimated_cost_usd: f64,
+    /// Spend of runs started in the current calendar month (UTC): what the
+    /// monthly limit is measured against.
+    pub month_cost_usd: f64,
     pub local_zero_cost_runs: u64,
     pub by_provider: Vec<CostBreakdown>,
     pub by_model_class: Vec<CostBreakdown>,
@@ -363,6 +366,8 @@ impl SqliteStore {
         let mut prompt_tokens = 0_u64;
         let mut completion_tokens = 0_u64;
         let mut estimated_cost_usd = 0.0;
+        let mut month_cost_usd = 0.0;
+        let month_start = crate::datetime::month_start_ms(crate::studio_audit::now_ms());
         let mut by_provider: BTreeMap<String, CostAccum> = BTreeMap::new();
         let mut by_model_class: BTreeMap<String, CostAccum> = BTreeMap::new();
         let mut by_locality: BTreeMap<String, CostAccum> = BTreeMap::new();
@@ -374,7 +379,7 @@ impl SqliteStore {
         {
             let mut statement = self.connection.prepare(
                 "SELECT t.run_id, t.provider_id, t.model_class, t.prompt_tokens, t.completion_tokens,
-                        t.estimated_cost_usd, p.locality, p.classification
+                        t.estimated_cost_usd, p.locality, p.classification, r.created_ms
                  FROM workflow_node_telemetry t
                  JOIN runs r ON r.id = t.run_id
                  JOIN workflows w ON w.id = r.workflow_id
@@ -391,6 +396,7 @@ impl SqliteStore {
                     row.get::<_, f64>(5).unwrap_or(0.0),
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, i64>(8)?,
                 ))
             })?;
             for row in rows {
@@ -403,10 +409,14 @@ impl SqliteStore {
                     cost,
                     locality,
                     classification,
+                    created_ms,
                 ) = row?;
                 prompt_tokens += prompt as u64;
                 completion_tokens += completion as u64;
                 estimated_cost_usd += cost;
+                if created_ms >= month_start {
+                    month_cost_usd += cost;
+                }
                 if let Some(provider_id) = provider_id {
                     add_accum(
                         &mut by_provider,
@@ -446,14 +456,16 @@ impl SqliteStore {
             }
         }
         let local_zero_cost_runs = local_runs.difference(&paid_runs).count() as u64;
+        // A monthly limit is measured against this month's spend, not against
+        // everything the workspace ever spent.
         let budget_used_pct = if budget.monthly_limit_usd > 0.0 {
-            (estimated_cost_usd / budget.monthly_limit_usd) * 100.0
+            (month_cost_usd / budget.monthly_limit_usd) * 100.0
         } else {
             0.0
         };
         let budget_status = if budget.monthly_limit_usd <= 0.0 {
             "ok"
-        } else if estimated_cost_usd >= budget.monthly_limit_usd {
+        } else if month_cost_usd >= budget.monthly_limit_usd {
             "exceeded"
         } else if budget_used_pct >= budget.warn_at_pct {
             "warn"
@@ -466,6 +478,7 @@ impl SqliteStore {
             completion_tokens,
             total_tokens: prompt_tokens + completion_tokens,
             estimated_cost_usd,
+            month_cost_usd,
             local_zero_cost_runs,
             by_provider: into_breakdown(by_provider),
             by_model_class: into_breakdown(by_model_class),

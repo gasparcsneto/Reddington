@@ -110,6 +110,13 @@ fn days_in_month(year: i64, month: u32) -> u32 {
     }
 }
 
+/// The first millisecond of the calendar month, in UTC, that `now_ms` is in.
+pub fn month_start_ms(now_ms: i64) -> i64 {
+    const DAY_MS: i64 = 86_400_000;
+    let (year, month, _) = civil_from_days(now_ms.div_euclid(DAY_MS));
+    days_from_civil(year, month, 1) * DAY_MS
+}
+
 /// Days since 1970-01-01 of a date in the proleptic Gregorian calendar.
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };

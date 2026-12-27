@@ -227,6 +227,44 @@ pub fn redact_summary(value: &str) -> String {
     trimmed.chars().take(MAX_SUMMARY).collect()
 }
 
+/// Text a node hands on to the next one: whole, up to `most` characters, with
+/// what looks like a credential replaced. `redact_summary` is for one-line
+/// summaries and cuts at 240 characters, so a reply must not go through it.
+pub fn redact_reply(value: &str, most: usize) -> String {
+    crate::workspace_knowledge::redact_secrets(value.trim())
+        .chars()
+        .take(most)
+        .collect()
+}
+
+/// A value a node hands on: every text in it kept whole unless it looks like
+/// a credential, and the fields named after one replaced.
+pub fn redact_output(value: Value) -> Value {
+    match value {
+        Value::String(text) if contains_secret_material(&text) => {
+            Value::String(crate::workspace_knowledge::redact_secrets(&text))
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(redact_output).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, item)| {
+                    let named = matches!(
+                        key.to_ascii_lowercase().as_str(),
+                        "api_key" | "secret" | "token" | "password" | "authorization"
+                    );
+                    let item = if named {
+                        Value::String("[redacted]".into())
+                    } else {
+                        redact_output(item)
+                    };
+                    (key, item)
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 fn summarize_payload(payload: &Payload) -> String {
     let encoded = serde_json::to_string(payload).unwrap_or_default();
     redact_summary(&encoded)
@@ -344,8 +382,12 @@ pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) ->
         let decoded = output
             .as_deref()
             .and_then(|value| decode::<Payload>(value).ok());
+        // Only a node that calls a model has a provider and a cost. A node
+        // further down merely carries the reply along in its payload, and
+        // must not be charged for it again.
+        let calls_model = crate::run_token_relay::streams(node.kind);
         let (mut provider_id, model_class) = node_provider(node);
-        if provider_id.is_none() {
+        if provider_id.is_none() && calls_model {
             provider_id = decoded.as_ref().and_then(|payload| {
                 payload
                     .get("model_provider")
@@ -362,11 +404,14 @@ pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) ->
              ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
              ON CONFLICT(run_id,node_id) DO UPDATE SET
                 kind=excluded.kind, status=excluded.status, attempts=excluded.attempts,
-                retry_count=excluded.retry_count, duration_ms=excluded.duration_ms,
+                retry_count=excluded.retry_count,
+                duration_ms=CASE WHEN workflow_node_telemetry.finished_ms IS NULL
+                    THEN excluded.duration_ms ELSE workflow_node_telemetry.duration_ms END,
                 provider_id=excluded.provider_id, model_class=excluded.model_class,
                 permission_decision=excluded.permission_decision, error_summary=excluded.error_summary,
                 output_summary=excluded.output_summary, on_error=excluded.on_error,
-                routed_port=excluded.routed_port, finished_ms=excluded.finished_ms",
+                routed_port=excluded.routed_port,
+                finished_ms=COALESCE(workflow_node_telemetry.finished_ms, excluded.finished_ms)",
             params![
                 run,
                 node_id,
@@ -400,8 +445,10 @@ pub(crate) fn refresh_run_telemetry(tx: &Transaction<'_>, run: i64, now: i64) ->
             run,
             &node_id,
             provider_id.as_deref(),
-            output.as_deref(),
-            prompt_hint,
+            output
+                .as_deref()
+                .filter(|_| calls_model && status != "skipped"),
+            prompt_hint.filter(|_| calls_model && status != "skipped"),
         )?;
     }
     crate::studio_budget::account_run(tx, run)?;

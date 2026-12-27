@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 /// scope's only while it still holds that value: when the transform wrote its
 /// own result under a name that happens to be a node id (an `output_field`
 /// named after the node, say), the result stays.
-fn strip_expression_scope(output: &mut Payload, original: &Payload, scoped: &Payload) {
+pub(crate) fn strip_expression_scope(output: &mut Payload, original: &Payload, scoped: &Payload) {
     output.remove("$node");
     if !original.contains_key("trigger") && output.get("trigger") == scoped.get("trigger") {
         output.remove("trigger");
@@ -1023,6 +1023,42 @@ pub fn apply_transform(
     vars: &BTreeMap<String, String>,
     input: &Payload,
 ) -> Result<Payload> {
+    let output = transform(binding, vars, input)?;
+    check_output(&output)?;
+    Ok(output)
+}
+
+/// Transforms a step's input with the run's other outputs in reach of its
+/// expressions. `scoped` is `original` plus that scope; the scope is taken
+/// out again before the result is measured, for it is context the step read,
+/// not something it produced, and can be several times the size of the result.
+pub fn apply_scoped_transform(
+    binding: &TransformBinding,
+    vars: &BTreeMap<String, String>,
+    original: &Payload,
+    scoped: &Payload,
+) -> Result<Payload> {
+    let mut output = transform(binding, vars, scoped)?;
+    strip_expression_scope(&mut output, original, scoped);
+    check_output(&output)?;
+    Ok(output)
+}
+
+fn check_output(output: &Payload) -> Result<()> {
+    let encoded = serde_json::to_string(output).unwrap_or_default();
+    if contains_secret_material(&encoded) {
+        return Err(Error::Invalid(
+            "transform output cannot include secret material".into(),
+        ));
+    }
+    crate::model::validate_payload(output)
+}
+
+fn transform(
+    binding: &TransformBinding,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+) -> Result<Payload> {
     binding.validate()?;
     let mut output = input.clone();
     match binding.operation {
@@ -1187,13 +1223,6 @@ pub fn apply_transform(
         "transform_operation".into(),
         json!(binding.operation.as_str()),
     );
-    let encoded = serde_json::to_string(&output).unwrap_or_default();
-    if contains_secret_material(&encoded) {
-        return Err(Error::Invalid(
-            "transform output cannot include secret material".into(),
-        ));
-    }
-    crate::model::validate_payload(&output)?;
     Ok(output)
 }
 
@@ -1215,9 +1244,8 @@ impl SqliteStore {
             })?;
         let vars = self.vars_for_workflow(&view.workflow_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
-        match apply_transform(binding, &vars, &scoped) {
+        match apply_scoped_transform(binding, &vars, &claim.input, &scoped) {
             Ok(mut output) => {
-                strip_expression_scope(&mut output, &claim.input, &scoped);
                 if dry_run {
                     output.insert("planned".into(), Value::Bool(true));
                 } else if binding.operation == TransformOp::StopError {
@@ -1257,8 +1285,7 @@ pub fn planned_transform(
         .ok_or_else(|| Error::Invalid("transform nodes require a transform binding".into()))?;
     let vars = store.vars_for_workflow(workflow_id)?;
     let scoped = store.scoped_input_for_workflow(workflow_id, &input);
-    let mut output = apply_transform(binding, &vars, &scoped)?;
-    strip_expression_scope(&mut output, &input, &scoped);
+    let mut output = apply_scoped_transform(binding, &vars, &input, &scoped)?;
     output.insert("planned".into(), Value::Bool(true));
     output.insert("node_id".into(), Value::String(node.id.clone()));
     crate::model::validate_payload(&output)?;

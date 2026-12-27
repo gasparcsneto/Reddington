@@ -110,6 +110,9 @@ CREATE INDEX profile_memory_expiry ON profile_memory(expires_ms,profile,key)
 PRAGMA user_version=10;
 ";
 
+/// How far ahead a running step's lease is kept while its worker reports in.
+pub const LEASE_RENEW_MS: i64 = 20_000;
+
 pub struct SqliteStore {
     pub(crate) connection: Connection,
     pub(crate) files_root: PathBuf,
@@ -382,6 +385,38 @@ impl SqliteStore {
             announces_streams: false,
             step_spend: None,
         })
+    }
+
+    /// Keeps the lease of a step that is still running. The lease handed out
+    /// at the claim covers a step's usual time; a model that streams for
+    /// longer is still the same attempt by the same worker, and must not be
+    /// handed out again while that worker reports in. Does nothing, and says
+    /// so, once the lease is lost.
+    pub fn renew_step_lease(
+        &mut self,
+        run_id: i64,
+        node_id: &str,
+        epoch: i64,
+        worker: &str,
+        now: i64,
+    ) -> Result<bool> {
+        let renewed = self.connection.execute(
+            "UPDATE steps SET deadline_ms=MAX(deadline_ms, ?5 + ?6)
+             WHERE run_id=?1 AND node_id=?2 AND epoch=?3 AND worker=?4
+               AND state='leased' AND deadline_ms>?5",
+            params![run_id, node_id, epoch, worker, now, LEASE_RENEW_MS],
+        )?;
+        Ok(renewed > 0)
+    }
+
+    /// Called for the store a panicking call left behind: rolls back whatever
+    /// that call had open and forgets what it had set for itself.
+    pub fn settle_after_panic(&mut self) {
+        if !self.connection.is_autocommit() {
+            let _ = self.connection.execute_batch("ROLLBACK");
+        }
+        self.audit_actor = None;
+        self.step_spend = None;
     }
 
     pub(crate) fn write(&mut self) -> Result<Transaction<'_>> {
@@ -820,6 +855,7 @@ impl ExecutionQueue for SqliteStore {
         )?;
         workflow_wait::cancel_pending(&tx, id)?;
         crate::workflow_human_input::cancel_pending(&tx, id)?;
+        crate::approvals_inbox::void_gates(&tx, id, now)?;
         crate::workflow_subworkflow::cancel_children(&tx, id, now)?;
         event(&tx, id, None, "run.cancelled", now)?;
         tx.commit()?;
@@ -1205,8 +1241,20 @@ impl ExecutionQueue for SqliteStore {
         clock: &dyn Fn() -> i64,
     ) -> Result<()> {
         let mut validated = output.clone();
-        crate::workflow_output_schema::attach(&claim.node, &mut validated)?;
-        validate_payload(&validated)?;
+        let checked = crate::workflow_output_schema::attach(&claim.node, &mut validated)
+            .and_then(|()| validate_payload(&validated));
+        if let Err(error) = checked {
+            // An output that cannot be stored is this step's failure, settled
+            // now and under the same lease. Left unsettled, the lease would
+            // run out and the step would run again, its model call and its
+            // tools included, only to end the same way.
+            return self.fail_with_reason(
+                claim,
+                Failure::InvalidOutput,
+                &error.to_string(),
+                clock(),
+            );
+        }
         let output = &validated;
         let spend = self.step_spend_for(claim);
         let tx = self.write()?;
