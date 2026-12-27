@@ -262,3 +262,4 @@ jobs:
         run: |
           python3 tests/studio_release_e2e.py
           python3 tests/studio_phase94_multi_selection_smoke.py
+          python3 tests/studio_phase109_drag_mapping_smoke.py

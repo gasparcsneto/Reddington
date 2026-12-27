@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Drag expression mapping tokens into node fields (Phase 109)
+- The existing Map Data picker now allows real drag-and-drop of upstream, variable, input and clock tokens onto visible supported fields; a same-field drop replaces the saved selection, a different-field drop appends. Click mapping and function controls remain available. Only picker-originated tokens for the current editor context are accepted, not preview values or external custom drags. Whole-node catalog previews use the existing secret-shaped value mask. No runtime, schema or dependency change.
+
 ### Date differences on an explicit calendar (Phase 108)
 - `date_diff` counts whole calendar months and years on the supplied named zone, including changes of UTC offset, using the same calendar movement as `date_add`. No zone and fixed offsets keep their previous semantics; seconds through weeks remain elapsed durations. The editor exposes the zone for date differences, and the converter retains a known n8n workflow zone for calendar differences only. No schema, migration or dependency change.
 
