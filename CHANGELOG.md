@@ -37,6 +37,13 @@ Each phase landed as one pull request with its own smoke test in
 - A provider for all AI nodes can be chosen: the select in **Explorer → Integrations → Convert an n8n workflow**, or `model_provider_id` in `POST /api/integrations/n8n/convert`.
 - Other AI nodes stay placeholders. Converter only: no runtime, schema or SQLite change.
 
+### A keep time for run data (Phase 100)
+- `REDDINGTON_RETAIN_RUN_DAYS` (1 to 3650, off by default): that many days after a run ended, its input, the outputs and failures of its steps and the copies other tables kept of them are removed, on the janitor's timer. Until now they were kept for ever.
+- The run stays listed with its state, times, steps, token counts and cost, carries a `run.expired` event and `expired_ms` in `GET /api/runs/{id}`, and is shown as `data removed` in the Studio. Budgets and analytics do not change.
+- A replay of such a run, and a request that reuses its idempotency key, are refused with 409 and the reason. Runs that have not ended are never touched.
+- `protection.retention` in `/api/system/health` and the audit entry of a retention pass gain `run_days`.
+- No schema or SQLite change. Phases from 100 on are a second line of work running beside Phases 85 and later.
+
 ### Date functions of expressions in a time zone (Phase 83)
 - New expression function `date_in: "zone"`: the same moment on the clock of a time zone or offset (`{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`). `date_add` takes a zone as a third value and then keeps the time of day on that zone's clock across a change of clock. 34 functions.
 - The n8n converter writes `date_in` with the n8n workflow's time zone after every `$now`, where this system knows the zone. Before, a converted `$now` was always UTC.

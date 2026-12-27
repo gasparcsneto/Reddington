@@ -1,5 +1,5 @@
 //! Opt-in keep times for history the Studio would otherwise keep for ever:
-//! chat threads, traces of what ran, and the audit log.
+//! chat threads, traces of what ran, the audit log, and what runs carried.
 //!
 //! Nothing here is on unless the operator sets a keep time. With none set,
 //! `purge_history` deletes nothing and the Studio remembers everything, as
@@ -11,8 +11,10 @@
 //!
 //! - pinned chat threads, which the user asked to keep;
 //! - dead-letter entries still open, which wait for someone to act;
-//! - runs and their step outputs, which replay, run diff and dead-letter
-//!   replay read. They have no keep time yet.
+//! - runs that have not ended.
+//!
+//! A run past its keep time is not removed like the rest: it keeps its row
+//! and loses its input and outputs. `crate::run_expiry` says what goes.
 //!
 //! Every pass that removes something writes one audit entry per workspace
 //! with the counts, in the same transaction as the deletes: either both
@@ -37,6 +39,8 @@ pub struct Policy {
     pub trace_ms: Option<i64>,
     /// Audit events.
     pub audit_ms: Option<i64>,
+    /// The input and outputs of runs, by when the run ended.
+    pub run_ms: Option<i64>,
 }
 
 impl Policy {
@@ -46,11 +50,21 @@ impl Policy {
             chat_ms: ms(chat),
             trace_ms: ms(trace),
             audit_ms: ms(audit),
+            run_ms: None,
         }
     }
 
+    /// The same policy with a keep time for what runs carried.
+    pub fn with_run_days(mut self, days: Option<u64>) -> Self {
+        self.run_ms = days.map(|days| days as i64 * DAY_MS);
+        self
+    }
+
     pub fn is_off(&self) -> bool {
-        self.chat_ms.is_none() && self.trace_ms.is_none() && self.audit_ms.is_none()
+        self.chat_ms.is_none()
+            && self.trace_ms.is_none()
+            && self.audit_ms.is_none()
+            && self.run_ms.is_none()
     }
 
     /// The policy as shown in `/api/system/health`: days, or `null` for "kept for ever".
@@ -60,6 +74,7 @@ impl Policy {
             "chat_days": days(self.chat_ms),
             "trace_days": days(self.trace_ms),
             "audit_days": days(self.audit_ms),
+            "run_days": days(self.run_ms),
         })
     }
 }
@@ -217,7 +232,11 @@ impl SqliteStore {
         let _ = self
             .connection
             .pragma_update(None, "secure_delete", previous);
-        let purged = outcome?;
+        let (purged, progress) = outcome?;
+        // Committed: the next pass starts where this one ended.
+        if let Some(progress) = progress {
+            self.run_expiry = progress;
+        }
         if purged.total() > 0 {
             // Best effort: a reader in another process can keep the log from being emptied now.
             let _ = self
@@ -232,7 +251,7 @@ impl SqliteStore {
         now: i64,
         policy: &Policy,
         batch: usize,
-    ) -> Result<Purged> {
+    ) -> Result<(Purged, Option<crate::run_expiry::Progress>)> {
         let mut purged = Purged::default();
         // workspace -> table -> rows
         let mut by_workspace: BTreeMap<String, BTreeMap<&'static str, usize>> = BTreeMap::new();
@@ -311,6 +330,27 @@ impl SqliteStore {
                     .or_default() += rows;
             }
         }
+        // Runs keep their row: what a pass counts for them is runs whose
+        // content it removed.
+        let mut progress = None;
+        if let Some(keep) = policy.run_ms {
+            let pass = crate::run_expiry::expire(
+                &self.connection,
+                self.run_expiry,
+                now,
+                now - keep,
+                batch,
+            )?;
+            for workspace in pass.workspaces {
+                *purged.rows.entry("runs").or_default() += 1;
+                *by_workspace
+                    .entry(known_workspace(workspace))
+                    .or_default()
+                    .entry("runs")
+                    .or_default() += 1;
+            }
+            progress = Some(pass.next);
+        }
         for (workspace, rows) in by_workspace {
             let total: usize = rows.values().sum();
             self.record_audit(
@@ -330,6 +370,6 @@ impl SqliteStore {
                 now,
             )?;
         }
-        Ok(purged)
+        Ok((purged, progress))
     }
 }

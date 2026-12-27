@@ -121,7 +121,7 @@ def main():
                     assert time.monotonic() < deadline, "the janitor is not running"
                     time.sleep(0.2)
                 state = protection(base)
-                assert state["retention"] == {"chat_days": None, "trace_days": None, "audit_days": None}, state["retention"]
+                assert state["retention"] == {"chat_days": None, "trace_days": None, "audit_days": None, "run_days": None}, state["retention"]
                 assert state["counters"]["history_rows_purged"] == 0, state["counters"]
             assert counts(database) == seeded, (counts(database), seeded)
             assert in_files(database, "PRIVATE-old")
@@ -161,14 +161,14 @@ def main():
                 assert removed["chat_sessions"] == 1 and removed["chat_messages"] == 1 and removed["dlq_entries"] == 1, removed
                 assert removed["run_agent_steps"] == 2 and removed["channel_messages"] == 2, removed
                 assert removed["audit_events"] == 2, removed
-                assert metadata["policy"] == {"chat_days": 30, "trace_days": 30, "audit_days": 30}, metadata
+                assert metadata["policy"] == {"chat_days": 30, "trace_days": 30, "audit_days": 30, "run_days": None}, metadata
                 assert entry["actor"] == "system" and entry["action"] == "delete", entry
                 assert "PRIVATE" not in json.dumps(audit)
                 # The entry made before any keep time was set is recent, and is still there.
                 assert any(event["entity_type"] == "variable" for event in audit), audit
 
                 state = protection(base)
-                assert state["retention"] == {"chat_days": 30, "trace_days": 30, "audit_days": 30}, state["retention"]
+                assert state["retention"] == {"chat_days": 30, "trace_days": 30, "audit_days": 30, "run_days": None}, state["retention"]
                 total = sum(removed.values())
                 assert state["counters"]["history_rows_purged"] >= total, (state["counters"], total)
                 assert state["counters"]["janitor_failures"] == 0, state["counters"]
