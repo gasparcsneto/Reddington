@@ -41,6 +41,8 @@ pub struct Limits {
     pub retain_audit_days: Option<u64>,
     /// Days the input and outputs of a run are kept after it ended. `None`: for ever.
     pub retain_run_days: Option<u64>,
+    /// How many ended runs keep their input and outputs: the ones that ended last. `None`: all.
+    pub retain_run_count: Option<u64>,
     /// Model tokens any one run may use. `None`: no instance ceiling.
     pub run_max_tokens: Option<u64>,
     /// Estimated model cost any one run may reach, in US cents. `None`: no instance ceiling.
@@ -68,6 +70,7 @@ impl Default for Limits {
             retain_trace_days: None,
             retain_audit_days: None,
             retain_run_days: None,
+            retain_run_count: None,
             run_max_tokens: None,
             run_max_cost_cents: None,
             run_max_steps: None,
@@ -93,6 +96,7 @@ pub const VARIABLES: &[(&str, u64, u64)] = &[
     ("REDDINGTON_RETAIN_TRACE_DAYS", 1, 3_650),
     ("REDDINGTON_RETAIN_AUDIT_DAYS", 1, 3_650),
     ("REDDINGTON_RETAIN_RUN_DAYS", 1, 3_650),
+    ("REDDINGTON_RETAIN_RUN_COUNT", 1, 10_000_000),
     // Ceilings for every run. Unset is no instance ceiling, which is the default.
     ("REDDINGTON_RUN_MAX_TOKENS", 1, 10_000_000_000),
     ("REDDINGTON_RUN_MAX_COST_CENTS", 1, 100_000_000),
@@ -136,6 +140,7 @@ impl Limits {
                 "REDDINGTON_RETAIN_TRACE_DAYS" => limits.retain_trace_days = Some(value),
                 "REDDINGTON_RETAIN_AUDIT_DAYS" => limits.retain_audit_days = Some(value),
                 "REDDINGTON_RETAIN_RUN_DAYS" => limits.retain_run_days = Some(value),
+                "REDDINGTON_RETAIN_RUN_COUNT" => limits.retain_run_count = Some(value),
                 "REDDINGTON_RUN_MAX_TOKENS" => limits.run_max_tokens = Some(value),
                 "REDDINGTON_RUN_MAX_COST_CENTS" => limits.run_max_cost_cents = Some(value),
                 "REDDINGTON_RUN_MAX_STEPS" => limits.run_max_steps = Some(value),
@@ -158,6 +163,7 @@ impl Limits {
             self.retain_audit_days,
         )
         .with_run_days(self.retain_run_days)
+        .with_run_count(self.retain_run_count)
     }
 
     /// The ceilings every run is under, whatever its workflow sets.
@@ -360,7 +366,7 @@ mod tests {
         assert_eq!(policy.run_ms, None);
         assert_eq!(
             policy.days(),
-            json!({"chat_days": 30, "trace_days": null, "audit_days": 365, "run_days": null})
+            json!({"chat_days": 30, "trace_days": null, "audit_days": 365, "run_days": null, "run_count": null})
         );
         // The keep time of run data is one more of them, off like the rest.
         let limits =
@@ -370,6 +376,23 @@ mod tests {
         assert!(!policy.is_off());
         assert_eq!(policy.run_ms, Some(14 * 86_400_000));
         assert_eq!(policy.days()["run_days"], json!(14));
+        assert_eq!(policy.run_count, None);
+        // So is the number of runs that keep theirs.
+        let counted = Limits::from_lookup(|name| {
+            (name == "REDDINGTON_RETAIN_RUN_COUNT").then(|| "500".into())
+        })
+        .unwrap()
+        .history_policy();
+        assert!(!counted.is_off());
+        assert_eq!((counted.run_ms, counted.run_count), (None, Some(500)));
+        assert_eq!(counted.days()["run_count"], json!(500));
+        for refused in ["0", "10000001", "many", "-1", "1.5"] {
+            let error = Limits::from_lookup(|name| {
+                (name == "REDDINGTON_RETAIN_RUN_COUNT").then(|| refused.into())
+            })
+            .unwrap_err();
+            assert!(error.contains("REDDINGTON_RETAIN_RUN_COUNT"), "{error}");
+        }
         assert_eq!(
             (policy.chat_ms, policy.trace_ms, policy.audit_ms),
             (None, None, None)
@@ -432,12 +455,12 @@ mod tests {
 
     #[test]
     fn every_variable_and_counter_has_a_name_in_the_snapshot() {
-        assert_eq!(VARIABLES.len(), 18);
+        assert_eq!(VARIABLES.len(), 19);
         assert_eq!(NAMES.len(), COUNTERS);
         count(Counter::JanitorPasses, 2);
         let snapshot = snapshot();
         // Every variable shows in the snapshot: resource limits, the four keep
-        // times, then the three run ceilings.
+        // times and the keep count, then the run ceilings.
         assert_eq!(
             snapshot["limits"].as_object().unwrap().len()
                 + snapshot["retention"].as_object().unwrap().len()

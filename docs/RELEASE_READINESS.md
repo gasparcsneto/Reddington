@@ -208,6 +208,21 @@ are not the result of a call carry `simulated: true`. Still open:
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of the run keep count (Phase 105)
+- The count is for the whole instance. There is no count per workflow or
+  per workspace, so one busy workflow can push the data of a quiet one out.
+- A run can lose its data minutes after it ended, if that many runs ended
+  after it. There is no minimum time a run's data is kept.
+- Rows stay: the count bounds the data runs carry, not the number of rows
+  in `runs`, `steps` and `events`.
+- Each janitor pass finds the oldest kept run by sorting the ended runs by
+  end time; no index covers it. Measured on a database of 200,000 runs of
+  about 1 KB each (204 MiB, warm cache, this container): 0.13 to 0.25 s
+  per pass for the new query, beside 0.09 s for the Phase 100 query. Not
+  measured on larger databases or cold storage.
+- The limits of the run keep time (Phase 100) apply unchanged, among them:
+  removal is from the live database files, not from backups.
+
 ### Limits of pagination in the HTTP node (Phase 104)
 - The items of all pages must fit one step's output: 64 KiB together with
   what the run already carries. Past that the step stops with `more: true`;
