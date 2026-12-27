@@ -495,3 +495,6 @@ Needs the owner:
 
 ### Limits of date differences on a named calendar (Phase 108)
 - Only whole calendar months and years use the explicit zone's changing clock. Seconds through weeks are elapsed durations, not counts of wall-calendar days or weeks. An explicit named zone previously accepted manually now has corrected month/year results. A zone still needs the system's TZif database. The converter still accepts only one difference unit; no workflow-wide default zone or expression `date_diff` was added.
+
+### Limits of drag expression mapping (Phase 109)
+- Native mapping drag is limited to tokens from the existing Map Data popover and supported visible fields in the same editor context. The node input pane, table view and functions are not drag sources. Drop inserts the expression, not the preview value; the whole-node catalog uses the same existing shape-based redaction as leaves, not a new universal secret scanner.

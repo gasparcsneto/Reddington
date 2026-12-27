@@ -645,6 +645,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .expression-picker-groups { display: grid; gap: 8px; max-height: 280px; overflow: auto; }
 .expression-picker-group h3 { margin: 0 0 4px; font-size: .78rem; color: var(--muted); }
 .expression-picker-item { display: grid; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--edge); border-radius: 7px; background: #fff; padding: 6px 8px; }
+.expression-picker-item[draggable="true"] { cursor: grab; }
+.expression-field [data-expression-drop] { outline: 2px solid currentColor; outline-offset: 2px; }
 .expression-picker-item code { font-size: .78rem; }
 .expression-picker-item span { color: var(--muted); font-size: .72rem; overflow-wrap: anywhere; }
 .expression-picker-preview { border: 1px solid var(--edge); border-radius: 7px; padding: 8px; background: #f7f3ea; white-space: pre-wrap; overflow-wrap: anywhere; }

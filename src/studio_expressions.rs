@@ -392,7 +392,7 @@ fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
         fields.push(FieldToken {
             path: format!("{node_id}.output"),
             token: format!("{{{{$node.{node_id}}}}}"),
-            preview: clip_preview(&Value::Object(payload.clone()).to_string()),
+            preview: preview_value(&Value::Object(payload.clone())),
         });
     }
     for (key, value) in payload {
@@ -472,5 +472,33 @@ fn mask_preview_text(rendered: &str, vars: &BTreeMap<String, String>) -> String 
         MASK.into()
     } else {
         masked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_node_and_leaf_previews_mask_secret_material() {
+        let secret = format!("sk-{}", "aB3d".repeat(8));
+        let payload = Payload::from_iter([
+            ("customer".into(), Value::String("Alice".into())),
+            ("credential".into(), Value::String(secret.clone())),
+        ]);
+        let fields = flatten_fields(&payload, Some("source"));
+        let preview = |token: &str| {
+            fields
+                .iter()
+                .find(|field| field.token == token)
+                .unwrap()
+                .preview
+                .as_str()
+        };
+        assert_eq!(preview("{{$node.source}}"), MASK);
+        assert_eq!(preview("{{$node.source.credential}}"), MASK);
+        assert_eq!(preview("{{input.credential}}"), MASK);
+        assert_eq!(preview("{{$node.source.customer}}"), "Alice");
+        assert!(fields.iter().all(|field| !field.preview.contains(&secret)));
     }
 }

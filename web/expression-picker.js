@@ -29,6 +29,7 @@ const FIELD_IDS = [
 ]
 
 const byId = (id) => document.getElementById(id)
+const TOKEN_MIME = 'application/x-reddington-expression-token'
 
 function insertAtCursor(field, token) {
   const start = field.selectionStart ?? field.value.length
@@ -63,11 +64,51 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
   const search = byId('expression-picker-search')
   const groups = byId('expression-picker-groups')
   const preview = byId('expression-picker-preview')
-  const state = { field: null, catalog: null, functions: null }
+  const state = { field: null, catalog: null, functions: null, context: null, generation: 0, previewGeneration: 0, drag: null }
+
+  function contextKey() {
+    const workflow = getWorkflow?.()
+    const node = getSelected?.()
+    return workflow && node ? JSON.stringify([workflow.id, node.id, getWorkspaceId?.() ?? 'default']) : null
+  }
+
+  const shown = field => Boolean(field?.isConnected && !field.disabled && !field.readOnly && field.getClientRects().length)
+  const current = () => state.context !== null && state.context === contextKey() && shown(state.field)
+
+  function clearDrag() {
+    state.drag = null
+    document.querySelectorAll('[data-expression-drop]').forEach(field => field.removeAttribute('data-expression-drop'))
+  }
 
   function close() {
+    clearDrag()
+    state.generation++
     if (popover) popover.hidden = true
     state.field = null
+    state.context = null
+  }
+
+  // Only a drag we started in this picker, from this workflow/node/workspace,
+  // is admissible. Do not treat arbitrary text or external drags as tokens.
+  function canDrop(event, field) {
+    return current() && shown(field) && state.drag?.context === state.context &&
+      state.drag?.generation === state.generation && Array.from(event.dataTransfer?.types ?? []).includes(TOKEN_MIME)
+  }
+
+  function wireDrag(button, token) {
+    button.draggable = true
+    button.title = 'Drag to a mapping field, or click to insert'
+    button.addEventListener('dragstart', event => {
+      if (!current() || !event.dataTransfer) {
+        event.preventDefault()
+        return
+      }
+      clearDrag()
+      state.drag = { token, context: state.context, generation: state.generation }
+      event.dataTransfer.setData(TOKEN_MIME, token)
+      event.dataTransfer.effectAllowed = 'copy'
+    })
+    button.addEventListener('dragend', clearDrag)
   }
 
   function renderPreview(result) {
@@ -89,7 +130,10 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
     const field = state.field
     const workflow = getWorkflow?.()
     const node = getSelected?.()
-    if (!field || !workflow) return
+    if (!field || !workflow || !current()) return
+    const generation = state.generation
+    const previewGeneration = ++state.previewGeneration
+    const stillCurrent = () => current() && state.generation === generation && state.previewGeneration === previewGeneration
     try {
       const result = await request('/api/expressions/preview', {
         template: field.value,
@@ -98,9 +142,9 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
         workspace_id: getWorkspaceId?.() ?? 'default',
         context: {},
       })
-      renderPreview(result)
+      if (stillCurrent()) renderPreview(result)
     } catch (error) {
-      renderPreview({ rendered: error.message, unresolved_tokens: [] })
+      if (stillCurrent()) renderPreview({ rendered: error.message, unresolved_tokens: [] })
     }
   }
 
@@ -127,8 +171,9 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
       meta.textContent = item.preview || item.label || ''
       button.append(token, meta)
       if (item.usage) button.dataset.expressionFunction = item.name
+      else wireDrag(button, item.token)
       button.onclick = () => {
-        if (!state.field) return
+        if (!current()) return
         if (!item.usage) insertAtCursor(state.field, item.token)
         else if (!applyFunction(state.field, item.usage)) {
           message?.('Put the cursor in a {{field}} first, then pick a function for it.', true)
@@ -191,21 +236,30 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
       message?.('Select a node before mapping data.', true)
       return
     }
+    clearDrag()
     state.field = field
+    state.context = contextKey()
+    state.catalog = null
+    const generation = ++state.generation
+    const stillCurrent = () => current() && state.generation === generation
     if (popover) popover.hidden = false
     if (search) search.value = ''
+    if (groups) groups.textContent = 'Loading fields…'
     try {
-      state.catalog = await request(
+      const catalog = await request(
         scoped(`/api/workflows/${encodeURIComponent(workflow.id)}/nodes/${encodeURIComponent(node.id)}/upstream-fields`),
         undefined,
         'GET',
       )
+      if (!stillCurrent()) return
+      state.catalog = catalog
       state.functions ??= await request('/api/expressions/functions', undefined, 'GET').catch(() => null)
+      if (!stillCurrent()) return
       renderCatalog()
       await refreshPreview()
-      search?.focus()
+      if (stillCurrent()) search?.focus()
     } catch (error) {
-      message?.(error.message, true)
+      if (stillCurrent()) message?.(error.message, true)
     }
   }
 
@@ -214,6 +268,37 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
       const field = byId(id)
       if (!field || field.dataset.expressionPicker === 'true') continue
       field.dataset.expressionPicker = 'true'
+      field.addEventListener('dragover', event => {
+        if (!canDrop(event, field)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+        field.setAttribute('data-expression-drop', '')
+      })
+      field.addEventListener('dragleave', () => field.removeAttribute('data-expression-drop'))
+      field.addEventListener('drop', event => {
+        field.removeAttribute('data-expression-drop')
+        if (!canDrop(event, field)) return
+        event.preventDefault()
+        const token = event.dataTransfer.getData(TOKEN_MIME)
+        if (token !== state.drag.token) {
+          clearDrag()
+          return
+        }
+        // A different target appends instead of deleting an unrelated selection.
+        const sameField = field === state.field
+        const start = sameField ? (field.selectionStart ?? field.value.length) : field.value.length
+        const end = sameField ? (field.selectionEnd ?? field.value.length) : field.value.length
+        if (field.maxLength >= 0 && field.value.length - (end - start) + token.length > field.maxLength) {
+          message?.('The mapping token would exceed this field’s maximum length.', true)
+          clearDrag()
+          return
+        }
+        field.setSelectionRange(start, end)
+        state.field = field
+        clearDrag()
+        insertAtCursor(field, token)
+        refreshPreview()
+      })
       const wrap = document.createElement('div')
       wrap.className = 'expression-field'
       field.parentNode?.insertBefore(wrap, field)
