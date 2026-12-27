@@ -324,7 +324,9 @@ fn with_functions(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -
         return None;
     }
     Some(
-        match expression_filters::apply(head_value(head, vars, input), &calls)? {
+        match expression_filters::apply_with(head_value(head, vars, input), &calls, |path| {
+            payload_lookup(input, path).cloned()
+        })? {
             Value::Null => String::new(),
             value => stringify(&value),
         },

@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Use a numeric input field as an expression operand (Phase 105)
+- Binary arithmetic (plus, minus, times, divided_by, modulo) accepts an unquoted `input.path` second operand, including nested fields and list indexes. It must resolve to a finite JSON number; missing, wrong-type, invalid and zero-divisor cases stay unresolved. Existing quoted literals keep their meaning, no JavaScript or recursive rendering, no schema or dependency change. The picker describes the supported operand, and linked workflow chat uses the same renderer.
+
 ### Resolve actual agent profile routing defaults (Phase 99)
 - The profile resolve endpoint now uses the same selector as a workflow agent, returning a configuration-only resolution (primary/fallback, tier, locality, permission, and configuration issues), while preserving the existing top-level profile fields. Missing/disabled routes are reported and ACP is identified as unsupported for workflow-agent dispatch. No model, harness or network call is made. The shared Agents explorer offers Check route on persisted profiles in Canvas and Chat. No schema or dependency change.
 

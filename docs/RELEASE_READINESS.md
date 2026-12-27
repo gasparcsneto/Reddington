@@ -538,3 +538,6 @@ Needs the owner:
 
 ### Limits of profile route checks (Phase 99)
 - Review E-P3: the resolve endpoint now actually resolves profile defaults using the workflow-agent selector. This is configuration only; it does not test model connectivity, authentication, performance, a harness, or node-specific overrides. The shared Explorer shows this distinction. The older deterministic and delegation fixture entries are still separate from persistent profiles.
+
+### Limits of numeric input expression arguments (Phase 105)
+- Only the five existing binary arithmetic functions accept an unquoted `input.path` second operand; it must be a JSON number. No coercion, arbitrary expressions, variable-reference arguments, JavaScript, new n8n arithmetic translation or conditional execution. Existing literal behavior and arithmetic bounds remain.

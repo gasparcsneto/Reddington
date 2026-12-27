@@ -25,8 +25,10 @@ class Phase62ContractTests(unittest.TestCase):
         # Nothing here runs a program, reads a file, the environment or the network.
         for forbidden in ("std::process", "std::fs", "std::env", "std::net", "Command::", "eval(", "unsafe"):
             self.assertNotIn(forbidden, code, forbidden)
-        apply = body_of(code, "pub fn apply(value: Value, calls: &[Call]) -> Option<Value> {")
+        apply = body_of(code, "pub fn apply_with(")
         self.assertIn("calls.len() > MAX_CALLS || holds_secret(&value)", apply)
+        self.assertIn("float_of(&number)?", apply)
+        self.assertIn("Argument::NumericInput(path) if binary_arithmetic(&current.name)", apply)
         # Whole-number arithmetic is checked, never wrapped.
         arithmetic = body_of(code, "fn arithmetic(")
         for checked in ("checked_add", "checked_sub", "checked_mul", "checked_rem_euclid", "checked_div"):
@@ -41,7 +43,7 @@ class Phase62ContractTests(unittest.TestCase):
         self.assertEqual(len(listed), 34)
         self.assertEqual(len(set(listed)), 34)
         self.assertIn("pub const CATALOG: [Described; 34]", code)
-        dispatch = body_of(code, "fn call(value: Value, call: &Call) -> Option<Value> {")
+        dispatch = body_of(code, "fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {")
         for name in listed:
             self.assertIn(f'"{name}"', dispatch, name)
 
