@@ -1,5 +1,6 @@
 //! HTTP admission for published workflow apps, OpenAI-compatible APIs, and runner pages.
 use crate::identity::{self, Access};
+use crate::token_streams::{self, RunToken};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -7,8 +8,9 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use reddington::answer_stream::{AnswerStream, Changed, answer_node};
 use reddington::model::Error;
-use reddington::ports::ExecutionQueue;
+use reddington::ports::{ExecutionQueue, WorkflowStore};
 use reddington::published_apps::{
     ChatCompletionsRequest, PublishDraft, PublishedApp, RunAppResponse, authorize_published_app,
     chat_payload, duration_ms, html_escape, normalize_run_payload, openai_chunk, openai_completion,
@@ -17,6 +19,7 @@ use reddington::published_apps::{
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+use tokio::sync::broadcast::error::RecvError;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -267,10 +270,51 @@ fn completion_failure(run: &reddington::model::RunView) -> (StatusCode, Value) {
     )
 }
 
+/// One live event of a run, as text of the answer that may be sent now.
+fn live_text(
+    live: &mut AnswerStream,
+    node: &str,
+    token: Result<RunToken, RecvError>,
+) -> Option<String> {
+    match token {
+        Ok(RunToken::Delta { node_id, delta }) if node_id == node => live.push(&delta),
+        Ok(RunToken::Begin { node_id, .. }) if node_id == node => {
+            live.restart();
+            None
+        }
+        Ok(RunToken::Gap { node_id, .. }) if node_id == node => {
+            live.lost();
+            None
+        }
+        // This reader fell behind and events were dropped for it.
+        Err(RecvError::Lagged(_)) => {
+            live.lost();
+            None
+        }
+        _ => None,
+    }
+}
+
+/// The node of the run's workflow whose live text is the answer, if it has one.
+async fn live_answer_node(store: Store, run_id: i64) -> Option<String> {
+    db(store, move |store| {
+        let run = store.run(run_id)?;
+        let revision = store.revision(&run.workflow_id, Some(run.revision))?;
+        Ok(answer_node(&revision.workflow).map(str::to_owned))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The answer to a client that asked for `stream: true`: server-sent
-/// `chat.completion.chunk` frames ending in `[DONE]`. The workflow's answer
-/// is its final output, so it arrives in one content frame when the run
-/// ends; the opening frame goes out as soon as the run is admitted.
+/// `chat.completion.chunk` frames ending in `[DONE]`. The opening frame goes
+/// out as soon as the run is admitted. When the workflow ends in one model
+/// node, that node's text is sent while it is written: whole words only,
+/// redacted as the stored answer is. When the run ends the stored answer
+/// decides: what is still missing is sent (all of it, for a workflow that
+/// ends otherwise), and a stream whose sent text is not how the stored answer
+/// begins ends with an error frame instead of a stop.
 fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64) -> Response {
     let (sender, receiver) = tokio::sync::mpsc::channel::<String>(8);
     tokio::spawn(async move {
@@ -288,17 +332,104 @@ fn completion_stream(store: Store, app: PublishedApp, run_id: i64, started: i64)
         {
             return;
         }
-        let frames = match finish_app(store.clone(), app.slug.clone(), run_id).await {
-            Ok((_, run)) if run.state == "succeeded" => {
+        let mut live = AnswerStream::default();
+        let run = match live_answer_node(store.clone(), run_id).await {
+            None => wait_for_run(store.clone(), run_id).await,
+            Some(node) => {
+                let (backlog, mut tokens) = token_streams::subscribe_run(run_id);
+                let mut waiting: Vec<String> = backlog
+                    .into_iter()
+                    .filter(|(id, _)| *id == node)
+                    .filter_map(|(_, text)| live.push(&text))
+                    .collect();
+                // While the model writes, the wait does not run out.
+                let mut deadline = Instant::now() + RUN_TIMEOUT;
+                let mut open = true;
+                let mut caller_gone = false;
+                let run = loop {
+                    for text in waiting.drain(..) {
+                        caller_gone |= sender
+                            .send(frame(json!({"content": text}), None, None))
+                            .await
+                            .is_err();
+                    }
+                    if caller_gone {
+                        break None;
+                    }
+                    tokio::select! {
+                        token = tokens.recv(), if open => {
+                            open = !matches!(token, Err(RecvError::Closed));
+                            if matches!(&token, Ok(RunToken::Delta { node_id, .. }) if *node_id == node) {
+                                deadline = Instant::now() + RUN_TIMEOUT;
+                            }
+                            waiting.extend(live_text(&mut live, &node, token));
+                            continue;
+                        }
+                        _ = tokio::time::sleep(Duration::from_millis(40)) => {}
+                    }
+                    match db(store.clone(), move |store| store.run(run_id)).await {
+                        Ok(view) if terminal_state(&view.state) || Instant::now() >= deadline => {
+                            break Some(Ok(view));
+                        }
+                        Ok(_) => {}
+                        Err(error) => break Some(Err(error.0)),
+                    }
+                };
+                if run.is_some() {
+                    // Text still on its way, also from a separate worker process.
+                    token_streams::settle_relay(store.clone(), run_id).await;
+                    while let Ok(token) = tokens.try_recv() {
+                        if let Some(text) = live_text(&mut live, &node, Ok(token)) {
+                            let _ = sender
+                                .send(frame(json!({"content": text}), None, None))
+                                .await;
+                        }
+                    }
+                }
+                drop(tokens);
+                token_streams::release_run(run_id);
+                match run {
+                    Some(run) => run,
+                    // The caller hung up. The run goes on and is counted, as it
+                    // is for a caller who hangs up while waiting for the whole answer.
+                    None => wait_for_run(store.clone(), run_id).await,
+                }
+            }
+        };
+        let counted = {
+            let slug = app.slug.clone();
+            db(store.clone(), move |store| {
+                store.record_published_invocation(&slug, now_ms())
+            })
+            .await
+        };
+        let frames = match (run, counted) {
+            (Ok(run), Ok(_)) if run.state == "succeeded" => {
                 let usage = openai_usage(&run_spend(store, run_id).await);
-                vec![
-                    frame(json!({"content": run_output_text(&run)}), None, None),
-                    frame(json!({}), Some("stop"), Some(usage)),
-                ]
+                let sent_live = !live.sent().is_empty();
+                match live.finish(&run_output_text(&run)) {
+                    Ok(rest) => {
+                        let mut frames = Vec::new();
+                        if !sent_live || !rest.is_empty() {
+                            frames.push(frame(json!({"content": rest}), None, None));
+                        }
+                        frames.push(frame(json!({}), Some("stop"), Some(usage)));
+                        frames
+                    }
+                    // Sent text cannot be taken back, and a stop would say it is the answer.
+                    Err(Changed) => vec![
+                        json!({"error": {
+                            "message": "the stored answer is not what was sent while it was written; read the run for it",
+                            "type": "server_error",
+                            "code": "answer_changed",
+                        }, "reddington_run_id": run_id})
+                        .to_string(),
+                    ],
+                }
             }
             // No completion: the client gets an error frame, never a stand-in answer.
-            Ok((_, run)) => vec![completion_failure(&run).1.to_string()],
-            Err(_) => vec![
+            (Ok(run), Ok(_)) => vec![completion_failure(&run).1.to_string()],
+            _ => vec![
                 json!({"error": {
                     "message": "the run could not be read",
                     "type": "server_error",

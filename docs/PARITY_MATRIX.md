@@ -392,7 +392,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Plugin system | Partial | `src/integrations_hub.rs` | Declarative HTTP, MCP and script operations; no code plugins |
 | Plugin SDK, catalog, desktop plugin SDK | Missing | — | |
 | Hooks (lifecycle, shell, signed webhooks) | Missing | — | Searched `hook`: only webhooks |
-| API server | Partial | `src/published_apps_api.rs` | `/v1/chat/completions` and `/v1/models` for published workflows; no `/v1/responses`, no streaming |
+| API server | Partial | `src/published_apps_api.rs` | `/v1/chat/completions` and `/v1/models` for published workflows; Phase 102: `stream: true` sends the answer as the model writes it when the workflow ends in one model node; no `/v1/responses` |
 | ACP server, TUI protocol, Python library, A2A | Missing | — | Searched `a2a` |
 | Observability (OpenTelemetry, Langfuse) | Missing | — | |
 | Open WebUI as a front end; Buzz; Teams pipeline | Unverified | `src/published_apps_api.rs` | An OpenAI-compatible endpoint exists; not tried with Open WebUI; no Buzz or Teams code |
