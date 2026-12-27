@@ -1829,6 +1829,19 @@ async fn heartbeat(store: Store, id: String, step: Option<(i64, String, i64)>) {
     }
 }
 
+/// How often runs are checked against their time ceiling.
+const RUN_TIME_CHECK: Duration = Duration::from_secs(1);
+
+/// Stops runs that have used up their time, on a timer of its own: a run
+/// whose workers are all in the middle of long calls, or that only waits,
+/// is stopped as well. Does nothing where no run has a time ceiling.
+async fn watch_run_time(store: Store) {
+    loop {
+        tokio::time::sleep(RUN_TIME_CHECK).await;
+        let _ = db(store.clone(), |s| s.stop_overdue_runs(now_ms())).await;
+    }
+}
+
 async fn work(store: Store, id: String) {
     let mut last_beat = 0;
     loop {
@@ -3569,6 +3582,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Reddington worker {worker_id}");
         tokio::select! {
             _ = work(store.clone(), worker_id.clone()) => {}
+            _ = watch_run_time(store.clone()) => {}
             _ = shutdown_signal() => {}
         }
         // Stopping dropped the step in hand; hand over what it had streamed and its end marker.
@@ -3661,6 +3675,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token_bridge = tokio::spawn(token_streams::bridge(store.clone()));
     // Runs on a timer whether or not anything else happens: retention must not wait for activity.
     let token_janitor = tokio::spawn(token_streams::janitor(store.clone()));
+    // On a timer of its own for the same reason: a run's time ceiling holds while every worker is busy.
+    let run_time_watch = tokio::spawn(watch_run_time(store.clone()));
     let trigger_scheduler = studio_triggers_api::scheduler_enabled()
         .then(|| tokio::spawn(studio_triggers_api::run_scheduler(store.clone())));
     let collector = tokio::spawn(collect_memory(store.clone(), MEMORY_COLLECTION_INTERVAL));
@@ -3731,6 +3747,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     channel_worker.abort();
     token_bridge.abort();
     token_janitor.abort();
+    run_time_watch.abort();
     if let Some(schedule_worker) = schedule_worker {
         schedule_worker.abort();
         let _ = schedule_worker.await;

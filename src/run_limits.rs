@@ -19,7 +19,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Error, Result};
@@ -30,6 +30,8 @@ use crate::sqlite::SqliteStore;
 pub const MAX_TOKENS: u64 = 10_000_000_000;
 pub const MAX_COST_USD: f64 = 1_000_000.0;
 pub const MAX_STEPS: u32 = 100_000;
+/// Seven days.
+pub const MAX_SECONDS: u32 = 604_800;
 
 const MICRO: f64 = 1_000_000.0;
 
@@ -46,11 +48,19 @@ pub struct RunLimits {
     /// Step executions the run may make, retries included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_steps: Option<u32>,
+    /// Seconds the run may take, from when it was asked for until it ends.
+    /// Time spent waiting (a wait node, a person's answer, a retry's pause,
+    /// a busy queue) counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_seconds: Option<u32>,
 }
 
 impl RunLimits {
     pub fn is_empty(&self) -> bool {
-        self.max_tokens.is_none() && self.max_cost_usd.is_none() && self.max_steps.is_none()
+        self.max_tokens.is_none()
+            && self.max_cost_usd.is_none()
+            && self.max_steps.is_none()
+            && self.max_seconds.is_none()
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -78,6 +88,14 @@ impl RunLimits {
                 "limits.max_steps must be from 1 to {MAX_STEPS}"
             )));
         }
+        if self
+            .max_seconds
+            .is_some_and(|value| value == 0 || value > MAX_SECONDS)
+        {
+            return Err(Error::Invalid(format!(
+                "limits.max_seconds must be from 1 to {MAX_SECONDS}"
+            )));
+        }
         Ok(())
     }
 
@@ -95,6 +113,7 @@ impl RunLimits {
             max_tokens: lower(self.max_tokens, ceiling.max_tokens),
             max_cost_usd: lower(self.max_cost_usd, ceiling.max_cost_usd),
             max_steps: lower(self.max_steps, ceiling.max_steps),
+            max_seconds: lower(self.max_seconds, ceiling.max_seconds),
         }
     }
 }
@@ -106,6 +125,7 @@ pub enum LimitKind {
     Tokens,
     Cost,
     Steps,
+    Time,
 }
 
 impl LimitKind {
@@ -115,11 +135,12 @@ impl LimitKind {
             Self::Tokens => "run_limit_tokens",
             Self::Cost => "run_limit_cost",
             Self::Steps => "run_limit_steps",
+            Self::Time => "run_limit_time",
         }
     }
 
     pub fn from_code(code: &str) -> Option<Self> {
-        [Self::Tokens, Self::Cost, Self::Steps]
+        [Self::Tokens, Self::Cost, Self::Steps, Self::Time]
             .into_iter()
             .find(|kind| kind.code() == code)
     }
@@ -129,6 +150,7 @@ impl LimitKind {
             Self::Tokens => 1,
             Self::Cost => 2,
             Self::Steps => 3,
+            Self::Time => 4,
         }
     }
 
@@ -137,6 +159,7 @@ impl LimitKind {
             1 => Some(Self::Tokens),
             2 => Some(Self::Cost),
             3 => Some(Self::Steps),
+            4 => Some(Self::Time),
             _ => None,
         }
     }
@@ -391,6 +414,31 @@ pub(crate) fn stops_claim(
     None
 }
 
+/// Whether a run asked for at `created_ms` has used up its time at `now`.
+pub(crate) fn overdue(limits: &RunLimits, created_ms: i64, now: i64) -> bool {
+    limits
+        .max_seconds
+        .is_some_and(|max| now.saturating_sub(created_ms) >= i64::from(max) * 1_000)
+}
+
+/// The step a run stopped from outside is charged to: the one being worked
+/// on if there is one, else one the run is held at (asleep, with a person,
+/// ready for a worker), else the first that has not started.
+fn open_step(tx: &Transaction<'_>, run: i64) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT node_id FROM steps WHERE run_id=?1
+             AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','waiting_human')
+             ORDER BY CASE state WHEN 'leased' THEN 0 WHEN 'waiting' THEN 2 ELSE 1 END, node_id LIMIT 1",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// How many revisions' time ceilings are remembered between passes.
+const REMEMBERED: usize = 4_096;
+
 /// Stores what an attempt spent. Storing the same attempt again replaces its row.
 pub(crate) fn record(tx: &Transaction<'_>, spend: &StepSpend, now: i64) -> Result<()> {
     if spend.calls == 0 {
@@ -468,6 +516,68 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Stops every run that has used up its time: a run nobody is working on
+    /// (it waits, or its queue is busy) as much as one in the middle of a
+    /// call. Answers with the runs stopped. A step being worked on is settled
+    /// here; the worker that holds it sees the run has ended and drops the call.
+    pub fn stop_overdue_runs(&mut self, now: i64) -> Result<Vec<i64>> {
+        let open: Vec<(i64, String, i64, i64)> = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT id,workflow_id,revision,created_ms FROM runs
+                 WHERE state IN ('queued','running','waiting_human') ORDER BY id",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut due = Vec::new();
+        for (run, workflow_id, revision, created_ms) in open {
+            let key = (workflow_id, revision);
+            let limits = match self.run_time_limits.get(&key) {
+                Some(limits) => *limits,
+                None => {
+                    let workflow =
+                        crate::sqlite::revision(&self.connection, &key.0, Some(key.1))?.workflow;
+                    let limits = effective(&workflow);
+                    if self.run_time_limits.len() >= REMEMBERED {
+                        self.run_time_limits.clear();
+                    }
+                    self.run_time_limits.insert(key, limits);
+                    limits
+                }
+            };
+            if overdue(&limits, created_ms, now) {
+                due.push(run);
+            }
+        }
+        let mut stopped = Vec::new();
+        for run in due {
+            let tx = self.write()?;
+            // Read again inside the write: the run may have ended meanwhile.
+            let state: String =
+                tx.query_row("SELECT state FROM runs WHERE id=?1", [run], |row| {
+                    row.get(0)
+                })?;
+            let node = match state.as_str() {
+                "queued" | "running" | "waiting_human" => open_step(&tx, run)?,
+                _ => None,
+            };
+            let Some(node) = node else {
+                tx.commit()?;
+                continue;
+            };
+            crate::sqlite::stop_at_limit(&tx, run, &node, LimitKind::Time, now)?;
+            crate::approvals_inbox::void_gates(&tx, run, now)?;
+            tx.commit()?;
+            self.refresh_delegation_traces(run, now)?;
+            let _ = self.refresh_routine_history(now);
+            let _ = self.capture_run_failure(run, now);
+            stopped.push(run);
+        }
+        Ok(stopped)
+    }
+
     pub fn run_limits_view(&mut self, run_id: i64) -> Result<RunLimitsView> {
         let view = crate::ports::ExecutionQueue::run(self, run_id)?;
         let workflow =
@@ -524,16 +634,74 @@ mod tests {
     }
 
     #[test]
+    fn the_time_ceiling_takes_the_lower_value_and_is_due_to_the_millisecond() {
+        let own = RunLimits {
+            max_seconds: Some(600),
+            ..RunLimits::default()
+        };
+        let instance = RunLimits {
+            max_seconds: Some(60),
+            ..RunLimits::default()
+        };
+        assert_eq!(own.under(&instance).max_seconds, Some(60));
+        assert_eq!(instance.under(&own).max_seconds, Some(60));
+        assert_eq!(own.under(&RunLimits::default()).max_seconds, Some(600));
+        assert_eq!(RunLimits::default().under(&instance).max_seconds, Some(60));
+        // A ceiling of its own makes the limits non-empty, so the queue checks them.
+        assert!(!own.is_empty());
+        for bad in [0, MAX_SECONDS + 1] {
+            let limits = RunLimits {
+                max_seconds: Some(bad),
+                ..RunLimits::default()
+            };
+            assert!(limits.validate().is_err(), "{bad}");
+        }
+        for good in [1, MAX_SECONDS] {
+            let limits = RunLimits {
+                max_seconds: Some(good),
+                ..RunLimits::default()
+            };
+            assert!(limits.validate().is_ok(), "{good}");
+        }
+        assert!(!overdue(&instance, 1_000, 60_999));
+        assert!(overdue(&instance, 1_000, 61_000));
+        assert!(!overdue(&RunLimits::default(), 0, i64::MAX));
+        // A clock that went backwards, or the longest ceiling, does not overflow.
+        assert!(!overdue(&instance, 5_000, 1_000));
+        let longest = RunLimits {
+            max_seconds: Some(u32::MAX),
+            ..RunLimits::default()
+        };
+        assert!(overdue(&longest, i64::MIN, 0));
+        assert!(!overdue(&longest, 0, 4_294_967_294_999));
+        assert!(overdue(&longest, 0, 4_294_967_295_000));
+        assert_eq!(
+            LimitKind::from_code("run_limit_time"),
+            Some(LimitKind::Time)
+        );
+        assert_eq!(
+            LimitKind::from_tag(LimitKind::Time.tag()),
+            Some(LimitKind::Time)
+        );
+        assert_eq!(
+            serde_json::to_value(LimitKind::Time).unwrap(),
+            serde_json::json!("time")
+        );
+    }
+
+    #[test]
     fn a_workflow_lowers_the_instance_ceiling_and_never_raises_it() {
         let workflow = RunLimits {
             max_tokens: Some(500),
             max_cost_usd: Some(9.0),
             max_steps: None,
+            max_seconds: None,
         };
         let instance = RunLimits {
             max_tokens: Some(2_000),
             max_cost_usd: Some(1.5),
             max_steps: Some(40),
+            max_seconds: None,
         };
         assert_eq!(
             workflow.under(&instance),
@@ -541,6 +709,7 @@ mod tests {
                 max_tokens: Some(500),
                 max_cost_usd: Some(1.5),
                 max_steps: Some(40),
+                max_seconds: None,
             }
         );
         assert!(RunLimits::default().under(&RunLimits::default()).is_empty());
@@ -573,6 +742,7 @@ mod tests {
                 max_tokens: Some(1),
                 max_cost_usd: Some(0.01),
                 max_steps: Some(1),
+                max_seconds: None,
             }
             .validate()
             .is_ok()
@@ -638,6 +808,7 @@ mod tests {
             max_tokens: Some(100),
             max_cost_usd: None,
             max_steps: Some(5),
+            max_seconds: None,
         };
         let spent = Spent {
             tokens: 100,
