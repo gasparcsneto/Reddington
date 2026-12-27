@@ -204,7 +204,8 @@ pub fn apply_media(
     output.insert("vision_block".into(), vision_block(&file));
     output.insert("ingested_doc_id".into(), ingested);
     output.insert("media_mode".into(), json!(binding.mode.as_str()));
-    if !output.contains_key("prompt") {
+    let own_prompt = !output.contains_key("prompt");
+    if own_prompt {
         output.insert("prompt".into(), Value::String(text.clone()));
     }
     if file.kind == "image" {
@@ -216,8 +217,39 @@ pub fn apply_media(
     if planned {
         output.insert("planned".into(), Value::Bool(true));
     }
+    fit_media(&mut output, binding.mode, own_prompt);
     crate::model::validate_payload(&output)?;
     Ok(output)
+}
+
+/// Cuts a file's output to what a step may hand on. A table of a few hundred
+/// rows, or a long text, used to fail the step. What the mode asks for is
+/// kept longest: the rows for `parse_table`, the text for the others. A
+/// prompt the run brought itself is never cut.
+fn fit_media(output: &mut Payload, mode: MediaMode, own_prompt: bool) {
+    let fits = |output: &Payload| crate::model::validate_payload(output).is_ok();
+    if fits(output) {
+        return;
+    }
+    // The rows are in `records`; `meta` carried them a second and a third time.
+    let mut cut = Vec::new();
+    if let Some(Value::Object(meta)) = output.get_mut("meta") {
+        let dropped = meta.remove("records").is_some() | meta.remove("preview_rows").is_some();
+        if dropped {
+            cut.push("meta".to_owned());
+        }
+    }
+    let prompt = if own_prompt { "prompt" } else { "" };
+    let order: [&str; 3] = if mode == MediaMode::ParseTable {
+        [prompt, "text", "records"]
+    } else {
+        ["records", prompt, "text"]
+    };
+    cut.extend(crate::model::fit_payload(output, &order));
+    if !cut.is_empty() {
+        output.insert("truncated".into(), Value::Bool(true));
+        output.insert("truncated_fields".into(), json!(cut));
+    }
 }
 
 pub fn test_media(

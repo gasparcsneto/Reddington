@@ -2575,19 +2575,25 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 })
                 .await
             };
+            // A failure whose cause is the response itself carries its reason.
             let outcome = match prepared {
-                Ok(request) => match reddington::workflow_http::dispatch(&request).await {
-                    Ok(response) => {
-                        reddington::workflow_http::apply_response(claim.input.clone(), response)
-                            .map_err(|_| Failure::InvalidOutput)
+                Ok(request) => {
+                    match reddington::workflow_http::dispatch_explained(&request).await {
+                        Ok(response) => {
+                            reddington::workflow_http::apply_response(claim.input.clone(), response)
+                                .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))
+                        }
+                        Err((failure, reason)) => Err((failure, reason.map(str::to_owned))),
                     }
-                    Err(failure) => Err(failure),
-                },
-                Err(_) => Err(Failure::InvalidOutput),
+                }
+                Err(_) => Err((Failure::InvalidOutput, None)),
             };
             let finished = db(store.clone(), move |s| match outcome {
                 Ok(output) => s.finish(&claim, &output, now_ms()),
-                Err(failure) => s.fail(&claim, failure, now_ms()),
+                Err((failure, Some(reason))) => {
+                    s.fail_with_reason(&claim, failure, &reason, now_ms())
+                }
+                Err((failure, None)) => s.fail(&claim, failure, now_ms()),
             })
             .await;
             if finished.is_err() {

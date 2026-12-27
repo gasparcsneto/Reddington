@@ -33,9 +33,15 @@ VOID_TAGS = {
 }
 
 
+def emit(answer):
+    """Writes the answer as UTF-8. Escaped to ASCII, a page in another script
+    took up to six bytes a character and no longer fitted what the runtime reads."""
+    sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+    sys.stdout.buffer.flush()
+
+
 def fail(message):
-    json.dump({"ok_helper": False, "ok": False, "error": message}, sys.stdout)
-    sys.stdout.write("\n")
+    emit({"ok_helper": False, "ok": False, "error": message})
     return 1
 
 
@@ -452,8 +458,7 @@ def main():
         "mode": mode,
         "duration_ms": int((time.time() - started) * 1000),
     })
-    json.dump(extracted, sys.stdout)
-    sys.stdout.write("\n")
+    emit(extracted)
     return 0
 
 

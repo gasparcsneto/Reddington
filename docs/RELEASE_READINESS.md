@@ -98,9 +98,10 @@ are not the result of a call carry `simulated: true`. Still open:
   reason, when steps wait and no worker is alive, and counts the providers
   that could be called. It still does not call a model provider to see whether
   it answers.
-- **Media node**: the modes `extract_text`, `parse_table` and `vision_payload`
-  do the same thing. The Docker image installs `pdftotext` since Phase 70, but
-  the image was not built in that change.
+- **Media node**: the modes `extract_text` and `vision_payload` do the same
+  thing; since Phase 73 `parse_table` keeps the rows rather than the text when
+  a file does not fit. The Docker image installs `pdftotext` since Phase 70,
+  but the image was not built in that change.
 
 ### Found by the review of the interface and not fixed
 
@@ -130,6 +131,19 @@ are not the result of a call carry `simulated: true`. Still open:
   the Default workspace. A public upload endpoint with a quota is a design
   decision.
 - A stdio MCP server outlives its helper when the helper is killed outright.
+
+### Recorded in Phase 73 and not fixed
+- A step still hands on at most 64 KiB. Outputs of `web_extract`, `http` and
+  `media` are cut to fit and say so; the limit itself is not raised, and other
+  nodes whose output does not fit still fail (`code`, `transform`, `llm` and
+  `mcp_tool` among them).
+- A node with a retry policy of its own retries every failure, one that cannot
+  pass on a second try included (a JSON response that is too large).
+- Files uploaded before Phase 73 keep the rows stored with them, unredacted
+  and unbounded; the `media` node cuts them when it runs.
+- The `media` modes `extract_text` and `vision_payload` still give the same
+  output; `parse_table` differs from them only in what is kept when the file
+  does not fit.
 
 ### Recorded in Phase 72 and not fixed
 - A run keeps the input it was started with as it was given, a credential typed
