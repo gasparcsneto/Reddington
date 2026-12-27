@@ -699,7 +699,29 @@ async fn convert_n8n(
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
     let source = body.get("workflow").unwrap_or(&body);
-    let mut converted = hub::convert_n8n(source)?;
+    // The providers an AI node of the export may point at: the one asked
+    // for, or the one here that serves the model n8n used.
+    let chosen = text(&body, "model_provider_id").map(str::to_owned);
+    let models = db(store.clone(), move |store| {
+        let known = store.list_model_providers()?;
+        if let Some(chosen) = &chosen
+            && !known.iter().any(|provider| &provider.id == chosen)
+        {
+            return Err(Error::Invalid(
+                "model_provider_id names a model provider that does not exist".into(),
+            ));
+        }
+        Ok(hub::N8nModels {
+            chosen,
+            known: known
+                .into_iter()
+                .filter(|provider| provider.enabled)
+                .map(|provider| (provider.id, provider.model_id))
+                .collect(),
+        })
+    })
+    .await?;
+    let mut converted = hub::convert_n8n_with(source, &models)?;
     if let Some(id) = text(&body, "workflow_id") {
         converted["workflow"]["id"] = json!(id);
     }

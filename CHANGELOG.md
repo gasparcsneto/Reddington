@@ -11,6 +11,12 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### n8n AI nodes are converted (Phase 84)
+- The n8n converter turns an AI Agent, a Basic LLM Chain and OpenAI's "message a model" node into an `llm` node: prompt, system message (at the start of the prompt) and the field n8n wrote the reply to (`output`, `text`, `content`). Before, every AI node was a placeholder.
+- The model, tool and memory nodes n8n connects under an AI node are read with it and no longer arrive as loose steps; the report lists them under `attached`. The model's name picks a provider here that serves the same model; otherwise the built-in `llama-local` stands in and the report says so. Tools and memory are reported, not carried over.
+- A provider for all AI nodes can be chosen: the select in **Explorer → Integrations → Convert an n8n workflow**, or `model_provider_id` in `POST /api/integrations/n8n/convert`.
+- Other AI nodes stay placeholders. Converter only: no runtime, schema or SQLite change.
+
 ### Date functions of expressions in a time zone (Phase 83)
 - New expression function `date_in: "zone"`: the same moment on the clock of a time zone or offset (`{{$now | date_in: "America/Sao_Paulo" | date: "HH:mm"}}`). `date_add` takes a zone as a third value and then keeps the time of day on that zone's clock across a change of clock. 34 functions.
 - The n8n converter writes `date_in` with the n8n workflow's time zone after every `$now`, where this system knows the zone. Before, a converted `$now` was always UTC.
