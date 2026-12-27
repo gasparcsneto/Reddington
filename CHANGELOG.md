@@ -11,6 +11,9 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 66.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Refuse mismatched permissions on pinned routines (Phase 98)
+- A non-plan routine pinned to a revision whose workflow-level permission differs from the routine's mode now records a blocked history entry and refuses admission with 409, without running or republishing the workflow. Matching and plan-only routines continue as before. Unpinned routines still use the historic republish path; node-specific modes are unchanged. No schema change.
+
 ### Import a calculator-equipped n8n AI Agent (Phase 97)
 - An enabled Calculator attached via `ai_tool` to the recognized n8n AI Agent becomes one native `agent` node with only `calculator` allow-listed, retaining the prompt, provider selection and `output` field. Other tools and memory are reported but not enabled; without the recognized calculator the Phase 84 LLM mapping remains. Imports stay in plan mode. No schema or dependency change.
 
