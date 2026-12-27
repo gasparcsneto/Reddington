@@ -1844,6 +1844,41 @@
           <input id="http-allow-private" type="checkbox">
           Allow private hosts
         </label>
+        <details id="http-pagination" class="curl-import">
+          <summary>Pagination</summary>
+          <label for="http-page-mode">How the API names its next page
+            <select id="http-page-mode">
+              <option value="">Off: one request</option>
+              <option value="page_number">Page number in a query parameter</option>
+              <option value="offset">Offset in a query parameter</option>
+              <option value="cursor">Cursor from the response, in a query parameter</option>
+              <option value="next_url">Next address in the response</option>
+              <option value="link_header">Link header (rel="next")</option>
+            </select>
+          </label>
+          <label for="http-page-param" data-page-field="param" hidden>Query parameter
+            <input id="http-page-param" maxlength="64" spellcheck="false" autocomplete="off" placeholder="page">
+          </label>
+          <label for="http-page-start" data-page-field="counted" hidden>First value
+            <input id="http-page-start" type="number" min="0" max="1000000" step="1" inputmode="numeric" placeholder="1 for pages, 0 for an offset">
+          </label>
+          <label for="http-page-step" data-page-field="counted" hidden>Added per request
+            <input id="http-page-step" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="1 for pages; the page size for an offset">
+          </label>
+          <label for="http-page-next" data-page-field="next" hidden>Where the response names what comes next
+            <input id="http-page-next" maxlength="128" spellcheck="false" autocomplete="off" placeholder="meta.next">
+          </label>
+          <label for="http-page-items" data-page-field="any" hidden>Where the list of items is
+            <input id="http-page-items" maxlength="128" spellcheck="false" autocomplete="off" placeholder="data (empty: the response is the list)">
+          </label>
+          <label for="http-page-max" data-page-field="any" hidden>Max pages
+            <input id="http-page-max" type="number" min="1" max="50" step="1" inputmode="numeric" value="10">
+          </label>
+          <label for="http-page-interval" data-page-field="any" hidden>Pause between requests (ms)
+            <input id="http-page-interval" type="number" min="0" max="5000" step="100" inputmode="numeric" placeholder="0">
+          </label>
+          <span class="field-hint" data-page-field="any" hidden>The step hands on <code>items</code> of all pages, with <code>pages</code> and <code>more</code>. Every page is asked for on the host of the first address.</span>
+        </details>
         <pre id="http-node-trace" aria-label="Selected HTTP trace">Select a run to inspect this HTTP node.</pre>
       </section>
       <section id="transform-fields" hidden>

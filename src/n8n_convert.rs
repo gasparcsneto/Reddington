@@ -983,6 +983,9 @@ fn http(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
     };
     let mut full = bare(&url);
     let mut skipped = 0;
+    if parameters.pointer("/options/pagination").is_some() {
+        notes.add("pagination is not converted; set it in the HTTP node's Pagination block");
+    }
     if parameters.get("sendQuery") == Some(&json!(true)) {
         let query = pairs(
             parameters,
@@ -2068,6 +2071,33 @@ mod tests {
 
     fn export(nodes: Vec<Value>, wires: Vec<(String, Value)>) -> Value {
         json!({ "name": "Converted", "nodes": nodes, "connections": Value::Object(wires.into_iter().collect()) })
+    }
+
+    #[test]
+    fn pagination_of_an_http_node_is_named_and_not_guessed() {
+        let converted = convert_n8n(&export(
+            vec![
+                n8n("manualTrigger", "Go", json!({})),
+                n8n(
+                    "httpRequest",
+                    "Fetch",
+                    json!({
+                        "url": "https://api.example.com/items",
+                        "options": { "pagination": { "pagination": {
+                            "paginationMode": "responseContainsNextURL",
+                            "nextURL": "={{ $response.body.next }}"
+                        } } }
+                    }),
+                ),
+            ],
+            vec![wire("Go", &[&["Fetch"]])],
+        ))
+        .unwrap();
+        let http = &find(&converted, "fetch")["http"];
+        assert_eq!(http["url"], json!("https://api.example.com/items"));
+        assert!(http.get("pagination").is_none(), "{http}");
+        let pending = converted["report"]["pending"].to_string();
+        assert!(pending.contains("pagination is not converted"), "{pending}");
     }
 
     #[test]
