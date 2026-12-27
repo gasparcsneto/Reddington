@@ -80,25 +80,25 @@ Found by the review. The first group is fixed (Phase 66): agent, compare and cre
 steps no longer invent a reply when their model fails, and the two outputs that
 are not the result of a call carry `simulated: true`. Still open:
 
-- **Side chat** replies come from a fixed template; no model is asked.
-- **`POST /api/agents/{profile}/{session}/turns`** always answers
-  `Recorded locally: <input>`.
 - **Published OpenAI-compatible endpoint** (fixed in Phase 68 for the answer,
   `usage` and `stream: true`): a stream carries the final answer in one chunk,
   not token by token.
-- **MCP presets** for Slack and Postgres are listed as ready and cannot start as
-  configured (two variables needed; a URL passed as an argument).
+- **MCP presets** for Slack and Postgres were made startable in Phase 70, against
+  a stand-in server: the reference servers themselves were not run.
 - **Checkpoints**: "teleport", "handoff" and "resume" write a row; resume starts
   a new run from the first node.
 - **GPU rental, create call with no clear answer**: the person is told to look
   in the provider's console; the rental is still booked `failed` at $0 and does
   not count against the ceilings. A blocking "unconfirmed" state needs a schema
   change and is not done.
+- **Agent panel model `deterministic-local`** records the turn and answers
+  "Recorded locally: …" by design; it is named as such in the model list.
+  Registered providers cannot be chosen there (the chat threads can).
 - **System health** does not look at whether any worker is alive or any model
   provider answers; the self-check's own lines were made real in Phase 68.
 - **Media node**: the modes `extract_text`, `parse_table` and `vision_payload`
-  do the same thing; without `pdftotext` (not in the Docker image) a PDF comes
-  back as noise.
+  do the same thing. The Docker image installs `pdftotext` since Phase 70, but
+  the image was not built in that change.
 
 ### Found by the review of the interface and not fixed
 

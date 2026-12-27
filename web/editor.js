@@ -4681,10 +4681,10 @@ byId('side-chat-send').onclick = action(async () => {
       session_id: 'studio',
     })
   }
-  await sideChat.send(content)
+  const turn = await sideChat.send(content)
   byId('side-chat-prompt').value = ''
   renderSideChat()
-  byId('side-chat-status').textContent = 'Side chat stayed isolated from the main run.'
+  byId('side-chat-status').textContent = `Answered by ${turn.provider_id}; the main run was not changed.`
 })
 byId('side-chat-promote-memory').onclick = action(async () => {
   const promoted = await sideChat.promote('memory', { namespace: 'studio', key: `side-${Date.now()}` })

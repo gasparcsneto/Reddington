@@ -475,8 +475,11 @@ def main():
                 f"/api/side-chat/threads/{thread['id']}/messages",
                 method="POST",
                 status=201,
-                payload={"content": "What if we used a local model?", "role": "user"},
+                payload={"content": "What if we used a local model?", "role": "user",
+                         "provider_id": "studio-abliterated"},
             )
+            # A model wrote the answer; the side chat used to write a fixed sentence itself.
+            assert turn["provider_id"] == "studio-abliterated" and "Stand-in model reply" in turn["assistant"]["content"], turn
             after_chat = call(base, f"/api/runs/{run_id}")
             assert after_chat["output"] == finished["output"]
             promoted = call(

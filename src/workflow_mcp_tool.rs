@@ -29,6 +29,27 @@ pub struct McpCall {
     pub timeout_ms: u64,
 }
 
+/// The variables a stdio command asks for by name, as `{env:NAME}`.
+pub fn env_references(command: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = command;
+    while let Some(at) = rest.find("{env:") {
+        rest = &rest[at + 5..];
+        let Some(end) = rest.find('}') else { break };
+        let name = &rest[..end];
+        let plain = (1..=64).contains(&name.len())
+            && name.starts_with(|first: char| first.is_ascii_uppercase())
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_');
+        if plain && !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+        rest = &rest[end + 1..];
+    }
+    names
+}
+
 /// Why a call produced no MCP result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpFailure {
@@ -161,6 +182,13 @@ pub async fn dispatch(call: &McpCall) -> std::result::Result<Value, McpFailure> 
         // The bearer may be an OAuth2 connection's token (renewed on demand).
         crate::oauth_connections::refresh_for_env(name).await;
         if let Some(value) = crate::oauth_connections::secret_value(name) {
+            command.env(name, value);
+        }
+    }
+    // The helper starts with an empty environment. A stdio command that
+    // names more variables (`{env:NAME}`) gets those, and no others.
+    for name in env_references(call.command.as_deref().unwrap_or_default()) {
+        if let Ok(value) = std::env::var(&name) {
             command.env(name, value);
         }
     }
@@ -396,5 +424,16 @@ mod tests {
         if !stdio_enabled() {
             assert_eq!(dispatch(&call).await.unwrap_err().kind, "disabled");
         }
+    }
+
+    #[test]
+    fn a_command_names_the_variables_it_is_given() {
+        assert_eq!(
+            env_references("TEAM={env:TEAM_ID} npx server --dsn {env:DATABASE_URL} {env:TEAM_ID}"),
+            vec!["TEAM_ID".to_string(), "DATABASE_URL".to_string()]
+        );
+        // Not names: lower case, empty, unclosed.
+        assert!(env_references("run {env:path} {env:} {env:OPEN").is_empty());
+        assert!(env_references("npx -y some-server").is_empty());
     }
 }

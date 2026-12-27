@@ -350,11 +350,20 @@ fn side_chat_stays_isolated_and_promotes_to_memory() {
             SideChatMessageDraft {
                 content: "What if we used a local model?".into(),
                 role: "user".into(),
+                provider_id: None,
             },
+            // The answer is whatever the model said; the store never writes one itself.
+            "The data would stay on this machine.",
+            "llama-local",
             31,
         )
         .unwrap();
-    assert!(turn.assistant.content.contains("Side chat"));
+    assert_eq!(
+        turn.assistant.content,
+        "The data would stay on this machine."
+    );
+    assert_eq!(turn.provider_id, "llama-local");
+    assert!(turn.assistant.created_at > turn.user.created_at);
     let after = store.run(run).unwrap();
     assert_eq!(after.output, before.output);
     assert_eq!(after.input, before.input);
