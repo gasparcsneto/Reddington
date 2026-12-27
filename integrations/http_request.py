@@ -26,6 +26,8 @@ HEADER_SUBSET = {
     "etag",
     "location",
     "x-request-id",
+    # Where a paged API names its next page.
+    "link",
 }
 
 
@@ -50,6 +52,18 @@ def redact_headers(headers):
         elif lowered in HEADER_SUBSET:
             subset[key] = value
     return subset
+
+
+def header_map(message):
+    """A response's headers by name. A header sent more than once keeps its last
+    value, but `Link` is one list however many lines it came on."""
+    headers = {key: value for key, value in message.items()}
+    links = message.get_all("Link") or []
+    if len(links) > 1:
+        for key in [key for key in headers if key.lower() == "link"]:
+            del headers[key]
+        headers["Link"] = ", ".join(links)
+    return headers
 
 
 def not_json(name):
@@ -180,11 +194,11 @@ def main():
         with opener.open(http_request, timeout=timeout_ms / 1000) as response:
             payload = response.read(max_response + 1)
             status = response.status
-            response_headers = {key: value for key, value in response.headers.items()}
+            response_headers = header_map(response.headers)
     except urllib.error.HTTPError as error:
         payload = error.read(max_response + 1)
         status = error.code
-        response_headers = {key: value for key, value in error.headers.items()} if error.headers else {}
+        response_headers = header_map(error.headers) if error.headers else {}
     except Exception:
         return fail("HTTP request failed")
     content_type = response_headers.get("Content-Type") or response_headers.get("content-type")

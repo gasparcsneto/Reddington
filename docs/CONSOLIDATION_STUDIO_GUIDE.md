@@ -825,6 +825,41 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 104: pagination in the HTTP node
+
+No schema change and no SQLite change. The rule is in `src/http_pagination.rs`.
+
+Most APIs hand a list out in pages. Until now one HTTP step read one page. The node's parameters have a **Pagination** block, closed until used:
+
+```json
+"http": {
+  "method": "GET", "url": "https://api.example.com/items?per_page=100",
+  "credential_profile_id": "example-api",
+  "pagination": { "mode": "page_number", "param": "page", "items_path": "data", "max_pages": 20 }
+}
+```
+
+| `mode` | How the next page is asked for | Needs |
+| --- | --- | --- |
+| `page_number` | `param` counts pages: `start` (default 1), then `+ step` (default 1) | `param` |
+| `offset` | `param` counts items: `start` (default 0), then `+ step`, the page size | `param`, `step` |
+| `cursor` | the value at `next_path` of the response goes into `param` | `param`, `next_path` |
+| `next_url` | the address at `next_path` of the response | `next_path` |
+| `link_header` | the response's `Link` header, `rel="next"` | |
+
+- `items_path` says where the list is in each response (`data`, `result.rows`). Without it the response itself must be a list.
+- `max_pages` is 1 to 50 (default 10). `interval_ms` (up to 5000) is a pause between two requests, for APIs with a rate limit.
+- **The output** is that of an HTTP step with `items` in place of `body_json_or_text`: the items of all pages in order, `pages` (requests made), `page_stop` and `more`. `status`, `ok` and `headers_subset` are those of the last response.
+- **Where the pages stop** (`page_stop`): `end`, the API had no more (an empty page, or no next page named); `max_pages`; `size`, the items no longer fit a step's output of 64 KiB together with what the run already carries; `status`, a page answered outside 2xx, in which case `ok` is false and `body_json_or_text` holds that page's body. `more` is true for `max_pages` and `size`.
+- **One host.** Every page is asked for with the node's credential, so a next address must have the scheme, host and port of the first. Another host fails the step (`invalid_output: page N: the next page is on another host…`) and nothing is sent there. An address may be whole, from the root (`/items?page=2`), a query alone (`?page=2`) or beside the current one.
+- **Circles.** A next address that was already read, or a page with the same items as the page before (an API that does not read the page setting), fails the step instead of running to the ceiling.
+- **Mistakes are named.** A response with no list at `items_path` on the first page, a list that is not one, a response that is not JSON: the step fails with the page number and the reason. After the first page, a missing list ends the pages.
+- Only GET and POST can be paged. Each page has the node's `timeout_ms`; a run's time ceiling (Phase 103) or a cancel stops the step between or during requests. A failure that passes (the network) fails the step, and its retry starts again at the first page.
+- A node without `pagination` sends one request and answers as before. One addition for every HTTP step: the `Link` response header is now in `headers_subset`.
+- The n8n converter does not carry a node's pagination over; its report says so.
+
+Compared with n8n: n8n's HTTP Request has "update a parameter in each request" and "response contains next URL", with expressions for the parameter and for when to stop. Here the five common shapes are settings without expressions, the stop rules are fixed, the cursor goes in the query only, and the result is one list in one step's output, bounded by its 64 KiB.
+
 ## Phase 103: a time ceiling for a run
 
 No schema change and no SQLite change. The rule is in `src/run_limits.rs`; `limits` gains `max_seconds`.
