@@ -68,6 +68,10 @@ pub struct Workflow {
     /// Ceilings on what one run of this workflow may spend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<crate::run_limits::RunLimits>,
+    /// How long runs of this workflow keep what they carried, where that
+    /// is less than the instance allows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_keep: Option<crate::workflow_run_keep::RunKeep>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +335,9 @@ impl Workflow {
         }
         if let Some(limits) = &self.limits {
             limits.validate()?;
+        }
+        if let Some(keep) = &self.run_keep {
+            keep.validate()?;
         }
         if self.nodes.is_empty() || self.nodes.len() > MAX_NODES || self.edges.len() >= MAX_NODES {
             return Err(Error::Invalid(

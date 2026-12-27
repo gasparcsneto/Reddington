@@ -427,17 +427,16 @@ pub(crate) async fn janitor(store: Store) {
         .await
         .unwrap_or(0);
         ops_guard::count(Counter::CacheRowsPurged, expired as u64);
-        // History past its keep time, if the operator set one. Off by default.
+        // History past its keep time, if the operator set one, and runs
+        // past the keep time their own workflow asked for. Off by default.
         let policy = limits.history_policy();
-        if !policy.is_off() {
-            match db(store.clone(), move |s| {
-                s.purge_history(now_ms(), &policy, ops_guard::HISTORY_BATCH_ROWS)
-            })
-            .await
-            {
-                Ok(purged) => ops_guard::count(Counter::HistoryRowsPurged, purged.total() as u64),
-                Err(_) => ops_guard::count(Counter::JanitorFailures, 1),
-            }
+        match db(store.clone(), move |s| {
+            s.purge_history(now_ms(), &policy, ops_guard::HISTORY_BATCH_ROWS)
+        })
+        .await
+        {
+            Ok(purged) => ops_guard::count(Counter::HistoryRowsPurged, purged.total() as u64),
+            Err(_) => ops_guard::count(Counter::JanitorFailures, 1),
         }
         // Sandboxes of runs nobody touched for the idle time: folder, row and user id.
         crate::sandbox_api::sweep_idle(&store).await;
