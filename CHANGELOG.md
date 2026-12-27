@@ -11,6 +11,14 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 65.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Schedules in a time zone, with names and shortcuts (Phase 78)
+- **Time zone.** A cron line can be read on the clock of a zone: `TZ=America/Sao_Paulo 0 9 * * MON-FRI` (also `CRON_TZ=`). The zone is a name of the operating system's time zone database (`/usr/share/zoneinfo`), a fixed offset (`-03:00`) or `UTC`. Nothing is bundled and there is no new dependency: where the system has no database, a zone name is refused at save with the reason and an offset still works. The Docker image now installs `tzdata`.
+- **Clock changes.** A time of day follows the zone through daylight-time changes. A time the clock skips runs once, at the change; a time the clock shows twice runs the first time only. A line whose hour or minute starts with `*` follows the hours that pass: every hour is every real hour.
+- **Names and shortcuts.** `JAN`–`DEC` and `SUN`–`SAT` in the month and weekday fields, in lists and ranges, in any letter case; `@hourly`, `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`.
+- **Editor.** A schedule trigger has a **Time zone of the cron line** field with suggestions; it is written before the line and read back from it.
+- **Everywhere a schedule is read**: workflow triggers, routines and the n8n converter, which now keeps the time zone of the n8n workflow's settings where this system knows it and converts cron lines that use names.
+- An interval (`@every`, `interval:N`) takes no time zone and is refused with one. Schedules without a zone are read as before, in UTC. A schedule may now be 160 characters long (was 80). No schema change and no SQLite migration.
+
 ### Deactivate, duplicate, copy and paste a node (Phase 77)
 - **Deactivated nodes.** A node can be kept in a workflow and switched off (`disabled: true`): a run skips it and hands on what it received, unchanged. It is skipped before anything else is decided about it, so it is not planned, its pinned output is not used, nobody is asked to approve it and no worker picks it up. The run's timeline marks the step `deactivated` and its events carry `step.deactivated`. A root, a condition, a switch and a join cannot be deactivated (there is no single input to hand on) and are refused at save with the reason.
 - **Editor.** `D` on the canvas, the power button that appears on a node, the checkbox in the node editor and the command palette switch the selected node off and on; a deactivated node is drawn faded with a dashed border and an `OFF` badge.

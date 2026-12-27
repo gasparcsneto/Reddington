@@ -75,7 +75,7 @@ class Phase62ContractTests(unittest.TestCase):
         functions = read("src/expression_filters.rs")
         for written in re.findall(r'=> "([a-z_]+)(?::[^"]*)?"\.into\(\)', method) + re.findall(r'format!\("([a-z_]+):', method):
             self.assertIn(f'name: "{written}"', functions, written)
-        self.assertIn("CLOCK_NOTE", body_of(converter, "fn node(kind: &str, id: &str, source: &Value, pending: &mut Vec<Value>) -> Option<Piece> {"))
+        self.assertIn("CLOCK_NOTE", body_of(converter, "fn node(\n    kind: &str,\n    id: &str,\n    source: &Value,\n    zone: Option<&str>,\n    pending: &mut Vec<Value>,\n) -> Option<Piece> {"))
 
     def test_no_dependency_schema_or_migration_was_added(self):
         manifest = read("Cargo.toml")

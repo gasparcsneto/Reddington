@@ -175,7 +175,10 @@ def schedules(base):
     assert scheduled({"field": "cronExpression", "expression": "0 30 9 * * 1-5"})[0] == {
         "trigger_type": "schedule", "schedule": "30 9 * * 1-5"}
     assert scheduled({"field": "minutes", "minutesInterval": 10})[0]["schedule"] == "@every 10m"
+    # Weekday names are read since Phase 78; what is not a schedule still becomes a manual trigger.
     trigger, done = scheduled({"field": "cronExpression", "expression": "0 9 * * MON-FRI"})
+    assert trigger == {"trigger_type": "schedule", "schedule": "0 9 * * MON-FRI"}, trigger
+    trigger, done = scheduled({"field": "cronExpression", "expression": "0 9 * * MON-FUNDAY"})
     assert trigger == {"trigger_type": "manual"}, trigger
     assert "could not be converted" in json.dumps(done["report"]["pending"])
 
@@ -196,7 +199,7 @@ def schedules(base):
     # Monday to Friday at 09:00 UTC, within the next three days.
     assert moment.tm_wday <= 4 and (moment.tm_hour, moment.tm_min) == (9, 0), moment
     assert 0 < upcoming - time.time() * 1000 <= 3 * 86_400_000 + 60_000, upcoming
-    for refused in ["0 9 * * 1-8", "0 9 * * 5-1", "0 9 * * mon-fri", "5/10 * * * *", "0 9 * * 1,,3"]:
+    for refused in ["0 9 * * 1-8", "0 9 * * 5-1", "0 9 * * mon-fr", "5/10 * * * *", "0 9 * * 1,,3"]:
         call(base, "/api/workflows", method="POST", status=400,
              payload={"workflow": workflow(refused, "p61-cron-bad"), "expected_revision": None})
 

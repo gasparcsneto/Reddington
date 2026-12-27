@@ -318,7 +318,15 @@ fn human_schedule(expression: &str) -> String {
     if expression == "0 9 * * *" {
         return "daily 09:00 UTC".into();
     }
-    format!("cron {expression}")
+    // `TZ=America/Sao_Paulo 0 9 * * *` reads better with the zone last.
+    let zoned = expression
+        .strip_prefix("CRON_TZ=")
+        .or_else(|| expression.strip_prefix("TZ="))
+        .and_then(|rest| rest.split_once(char::is_whitespace));
+    match zoned {
+        Some((zone, line)) => format!("cron {} ({zone})", line.trim_start()),
+        None => format!("cron {expression}"),
+    }
 }
 
 fn iso_utc(ms: i64) -> String {

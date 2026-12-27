@@ -801,7 +801,7 @@
             </select>
           </label>
           <label for="routine-create-schedule">Schedule
-            <input id="routine-create-schedule" maxlength="80" spellcheck="false" placeholder="@every 15m">
+            <input id="routine-create-schedule" maxlength="150" spellcheck="false" placeholder="@every 15m">
           </label>
           <label for="routine-create-path">Webhook path
             <input id="routine-create-path" maxlength="80" spellcheck="false" placeholder="studio/hooks">
@@ -2545,7 +2545,25 @@
           </select>
         </label>
         <label for="trigger-schedule">Schedule
-          <input id="trigger-schedule" maxlength="80" spellcheck="false" placeholder="@every 15m or */15 * * * *">
+          <input id="trigger-schedule" maxlength="150" spellcheck="false" placeholder="@every 15m, @daily or 0 9 * * MON-FRI">
+        </label>
+        <label id="trigger-timezone-label" for="trigger-timezone" hidden>Time zone of the cron line
+          <input id="trigger-timezone" maxlength="64" spellcheck="false" list="trigger-timezones" placeholder="UTC">
+          <datalist id="trigger-timezones">
+            <option value="UTC"></option>
+            <option value="America/Sao_Paulo"></option>
+            <option value="America/New_York"></option>
+            <option value="America/Chicago"></option>
+            <option value="America/Los_Angeles"></option>
+            <option value="America/Mexico_City"></option>
+            <option value="Europe/Lisbon"></option>
+            <option value="Europe/London"></option>
+            <option value="Europe/Berlin"></option>
+            <option value="Asia/Kolkata"></option>
+            <option value="Asia/Tokyo"></option>
+            <option value="Australia/Sydney"></option>
+            <option value="-03:00"></option>
+          </datalist>
         </label>
         <label for="trigger-path">Webhook path
           <input id="trigger-path" maxlength="80" spellcheck="false" placeholder="studio/hooks">

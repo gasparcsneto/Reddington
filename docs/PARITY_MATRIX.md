@@ -55,7 +55,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Executions lists with filters | Partial | `src/studio_triggers.rs` | Filters: workspace, status, trigger type; none by start time or custom data |
 | Retry a failed execution from saved state; debug it in the editor | Has | `src/studio_dlq.rs`, `src/run_timeline.rs` | Dead-letter replay from the failed node; replay scrubber with "Pin Step Output" |
 | Custom execution data, execution annotations, time saved | Missing | — | Searched `custom_data`, `time_saved` |
-| Workflow settings (error workflow, timezone, save options, timeout, order) | Partial | `src/model.rs`, `src/run_limits.rs` | Error workflow and run ceilings only |
+| Workflow settings (error workflow, timezone, save options, timeout, order) | Partial | `src/model.rs`, `src/run_limits.rs`, `src/schedule_zone.rs` | Error workflow and run ceilings; a time zone per schedule (Phase 78), not one setting for the whole workflow, and `$now` is still UTC |
 | Tags, folders, favorites; convert selection to sub-workflow; canvas-only mode | Missing | — | Searched `folder`, `favorite`; tags exist only on prompts, skills, knowledge |
 | Templates; JSON export/import; import from URL | Partial | `src/workflow_resilience_api.rs`, `web/workflow-templates.js` | Built-in gallery and file export/import; no custom library, no import from URL |
 | Packages for moving workflows between instances | Has | `src/studio_packages.rs` | `.reddington.json`, hash-checked, providers remapped on import |
@@ -80,7 +80,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | HTTP Request | Partial | `src/workflow_http.rs` | 5 methods, JSON or text body; no pagination, batching, multipart, cURL import, OAuth1 |
 | GraphQL, Send Email, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `smtp`, `ldap`; agents have `shell_run` and, since Phase 54, `compute_run` over SSH, but there is no node for any of these |
 | Code node (JavaScript and Python, per-item mode) | Partial | `src/workflow_code.rs` | Python only, 7 allowed imports, 5 s cap |
-| Webhook and Schedule options | Partial | `src/studio_triggers_api.rs`, `src/workflow_schedule.rs` | Webhook: 5 methods, shared-secret or bearer; Phase 60: answers when the run ends, at once, or from a `respond` step; Phase 76 (`src/webhook_options.rs`): Basic and JWT (HS256) sign-in, allowed addresses, allowed browser origins with preflight, raw text body; no test URL, no JWT signed with a key pair, no binary or multipart body. Schedule: 5-field cron with lists and ranges (Phase 61), no month or weekday names, no timezone |
+| Webhook and Schedule options | Partial | `src/studio_triggers_api.rs`, `src/workflow_schedule.rs` | Webhook: 5 methods, shared-secret or bearer; Phase 60: answers when the run ends, at once, or from a `respond` step; Phase 76 (`src/webhook_options.rs`): Basic and JWT (HS256) sign-in, allowed addresses, allowed browser origins with preflight, raw text body; no test URL, no JWT signed with a key pair, no binary or multipart body. Schedule: 5-field cron with lists and ranges (Phase 61); Phase 78: month and weekday names, `@hourly` to `@yearly`, and a time zone before a cron line (`TZ=America/Sao_Paulo`, read from the system's zone database, or a fixed offset), following the clock through daylight-time changes; no seconds field |
 | Node versioning | Partial | `src/model.rs` | One `schema_version` (1–26) per workflow, not per node |
 | Custom API calls with a stored credential; risky nodes off by default | Has | `src/credential_profiles.rs`, `src/agent_tools.rs` | Shell and stdio MCP need explicit env flags |
 
@@ -340,7 +340,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Cron scheduler | Has | `src/workflow_schedule.rs`, `src/workflow_schedule_supervisor.rs` | |
-| Schedule formats and job features | Partial | `src/studio_triggers.rs` | `@every`, `interval:N`, 5-field cron with lists and ranges; no one-shot, natural language, timezone or jitter |
+| Schedule formats and job features | Partial | `src/studio_triggers.rs`, `src/schedule_zone.rs` | `@every`, `interval:N`, 5-field cron with lists, ranges and names, `@daily`-style shortcuts, time zone (Phase 78); no one-shot, natural language or jitter |
 | Scheduling by the agent in natural language | Partial | `src/workflow_generate.rs` | Generator sets a schedule trigger from a prompt; no agent tool |
 | Script-only jobs and event-triggered jobs | Has | `src/studio_triggers.rs` | A workflow without model nodes; webhook triggers |
 | Delivery targets | Partial | `src/profile_routine_delivery.rs`, `src/channel_gateways.rs` | Local inbox and one chat per rule |
@@ -407,7 +407,7 @@ Sizes: S = days, M = one phase, L = several phases.
 
 1. Data and flow nodes (n8n) — done as `transform` operations: sort, limit, dedupe, summarize/aggregate, split out (Phase 57); date and time, hash/HMAC, encodings, merge and compare of two lists (Phase 59); stop-and-error and respond-to-webhook with webhook answer modes (Phase 60). Left: MD5/SHA-1, JWT and named time zones (each needs a dependency), binary responses, SQL-style merge.
 2. Expression functions and drag-to-map (n8n) — M. Done: 33 functions on template tokens, list positions and `$now` (Phase 62). Left: arithmetic between two fields, conditionals, drag-to-map
-3. Webhook test URL and binary body, and schedule timezone, one-shot times (n8n, Hermes) — S. Done: response modes (Phase 60), cron lists and ranges (Phase 61), Basic/JWT, CORS preflight, IP list and raw body (Phase 76)
+3. Webhook test URL and binary body, one-shot times (n8n, Hermes) — S. Done: response modes (Phase 60), cron lists and ranges (Phase 61), Basic/JWT, CORS preflight, IP list and raw body (Phase 76), schedule time zone, names and shortcuts (Phase 78)
 4. Editor ergonomics: selection of several nodes, run up to a node, tags and folders, convert to sub-workflow (n8n) — M. Done: deactivate, duplicate, copy/paste of one node (Phase 77)
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M
