@@ -8,10 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 class Phase118Contract(unittest.TestCase):
     def test_real_admission_and_authority(self):
         queue = (ROOT / "src/harness_queue.rs").read_text()
-        for text in ("MAX_THREADS: usize = 64", "MAX_PENDING: usize = 8",
+        for text in ("MAX_THREADS: usize = 64", "MAX_PENDING: usize = drafts::MAX_PER_THREAD",
                      "MAX_PROMPT: usize = 8 * 1024", "claim.access.active()",
                      "crate::studio_chat_api::launch_queued", "claim.actor.clone()",
-                     "first.starting && first.id == claim.id", '"persistent": false'):
+                     "first.starting && first.id == claim.id", '"persistent": true'):
             self.assertIn(text, queue)
         chat = (ROOT / "src/studio_chat_api.rs").read_text()
         self.assertIn("queue::pending(&id)", chat)

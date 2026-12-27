@@ -725,20 +725,23 @@ async fn state(
     let definition = provider
         .as_ref()
         .and_then(|provider| harness_of(provider).ok());
-    let (thread, sandboxed, project, last_turn, archive_ids, compaction) = db(store, {
-        let id = session.id.clone();
-        move |store| {
-            Ok((
-                store.harness_thread(&id)?,
-                store.sandbox(&id).ok(),
-                store.chat_git_project(&id)?,
-                store.last_harness_turn(&id)?,
-                store.harness_event_archive_ids(&id)?,
-                store.harness_compaction(&id)?,
-            ))
-        }
-    })
-    .await?;
+    let (thread, sandboxed, project, last_turn, archive_ids, compaction, queue_state) =
+        db(store, {
+            let id = session.id.clone();
+            let access = access.clone();
+            move |store| {
+                Ok((
+                    store.harness_thread(&id)?,
+                    store.sandbox(&id).ok(),
+                    store.chat_git_project(&id)?,
+                    store.last_harness_turn(&id)?,
+                    store.harness_event_archive_ids(&id)?,
+                    store.harness_compaction(&id)?,
+                    queue::view(store, &id, &access)?,
+                ))
+            }
+        })
+        .await?;
     let (running, pending, background_stream, event_replay) = {
         let turns = turns().lock().unwrap();
         let active = turns.get(&session.id);
@@ -790,7 +793,7 @@ async fn state(
     if let Some(receipt) = last_turn {
         response["last_turn"] = json!(receipt);
     }
-    response["queue"] = queue::view(&session.id, &access);
+    response["queue"] = queue_state;
     if let Some(stream_id) = background_stream {
         response["background_stream"] = json!(stream_id);
         response["event_replay"] = json!(event_replay);

@@ -7,9 +7,13 @@ owner's approval (see `AGENTS.md`).
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an
-earlier schema stay valid and run unchanged. SQLite `user_version` is 70.
+earlier schema stay valid and run unchanged. SQLite `user_version` is 71.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
+
+### Durable inert ACP waiting prompt drafts (Phase 124)
+
+- Bounded SQLite recovery drafts retain waiting text/order and original actor plus a provider configuration fingerprint, but no login token. After restart a current editor/owner login for the original actor must explicitly requeue the draft at the live tail; owners may discard but not execute another actor's draft. Consumption, user message and receipt commit together. No automatic replay; SQLite user_version 71.
 
 ### Fence ACP waiting prompts to their original provider (Phase 123)
 - The process-local FIFO retains the exact non-secret provider registry snapshot, including revision, creation identity, model classification and locality. Before admission it refuses a changed/removed/recreated provider or permission mode without inserting a user message; later explicitly enqueued prompts with the new configuration may proceed in order. No automatic retry, no credential values, schema or dependency change.

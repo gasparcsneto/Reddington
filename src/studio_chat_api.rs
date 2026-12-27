@@ -286,7 +286,17 @@ async fn admit_user_message(
             .filter(|admission| streaming && admission.provider.enabled);
         let receipt = tracked.is_some();
         let user = if let Some(admission) = tracked {
-            store.insert_harness_user_message(&id, insert, &admission.provider.id)?
+            if let Some(claim) = queued.as_ref() {
+                store.insert_queued_harness_user_message(
+                    &id,
+                    insert,
+                    &admission.provider.id,
+                    claim.id(),
+                    claim.actor(),
+                )?
+            } else {
+                store.insert_harness_user_message(&id, insert, &admission.provider.id)?
+            }
         } else {
             let user = store.insert_chat_message(&id, insert)?;
             store.maybe_autotitle_chat_session(&id, &content)?;
