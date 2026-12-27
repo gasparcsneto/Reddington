@@ -53,6 +53,10 @@ export function curlImport({ request, commit, message }) {
     byId('http-query').value = JSON.stringify(http.query_params ?? {}, null, 2)
     byId('http-body-json').value = http.body_json === undefined ? '' : JSON.stringify(http.body_json, null, 2)
     byId('http-body-text').value = http.body_text ?? ''
+    const parts = http.body_multipart ?? []
+    byId('http-body-form').value = ''
+    byId('http-body-multipart').value = parts.length ? JSON.stringify(parts, null, 2) : ''
+    byId('http-forms').open = parts.length > 0
     byId('http-timeout').value = http.timeout_ms
   }
 

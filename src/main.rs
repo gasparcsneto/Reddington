@@ -2714,7 +2714,11 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         Err((failure, reason)) => Err((failure, reason.map(str::to_owned))),
                     }
                 }
-                (Err(_), _) => Err((Failure::InvalidOutput, None)),
+                // A form whose file is not in the workspace says so.
+                (Err(error), _) => Err((
+                    Failure::InvalidOutput,
+                    reddington::workflow_http::preparing_reason(&error.0),
+                )),
             };
             let finished = db(store.clone(), move |s| match outcome {
                 Ok(output) => s.finish(&claim, &output, now_ms()),
