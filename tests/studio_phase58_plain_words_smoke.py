@@ -196,7 +196,7 @@ def main():
             # The key reached no chat, knowledge or workflow table. (A run keeps the input it
             # was started with, so the run ledger is not part of this check.)
             connection = sqlite3.connect(database)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 66
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 67
             tables = [name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
                       if name.startswith(("chat_", "knowledge_", "workflow_revisions", "workflows"))
                       and not name.endswith(("_data", "_idx", "_docsize", "_config", "_content"))]
