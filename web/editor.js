@@ -47,6 +47,7 @@ import { notifyStudio } from './notify-studio.js'
 import { notificationsFeed } from './notifications-feed.js'
 import { runDiff } from './run-diff.js'
 import { cacheStudio } from './cache-studio.js'
+import { curlImport } from './curl-import.js'
 import { cacheManager } from './cache-manager.js'
 import { webExtractStudio } from './web-extract-studio.js'
 import { edgeInsert } from './edge-insert.js'
@@ -115,6 +116,7 @@ let notifyNode
 let notifications
 let runDiffModal
 let cacheNode
+let curlNode
 let cacheStore
 let webExtractNode
 let dataTableNode
@@ -418,6 +420,7 @@ mediaNode.bindDropzone()
 notifyNode = notifyStudio({ request, scoped, message })
 notifications = notificationsFeed({ request, scoped, message })
 cacheNode = cacheStudio({ request, scoped, message })
+curlNode = curlImport({ request, commit: () => storeInspector(), message })
 cacheStore = cacheManager({ request, scoped, message })
 webExtractNode = webExtractStudio({ request, scoped, message })
 dataTableNode = dataTableStudio({ request, scoped, message })
@@ -2026,6 +2029,7 @@ function readJsonField(id, fallback) {
 
 function fillHttpInspector(node) {
   const binding = node.http ?? {}
+  curlNode?.reset(node.id)
   byId('http-method').value = binding.method ?? 'GET'
   byId('http-url').value = binding.url ?? ''
   byId('http-headers').value = JSON.stringify(binding.headers ?? {}, null, 2)

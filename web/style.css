@@ -674,6 +674,12 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .credential-badge-set, .credential-inline-status[data-state="set"] { background: #dcead8; color: #215c2e; }
 .credential-badge-missing, .credential-inline-status[data-state="missing"] { background: #f3e0b8; color: #9a5b00; }
 .credential-create-form { display: grid; gap: 6px; margin: 8px 0; }
+.curl-import { display: grid; gap: 6px; margin: 0 0 8px; }
+.curl-import > summary { cursor: pointer; font-weight: 600; font-size: .8rem; }
+.curl-import-result { display: grid; gap: 4px; padding: 6px 8px; border-radius: 6px; font-size: .75rem; background: #dcead8; color: #215c2e; }
+.curl-import-result[data-state="missing"] { background: #f3e0b8; color: #7a4800; }
+.curl-import-result[hidden] { display: none; }
+.curl-import-result p { margin: 0; overflow-wrap: anywhere; }
 .credential-card { display: grid; gap: 4px; }
 .agent-step-trace { display: grid; gap: 8px; margin: 10px 0; }
 .agent-step-trace[hidden] { display: none !important; }
