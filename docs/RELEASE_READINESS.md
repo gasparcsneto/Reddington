@@ -208,6 +208,23 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of the webhook test call (Phase 153)
+- Listening is in the memory of one server process. A restart forgets it,
+  and several servers behind one address do not share it: the test call
+  has to reach the server the editor asked.
+- A test call is a real run of the saved workflow. There is no dry run:
+  steps that send or write do so.
+- The call is taken from whoever passes the trigger's own checks. On a
+  webhook with no secret that is anyone who can reach the server during
+  the two minutes, as on its live URL.
+- A caller who gives up before the run ends is shown as received without
+  an answer status; the run goes on.
+- The captured request is kept ten minutes after it arrives, then dropped.
+  Test Fire replays its body only, not its headers or query.
+- Checked with a browser by hand (four steps, header unchanged); the
+  browser check is not in CI. The two-minute expiry is covered by unit
+  tests with their own clock, not waited for in the smoke test.
+
 ### Limits of the OpenAPI document (Phase 152)
 - It covers 24 operations a program uses, not the whole API. The Studio's
   own routes are not described.
