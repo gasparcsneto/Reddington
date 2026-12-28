@@ -330,6 +330,25 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Whoever may edit workflows may make the server request an address:
   the host policy is what keeps that off the instance's own network.
 
+### Limits of what a node has under its settings (Phase 167)
+- A note is plain text: no Markdown, no links. On the canvas only its
+  first line is shown, cut at 90 characters; the whole note is the node's
+  tooltip and is in its editor.
+- The check for a credential in a note is the same pattern check used for
+  sticky notes (`sk-…`, `Bearer …`, `Authorization:`, `api_key=`). It is
+  not a scanner: a credential in another shape is not noticed.
+- Retry waits the same time between every two attempts; there is no
+  growing wait for a node with a retry setting, and no retry only for
+  some kinds of error.
+- "Always Output Data" and "Execute Once" are not switches here. Where an
+  n8n workflow used Execute Once to take the first of several items, the
+  converted workflow does not do that by itself; the report says so.
+- An n8n error output (`continueErrorOutput`) is not converted into an
+  error branch; the report says the node stops the run until one is drawn.
+- The retry timing was checked against a local stand-in that hangs up
+  (two attempts 1.5 s apart; five attempts); the five-second wait itself
+  was not waited out in a test.
+
 ### Limits of a webhook whose callers sign the time with the body (Phase 166)
 - Two forms only, Stripe's and Slack's. Other timestamped schemes (Svix's
   `webhook-timestamp` with a base64 key, Twilio's signed address, a key
