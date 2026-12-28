@@ -213,7 +213,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Custom keyboard shortcuts; themes and theme preview | Missing | — | Fixed shortcuts, one dark theme. Themes are cosmetic: the owner may reclassify |
 | Custom ACP agents and custom models | Partial | `src/model_providers.rs` | Any OpenAI-compatible model can be registered; ACP as above |
 | Agent instruction files (AGENTS.md); custom-instructions | Partial | `src/studio_chat.rs`, `src/agent_profiles.rs` | Persona per thread, prompt per agent profile; no instruction files |
-| Skills as SKILL.md folders (user, project, plugin tiers) | Partial | `src/skill_registry.rs` | Own skill records with versions; Phase 106 records explicit enable/disable atomically (`src/agent_memory.rs`, `src/skill_registry.rs`); Phase 110: portable text-only SKILL.md import/export in `src/skill_markdown.rs`; no folder, project or plugin tiers |
+| Skills as SKILL.md folders (user, project, plugin tiers) | Partial | `src/skill_registry.rs` | Own skill records with versions; Phase 106 records explicit enable/disable atomically (`src/agent_memory.rs`, `src/skill_registry.rs`); Phase 110: portable text-only SKILL.md import/export in `src/skill_markdown.rs`; Phase 170-R records restored content and its history atomically, preserving activation in the write transaction; no folder, project or plugin tiers |
 | Plugin system (about 50 plugins with app and server code) | Partial | `src/integrations_hub.rs` | Declarative JSON manifests only |
 | CLI (`room-cli`: threads, machines, previews, storage) | Partial | `src/run_cli.rs` | `reddington run`, `worker`, `backup`, `auth-entry` |
 
