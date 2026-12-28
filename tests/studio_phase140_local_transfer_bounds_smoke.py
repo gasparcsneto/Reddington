@@ -69,8 +69,11 @@ def main():
                 session = call(base, "/api/compute/sessions", method="POST", payload={"host_id": "gpu-box", "minutes": 10})
                 assert session["status"] == "active", session
                 remote_session = remote / f"s-{session['id']}"
-                (remote_session / "fixture.bin").write_bytes(BINARY)
                 try:
+                    # Sessions create their remote directory lazily on first use.
+                    # This fixture is pre-existing remote data, not a transfer.
+                    remote_session.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    (remote_session / "fixture.bin").write_bytes(BINARY)
                     verify(workspace, remote_session, play(base, "transfer140", script()))
                     SCRIPTS["chat140"] = script()
                     call(base, "/api/workflows", method="POST", status=201, payload={
