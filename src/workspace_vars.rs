@@ -449,7 +449,9 @@ fn value_has_secret_expression(value: &Value) -> bool {
     }
 }
 
-pub(crate) fn validate_workflow_expression_literals(workflow: &crate::model::Workflow) -> Result<()> {
+pub(crate) fn validate_workflow_expression_literals(
+    workflow: &crate::model::Workflow,
+) -> Result<()> {
     let document = serde_json::to_value(workflow)
         .map_err(|_| Error::Storage("workflow document could not be inspected".into()))?;
     if value_has_secret_expression(&document) {
