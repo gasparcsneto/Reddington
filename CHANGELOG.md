@@ -855,3 +855,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 148: restrict HTTP and web extraction templates to their executing run; settle extraction using the request actually prepared. No schema/database change.
 
 - Phase 149: isolate router and crew task interpolation to the executing run and retain the actual crew task in its trace. No schema/database change.
+
+- Phase 156-R: make agent and compare prompt interpolation run-local and single-pass, retaining received data as literal text and preventing a second rendering in agent candidates. No schema/database change.
