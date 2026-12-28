@@ -1196,6 +1196,49 @@ mod phase82;
 #[path = "durable/phase9.rs"]
 mod phase9;
 
+#[test]
+fn dlq_successful_replay_respects_a_later_operator_decision() {
+    use reddington::studio_dlq::ReplayRequest;
+
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    for decision in ["open", "dismissed", "deleted"] {
+        let failed_run = db.submit(admission(None), 100).unwrap().run_id;
+        let claim = db.claim("first", 100).unwrap().unwrap();
+        db.fail(&claim, Failure::Stopped, 101).unwrap();
+        let id = format!("dlq-{failed_run}");
+        assert_eq!(db.get_dlq(&id, 102).unwrap().status, "open");
+        let (_, replay) = db.replay_dlq(&id, ReplayRequest::default(), 103).unwrap();
+        match decision {
+            "dismissed" => {
+                db.dismiss_dlq(&id, 104).unwrap();
+            }
+            "deleted" => db.delete_dlq(&id, 104).unwrap(),
+            _ => {}
+        }
+        assert!(tick(&mut db, &PureExecutor, "replay", || 105).unwrap());
+        assert!(tick(&mut db, &PureExecutor, "replay", || 106).unwrap());
+        let outcome = db.settle_dlq_replay(&id, replay, 107).unwrap();
+        assert!(outcome.ok);
+        assert_eq!(outcome.state, "succeeded");
+        match decision {
+            "open" => {
+                let entry = db.get_dlq(&id, 108).unwrap();
+                assert_eq!(entry.status, "replayed");
+                assert_eq!(entry.replayed_run_id, Some(replay));
+            }
+            "dismissed" => {
+                let entry = db.get_dlq(&id, 108).unwrap();
+                assert_eq!(entry.status, "dismissed");
+                assert_eq!(entry.replayed_run_id, None);
+                assert_eq!(entry.updated_at, 104);
+            }
+            _ => assert!(matches!(db.get_dlq(&id, 108), Err(Error::NotFound))),
+        }
+    }
+}
+
 /// A run that stops at a wait of one minute, armed at 10 ms.
 fn held_at_a_wait(db: &mut SqliteStore) -> i64 {
     db.publish(Publication {
