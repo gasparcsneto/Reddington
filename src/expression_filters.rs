@@ -5,7 +5,7 @@
 //! `{{input.total | times: 1.2 | round: 2}}`. Binary arithmetic also accepts a
 //! numeric input field, e.g. `{{input.price | times: input.quantity}}`.
 //! The conditional, default and integer-sized filters accept scalar input
-//! fields; replace, split and join accept exact text input fields as arguments.
+//! fields; replace, split, join and pluck accept exact text input fields as arguments.
 //! Date filters accept exact input fields for their existing argument positions.
 //! Everything here is plain deterministic code over supplied JSON values:
 //! no evaluation of user code, no external access, and bounded work/output.
@@ -40,7 +40,7 @@ pub enum Argument {
     NumericInput(String),
     /// Exact scalar input value; each accepting function validates its type.
     ScalarInput(String),
-    /// Exact bounded string input, accepted by replace, split and join.
+    /// Exact bounded string input, accepted by replace, split, join and pluck.
     TextInput(String),
 }
 
@@ -177,7 +177,7 @@ pub const CATALOG: [Described; 35] = [
         name: "pluck",
         group: "List",
         usage: "pluck: \"name\"",
-        about: "One field of every item of a list",
+        about: "One exact field of every list item; field name may be a text input.path",
     },
     Described {
         name: "keys",
@@ -349,7 +349,7 @@ fn scalar_operands(name: &str) -> bool {
 }
 
 fn text_operands(name: &str) -> bool {
-    matches!(name, "replace" | "split" | "join")
+    matches!(name, "replace" | "split" | "join" | "pluck")
 }
 
 fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
@@ -770,11 +770,20 @@ pub fn apply_with(
                     {
                         return None;
                     }
+                    if current.name == "pluck" && value.as_array()?.len() > MAX_ITEMS {
+                        return None;
+                    }
                     let value = lookup(path)?;
-                    value
-                        .as_str()
-                        .is_some_and(|text| text.len() <= MAX_TEXT)
-                        .then_some(value)
+                    let text = value.as_str()?;
+                    if current.name == "pluck"
+                        && (text.is_empty()
+                            || text.len() > 256
+                            || text.chars().any(char::is_control)
+                            || crate::workspace_vars::looks_like_secret_key(text))
+                    {
+                        return None;
+                    }
+                    (text.len() <= MAX_TEXT).then_some(value)
                 }
                 Argument::NumericInput(_) | Argument::ScalarInput(_) | Argument::TextInput(_) => {
                     None
@@ -1243,6 +1252,45 @@ mod tests {
         );
         assert_eq!(run(json!("text"), "first"), None);
         assert_eq!(run(json!({"b": 1, "a": 2}), "length"), Some(json!(2)));
+    }
+
+    #[test]
+    fn pluck_reads_one_safe_exact_field_name_from_input() {
+        let rows = json!([
+            {"sku": "a", "x.y": 4, "password": "ordinary"},
+            {"sku": "b", "x": {"y": 8}, "password": "ordinary"},
+            {"sku": "{{input.other}}"}
+        ]);
+        let (_, calls) = split("input.items | pluck: input.field").unwrap().unwrap();
+        assert_eq!(
+            apply_with(rows.clone(), &calls, |_| Some(json!("sku"))),
+            Some(json!(["a", "b", "{{input.other}}"]))
+        );
+        assert_eq!(
+            apply_with(rows.clone(), &calls, |_| Some(json!("x.y"))),
+            Some(json!([4, null, null]))
+        );
+        for invalid in [
+            Value::Null,
+            json!(1),
+            json!(["sku"]),
+            json!(""),
+            json!("x".repeat(257)),
+            json!("sku\n"),
+            json!("password"),
+            json!("API_KEY"),
+        ] {
+            assert!(apply_with(rows.clone(), &calls, |_| Some(invalid.clone())).is_none());
+        }
+        assert!(apply_with(rows.clone(), &calls, |_| None).is_none());
+        let (_, refused) = split("input.items | pluck: input.auth.password").unwrap().unwrap();
+        assert!(apply_with(rows.clone(), &refused, |_| panic!("must not read")).is_none());
+        let crowded = Value::Array(vec![json!({"sku": "a"}); MAX_ITEMS + 1]);
+        assert!(apply_with(crowded, &calls, |_| panic!("must not read")).is_none());
+        assert_eq!(
+            run(rows, "pluck: 'sku'"),
+            Some(json!(["a", "b", "{{input.other}}"]))
+        );
     }
 
     #[test]
