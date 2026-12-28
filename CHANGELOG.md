@@ -1082,3 +1082,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 222-R: passive catalog previews and payload-derived paths also mask or omit exact known sensitive workspace-variable values, including legacy records, before clipping. No new data access, schema or dependency.
 
 - Phase 223-R: response-only variable views mask legacy sensitive values and matching descriptions/keys; new writes refuse known sensitive values and explicit credential-shaped descriptions. Masked rows are not editable from the Studio form. No storage rewrite, schema or dependency change.
+
+- Phase 224-R: workspace bundle and package exports refuse selected legacy sensitive variable rows and known literal copies anywhere in the exported JSON; safe packages remain exportable. No schema or dependency change.
