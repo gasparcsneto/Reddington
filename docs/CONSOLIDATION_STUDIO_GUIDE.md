@@ -874,7 +874,7 @@ Twenty workflows scheduled `0 9 * * *` all start in the same second and ask the 
 
 Nothing is stored for it: the next run time kept with the trigger or routine is the moved one, and it can be worked out again from the line.
 
-A cron line keeps every one of its times. The next run is the earliest of its moved times still ahead, so a save between 09:00 and the moved 09:03:20 does not lose that day. An interval has no times of its own: its wait is counted from the last run, or from the save, and then lengthened.
+A cron line keeps every one of its times. The next run is the earliest of its moved times still ahead, so a save between 09:00 and the moved 09:03:20 does not lose that day. For the same reason a line first set at 09:02 runs today if today's moved time has not come yet. An interval has no times of its own: its wait is counted from the last run, or from the save, and then lengthened.
 
 The trigger's line reads `cron 0 9 * * *, each time up to 5m later · next 2027-01-05T09:03:20Z`, and the canvas badge ends with `+≤5m`.
 

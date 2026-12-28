@@ -358,6 +358,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   when it runs. It spreads load; it hides nothing.
 - A trigger whose workflow or node is renamed, and a workflow imported
   under another id, draws other amounts.
+- A line set, or turned on, within its jitter after one of its times
+  may still run for that time: `0 9 * * * jitter:5m` set at 09:02 runs
+  today if today's moved time (say 09:03:20) has not come. This is what
+  lets a save between 09:00 and 09:03:20 keep the day's run, and it
+  follows from nothing being stored.
 - With a jitter longer than the gap between two of a cron line's times
   (`* * * * * jitter:5m`), times run out of their order, and two that land
   on the same second are one run.
