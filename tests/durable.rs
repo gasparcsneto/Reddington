@@ -14,11 +14,16 @@ struct Database(PathBuf);
 
 impl Database {
     fn new() -> Self {
+        // Tests run side by side: two of them can read the same nanosecond,
+        // so the name also counts the databases this process has made.
+        static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("reddington-{}-{nonce}", std::process::id()));
+        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("reddington-{}-{nonce}-{made}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -856,6 +861,8 @@ mod phase108;
 mod phase115;
 #[path = "durable/phase163.rs"]
 mod phase163;
+#[path = "durable/phase168.rs"]
+mod phase168;
 #[path = "durable/phase37.rs"]
 mod phase37;
 #[path = "durable/phase38.rs"]

@@ -169,6 +169,16 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### One time zone for a whole workflow (Phase 168)
+- A workflow takes `time_zone`: a zone name such as `America/Sao_Paulo` or a fixed offset such as `-03:00`. Three things follow it, each only where it names no zone of its own: the schedules of the workflow's triggers, `{{$now}}` and `{{$today}}` in any text a step fills in, and the date operations of a `transform` step without `utc_offset`. A workflow without the setting reads the clock in UTC, as before, and is written as before.
+- A schedule takes the zone when the workflow's triggers are registered, and the registered line shows it (`TZ=America/Sao_Paulo 0 9 * * *`). A line that starts with `TZ=` keeps its own zone; `@every` and `interval:` follow no clock and are left alone. A newer revision in another zone moves a registered schedule when the triggers are registered again, as a newer schedule line does.
+- A step reads the zone of the workflow's newest revision when it runs, as it reads the workspace's variables. The zone is not a variable: no token names it and a `code` step is not handed it. The expression preview reads the clock of the saved workflow.
+- A zone this host cannot read is refused when the workflow is saved.
+- The n8n converter keeps `settings.timezone` as the workflow's `time_zone`, beside the zone it already wrote into each schedule, date step and `$now`. The instance default (`DEFAULT`) and a name that cannot be read here are not carried, and the report says so.
+- In the Studio: **Time zone** in the workflow's settings, beside the run ceilings.
+- Fixed: the storage tests named their databases by the nanosecond alone, and two tests started in the same nanosecond failed one of them; the name now also counts.
+- No workflow schema or SQLite change.
+
 ### What a node has under its settings (Phase 167)
 - A node takes `notes` (1 to 2000 characters of plain text) and `notes_in_flow`. The note is kept with the node, shown in its editor, as its tooltip on the canvas and, with `notes_in_flow`, its first line under the node's name. A run does not read it. A note that looks like it holds a credential is refused at save. Notes need workflow schema 31.
 - Retry: `retry.max_retries` goes up to 4 (five attempts; it was 3) and `retry.backoff_ms` up to 5000 (it was 250), the ranges n8n's Retry On Fail offers. Workflows that set neither are unchanged.

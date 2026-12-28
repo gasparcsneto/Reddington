@@ -134,6 +134,7 @@ pub mod workflow_versions;
 mod workflow_wait;
 pub mod workflow_web_extract;
 pub mod workflow_webhook;
+pub mod workflow_zone;
 pub mod workspace_bundle;
 pub mod workspace_files;
 pub mod workspace_knowledge;

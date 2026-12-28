@@ -848,6 +848,30 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 168: one time zone for a whole workflow
+
+`src/workflow_zone.rs`, `clock` in `src/workspace_vars.rs`, `upsert_trigger_registration` in `src/studio_triggers.rs`, `transform` in `src/workflow_transform.rs`.
+
+```json
+{"schema_version": 29, "id": "morning-report", "name": "Morning report", "time_zone": "America/Sao_Paulo",
+ "nodes": [{"id": "start", "kind": "trigger", "trigger": {"trigger_type": "schedule", "schedule": "0 9 * * MON-FRI"}},
+           {"id": "title", "kind": "transform", "transform": {"operation": "template", "output_field": "title",
+            "template": "Report of {{$today}}, written at {{$now | date: \"HH:mm\"}}"}}],
+ "edges": [{"from": "start", "from_port": "main", "to": "title", "to_port": "main"}]}
+```
+
+`time_zone` is a zone name or a fixed offset (`UTC`, `-03:00`, `Europe/Lisbon`). Without it the workflow reads the clock in UTC.
+
+| What follows the workflow's zone | Where it names its own instead | Which zone it reads |
+| --- | --- | --- |
+| A schedule of the workflow's triggers (`0 9 * * *`, `@daily`, `at:2027-03-05T09:00`) | a line that starts with `TZ=` or `CRON_TZ=`; `@every` and `interval:` follow no clock | the one the workflow had when its triggers were registered; the registered line shows it |
+| `{{$now}}` and `{{$today}}` in a text a step fills in | `{{$now \| date_in: "Asia/Tokyo"}}` | the one of the workflow's newest revision when the step runs |
+| A date operation of a `transform` step (`date_now`, `date_format`, `date_add`, `date_diff`, `date_extract`, `date_round`) | `utc_offset` on the step | the same as `$now` |
+
+`{{$now}}` is the same instant in either case, written with the zone's offset (`2027-01-04T06:00:00.000-03:00` instead of `…09:00:00.000Z`); `{{$today}}` is the date on that clock. A schedule is registered with the zone written into its line, so the Trigger Inspector shows the line that is used, and a line given to a registration later takes the zone the workflow had when it was registered.
+
+The zone is read from the system's zone database, as a schedule's `TZ=` is. A name the host cannot read is refused when the workflow is saved; if the database goes missing afterwards, a step of that workflow that fills in a text or works on a date stops with the reason instead of writing a time on another clock. A fixed offset needs no database.
+
 ## Phase 167: what a node has under its settings
 
 `src/workflow_node_notes.rs`, `src/workflow_resilience.rs` (`MAX_RETRIES`, `MAX_BACKOFF_MS`), `node_settings` in `src/n8n_convert.rs`.

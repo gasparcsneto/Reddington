@@ -253,13 +253,25 @@ pub fn interpolate_with(
     Ok(output)
 }
 
-/// The moment a token reads the clock: `$now` (ISO 8601, UTC) and `$today`.
-fn clock(raw: &str) -> Option<String> {
+/// The moment a token reads the clock: `$now` (ISO 8601) and `$today`, on
+/// the clock of the workflow's time zone where it has one and in UTC
+/// otherwise.
+fn clock(raw: &str, vars: &BTreeMap<String, String>) -> Option<String> {
+    let now = || match crate::workflow_zone::zone_in(vars) {
+        Some(zone) => datetime::now().in_zone(&zone),
+        None => datetime::now(),
+    };
     match raw {
-        "$now" => Some(datetime::to_iso(datetime::now())),
-        "$today" => Some(datetime::format(datetime::now(), "yyyy-MM-dd")),
+        "$now" => Some(datetime::to_iso(now())),
+        "$today" => Some(datetime::format(now(), "yyyy-MM-dd")),
         _ => None,
     }
+}
+
+/// A variable by the key a token gives. Only a variable's key is looked up:
+/// what else travels with the variables is not one of them.
+fn variable<'a>(vars: &'a BTreeMap<String, String>, key: &str) -> Option<&'a String> {
+    vars.get(key).filter(|_| valid_variable_key(key))
 }
 
 /// Whether the start of a token with functions names a value at all: a path
@@ -278,14 +290,14 @@ fn names_a_value(head: &str) -> bool {
 /// The value a token with functions starts from; a missing one is `null`, so
 /// that `default` can stand in for it.
 fn head_value(head: &str, vars: &BTreeMap<String, String>, input: &Payload) -> Value {
-    if let Some(now) = clock(head) {
+    if let Some(now) = clock(head, vars) {
         return Value::String(now);
     }
     let text =
         |value: Option<&String>| value.map_or(Value::Null, |text| Value::String(text.clone()));
     let found = |value: Option<&Value>| value.cloned().unwrap_or(Value::Null);
     if let Some(key) = head.strip_prefix("vars.") {
-        return text(vars.get(key));
+        return text(variable(vars, key));
     }
     if let Some(path) = head.strip_prefix("input.") {
         return found(payload_lookup(input, path));
@@ -341,11 +353,11 @@ pub fn resolve_token(raw: &str, vars: &BTreeMap<String, String>, input: &Payload
         }
         return with_functions(raw, vars, input).unwrap_or_else(|| format!("{{{{{raw}}}}}"));
     }
-    if let Some(now) = clock(raw) {
+    if let Some(now) = clock(raw, vars) {
         return now;
     }
     if let Some(key) = raw.strip_prefix("vars.") {
-        return vars.get(key).cloned().unwrap_or_default();
+        return variable(vars, key).cloned().unwrap_or_default();
     }
     if let Some(path) = raw.strip_prefix("input.") {
         return payload_lookup(input, path)
@@ -405,11 +417,11 @@ pub fn token_is_resolved(raw: &str, vars: &BTreeMap<String, String>, input: &Pay
     if expression_filters::split(raw).is_some() {
         return with_functions(raw, vars, input).is_some();
     }
-    if clock(raw).is_some() {
+    if clock(raw, vars).is_some() {
         return true;
     }
     if let Some(key) = raw.strip_prefix("vars.") {
-        return vars.contains_key(key);
+        return variable(vars, key).is_some();
     }
     if let Some(path) = raw.strip_prefix("input.") {
         return payload_lookup(input, path).is_some();
@@ -538,9 +550,14 @@ impl SqliteStore {
             .collect())
     }
 
+    /// The variables of a workflow's workspace and, with them, the time zone
+    /// the workflow's newest revision names (`crate::workflow_zone`).
     pub fn vars_for_workflow(&self, workflow_id: &str) -> Result<BTreeMap<String, String>> {
         let workspace_id = self.workspace_for_workflow(workflow_id)?;
-        self.variable_map(&workspace_id)
+        let mut vars = self.variable_map(&workspace_id)?;
+        let zone = crate::workflow_zone::newest(&self.connection, workflow_id)?;
+        crate::workflow_zone::carry(&mut vars, zone)?;
+        Ok(vars)
     }
 
     pub fn interpolate_workflow_text(
@@ -751,20 +768,26 @@ pub fn referenced_env_names(workflow: &crate::model::Workflow) -> BTreeSet<Strin
         .collect()
 }
 
+/// The variables a step of a run reads and, with them, the time zone its
+/// workflow's newest revision names (`crate::workflow_zone`): the same as
+/// `vars_for_workflow` gives for that workflow, so two steps of one run never
+/// read two clocks.
 pub fn vars_for_run_tx(tx: &Transaction<'_>, run: i64) -> Result<BTreeMap<String, String>> {
-    let workspace_id: String = tx.query_row(
-        "SELECT COALESCE(w.workspace_id, 'default')
+    let (workspace_id, workflow_id): (String, String) = tx.query_row(
+        "SELECT COALESCE(w.workspace_id, 'default'), r.workflow_id
          FROM runs r JOIN workflows w ON w.id=r.workflow_id
          WHERE r.id=?1",
         [run],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let mut statement =
         tx.prepare("SELECT key, value FROM workspace_variables WHERE workspace_id=?1")?;
     let rows = statement.query_map([&workspace_id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
-    Ok(rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()?)
+    let mut vars = rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    crate::workflow_zone::carry(&mut vars, crate::workflow_zone::newest(tx, &workflow_id)?)?;
+    Ok(vars)
 }
 
 #[cfg(test)]

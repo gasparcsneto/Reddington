@@ -1,0 +1,102 @@
+"""Phase 168: one time zone for a whole workflow.
+
+The running check is `studio_phase168_workflow_time_zone_smoke.py`; this one needs no server.
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path):
+    return (ROOT / path).read_text()
+
+
+def squash(text):
+    return "".join(text.split())
+
+
+class Phase168ContractTests(unittest.TestCase):
+    def test_the_setting_is_part_of_the_workflow_and_checked_when_it_is_saved(self):
+        model = squash(read("src/model.rs"))
+        self.assertIn('#[serde(default,skip_serializing_if="Option::is_none")]pubtime_zone:Option<String>,', model)
+        self.assertIn("ifletSome(zone)=&self.time_zone{crate::workflow_zone::validate(zone)?;}", model)
+        zone = squash(read("src/workflow_zone.rs"))
+        self.assertIn('pubconstVARS_KEY:&str="$time_zone";', zone)
+        self.assertIn("crate::schedule_zone::zone(name)", zone)
+        self.assertIn("ifname.is_empty()||name.len()>MAX_NAME||name.trim()!=name{", zone)
+
+    def test_the_zone_travels_with_the_variables_and_is_not_one(self):
+        zone = squash(read("src/workflow_zone.rs"))
+        # Put in only after it was read on this host; read from the newest revision.
+        self.assertIn("ifletSome(zone)=zone{validate(&zone)?;vars.insert(VARS_KEY.into(),zone);}", zone)
+        self.assertIn("ANDrevision=(SELECTMAX(revision)FROMrevisionsWHEREworkflow_id=?1)", zone)
+        variables = squash(read("src/workspace_vars.rs"))
+        self.assertIn("crate::workflow_zone::carry(&mutvars,zone)?;", variables)
+        self.assertIn("crate::workflow_zone::carry(&mutvars,crate::workflow_zone::newest(tx,&workflow_id)?)?;", variables)
+        # A token reaches a variable only through a variable's key.
+        self.assertIn("vars.get(key).filter(|_|valid_variable_key(key))", variables)
+        self.assertNotIn('strip_prefix("vars."){returnvars.get(key)', variables)
+        self.assertNotIn('strip_prefix("vars."){returnvars.contains_key(key)', variables)
+        # A script is handed variables only, and a preview does not bring its own clock.
+        self.assertIn(".filter(|(key,_)|crate::workspace_vars::valid_variable_key(key))", squash(read("src/workflow_code.rs")))
+        preview = squash(read("src/studio_expressions.rs"))
+        self.assertIn("vars.remove(crate::workflow_zone::VARS_KEY);crate::workflow_zone::carry(&mutvars,zone)?;", preview)
+        self.assertLess(preview.index("merge_context(&mutvars,&mutinput,&request.context);"),
+                        preview.index("vars.remove(crate::workflow_zone::VARS_KEY);"))
+
+    def test_the_clock_a_token_reads_is_the_workflows(self):
+        variables = squash(read("src/workspace_vars.rs"))
+        self.assertIn("fnclock(raw:&str,vars:&BTreeMap<String,String>)->Option<String>{", variables)
+        self.assertIn("Some(zone)=>datetime::now().in_zone(&zone),", variables)
+        self.assertEqual(variables.count("clock(raw,vars)") + variables.count("clock(head,vars)"), 3)
+
+    def test_a_schedule_and_a_date_step_take_the_zone_only_where_they_name_none(self):
+        triggers = squash(read("src/studio_triggers.rs"))
+        self.assertIn("letexpr=crate::workflow_zone::scheduled(expr,workflow.time_zone.as_deref());parse_trigger_schedule(&expr)?;", triggers)
+        self.assertIn("letzone=crate::workflow_zone::named(&self.stored_workflow_json(id)?);", triggers)
+        zone = squash(read("src/workflow_zone.rs"))
+        self.assertIn('letfollows_no_clock=line.starts_with("@every")||line.starts_with("interval:");', zone)
+        self.assertIn('letown_zone=line.starts_with("TZ=")||line.starts_with("CRON_TZ=");', zone)
+        transform = squash(read("src/workflow_transform.rs"))
+        self.assertIn("Some(zone)ifbinding.utc_offset.is_none()&&reads_a_clock(binding.operation)=>{", transform)
+        for operation in ("DateNow", "DateFormat", "DateAdd", "DateDiff", "DateExtract", "DateRound"):
+            self.assertIn(f"TransformOp::{operation}", transform[transform.index("fnreads_a_clock("):transform.index("fnzone_of(")])
+
+    def test_the_converter_keeps_the_zone_or_says_why_not(self):
+        convert = squash(read("src/n8n_convert.rs"))
+        self.assertIn('Some(zone)ifcrate::workflow_zone::validate(zone).is_ok()=>{workflow["time_zone"]=json!(zone);}', convert)
+        self.assertIn('Some("DEFAULT")=>pending.push(', convert)
+
+    def test_the_studio_has_the_zone_among_the_workflows_settings(self):
+        page = read("web/index.html")
+        self.assertIn('<input id="workflow-time-zone" maxlength="64" spellcheck="false" autocomplete="off" placeholder="UTC" list="workflow-time-zones">', page)
+        # In the overflow menu, beside the other settings of the workflow: nothing new on the bar itself.
+        self.assertLess(page.index('id="header-overflow-menu"'), page.index('id="workflow-time-zone"'))
+        self.assertLess(page.index('id="run-keep-failure"'), page.index('id="workflow-time-zone"'))
+        self.assertLess(page.index('id="workflow-time-zone"'), page.index('id="version-note"'))
+        limits = read("web/run-limits.js")
+        self.assertIn("const ZONE_ID = 'workflow-time-zone'", limits)
+        self.assertIn("    if (zone) workflow.time_zone = zone\n    else delete workflow.time_zone", limits)
+        # Every input is read before any is stored.
+        store = limits[limits.index("  function store() {"):]
+        self.assertLess(store.index("readZone()"), store.index("storeKeep(workflow, keep)"))
+        self.assertLess(store.index("const keep = readKeep()"), store.index("storeZone(workflow, readZone())"))
+
+    def test_test_databases_have_names_of_their_own(self):
+        scaffold = squash(read("tests/durable.rs"))
+        self.assertIn("letmade=MADE.fetch_add(1,std::sync::atomic::Ordering::Relaxed);", scaffold)
+        self.assertIn('"reddington-{}-{nonce}-{made}"', scaffold)
+
+    def test_it_is_documented_and_run_in_ci(self):
+        self.assertIn("python3 tests/studio_phase168_workflow_time_zone_smoke.py", read(".github/workflows/phase-0.yml"))
+        self.assertIn("### One time zone for a whole workflow (Phase 168)", read("CHANGELOG.md"))
+        self.assertIn("## Phase 168: one time zone for a whole workflow", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
+        self.assertIn("### Limits of one time zone for a whole workflow (Phase 168)", read("docs/RELEASE_READINESS.md"))
+        matrix = read("docs/PARITY_MATRIX.md")
+        self.assertIn("| Workflow settings (error workflow, timezone, save options, timeout, order) | Partial |", matrix)
+        self.assertIn("Phase 168: one `time_zone` per workflow", matrix)
+
+
+if __name__ == "__main__":
+    unittest.main()

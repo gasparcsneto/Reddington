@@ -411,6 +411,8 @@ fn invoke_sandbox(request: Value) -> Result<SandboxReply> {
 
 fn safe_vars(vars: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     vars.iter()
+        // A script is handed variables, not what travels with them.
+        .filter(|(key, _)| crate::workspace_vars::valid_variable_key(key))
         .filter(|(_, value)| !contains_secret_material(value))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()

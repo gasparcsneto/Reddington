@@ -14,6 +14,9 @@ const KEEP_FIELDS = [
   { key: 'failure_minutes', id: 'run-keep-failure', label: 'Keep run data after failure' },
 ]
 export const MAX_KEEP_MINUTES = 5256000
+// The zone the workflow's clock is read in; the server says whether it knows the name.
+const ZONE_ID = 'workflow-time-zone'
+const ZONE_SHAPE = /^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*|[+-]\d{2}(?::?\d{2})?)$/
 const STOPPED = {
   run_limit_tokens: 'token ceiling',
   run_limit_cost: 'cost ceiling',
@@ -65,6 +68,33 @@ export function runLimits({ request, getWorkflow, markDirty }) {
       element.value = keep[field.key] ?? ''
       element.setCustomValidity('')
     }
+    const zone = document.getElementById(ZONE_ID)
+    if (zone) {
+      zone.value = getWorkflow?.()?.time_zone ?? ''
+      zone.setCustomValidity('')
+    }
+  }
+
+  // Reads the time zone. An empty input is UTC, and is not written into the workflow.
+  function readZone() {
+    const element = document.getElementById(ZONE_ID)
+    if (!element) return undefined
+    const text = element.value.trim()
+    element.setCustomValidity('')
+    if (text && !ZONE_SHAPE.test(text)) {
+      const problem = 'Time zone must be a zone name such as America/Sao_Paulo or an offset such as -03:00, or empty for UTC.'
+      element.setCustomValidity(problem)
+      throw new Error(problem)
+    }
+    return text
+  }
+
+  // Copies the time zone into the workflow document; an unchanged setting is not an edit.
+  function storeZone(workflow, zone) {
+    if (zone === undefined || zone === (workflow.time_zone ?? '')) return
+    if (zone) workflow.time_zone = zone
+    else delete workflow.time_zone
+    markDirty?.()
   }
 
   // Reads the two keep times. An empty input leaves those runs to the instance.
@@ -123,8 +153,10 @@ export function runLimits({ request, getWorkflow, markDirty }) {
     const workflow = getWorkflow?.()
     if (!workflow || !FIELDS.some(field => input(field))) return
     const limits = read()
-    // Both groups are read before either is stored: an invalid input stops the save with nothing changed.
-    storeKeep(workflow, readKeep())
+    // Every group is read before any is stored: an invalid input stops the save with nothing changed.
+    const keep = readKeep()
+    storeZone(workflow, readZone())
+    storeKeep(workflow, keep)
     const before = JSON.stringify(workflow.limits ?? {})
     if (JSON.stringify(limits) === before) return
     if (Object.keys(limits).length) workflow.limits = limits
@@ -157,6 +189,14 @@ export function runLimits({ request, getWorkflow, markDirty }) {
       }
     })
   }
+
+  document.getElementById(ZONE_ID)?.addEventListener('change', event => {
+    try {
+      store()
+    } catch {
+      event.target.reportValidity()
+    }
+  })
 
   return { fill, store, renderRun }
 }
