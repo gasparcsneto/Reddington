@@ -3,7 +3,7 @@
 use crate::identity::{self, Access};
 use crate::token_streams::{self, StreamHandle};
 use crate::{ApiResult, Store, db, now_ms};
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::response::sse::Event as SseEvent;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -36,6 +36,10 @@ pub fn routes() -> Router<Store> {
         .route(
             "/api/chat/sessions/{id}/harness/children",
             get(children).post(create_child),
+        )
+        .route(
+            "/api/chat/sessions/{id}/harness/children/send",
+            post(send_children).layer(DefaultBodyLimit::max(16 * 1024)),
         )
         .route("/api/chat/sessions/{id}/harness/events", get(events))
         .route(
@@ -775,6 +779,74 @@ async fn create_child(
     Ok((axum::http::StatusCode::CREATED, Json(created)))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendChildrenBody {
+    child_ids: Vec<String>,
+    content: String,
+}
+
+fn valid_child_selection(selected: &[String], content: &str) -> bool {
+    !selected.is_empty()
+        && selected.len() <= 8
+        && selected.iter().enumerate().all(|(index, id)| !selected[..index].contains(id))
+        && reddington::harness_queue_drafts::valid_prompt(content)
+}
+
+async fn send_children(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(parent): Path<String>,
+    Json(body): Json<SendChildrenBody>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    use reddington::access_roles::StudioRole;
+    operator(&access, &identity)?;
+    if !access.active() || !access.studio_role().is_some_and(|role| role >= StudioRole::Editor) {
+        return Err(Error::Forbidden.into());
+    }
+    let content = body.content.trim().to_owned();
+    let selected = body.child_ids;
+    if !valid_child_selection(&selected, &content) {
+        return Err(Error::Invalid("select one to eight distinct children and a valid prompt".into()).into());
+    }
+    // Reject a malformed selection as a whole before launching anything.
+    db(store.clone(), {
+        let selected = selected.clone();
+        let parent = parent.clone();
+        move |store| {
+            let root = store.chat_session(&parent)?;
+            if root.parent_session_id.is_some() || root.mode != "direct_model" {
+                return Err(Error::Invalid("select an ACP root thread".into()));
+            }
+            let provider = root.provider_id.as_deref()
+                .and_then(|id| store.model_provider(id).ok())
+                .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
+                .ok_or_else(|| Error::Invalid("root has no enabled ACP provider".into()))?;
+            harness_of(&provider)?;
+            let children = store.harness_child_threads(&parent)?;
+            if selected.iter().any(|id| !children.iter().any(|child| &child.id == id)) {
+                return Err(Error::Invalid("selection contains a thread outside this root".into()));
+            }
+            Ok(())
+        }
+    }).await?;
+    // Admission is independent for every destination, so busy or refused
+    // threads do not trigger retries, overrides, or abort admitted siblings.
+    let mut results = Vec::with_capacity(selected.len());
+    for id in selected {
+        let outcome = crate::studio_chat_api::launch_child(
+            store.clone(), parent.clone(), id.clone(), content.clone(), access.clone()
+        ).await;
+        results.push(match outcome {
+            Ok(user) => json!({"id":id,"state":"started","user_message_id":user}),
+            Err(_) => json!({"id":id,"state":"not_admitted"}),
+        });
+    }
+    // A partial result is explicit; a successful admission is not completion.
+    Ok((axum::http::StatusCode::ACCEPTED, Json(json!({"children":results}))))
+}
+
 async fn list(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
@@ -1246,6 +1318,17 @@ mod tests {
         .await
         .unwrap();
         assert!(!turn.authorized());
+    }
+
+    #[test]
+    fn child_dispatch_requires_unique_bounded_selection_and_prompt() {
+        assert!(super::valid_child_selection(&["first".into(), "second".into()], "task"));
+        assert!(!super::valid_child_selection(&[], "task"));
+        assert!(!super::valid_child_selection(&["first".into(), "first".into()], "task"));
+        let many: Vec<String> = (0..9).map(|id| id.to_string()).collect();
+        assert!(!super::valid_child_selection(&many, "task"));
+        assert!(!super::valid_child_selection(&["first".into()], ""));
+        assert!(!super::valid_child_selection(&["first".into()], &"x".repeat(8193)));
     }
 
     #[test]
