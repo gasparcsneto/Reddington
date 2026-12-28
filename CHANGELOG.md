@@ -946,3 +946,7 @@ A partial replay with a known failed node now checks the original run input, sch
 ### Signed integer division overflow (Phase 184-R)
 
 - Refuse the signed 64-bit minimum divided by -1 instead of falling back to an approximate floating-point result. Exact representable quotients and ordinary fractional divisions remain supported. No schema or dependency change.
+
+### Scalar fallback and integer size field operands (Phase 185-R)
+
+- `default` accepts a bounded scalar `input.path`; `truncate`, `slice` and `round` accept exact integer `input.path` arguments, retaining the existing range limits. Sensitive path names and credential-shaped values are refused. No schema or dependency change.
