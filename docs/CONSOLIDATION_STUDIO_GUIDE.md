@@ -2922,9 +2922,13 @@ Actual table claims use only node outputs from their own run when rendering reco
 
 The claimed LLM node renders only the configured prompt and published skill instructions, using the executing run's expression scope. Received prompt-path text and appended multimodal data are not interpreted as new templates; configured expression results are likewise not rescanned. The raw 8 KiB and final 16 KiB runtime prompt ceilings remain. Non-claim preparation retains its existing behavior. The graph and linked workflow chat smoke captures requests against a local stand-in model and checks that a future node's previous output and template-like data never enter the prompt by secondary expansion. Implementation: `src/workflow_model.rs`, `src/main.rs`; smoke: `tests/studio_phase158_llm_run_scope_smoke.py`. No schema, migration, dependency or UI change.
 
+### Phase 159-R — Knowledge ingest preserves received text as data
+
+The knowledge ingest node no longer interprets template delimiters in the content received from earlier steps when `content_template` is absent. This applies to the actual write and to a node in plan mode. Explicitly configured content templates retain their existing one-pass interpolation and content redaction/chunking is unchanged. The graph and linked workflow chat smoke checks two writes and a no-write preview per run, and retrieves the actual stored documents. Implementation: `src/workflow_knowledge.rs`; smoke: `tests/studio_phase159_knowledge_literal_content_smoke.py`. No schema, migration, dependency or UI change.
+
 ## Phase 172: a step waits as long as its model provider asked
 
-`asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_wait_ms` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
+`asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_plan` and `planned_label` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
 
 A provider that is over its limit says so with status 429 (or 503) and usually says how long to wait. The step that made the call is retried as any failed step is, and now not before that time:
 
@@ -2933,13 +2937,17 @@ A provider that is over its limit says so with status 429 (or 503) and usually s
 | 429 or 503 with `Retry-After: 20` | 20 s after the failure |
 | 429 or 503 with `retry-after-ms: 1500` (it wins over `Retry-After` beside it) | 2 s after: whole seconds, rounded up |
 | 429 or 503 with `Retry-After:` a date | at that date |
-| a wait longer than five minutes | five minutes after |
+| a wait of five minutes (300 s) | 300 s after: the longest a step waits |
+| a wait longer than five minutes (301 s, 900 s, a day) | never: the step fails at once and says so |
+| a wait that would not end before the run's `limits.max_seconds` | never: the step fails at once and says so |
 | 429 or 503 with no such line, or one that cannot be read, or a date already past | after the node's own delay (100 ms, then 200 ms, or `retry.backoff_ms`) |
 | any other status, whatever it says about waiting | after the node's own delay |
 
-The wait is never shorter than the node's own delay, and it changes how long a retry waits, not whether there is one: a node with `"retry": {"max_retries": 0}` is not retried, and the third attempt of a node without `retry` is the last. A run with `limits.max_seconds` ends at its ceiling while a step waits, as it does during any wait.
+The wait is never shorter than the node's own delay and never shorter than what the provider asked: it is kept whole, or the step is not tried again. It adds no attempt: a node with `"retry": {"max_retries": 0}` is not retried, and the third attempt of a node without `retry` is the last.
 
-While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call"`, and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
+A step that is not tried again has failed as any step does after its last attempt: it takes its `on_error` path if the node has one, and otherwise the run ends in the dead-letter queue, from where a person can start it again once the provider's time has passed. Nothing starts it again by itself. Its failure reads `transient: the provider asked for 900 s before another call, longer than the 300 s a step waits; not tried again`, or `transient: the provider asked for 30 s before another call, and the run's time ends before that; not tried again`. A wait of more than 4294967295 s is shown as that number.
+
+While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call; scheduled 20 s after this one"` (what was received, then what was scheduled: the two differ when the node's own delay is the longer), and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
 
 What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
 
