@@ -808,3 +808,18 @@ body[data-role="profile"] #canvas-logs-panel {
 }
 #profile-workspace > details > summary { cursor: pointer; font-weight: 650; }
 #profile-workspace :is(input, select, textarea) { max-width: 100%; min-width: 0; }
+
+.operator-controls[hidden] { display: none; }
+.operator-controls { min-width: 0; overflow-wrap: anywhere; }
+.operator-controls > details:not([hidden]) {
+  display: block;
+  border: 1px solid var(--n8n-border);
+  border-radius: 8px;
+  background: var(--n8n-surface);
+  margin-bottom: 8px;
+  padding: 10px;
+  min-width: 0;
+}
+.operator-controls summary { cursor: pointer; font-weight: 650; }
+.operator-controls :is(input, select, textarea) { max-width: 100%; min-width: 0; }
+.operator-controls pre { white-space: pre-wrap; overflow-wrap: anywhere; }
