@@ -306,3 +306,64 @@ fn skill_rollback_content_and_history_commit_together() {
     assert_eq!(record.snapshot, serde_json::to_value(&restored).unwrap());
     assert_eq!(store.studio_skill("atomic-restore").unwrap(), restored);
 }
+
+#[test]
+fn agent_skill_create_and_edit_are_atomic_with_history() {
+    let database = Database::new();
+    let mut store = database.open();
+    let draft = json!({
+        "id": "atomic-save",
+        "name": "Atomic save",
+        "prompt_template": "Initial instructions.",
+        "note": "creation"
+    });
+    let draft = draft.as_object().unwrap();
+    let control = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    let refuse = || {
+        control
+            .execute_batch(
+                "CREATE TRIGGER refuse_agent_history BEFORE INSERT ON studio_skill_versions
+                 BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+            )
+            .unwrap();
+    };
+    let allow = || {
+        control
+            .execute_batch("DROP TRIGGER refuse_agent_history")
+            .unwrap();
+    };
+    refuse();
+    assert!(store.agent_skill_save(draft, true, "writer", 10).is_err());
+    assert!(store.studio_skill("atomic-save").is_err());
+    assert!(store.list_skill_versions("atomic-save").unwrap().is_empty());
+    allow();
+    assert_eq!(
+        store.agent_skill_save(draft, true, "writer", 20).unwrap()["version"],
+        json!(1)
+    );
+    let current = store
+        .set_studio_skill_enabled_recorded("atomic-save", false, "operator", 30)
+        .unwrap();
+    let history = store.list_skill_versions("atomic-save").unwrap();
+    let change = json!({
+        "id": "atomic-save",
+        "prompt_template": "Changed instructions.",
+        "note": "agent edit"
+    });
+    let change = change.as_object().unwrap();
+    refuse();
+    assert!(store.agent_skill_save(change, false, "writer", 40).is_err());
+    assert_eq!(store.studio_skill("atomic-save").unwrap(), current);
+    assert_eq!(store.list_skill_versions("atomic-save").unwrap(), history);
+    allow();
+    assert_eq!(
+        store.agent_skill_save(change, false, "writer", 50).unwrap()["version"],
+        json!(3)
+    );
+    let saved = store.studio_skill("atomic-save").unwrap();
+    assert!(!saved.enabled);
+    assert_eq!(saved.prompt_template, "Changed instructions.");
+    let head = store.skill_version("atomic-save", 3).unwrap();
+    assert_eq!(head.note.as_deref(), Some("agent edit"));
+    assert_eq!(head.snapshot, serde_json::to_value(&saved).unwrap());
+}
