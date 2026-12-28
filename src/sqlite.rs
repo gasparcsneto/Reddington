@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::harness_time::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::chat_run_origin::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -392,6 +392,7 @@ impl SqliteStore {
         crate::file_receipts::migrate(&tx)?;
         crate::workflow_notify::migrate_email_channel(&tx)?;
         crate::notify_receipts::migrate(&tx)?;
+        crate::chat_run_origin::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -853,6 +854,40 @@ impl SqliteStore {
                 params![run_id, domain],
             )?;
         }
+        tx.commit()?;
+        self.refresh_delegation_traces(run_id, now)?;
+        Ok(Admission {
+            run_id,
+            revision: selected.revision,
+            reused: false,
+        })
+    }
+
+    /// Admit an ordinary workflow turn from a server-owned user message.
+    /// The origin is committed with the run, before its first claim.
+    pub fn submit_chat_run(
+        &mut self,
+        request: StartRun,
+        session_id: &str,
+        user_message_id: &str,
+        workspace_id: &str,
+        now: i64,
+    ) -> Result<Admission> {
+        if request.idempotency_key.is_some()
+            || request.revision.is_some()
+            || request.stop_after.is_some()
+        {
+            return Err(Error::Invalid(
+                "workflow chat requires a new full run".into(),
+            ));
+        }
+        validate_payload(&request.input)?;
+        let input = encode(&request.input)?;
+        let tx = self.write()?;
+        let selected = check_new_run(&tx, &request, None)?;
+        let run_id = seed_run(&tx, &request, &selected, &input, now, None)?;
+        crate::chat_run_origin::record(&tx, run_id, session_id, user_message_id, workspace_id)?;
+        permission::settle_run(&tx, run_id, now)?;
         tx.commit()?;
         self.refresh_delegation_traces(run_id, now)?;
         Ok(Admission {
