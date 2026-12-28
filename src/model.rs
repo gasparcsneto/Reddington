@@ -1068,7 +1068,8 @@ mod tests {
                 {"id": "omega", "kind": "set", "fields": {"kept": true}}
             ],
             "edges": [{"from": "start", "from_port": "main", "to": "omega", "to_port": "main"}]
-        })).unwrap();
+        }))
+        .unwrap();
         workflow.validate_manual().unwrap();
         let mut broken = workflow;
         broken.edges.clear();

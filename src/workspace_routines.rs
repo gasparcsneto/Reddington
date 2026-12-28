@@ -235,9 +235,15 @@ impl SqliteStore {
             .ok_or(Error::NotFound)
     }
 
-    fn require_routine_workflow_workspace(&self, workflow_id: &str, workspace_id: &str) -> Result<()> {
+    fn require_routine_workflow_workspace(
+        &self,
+        workflow_id: &str,
+        workspace_id: &str,
+    ) -> Result<()> {
         if self.workflow_workspace_id(workflow_id)? != workspace_id {
-            return Err(Error::Invalid("routine workflow belongs to another workspace".into()));
+            return Err(Error::Invalid(
+                "routine workflow belongs to another workspace".into(),
+            ));
         }
         Ok(())
     }
@@ -856,31 +862,56 @@ mod tests {
             "nodes":[{"id":"start", "kind":"trigger", "trigger":{"trigger_type":"manual"}},
                 {"id":"last", "kind":"set", "fields":{"done":true}}],
             "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
-        })).unwrap();
-        store.publish(crate::model::Publication {
-            workflow: graph, expected_revision: None, version_note: None,
-        }).unwrap();
-        store.create_studio_workspace(
-            serde_json::from_value(json!({"id":"other-space","name":"Other space"})).unwrap(), 1
-        ).unwrap();
+        }))
+        .unwrap();
+        store
+            .publish(crate::model::Publication {
+                workflow: graph,
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        store
+            .create_studio_workspace(
+                serde_json::from_value(json!({"id":"other-space","name":"Other space"})).unwrap(),
+                1,
+            )
+            .unwrap();
         let draft: RoutineDraft = serde_json::from_value(json!({
             "id":"scope-check","name":"Scope check","workflow_id":"routine-scope",
             "trigger":{"trigger_type":"schedule","schedule":"@every 1m"},
             "permission_mode":"full_access","enabled":true
-        })).unwrap();
-        assert!(store.create_workspace_routine_in(draft.clone(), "other-space", 1).is_err());
+        }))
+        .unwrap();
+        assert!(
+            store
+                .create_workspace_routine_in(draft.clone(), "other-space", 1)
+                .is_err()
+        );
         let routine = store.create_workspace_routine(draft, 1).unwrap();
         let due = routine.next_ms.unwrap();
-        store.connection.execute(
-            "UPDATE workspace_routines SET workspace_id='other-space' WHERE id='scope-check'",
-            [],
-        ).unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE workspace_routines SET workspace_id='other-space' WHERE id='scope-check'",
+                [],
+            )
+            .unwrap();
         assert!(matches!(
             store.run_workspace_routine("scope-check", "schedule", Payload::new(), due),
             Err(Error::Conflict(_))
         ));
-        assert!(store.workspace_routine("scope-check").unwrap().next_ms.unwrap() > due);
-        let history = store.list_workspace_routine_runs("scope-check", 10, due).unwrap();
+        assert!(
+            store
+                .workspace_routine("scope-check")
+                .unwrap()
+                .next_ms
+                .unwrap()
+                > due
+        );
+        let history = store
+            .list_workspace_routine_runs("scope-check", 10, due)
+            .unwrap();
         assert_eq!(history[0].status, "blocked");
         assert!(history[0].run_id.is_none());
         assert!(store.claim("test-worker", due).unwrap().is_none());

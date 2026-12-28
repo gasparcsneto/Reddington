@@ -1429,18 +1429,27 @@ mod tests {
                 {"from":"http","from_port":"main","to":"extract","to_port":"main"},
                 {"from":"extract","from_port":"main","to":"later","to_port":"main"}
             ]
-        })).unwrap();
-        store.publish(crate::model::Publication {
-            workflow: workflow.clone(), expected_revision: None, version_note: None,
-        }).unwrap();
+        }))
+        .unwrap();
+        store
+            .publish(crate::model::Publication {
+                workflow: workflow.clone(),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
         let start = |prompt: &str| crate::model::StartRun {
             workflow_id: "network-scope".into(),
             input: Payload::from_iter([("prompt".into(), json!(prompt))]),
-            idempotency_key: None, revision: None, stop_after: None,
+            idempotency_key: None,
+            revision: None,
+            stop_after: None,
         };
         let first = store.submit(start("old"), 1).unwrap();
         for now in 2..20 {
-            let Some(claim) = store.claim("network-scope-worker", now).unwrap() else { break; };
+            let Some(claim) = store.claim("network-scope-worker", now).unwrap() else {
+                break;
+            };
             let mut output = claim.input.clone();
             if claim.node.id == "later" {
                 output.insert("marker".into(), json!("from-previous-run"));
@@ -1451,13 +1460,18 @@ mod tests {
         let second = store.submit(start("new"), 30).unwrap();
         let input = start("new").input;
         let http = workflow.node("http").unwrap();
-        let prepared = store.prepare_http_for_run(second.run_id, http, &input).unwrap();
+        let prepared = store
+            .prepare_http_for_run(second.run_id, http, &input)
+            .unwrap();
         let body: Value = serde_json::from_str(prepared.body.as_deref().unwrap()).unwrap();
         assert_eq!(body, json!({"later":"{{later.marker}}","prompt":"new"}));
-        let extract = store.prepare_web_extract_for_run(
-            second.run_id, workflow.node("extract").unwrap(), &input,
-        ).unwrap();
-        assert_eq!(extract.html_input.as_deref(), Some("<p>{{later.marker}} / new</p>"));
+        let extract = store
+            .prepare_web_extract_for_run(second.run_id, workflow.node("extract").unwrap(), &input)
+            .unwrap();
+        assert_eq!(
+            extract.html_input.as_deref(),
+            Some("<p>{{later.marker}} / new</p>")
+        );
         // The editor's explicit preview retains its useful historical fallback.
         let preview = store.prepare_http("network-scope", http, &input).unwrap();
         assert!(preview.body.unwrap().contains("from-previous-run"));

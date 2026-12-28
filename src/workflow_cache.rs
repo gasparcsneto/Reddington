@@ -440,9 +440,7 @@ fn apply_cache_scoped(
             store.cache_get(workspace_id, binding, input, scoped, vars)
         }
         CacheMode::Set => store.cache_set(workspace_id, binding, input, scoped, vars),
-        CacheMode::Invalidate => {
-            store.cache_invalidate(workspace_id, binding, input, scoped, vars)
-        }
+        CacheMode::Invalidate => store.cache_invalidate(workspace_id, binding, input, scoped, vars),
     }
 }
 
@@ -557,7 +555,9 @@ impl SqliteStore {
             ));
         }
         if contains_secret_material(&cache_key) {
-            return Err(Error::Invalid("cache keys cannot include secret material".into()));
+            return Err(Error::Invalid(
+                "cache keys cannot include secret material".into(),
+            ));
         }
         let hash = key_hash(&cache_key);
         let mut extra = Payload::new();
@@ -569,7 +569,9 @@ impl SqliteStore {
             Some(row) if is_live(row.expires_at, row.ttl_seconds, now) => {
                 let value = parse_cached_value(&row.value_json);
                 if cache_value_has_secret(&row.value_json, &value) {
-                    return Err(Error::Invalid("cached value contains secret material".into()));
+                    return Err(Error::Invalid(
+                        "cached value contains secret material".into(),
+                    ));
                 }
                 let next_hits = row.hit_count.saturating_add(1);
                 self.connection.execute(
@@ -626,7 +628,9 @@ impl SqliteStore {
         let value_json = serde_json::to_string(&value)
             .map_err(|_| Error::Invalid("invalid cache value".into()))?;
         if cache_value_has_secret(&value_json, &value) {
-            return Err(Error::Invalid("cache entries cannot include secret material".into()));
+            return Err(Error::Invalid(
+                "cache entries cannot include secret material".into(),
+            ));
         }
         if value_json.len() > crate::model::MAX_PAYLOAD_BYTES {
             return Err(Error::Invalid("cache value exceeds 64 KiB".into()));
@@ -697,7 +701,9 @@ impl SqliteStore {
         } else {
             let cache_key = interpolate_cache(&binding.key_template, vars, scoped)?;
             if contains_secret_material(&cache_key) {
-                return Err(Error::Invalid("cache keys cannot include secret material".into()));
+                return Err(Error::Invalid(
+                    "cache keys cannot include secret material".into(),
+                ));
             }
             let hash = key_hash(&cache_key);
             self.connection.execute(
@@ -875,7 +881,9 @@ impl SqliteStore {
         let workspace_id = self
             .workflow_workspace_id(&view.workflow_id)
             .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
-        let vars = self.vars_for_workflow(&view.workflow_id).unwrap_or_default();
+        let vars = self
+            .vars_for_workflow(&view.workflow_id)
+            .unwrap_or_default();
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         match apply_cache_scoped(
             self,
@@ -974,17 +982,31 @@ mod tests {
                 {"from":"start","from_port":"main","to":"cache","to_port":"main"},
                 {"from":"cache","from_port":"main","to":"later","to_port":"main"}
             ]
-        })).unwrap();
+        }))
+        .unwrap();
         db.publish(crate::model::Publication {
-            workflow, expected_revision: None, version_note: None,
-        }).unwrap();
+            workflow,
+            expected_revision: None,
+            version_note: None,
+        })
+        .unwrap();
         for start in [10, 100] {
-            let run = db.submit(crate::model::StartRun {
-                workflow_id: "cache-scope".into(), input: Payload::new(), idempotency_key: None,
-                revision: None, stop_after: None,
-            }, start).unwrap();
+            let run = db
+                .submit(
+                    crate::model::StartRun {
+                        workflow_id: "cache-scope".into(),
+                        input: Payload::new(),
+                        idempotency_key: None,
+                        revision: None,
+                        stop_after: None,
+                    },
+                    start,
+                )
+                .unwrap();
             for now in start + 1..start + 20 {
-                let Some(claim) = db.claim("scope-worker", now).unwrap() else { break; };
+                let Some(claim) = db.claim("scope-worker", now).unwrap() else {
+                    break;
+                };
                 if claim.node.id == "cache" {
                     db.execute_cache_claim(&claim, now).unwrap();
                 } else {
@@ -997,7 +1019,11 @@ mod tests {
             }
             let view = db.run(run.run_id).unwrap();
             assert_eq!(view.state, "succeeded");
-            let cache = view.steps.iter().find(|step| step.node_id == "cache").unwrap();
+            let cache = view
+                .steps
+                .iter()
+                .find(|step| step.node_id == "cache")
+                .unwrap();
             let output = cache.output.as_ref().unwrap();
             assert_eq!(output["cache_key"], "before={{later.marker}}");
         }
@@ -1015,11 +1041,17 @@ mod tests {
     #[test]
     fn cache_secret_check_covers_serialized_values_and_object_keys() {
         let secret = format!("{}{}", "sk-", "example".repeat(4));
-        let key = Value::Object(serde_json::Map::from_iter([(secret.clone(), json!("value"))]));
+        let key = Value::Object(serde_json::Map::from_iter([(
+            secret.clone(),
+            json!("value"),
+        )]));
         let nested = json!({"items":[{"note":secret}]});
         assert!(cache_value_has_secret(&key.to_string(), &key));
         assert!(cache_value_has_secret(&nested.to_string(), &nested));
-        assert!(!cache_value_has_secret(r#"{"task":"risk-assessment"}"#, &json!({"task":"risk-assessment"})));
+        assert!(!cache_value_has_secret(
+            r#"{"task":"risk-assessment"}"#,
+            &json!({"task":"risk-assessment"})
+        ));
     }
 
     #[test]

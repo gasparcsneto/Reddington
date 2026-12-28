@@ -74,13 +74,11 @@ fn assemble_prompt_with(
     }
     let rendered = parts
         .into_iter()
-        .map(|(text, configured)| {
-            if configured {
-                render(&text)
-            } else {
-                Ok(text)
-            }
-        })
+        .map(
+            |(text, configured)| {
+                if configured { render(&text) } else { Ok(text) }
+            },
+        )
         .collect::<Result<Vec<_>>>()?
         .join("\n\n");
     Ok(rendered)

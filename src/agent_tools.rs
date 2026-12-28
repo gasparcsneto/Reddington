@@ -477,8 +477,8 @@ pub fn fs_list_scoped(
 pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     let relative = text_arg(arguments, "path")?;
     let path = resolve_path(root, relative)?;
-    let before = std::fs::metadata(&path)
-        .map_err(|_| Error::Invalid("file does not exist".into()))?;
+    let before =
+        std::fs::metadata(&path).map_err(|_| Error::Invalid("file does not exist".into()))?;
     if !before.is_file() || before.len() > MAX_FILE_BYTES {
         return Err(Error::Invalid(
             "only regular files up to 256 KiB can be read".into(),
@@ -486,7 +486,9 @@ pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     }
     let file = std::fs::File::open(&path)
         .map_err(|_| Error::Invalid("file does not exist or cannot be opened".into()))?;
-    let metadata = file.metadata().map_err(|_| Error::Invalid("file cannot be inspected".into()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| Error::Invalid("file cannot be inspected".into()))?;
     if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
         return Err(Error::Invalid(
             "only regular files up to 256 KiB can be read".into(),
@@ -501,7 +503,8 @@ pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
 fn read_bounded(reader: impl std::io::Read) -> Result<String> {
     use std::io::Read;
     let mut content = String::new();
-    reader.take(MAX_FILE_BYTES + 1)
+    reader
+        .take(MAX_FILE_BYTES + 1)
         .read_to_string(&mut content)
         .map_err(|_| Error::Invalid("file is not UTF-8 text".into()))?;
     if content.len() as u64 > MAX_FILE_BYTES {
@@ -731,7 +734,9 @@ pub fn fs_write(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.nlink() != 1 || metadata.mode() & 0o7000 != 0 {
-            return Err(Error::Invalid("write refuses multiply linked or special-mode files".into()));
+            return Err(Error::Invalid(
+                "write refuses multiply linked or special-mode files".into(),
+            ));
         }
     }
     if append {
@@ -744,7 +749,9 @@ pub fn fs_write(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
         }
         combined.push_str(content);
         if crate::model_providers::contains_secret_material(&combined) {
-            return Err(Error::Invalid("appended text would include secret material".into()));
+            return Err(Error::Invalid(
+                "appended text would include secret material".into(),
+            ));
         }
     } else {
         // Inspect the open file before truncating, not merely the path.
@@ -999,8 +1006,12 @@ mod tests {
             json!("public")
         );
         let listed = fs_list(&root, &args(json!({}))).unwrap();
-        let names: Vec<_> = listed["entries"].as_array().unwrap().iter()
-            .map(|entry| entry["name"].as_str().unwrap()).collect();
+        let names: Vec<_> = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["name"].as_str().unwrap())
+            .collect();
         assert_eq!(names, vec!["public", "public.txt"]);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1008,19 +1019,30 @@ mod tests {
     #[test]
     fn writes_refuse_oversized_append_and_split_credentials() {
         let root = workspace();
-        let write = |content: &str, append: bool| args(json!({
-            "path": "text.txt", "content": content, "append": append
-        }));
+        let write = |content: &str, append: bool| {
+            args(json!({
+                "path": "text.txt", "content": content, "append": append
+            }))
+        };
         let large = "a".repeat(MAX_FILE_BYTES as usize);
         fs_write(&root, &write(&large, false)).unwrap();
         assert!(fs_write(&root, &write("b", true)).is_err());
-        assert_eq!(std::fs::read_to_string(root.join("text.txt")).unwrap(), large);
+        assert_eq!(
+            std::fs::read_to_string(root.join("text.txt")).unwrap(),
+            large
+        );
         fs_write(&root, &write("sk-", false)).unwrap();
         assert!(fs_write(&root, &write(&"abcd".repeat(8), true)).is_err());
-        assert_eq!(std::fs::read_to_string(root.join("text.txt")).unwrap(), "sk-");
+        assert_eq!(
+            std::fs::read_to_string(root.join("text.txt")).unwrap(),
+            "sk-"
+        );
         fs_write(&root, &write("replaced", false)).unwrap();
         fs_write(&root, &write(" successfully", true)).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("text.txt")).unwrap(), "replaced successfully");
+        assert_eq!(
+            std::fs::read_to_string(root.join("text.txt")).unwrap(),
+            "replaced successfully"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1031,9 +1053,15 @@ mod tests {
         std::fs::write(root.join("first"), "keep").unwrap();
         std::fs::hard_link(root.join("first"), root.join("second")).unwrap();
         for append in [false, true] {
-            assert!(fs_write(&root, &args(json!({
-                "path": "second", "content": "bad", "append": append
-            }))).is_err());
+            assert!(
+                fs_write(
+                    &root,
+                    &args(json!({
+                        "path": "second", "content": "bad", "append": append
+                    }))
+                )
+                .is_err()
+            );
             assert_eq!(std::fs::read_to_string(root.join("first")).unwrap(), "keep");
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -1042,7 +1070,10 @@ mod tests {
     #[test]
     fn bounded_read_rejects_growth_after_the_initial_metadata_check() {
         let mut exact = std::io::Read::take(std::io::repeat(b'a'), MAX_FILE_BYTES);
-        assert_eq!(read_bounded(&mut exact).unwrap().len() as u64, MAX_FILE_BYTES);
+        assert_eq!(
+            read_bounded(&mut exact).unwrap().len() as u64,
+            MAX_FILE_BYTES
+        );
         assert!(read_bounded(std::io::repeat(b'a')).is_err());
     }
 
@@ -1057,9 +1088,13 @@ mod tests {
         let result = fs_list_scoped(&root, &args(json!({})), |_| {
             observed.set(observed.get() + 1);
             true
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(observed.get(), 1000);
-        assert_eq!(result["entries"].as_array().unwrap().len(), MAX_LIST_ENTRIES);
+        assert_eq!(
+            result["entries"].as_array().unwrap().len(),
+            MAX_LIST_ENTRIES
+        );
         assert_eq!(result["truncated"], json!(true));
         let denied = fs_list_scoped(&root, &args(json!({})), |_| false).unwrap();
         assert_eq!(denied["entries"], json!([]));

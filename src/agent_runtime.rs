@@ -250,13 +250,17 @@ fn text<'a>(arguments: &'a Map<String, Value>, name: &str) -> Result<&'a str, Er
 /// under the same rules as its file tools, for a transfer with a compute host.
 fn transfer_target(metadata: &std::fs::Metadata) -> Result<(), Error> {
     if !metadata.is_file() {
-        return Err(Error::Invalid("transfer path must name a regular file".into()));
+        return Err(Error::Invalid(
+            "transfer path must name a regular file".into(),
+        ));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.nlink() != 1 || metadata.mode() & 0o7000 != 0 {
-            return Err(Error::Invalid("transfer refuses multiply linked or special-mode files".into()));
+            return Err(Error::Invalid(
+                "transfer refuses multiply linked or special-mode files".into(),
+            ));
         }
     }
     Ok(())
@@ -265,10 +269,14 @@ fn transfer_target(metadata: &std::fs::Metadata) -> Result<(), Error> {
 fn read_transfer(reader: impl std::io::Read, max: usize) -> Result<Vec<u8>, Error> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    reader.take(max as u64 + 1).read_to_end(&mut bytes)
+    reader
+        .take(max as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| Error::Storage(error.to_string()))?;
     if bytes.len() > max {
-        return Err(Error::Invalid("transfer file exceeded the 64 MiB limit".into()));
+        return Err(Error::Invalid(
+            "transfer file exceeded the 64 MiB limit".into(),
+        ));
     }
     Ok(bytes)
 }
@@ -296,7 +304,9 @@ async fn local_file(
                 }
                 let file = std::fs::File::open(&path)
                     .map_err(|error| Error::Storage(error.to_string()))?;
-                let opened = file.metadata().map_err(|error| Error::Storage(error.to_string()))?;
+                let opened = file
+                    .metadata()
+                    .map_err(|error| Error::Storage(error.to_string()))?;
                 transfer_target(&opened)?;
                 if opened.len() > compute::MAX_TRANSFER as u64 {
                     return Err(Error::Invalid("transfer file exceeds 64 MiB".into()));
@@ -318,11 +328,21 @@ async fn local_file(
                 std::fs::create_dir_all(parent)
                     .map_err(|error| Error::Storage(error.to_string()))?;
             }
-            let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(false)
-                .open(&path).map_err(|error| Error::Storage(error.to_string()))?;
-            transfer_target(&file.metadata().map_err(|error| Error::Storage(error.to_string()))?)?;
-            file.set_len(0).map_err(|error| Error::Storage(error.to_string()))?;
-            file.write_all(&bytes).map_err(|error| Error::Storage(error.to_string()))?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .map_err(|error| Error::Storage(error.to_string()))?;
+            transfer_target(
+                &file
+                    .metadata()
+                    .map_err(|error| Error::Storage(error.to_string()))?,
+            )?;
+            file.set_len(0)
+                .map_err(|error| Error::Storage(error.to_string()))?;
+            file.write_all(&bytes)
+                .map_err(|error| Error::Storage(error.to_string()))?;
             sandbox::hand_over(&session, &path)?;
             Ok(Vec::new())
         })
@@ -564,17 +584,29 @@ async fn execute(
         "mcp_list" => mcp(store, arguments, false).await,
         "mcp_call" => mcp(store, arguments, true).await,
         "session_search" => {
-            if arguments.keys().any(|key| !matches!(key.as_str(), "query" | "limit")) {
-                return Err(Error::Invalid("session search accepts only query and limit".into()));
+            if arguments
+                .keys()
+                .any(|key| !matches!(key.as_str(), "query" | "limit"))
+            {
+                return Err(Error::Invalid(
+                    "session search accepts only query and limit".into(),
+                ));
             }
             let query = text(arguments, "query")?.to_owned();
             let limit = match arguments.get("limit") {
                 None => 5,
-                Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok())
-                    .ok_or_else(|| Error::Invalid("session search limit must be an integer".into()))?,
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| {
+                        Error::Invalid("session search limit must be an integer".into())
+                    })?,
             };
             let run_id = context.run_id;
-            stored(store, move |store| store.search_linked_chat_titles(run_id, &query, limit)).await
+            stored(store, move |store| {
+                store.search_linked_chat_titles(run_id, &query, limit)
+            })
+            .await
         }
         "memory_read" => {
             let key = text(arguments, "key")?.to_owned();
@@ -745,7 +777,10 @@ where
         .await
         .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())));
         let (ok, result) = match outcome {
-            Ok(value) => (true, agent_tools::clip(&reddington::workflow_nodes::redact_value(&value))),
+            Ok(value) => (
+                true,
+                agent_tools::clip(&reddington::workflow_nodes::redact_value(&value)),
+            ),
             Err(error) => (false, json!({ "error": message(error) })),
         };
         calls.push(Invocation {
