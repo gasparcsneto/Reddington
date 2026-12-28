@@ -6,6 +6,7 @@
 //! numeric input field, e.g. `{{input.price | times: input.quantity}}`.
 //! The conditional, default and integer-sized filters accept scalar input
 //! fields; replace, split and join accept exact text input fields as arguments.
+//! Date filters accept exact input fields for their existing argument positions.
 //! Everything here is plain deterministic code over supplied JSON values:
 //! no evaluation of user code, no external access, and bounded work/output.
 //!
@@ -248,19 +249,19 @@ pub const CATALOG: [Described; 35] = [
         name: "date",
         group: "Date",
         usage: "date: \"yyyy-MM-dd\"",
-        about: "A date written in that format (none: ISO 8601)",
+        about: "A date written in that format (none: ISO 8601); format may be a text input.path",
     },
     Described {
         name: "date_add",
         group: "Date",
         usage: "date_add: 7, \"day\"",
-        about: "A date moved by an amount of second, minute, hour, day, week, month or year; a time zone as a third value keeps the time of day on its clock",
+        about: "A date moved by an amount of second, minute, hour, day, week, month or year; a time zone as a third value keeps the time of day on its clock. Amount, unit and zone may be input paths",
     },
     Described {
         name: "date_in",
         group: "Date",
         usage: "date_in: \"America/Sao_Paulo\"",
-        about: "The same moment on the clock of a time zone or offset; put it before date to format local time",
+        about: "The same moment on the clock of a time zone or offset; zone may be a text input.path; put it before date to format local time",
     },
 ];
 
@@ -335,11 +336,16 @@ fn binary_arithmetic(name: &str) -> bool {
     matches!(name, "plus" | "minus" | "times" | "divided_by" | "modulo")
 }
 
+fn date_operands(name: &str) -> bool {
+    matches!(name, "date" | "date_add" | "date_in")
+}
+
 fn scalar_operands(name: &str) -> bool {
-    matches!(
-        name,
-        "if_equal" | "default" | "truncate" | "slice" | "round"
-    )
+    date_operands(name)
+        || matches!(
+            name,
+            "if_equal" | "default" | "truncate" | "slice" | "round"
+        )
 }
 
 fn text_operands(name: &str) -> bool {
@@ -747,6 +753,11 @@ pub fn apply_with(
                     let value = lookup(path)?;
                     if current.name == "default"
                         && value.as_str().is_some_and(|text| text.len() > MAX_TEXT)
+                    {
+                        return None;
+                    }
+                    if date_operands(&current.name)
+                        && value.as_str().is_some_and(|text| text.len() > 64)
                     {
                         return None;
                     }
@@ -1310,6 +1321,62 @@ mod tests {
         assert_eq!(run(json!("2026-03-09"), "date: \"\""), None);
         assert_eq!(run(json!("2026-03-09"), "date_add: 1, \"fortnight\""), None);
         assert_eq!(run(json!("2026-03-09"), "date_add: 1.5, \"day\""), None);
+    }
+
+    #[test]
+    fn date_arguments_read_exact_bounded_input_fields() {
+        let (_, calls) = split(
+            "input.stamp | date_add: input.amount, input.unit, input.zone | date: input.format",
+        )
+        .unwrap()
+        .unwrap();
+        let lookup = |path: &str| match path {
+            "amount" => Some(json!(1)),
+            "unit" => Some(json!("day")),
+            "zone" => Some(json!("-03:00")),
+            "format" => Some(json!("yyyy-MM-dd HH:mm ZZ")),
+            _ => None,
+        };
+        let stamp = json!("2026-03-09T14:05:00Z");
+        assert_eq!(
+            apply_with(stamp.clone(), &calls, lookup),
+            Some(json!("2026-03-10 11:05 -03:00"))
+        );
+        for invalid in [json!("1"), json!(1.0), json!(true), Value::Null] {
+            assert!(
+                apply_with(stamp.clone(), &calls, |path| {
+                    if path == "amount" {
+                        Some(invalid.clone())
+                    } else {
+                        lookup(path)
+                    }
+                })
+                .is_none()
+            );
+        }
+        let (_, zone_calls) = split("input.stamp | date_in: input.zone").unwrap().unwrap();
+        assert_eq!(
+            apply_with(stamp.clone(), &zone_calls, lookup),
+            Some(json!("2026-03-09T11:05:00-03:00"))
+        );
+        for invalid in [
+            json!(1),
+            json!(["-03:00"]),
+            json!("Nowhere/Missing"),
+            json!("x".repeat(65)),
+        ] {
+            assert!(apply_with(stamp.clone(), &zone_calls, |_| Some(invalid.clone())).is_none());
+        }
+        let (_, refused) = split("input.stamp | date: input.auth.password").unwrap().unwrap();
+        assert!(apply_with(stamp.clone(), &refused, |_| panic!("must not read")).is_none());
+        let (_, format) = split("input.stamp | date: input.format").unwrap().unwrap();
+        assert!(apply_with(stamp.clone(), &format, |_| None).is_none());
+        assert!(apply_with(stamp.clone(), &format, |_| Some(json!(""))).is_none());
+        assert!(apply_with(stamp.clone(), &format, |_| Some(json!("x".repeat(65)))).is_none());
+        assert_eq!(
+            apply_with(stamp, &format, |_| Some(json!("'{{input.other}}'"))),
+            Some(json!("{{input.other}}"))
+        );
     }
 
     #[test]
