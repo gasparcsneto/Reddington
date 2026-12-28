@@ -193,6 +193,8 @@ Each phase landed as one pull request with its own smoke test in
 - The hosted page `/app/{slug}` shows a chat answer while it is written.
 - The n8n converter turns `responseMode: "streaming"` into `response_mode: "stream"`.
 - The Studio's trigger editor offers the new mode in **Answer the caller**. No SQLite change.
+- A caller who stays connected and does not read is not waited for without end. A stream holds eight events its caller has not read yet; when that is full, its writer waits for the reader `REDDINGTON_STREAM_READER_WAIT_SECS` (30 by default) in all, counted over the whole stream and not started again for each event. After that the stream is over for this caller, as for one who hung up: what was queued can still be read, and it then ends without `done`. The run goes on, the call is counted and a trigger's history records how the run ended, once; nothing is cancelled and nothing runs again. Counted under `protection.counters.streams_stalled` in `GET /api/system/health`.
+- Changed for the OpenAI-shaped streams too (`/v1/chat/completions` and `/v1/responses` with `stream: true`), which waited in the same way: such a stream now ends without `[DONE]` or its closing events when its reader stops reading for that long. A caller who vanishes before the first event is now counted as a call, as one who hangs up later already was.
 
 ### One time zone for a whole workflow (Phase 168)
 - A workflow takes `time_zone`: a zone name such as `America/Sao_Paulo` or a fixed offset such as `-03:00`. Three things follow it, each only where it names no zone of its own: the schedules of the workflow's triggers, `{{$now}}` and `{{$today}}` in any text a step fills in, and the date operations of a `transform` step without `utc_offset`. A workflow without the setting reads the clock in UTC, as before, and is written as before.
@@ -853,3 +855,7 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 144: ensure linked workflow chats and their forks have matching workspaces, and refuse historical mismatches at turn admission and workflow submission. No schema/database change.
 
 - Phase 145: guard routine and workflow workspace consistency before creating, updating, planning or executing a routine, including legacy scheduled and webhook dispatch. No schema/database change.
+
+- Phase 146: allow single-quoted and restricted literal/folded SKILL.md description scalars while preserving preview, disabled import and tool isolation. No schema/database change.
+
+- Phase 147: scope all runtime cache key/value templates to the executing run instead of the editor preview's historical fallback. No schema/database change.

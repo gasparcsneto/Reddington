@@ -941,6 +941,13 @@ Rules that hold for both, and for `stream: true` on the OpenAI-compatible endpoi
 - Only whole words are sent, redacted as the stored answer is. What was sent is never taken back, so a stream whose sent text is not how the stored answer begins ends with `error` and never with `done`.
 - A request that is not let in is refused as JSON with its usual status, before any event.
 - A caller who hangs up does not stop the run. It is counted, and a webhook's history records it.
+- A caller who stays connected and stops reading is treated as one who hung up, after a wait. A stream holds eight events its caller has not read (`Outlet` in `src/published_apps_api.rs`); when that is full its writer waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all (30 by default, counted over the whole stream). Then nothing more is written: what was queued can be read and the stream ends without `done` (without `[DONE]` on the OpenAI-shaped endpoints). The call is counted and the history written when the run has ended, before the last events and whether or not they can be delivered. `protection.counters.streams_stalled` in `GET /api/system/health` counts such streams.
+
+| The caller | What they read | The run | Counted, and in a webhook's history |
+| --- | --- | --- | --- |
+| reads to the end | `run`, `text`…, `done` or `error` | ends as it ends | once, when the run has ended |
+| hangs up | what came before | goes on | once, when the run has ended |
+| stays and stops reading | what was queued, then the end of the stream with no `done` | goes on | once, when the run has ended |
 
 The hosted page `/app/{slug}` asks for the stream in chat mode and shows the answer growing; a form app is as before.
 
@@ -2884,3 +2891,11 @@ New and updated chat links, and forks, must match the linked workflow's workspac
 ### Phase 145 — Bind routines to workflows in their own workspace
 
 Routine creation, update and plan reject a workflow in a different workspace. Existing records that no longer match are not silently modified or run: manual, scheduled and webhook execution record a blocked history item with no run id; scheduled occurrences still advance their cursor once. The check takes place before published permission-mode changes and run submission. Valid routine execution and linked workflow chat remain unchanged. This complements Phase 98's pinned permission-mode guard, but does not introduce a per-run permission overlay or workspace-scoped instance member roles. No schema or dependency change. The store test exercises a mismatched scheduled occurrence; the HTTP smoke checks manual, webhook, plan and create/update refusal against a deliberately mismatched stored row.
+
+### Phase 146 — Accept restricted quoted and block descriptions in SKILL.md
+
+The existing text-only importer accepts single-quoted scalars (doubled quotes escape an apostrophe) and a simple two-space-indented description block using `|`, `|-`, `>` or `>-`. Only nonblank, uniformly indented lines are allowed: literal joins with newlines, folded joins with spaces, and the dash omits the final newline. Nested or blank paragraphs, tabs, other block indicators, unknown fields and tool grants are still rejected. Document and field size limits and secret checks still apply. The export format remains JSON-quoted text and round-trips the parsed description; import still defaults to preview and creates a disabled skill only on explicit commit. The smoke activates the reviewed skill and actually reads it from a visual workflow agent and linked chat with the local model stand-in. This is not full YAML or richer skill metadata; no schema or dependency change.
+
+### Phase 147 — Cache expressions use the executing run
+
+Runtime cache set/get/get-or-pass/invalidate interpolation now uses the same run-and-pinned-revision scope as ordinary workflow expressions. The earlier implementation called the editor preview scope, which may include a different run's outputs, including a later node's output from a previous run. The original input is still forwarded without adding scope fields; workspace variables, inspector previews, TTL and mode semantics are unchanged. The Rust test runs a cache step before a later node twice, and the server smoke executes the same workflow twice directly and once in linked chat, checking actual current trigger/upstream values and absence of the earlier output in stored cache keys and values. Missing ordinary dotted tokens retain their existing unresolved literal behaviour. Historical entries are not rewritten. No schema or dependency change.

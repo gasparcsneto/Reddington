@@ -87,6 +87,7 @@ Limits are read once at start from the environment. A value that is not a whole 
 | `REDDINGTON_STREAM_RUNS` | 512 | Runs whose live text the server keeps in memory |
 | `REDDINGTON_STREAM_BYTES` | 8388608 | Bytes of live text the server keeps in memory |
 | `REDDINGTON_STREAM_IDLE_SECS` | 600 | Silence after which an unwatched run's live text is dropped |
+| `REDDINGTON_STREAM_READER_WAIT_SECS` | 30 | How long, in all, an answer sent as events to a caller of a published endpoint or a webhook waits for a reader that is connected and not reading (1-3600). After it the stream ends for that caller; the run and its records do not depend on it |
 | `REDDINGTON_JANITOR_SECS` | 30 | Janitor interval |
 
 `GET /api/system/health` has a new `protection` section: the limits in force, counters of what the guards refused or dropped since the process started, the relay's size and its store-wide totals (`rows_refused_stale`, `bytes_dropped_full`, `rows_purged`, which include what worker processes were refused), and what the server holds in memory for live readers. Numbers only.
