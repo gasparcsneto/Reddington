@@ -2466,8 +2466,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let node = claim.node.clone();
                 let input = claim.input.clone();
                 db(store.clone(), move |s| {
-                    let view = s.run(run_id)?;
-                    s.prepare_web_extract(&view.workflow_id, &node, &input)
+                    s.prepare_web_extract_for_run(run_id, &node, &input)
                 })
                 .await
             };
@@ -2475,7 +2474,12 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 Ok(request) => match reddington::workflow_web_extract::dispatch(&request).await {
                     Ok(extracted) => {
                         let finished = db(store.clone(), move |s| {
-                            s.settle_web_extract_claim(&claim, &extracted, now_ms())
+                            s.settle_web_extract_prepared_claim(
+                                &claim,
+                                &request,
+                                &extracted,
+                                now_ms(),
+                            )
                         })
                         .await;
                         if finished.is_err() {
@@ -2704,7 +2708,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let input = claim.input.clone();
                 db(store.clone(), move |s| {
                     let view = s.run(run_id)?;
-                    let request = s.prepare_http(&view.workflow_id, &node, &input)?;
+                    let request = s.prepare_http_for_run(run_id, &node, &input)?;
                     // Where a response kept as a file will go is settled
                     // before the request leaves.
                     let workspace = s.response_file_workspace(&view.workflow_id, &request)?;
