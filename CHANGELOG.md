@@ -160,6 +160,16 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A response kept as a file (Phase 155)
+- The HTTP node can keep what it downloads. With `response_file` the response is not read into the step's output (32 KiB of text): it becomes a file of the File Vault, in the workflow's own workspace, and the step hands on `file_id` and `file` (`filename`, `mime_type`, `size_bytes`, `sha256`, `kind`). Up to 10 MiB, the size of a File Vault file.
+- The file's name is `response_file.filename` when given (a template: `report-{{input.id}}.pdf`), else the name the other side gives in `Content-Disposition`, else the end of the address, else `response`. A name is only ever a file name: letters, digits, dots, dashes, underscores and spaces, never a folder. A name of the node's own that is not one fails the step.
+- `file_id` is at the top of the output, where the next step looks for it: a multipart part of another HTTP node (`{"name": "file", "file_id": "{{input.file_id}}"}`, Phase 154) or a `media` node.
+- Only a success is kept. A response with another status is read as before, with its body in the output and no file. A response larger than 10 MiB, or with no body, fails the step with the reason; so does a vault that is full (256 files).
+- Nothing of the content is written to the run. While it is received the body is in a private temporary file of the server (mode 0600 in a folder of mode 0700), removed when the step ends, however it ends.
+- The node's editor has a **Response file** block, closed until used.
+- Not in this change: keeping the pages of a paged request (refused when saved), removing the file with the run (files stay in the vault until deleted there), cURL's `-o`.
+- No schema or SQLite change, no new dependency. A node without the field answers as before.
+
 ### Form bodies in the HTTP node (Phase 154)
 - The HTTP node sends two more kinds of body. `body_form` is a form sent as `application/x-www-form-urlencoded`: each value is a template and is encoded after it is filled in, so what a field of the input holds cannot add a field or end one. `body_multipart` is a form sent as `multipart/form-data`: a list of parts, each a text (`value`, a template) or a file of the File Vault (`file_id`, a template too, so the id can come from the step's input).
 - A file part sends the file's own name and type, or `filename` and `content_type` when given. Up to 16 parts, 4 of them files, 10 MiB of files together.

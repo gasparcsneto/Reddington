@@ -1087,6 +1087,7 @@ pub fn import(command: &str) -> Result<Value> {
         timeout_ms,
         allow_private_hosts: false,
         pagination: None,
+        response_file: None,
     };
     // Nothing a saved workflow would refuse is handed back.
     binding.validate()?;

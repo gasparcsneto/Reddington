@@ -619,6 +619,7 @@ mod tests {
             headers: BTreeMap::new(),
             body: None,
             parts: Vec::new(),
+            response_file: None,
             auth_env_var: Some("API_TOKEN".into()),
             credential_auth: None,
             timeout_ms: 1_000,
@@ -634,6 +635,7 @@ mod tests {
             body_json_or_text: body,
             duration_ms: 1,
             truncated: false,
+            saved: None,
         }
     }
 

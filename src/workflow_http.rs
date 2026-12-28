@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -32,6 +34,9 @@ pub(crate) const MAX_PARTS: usize = 16;
 const MAX_PART_FILES: usize = 4;
 const MAX_PART_NAME: usize = 128;
 const MAX_PART_FILENAME: usize = 180;
+const MAX_RESPONSE_FILENAME: usize = 180;
+/// What the helper answers when a response to keep is larger than a file may be.
+const HELPER_FILE_TOO_LARGE: &str = "HTTP response exceeds the file size limit";
 const MAX_PART_TYPE: usize = 100;
 /// What the files of one request may weigh together: one File Vault file at
 /// its largest.
@@ -203,6 +208,35 @@ pub struct HttpBinding {
     /// Ask for page after page and hand on the items of all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pagination: Option<crate::http_pagination::Pagination>,
+    /// Keep the response as a file of the File Vault, in place of reading it
+    /// into the step's output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_file: Option<ResponseFile>,
+}
+
+/// How a response is kept as a file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResponseFile {
+    /// The name the file gets: a template. Without it, the name the other
+    /// side gives (`Content-Disposition`), then the end of the address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+}
+
+impl ResponseFile {
+    fn validate(&self) -> Result<()> {
+        if let Some(name) = &self.filename
+            && (name.trim().is_empty()
+                || !valid_text(name, MAX_RESPONSE_FILENAME, false)
+                || contains_secret_material(name))
+        {
+            return Err(Error::Invalid(
+                "response_file.filename must be one line of up to 180 characters".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// One part of a multipart form, ready to be sent.
@@ -239,6 +273,8 @@ pub struct PreparedHttp {
     pub credential_auth: Option<crate::credential_profiles::CredentialAuthSpec>,
     pub timeout_ms: u64,
     pub allow_private_hosts: bool,
+    /// Keep the response as a file; the name is filled in already.
+    pub response_file: Option<ResponseFile>,
 }
 
 /// True when an address holds a user name or password before its host
@@ -322,6 +358,15 @@ impl HttpBinding {
         )?;
         if let Some(pagination) = &self.pagination {
             pagination.validate(self.method)?;
+        }
+        if let Some(file) = &self.response_file {
+            file.validate()?;
+            // The pages of a list are items for the next step, not a file.
+            if self.pagination.is_some() {
+                return Err(Error::Invalid(
+                    "response_file cannot be kept page after page".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -623,6 +668,18 @@ pub fn resolve_request(
             "resolved HTTP body is too large or contains secret material".into(),
         ));
     }
+    let response_file = match &binding.response_file {
+        Some(file) => {
+            let filename = match &file.filename {
+                Some(name) => Some(interpolate(name, vars, input)?),
+                None => None,
+            };
+            let filled = ResponseFile { filename };
+            filled.validate()?;
+            Some(filled)
+        }
+        None => None,
+    };
     Ok(PreparedHttp {
         method: binding.method,
         url,
@@ -633,6 +690,7 @@ pub fn resolve_request(
         credential_auth: None,
         timeout_ms: binding.timeout_ms,
         allow_private_hosts: binding.allow_private_hosts,
+        response_file,
     })
 }
 
@@ -669,6 +727,9 @@ pub fn preview_output(node: &Node, prepared: &PreparedHttp, mut input: Payload) 
     if let Some(pagination) = node.http.as_ref().and_then(|http| http.pagination.as_ref()) {
         input.insert("pagination".into(), pagination.summary());
     }
+    if let Some(file) = &prepared.response_file {
+        input.insert("response_file".into(), json!({ "filename": file.filename }));
+    }
     crate::model::validate_payload(&input)?;
     Ok(input)
 }
@@ -686,7 +747,24 @@ pub fn redact_headers(headers: &BTreeMap<String, String>) -> Value {
     Value::Object(subset)
 }
 
-pub fn apply_response(mut input: Payload, response: HttpResponse) -> Result<Payload> {
+pub fn apply_response(input: Payload, response: HttpResponse) -> Result<Payload> {
+    apply_kept_response(input, response, None)
+}
+
+/// `apply_response`, with the file the response was kept as. The file's id
+/// is also at the top of the output, where a `media` step and a multipart
+/// part (`{{input.file_id}}`) look for one.
+pub fn apply_kept_response(
+    mut input: Payload,
+    response: HttpResponse,
+    file: Option<Value>,
+) -> Result<Payload> {
+    if let Some(file) = file {
+        if let Some(id) = file.get("file_id") {
+            input.insert("file_id".into(), id.clone());
+        }
+        input.insert("file".into(), file);
+    }
     input.insert("kind".into(), json!("http"));
     input.insert("status".into(), json!(response.status));
     input.insert("ok".into(), json!(response.ok));
@@ -731,6 +809,67 @@ pub struct HttpResponse {
     pub duration_ms: u64,
     /// The body was longer than is read and is text cut at that length.
     pub truncated: bool,
+    /// The body, when it was kept as a file in place of being read.
+    pub saved: Option<SavedBody>,
+}
+
+/// A response body the helper wrote to a private file of this process. The
+/// file is removed when the last copy of this is dropped, whatever became of
+/// the step.
+#[derive(Clone, Debug)]
+pub struct SavedBody {
+    held: Arc<TempBody>,
+    pub size_bytes: u64,
+    pub content_type: Option<String>,
+    pub suggested_filename: Option<String>,
+}
+
+impl SavedBody {
+    pub fn path(&self) -> &Path {
+        &self.held.path
+    }
+}
+
+#[derive(Debug)]
+struct TempBody {
+    folder: PathBuf,
+    path: PathBuf,
+}
+
+impl TempBody {
+    /// An empty file only this user can read, in a folder of its own. The
+    /// helper writes into it; it does not create it.
+    fn create() -> std::io::Result<Self> {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        static CALLS: AtomicU64 = AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "reddington-http-{}-{}-{nanos}",
+            std::process::id(),
+            CALLS.fetch_add(1, Ordering::Relaxed)
+        ));
+        // `create` fails on a name that exists, link or not; nothing is followed.
+        std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
+        let path = folder.join("body");
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path);
+        if let Err(error) = made {
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(error);
+        }
+        Ok(Self { folder, path })
+    }
+}
+
+impl Drop for TempBody {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
 }
 
 /// Why a call failed, with the reason when there is one to give.
@@ -738,6 +877,8 @@ pub type HttpFailure = (Failure, Option<&'static str>);
 
 const TOO_LARGE: &str =
     "the response is larger than the 32 KiB an HTTP step reads and is JSON, which cannot be cut";
+const FILE_TOO_LARGE: &str =
+    "response_file: the response is larger than the 10 MiB a File Vault file may be";
 
 pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Failure> {
     dispatch_explained(prepared)
@@ -755,12 +896,14 @@ pub async fn dispatch_explained(
     send(prepared).await.map_err(|failure| match failure {
         Sent::Failed(failure) => (failure, None),
         Sent::TooLarge => (Failure::InvalidOutput, Some(TOO_LARGE)),
+        Sent::FileTooLarge => (Failure::InvalidOutput, Some(FILE_TOO_LARGE)),
     })
 }
 
 enum Sent {
     Failed(Failure),
     TooLarge,
+    FileTooLarge,
 }
 
 impl From<Failure> for Sent {
@@ -795,12 +938,20 @@ async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent
     } else {
         Some(helper_parts(&prepared.parts).ok_or(Failure::InvalidOutput)?)
     };
+    // Where the helper writes a response that is kept as a file.
+    let keep = match &prepared.response_file {
+        Some(_) => Some(Arc::new(
+            TempBody::create().map_err(|_| Failure::Transient)?,
+        )),
+        None => None,
+    };
     let payload = json!({
         "method": prepared.method.as_str(),
         "url": prepared.url,
         "headers": prepared.headers,
         "body": prepared.body,
         "multipart": multipart,
+        "save_to": keep.as_ref().map(|held| held.path.clone()),
         "auth_env_var": prepared.auth_env_var,
         "credential_auth": prepared.credential_auth,
         "timeout_ms": prepared.timeout_ms,
@@ -860,6 +1011,9 @@ async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent
     if body.get("error").and_then(Value::as_str) == Some("HTTP response exceeds the size limit") {
         return Err(Sent::TooLarge);
     }
+    if body.get("error").and_then(Value::as_str) == Some(HELPER_FILE_TOO_LARGE) {
+        return Err(Sent::FileTooLarge);
+    }
     if !status.success() || body.get("ok_helper") != Some(&Value::Bool(true)) {
         return Err(Failure::Transient.into());
     }
@@ -875,6 +1029,24 @@ async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent
         .get("body_json_or_text")
         .cloned()
         .unwrap_or(Value::Null);
+    // The helper says how much it wrote; a response that was not a success
+    // is read as any other, and nothing is kept.
+    let saved = match (keep, body.get("saved_bytes").and_then(Value::as_u64)) {
+        (Some(held), Some(size_bytes)) => Some(SavedBody {
+            held,
+            size_bytes,
+            content_type: body
+                .get("content_type")
+                .and_then(Value::as_str)
+                .filter(|kind| media_type(kind))
+                .map(str::to_owned),
+            suggested_filename: body
+                .get("suggested_filename")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        }),
+        _ => None,
+    };
     Ok(HttpResponse {
         status: status_code,
         ok: (200..300).contains(&status_code),
@@ -882,6 +1054,7 @@ async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent
         body_json_or_text: crate::workflow_nodes::redact_value(&body_json_or_text),
         duration_ms: started.elapsed().as_millis() as u64,
         truncated: body.get("truncated") == Some(&Value::Bool(true)),
+        saved,
     })
 }
 
@@ -988,7 +1161,84 @@ pub const PART_ERROR: &str = "body_multipart";
 pub fn preparing_reason(error: &Error) -> Option<String> {
     match error {
         Error::Invalid(message) if message.starts_with(PART_ERROR) => Some(message.clone()),
+        Error::Invalid(message) if message.starts_with(FILE_ERROR) => Some(message.clone()),
         _ => None,
+    }
+}
+
+/// How the reason of a failed step starts when its response could not be
+/// kept as a file.
+pub const FILE_ERROR: &str = "response_file";
+
+/// The name a kept response gets: the one the node asks for, which must be
+/// a file name; else the one the other side suggests, then the end of the
+/// address, each only if it is a file name; else `response`.
+fn kept_name(wanted: Option<&str>, suggested: Option<&str>, url: &str) -> Result<String> {
+    use crate::workspace_files::sanitize_filename;
+    if let Some(name) = wanted {
+        return sanitize_filename(name)
+            .map_err(|_| Error::Invalid(format!("{FILE_ERROR}: {name:?} is not a file name")));
+    }
+    let from_address = url
+        .split(['?', '#'])
+        .next()
+        .and_then(|address| address.split_once("://"))
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .and_then(|(_, path)| path.rsplit('/').next())
+        .filter(|last| !last.is_empty());
+    Ok(suggested
+        .and_then(|name| sanitize_filename(name).ok())
+        .or_else(|| from_address.and_then(|name| sanitize_filename(name).ok()))
+        .unwrap_or_else(|| "response".into()))
+}
+
+impl SqliteStore {
+    /// Puts a response that was kept as a file into the File Vault of the
+    /// workflow's workspace, and says what it is there: its id, name, type,
+    /// size and SHA-256. Nothing of its content.
+    pub fn keep_response_file(
+        &mut self,
+        workflow_id: &str,
+        request: &PreparedHttp,
+        saved: &SavedBody,
+    ) -> Result<Value> {
+        let refused = |message: &str| Error::Invalid(format!("{FILE_ERROR}: {message}"));
+        let workspace_id = self
+            .workflow_workspace_id(workflow_id)
+            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let wanted = request
+            .response_file
+            .as_ref()
+            .and_then(|file| file.filename.as_deref());
+        let name = kept_name(wanted, saved.suggested_filename.as_deref(), &request.url)?;
+        let bytes = std::fs::read(saved.path())
+            .map_err(|_| Error::Storage("the kept response could not be read".into()))?;
+        if bytes.len() as u64 != saved.size_bytes {
+            return Err(Error::Storage("the kept response changed size".into()));
+        }
+        if bytes.is_empty() {
+            return Err(refused("the response has no body"));
+        }
+        let stored = self
+            .upload_workspace_file(
+                Some(&workspace_id),
+                &name,
+                saved.content_type.as_deref(),
+                &bytes,
+            )
+            .map_err(|error| match error {
+                Error::Invalid(message) => refused(&message),
+                other => other,
+            })?
+            .file;
+        Ok(json!({
+            "file_id": stored.id,
+            "filename": stored.filename,
+            "mime_type": stored.mime_type,
+            "size_bytes": stored.size_bytes,
+            "sha256": stored.sha256,
+            "kind": stored.kind,
+        }))
     }
 }
 
@@ -1029,6 +1279,109 @@ mod tests {
             "allow_private_hosts": true
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_response_file_is_one_way_to_read_a_response() {
+        let kept = |extra: Value| with_body(json!({"response_file": extra}));
+        assert_eq!(
+            kept(json!({})).unwrap().response_file,
+            Some(ResponseFile::default())
+        );
+        let named = kept(json!({"filename": "report-{{input.id}}.pdf"})).unwrap();
+        // The name is filled in when the request is prepared, and shown in a plan.
+        let mut input = Payload::new();
+        input.insert("id".into(), json!(42));
+        let prepared = resolve_request(&named, &BTreeMap::new(), &input).unwrap();
+        assert_eq!(
+            prepared.response_file.as_ref().unwrap().filename.as_deref(),
+            Some("report-42.pdf")
+        );
+        // A field the binding does not have is refused: a path is never taken.
+        assert!(kept(json!({"path": "/tmp/x"})).is_err());
+        for bad in [
+            json!({"filename": "a\nb"}),
+            json!({"filename": " "}),
+            json!({"filename": "x".repeat(181)}),
+            json!({"filename": key_shaped()}),
+        ] {
+            assert!(kept(bad.clone()).is_err(), "{bad}");
+        }
+        let paged = with_body(json!({
+            "method": "GET", "response_file": {},
+            "pagination": {"mode": "page_number", "param": "page"}
+        }));
+        assert!(paged.unwrap_err().to_string().contains("page after page"));
+        // A binding without the field is written as before.
+        assert!(
+            serde_json::to_value(binding())
+                .unwrap()
+                .get("response_file")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_name_of_a_kept_response() {
+        let name = |wanted, suggested, url| kept_name(wanted, suggested, url);
+        let url = "https://api.example.com/files/export.csv?token=1#top";
+        assert_eq!(
+            name(Some("mine.txt"), Some("theirs.txt"), url).unwrap(),
+            "mine.txt"
+        );
+        assert_eq!(name(None, Some("theirs.txt"), url).unwrap(), "theirs.txt");
+        assert_eq!(name(None, None, url).unwrap(), "export.csv");
+        assert_eq!(
+            name(None, Some("../.."), "https://api.example.com/").unwrap(),
+            "response"
+        );
+        assert_eq!(
+            name(None, None, "https://api.example.com").unwrap(),
+            "response"
+        );
+        // What the node asks for must be a file name; what the other side
+        // suggests is only ever read as one.
+        let refused = name(Some("../../etc/passwd"), None, url)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("response_file: ") && refused.contains("is not a file name"),
+            "{refused}"
+        );
+        assert_eq!(name(None, Some("a/b/c d;e.txt"), url).unwrap(), "c d_e.txt");
+        assert_eq!(
+            preparing_reason(&Error::Invalid(refused.clone())).as_deref(),
+            Some(refused.trim_start_matches("invalid input: "))
+        );
+    }
+
+    #[test]
+    fn the_file_a_response_is_written_to_is_private_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let held = TempBody::create().unwrap();
+        let (folder, path) = (held.folder.clone(), held.path.clone());
+        assert_eq!(
+            std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        // Two at once do not share a file.
+        assert_ne!(TempBody::create().unwrap().path, path);
+        let saved = SavedBody {
+            held: Arc::new(held),
+            size_bytes: 0,
+            content_type: None,
+            suggested_filename: None,
+        };
+        let copy = saved.clone();
+        drop(saved);
+        assert!(copy.path().exists(), "removed while a copy is held");
+        drop(copy);
+        assert!(!folder.exists(), "left behind");
     }
 
     /// Built here: no key-shaped literal lives in the repository.
