@@ -238,6 +238,7 @@ jobs:
           python3 tests/studio_phase143_linked_session_search_smoke.py
           python3 tests/studio_phase144_chat_workspace_smoke.py
           python3 tests/studio_phase145_routine_workspace_smoke.py
+          python3 tests/studio_phase146_skill_scalar_smoke.py
           python3 tests/studio_phase57_list_operations_smoke.py
           python3 tests/studio_phase58_plain_words_smoke.py
           python3 tests/studio_phase59_dates_hash_lists_smoke.py
