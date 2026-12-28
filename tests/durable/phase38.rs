@@ -292,7 +292,10 @@ fn skill_rollback_content_and_history_commit_together() {
             .is_err()
     );
     assert_eq!(store.studio_skill("atomic-restore").unwrap(), current);
-    assert_eq!(store.list_skill_versions("atomic-restore").unwrap(), history);
+    assert_eq!(
+        store.list_skill_versions("atomic-restore").unwrap(),
+        history
+    );
     control
         .execute_batch("DROP TRIGGER refuse_rollback_history")
         .unwrap();
