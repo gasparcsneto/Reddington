@@ -917,3 +917,7 @@ A partial replay with a known failed node now checks the original run input, sch
 ### Reject provider-key shapes at run admission (Phase 181-R)
 
 - Apply the narrow revision key fence to new run input and raw idempotency keys before persistence, including nested keys and values. New native schedule registrations reject matching keys, and due legacy registrations with those shapes skip without blocking the other schedules in a batch. Historical data is not purged; this is not a general secret detector. No schema or dependency change.
+
+### Bound OpenAPI YAML block parsing (Phase 182-R)
+
+- Accept literal description markers in supported block scalars, reject direct unquoted YAML anchors and aliases outside them, and cap recursive block parsing at 64 levels. No general YAML conformance, dependency, or schema change.
