@@ -112,6 +112,11 @@ def main():
                             payload=payload)["revision"] == number
 
             anchor = time_ns() // 1_000_000 + 2_500
+            credential = "sk-" + "p6q7" * 6
+            refused = call(base, ROOT, token=operator, method="POST", status=400,
+                           payload=draft(credential, anchor))
+            assert "credential-shaped provider keys" in refused["message"], refused
+            assert credential[3:] not in json.dumps(refused)
             for key in ("quiet", "daily"):
                 created = call(base, ROOT, token=operator, method="POST", status=201,
                                payload=draft(key, anchor))
