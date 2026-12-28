@@ -76,6 +76,12 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         effect: Effect::Read,
     },
     ToolSpec {
+        id: "fs_patch",
+        description: "Replace exactly one literal occurrence in an existing UTF-8 workspace file, refusing missing or ambiguous matches.",
+        arguments: r#"{"path": "relative file", "old": "exact text", "new": "replacement"}"#,
+        effect: Effect::Write,
+    },
+    ToolSpec {
         id: "fs_write",
         description: "Create or replace a text file inside the agent workspace.",
         arguments: r#"{"path": "relative file", "content": "text", "append": false}"#,
@@ -492,6 +498,111 @@ pub fn fs_search(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     Ok(json!({ "path": relative, "lines": lines, "truncated": truncated }))
 }
 
+/// Replace one unambiguous literal occurrence without writing on a rejected
+/// precondition. Uses a same-directory temporary file for the final replacement.
+pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_PATCH: AtomicU64 = AtomicU64::new(0);
+
+    let relative = text_arg(arguments, "path")?;
+    let old = text_arg(arguments, "old")?;
+    let new = text_arg(arguments, "new")?;
+    if arguments.len() != 3 || old.is_empty() || old == new
+        || old.len() as u64 > MAX_FILE_BYTES || new.len() as u64 > MAX_FILE_BYTES
+        || [old, new].iter().any(|text| crate::model_providers::contains_secret_material(text))
+    {
+        return Err(Error::Invalid("patch requires distinct bounded, non-secret literal texts".into()));
+    }
+    let invalid_file = || Error::Invalid("patch requires an existing regular UTF-8 file up to 256 KiB".into());
+    let path = resolve_path(root, relative)?.canonicalize().map_err(|_| invalid_file())?;
+    let metadata = path.metadata().map_err(|_| invalid_file())?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Err(invalid_file());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 || metadata.mode() & 0o7000 != 0 {
+            return Err(Error::Invalid("patch refuses multiply linked or special-mode files".into()));
+        }
+    }
+    let read = || -> Result<String> {
+        let mut text = String::new();
+        std::fs::File::open(&path)
+            .and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_string(&mut text))
+            .map_err(|_| invalid_file())?;
+        if text.len() as u64 > MAX_FILE_BYTES {
+            return Err(invalid_file());
+        }
+        Ok(text)
+    };
+    let source = read()?;
+    let start = source.find(old).ok_or_else(|| Error::Invalid("patch text was not found".into()))?;
+    // Start after the first character, not the entire match, to reject overlaps.
+    let next = start + old.chars().next().ok_or_else(invalid_file)?.len_utf8();
+    if source[next..].contains(old) {
+        return Err(Error::Invalid("patch text occurs more than once".into()));
+    }
+    let mut updated = source.clone();
+    updated.replace_range(start..start + old.len(), new);
+    if updated.len() as u64 > MAX_FILE_BYTES || crate::model_providers::contains_secret_material(&updated) {
+        return Err(Error::Invalid("patched text exceeds the bound or looks like secret material".into()));
+    }
+    let temp = path.with_file_name(format!(
+        ".reddington-patch-{}-{}", std::process::id(), NEXT_PATCH.fetch_add(1, Ordering::Relaxed)
+    ));
+    let failure = || Error::Invalid("patch could not replace the file".into());
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // Only remove a temporary file this invocation successfully created.
+    let mut file = options.open(&temp).map_err(|_| failure())?;
+    let outcome = (|| -> Result<()> {
+        file.write_all(updated.as_bytes()).map_err(|_| failure())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let created = file.metadata().map_err(|_| failure())?;
+            if (created.uid(), created.gid()) != (metadata.uid(), metadata.gid()) {
+                std::os::unix::fs::fchown(&file, Some(metadata.uid()), Some(metadata.gid()))
+                    .map_err(|_| failure())?;
+            }
+        }
+        file.set_permissions(metadata.permissions()).map_err(|_| failure())?;
+        file.sync_all().map_err(|_| failure())?;
+        // Detect an observed pathname replacement before rename. Neither
+        // this check nor the content check is an atomic compare-and-swap.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let created = file.metadata().map_err(|_| failure())?;
+            let named = std::fs::symlink_metadata(&temp).map_err(|_| failure())?;
+            let current = std::fs::symlink_metadata(&path).map_err(|_| failure())?;
+            if (created.dev(), created.ino()) != (named.dev(), named.ino())
+                || (metadata.dev(), metadata.ino()) != (current.dev(), current.ino())
+            {
+                return Err(Error::Invalid("file identity changed while preparing the patch".into()));
+            }
+        }
+        if read()? != source {
+            return Err(Error::Invalid("file changed while preparing the patch".into()));
+        }
+        drop(file);
+        std::fs::rename(&temp, &path).map_err(|_| failure())?;
+        Ok(())
+    })();
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    outcome?;
+    Ok(json!({"path": relative, "bytes": updated.len(), "replacements": 1}))
+}
+
 pub fn fs_write(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     let relative = text_arg(arguments, "path")?;
     let content = text_arg(arguments, "content")?;
@@ -806,6 +917,34 @@ mod tests {
         std::fs::write(root.join("notes.txt"), [0xff]).unwrap();
         assert!(fs_search(&root, &input("a")).is_err());
         assert!(fs_search(&root, &args(json!({"path": "../outside", "query": "a"}))).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn literal_patch_refuses_ambiguous_matches_without_writing() {
+        let root = workspace();
+        let path = root.join("notes.txt");
+        let patch = |old: &str, new: &str| args(json!({"path": "notes.txt", "old": old, "new": new}));
+        std::fs::write(&path, "aaa\nunique text\n").unwrap();
+        for old in ["aa", "absent", ""] {
+            assert!(fs_patch(&root, &patch(old, "changed")).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nunique text\n");
+        }
+        let result = fs_patch(&root, &patch("unique text", "replaced")).unwrap();
+        assert_eq!(result["replacements"], json!(1));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nreplaced\n");
+        assert!(fs_patch(&root, &patch("replaced", &"x".repeat(MAX_FILE_BYTES as usize))).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nreplaced\n");
+        #[cfg(unix)]
+        {
+            std::fs::hard_link(&path, root.join("other")).unwrap();
+            assert!(fs_patch(&root, &patch("replaced", "bad")).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nreplaced\n");
+        }
+        assert!(fs_patch(&root, &args(json!({"path": "../outside", "old": "a", "new": "b"}))).is_err());
+        assert!(!std::fs::read_dir(&root).unwrap().flatten().any(|entry| {
+            entry.file_name().to_string_lossy().starts_with(".reddington-patch-")
+        }));
         let _ = std::fs::remove_dir_all(&root);
     }
 
