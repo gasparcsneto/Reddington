@@ -262,11 +262,12 @@ impl SqliteStore {
         note: Option<&str>,
         now: i64,
     ) -> Result<SkillVersion> {
-        let skill = self.studio_skill(skill_id)?;
         let tx = self.write()?;
+        let skill = crate::skill_registry::read_skill_on(&tx, skill_id)?;
         let version = insert_skill_version(&tx, &skill, author, note, now)?;
+        let recorded = skill_version_on(&tx, skill_id, version)?;
         tx.commit()?;
-        self.skill_version(skill_id, version)
+        Ok(recorded)
     }
 
     pub fn skill_version(&self, skill_id: &str, version: i64) -> Result<SkillVersion> {
@@ -336,10 +337,11 @@ impl SqliteStore {
                 .map(str::to_owned)
         };
         let id = text("id").ok_or_else(|| Error::Invalid("missing skill id".into()))?;
+        let tx = self.write()?;
         let existing = if create {
             None
         } else {
-            Some(self.studio_skill(&id)?)
+            Some(crate::skill_registry::read_skill_on(&tx, &id)?)
         };
         let pick = |name: &str, current: Option<&str>| {
             text(name)
@@ -376,7 +378,8 @@ impl SqliteStore {
                 .unwrap_or_default(),
         };
         let skill = match existing {
-            None => self.create_studio_skill(
+            None => crate::skill_registry::create_skill_on(
+                &tx,
                 SkillDraft {
                     id: id.clone(),
                     name,
@@ -389,7 +392,8 @@ impl SqliteStore {
                 },
                 now,
             )?,
-            Some(current) => self.update_studio_skill(
+            Some(current) => crate::skill_registry::update_skill_on(
+                &tx,
                 &id,
                 SkillUpdate {
                     name,
@@ -400,11 +404,13 @@ impl SqliteStore {
                     allowed_tool_ids: current.allowed_tool_ids,
                     enabled: current.enabled,
                 },
+                true,
                 now,
             )?,
         };
-        let version = self.snapshot_skill_version(&id, author, text("note").as_deref(), now)?;
-        Ok(json!({ "id": skill.id, "name": skill.name, "version": version.version }))
+        let version = insert_skill_version(&tx, &skill, author, text("note").as_deref(), now)?;
+        tx.commit()?;
+        Ok(json!({ "id": skill.id, "name": skill.name, "version": version }))
     }
 }
 
