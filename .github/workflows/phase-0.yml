@@ -382,4 +382,5 @@ jobs:
           python3 tests/studio_phase196_input_catalog_views_smoke.py
           python3 tests/studio_phase197_expression_preview_scope_smoke.py
           python3 tests/studio_phase198_map_preview_scope_smoke.py
+          python3 tests/studio_phase199_fit_canvas_overlays_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
