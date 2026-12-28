@@ -700,3 +700,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 131: refuse symbolic aliases to private session directories in agent file-tool path resolution; ordinary aliases inside the workspace remain supported. No schema/database change.
 
 - Phase 132: check ownership of both lexical and resolved path chains for dedicated-UID sandboxes and refuse alias targets with multiple hard links; allow new paths only below owned ancestors. No schema/database change.
+
+- Phase 133: add allow-listed read-only `fs_search` for bounded case-sensitive literal matching in one UTF-8 file; return line numbers and truncation rather than excerpts. No schema/database change.
