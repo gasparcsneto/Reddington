@@ -11,6 +11,7 @@ use axum::{Extension, Json, Router};
 use reddington::answer_stream::{AnswerStream, Changed, answer_node};
 use reddington::model::Error;
 use reddington::openai_responses::{self as responses, ResponsesRequest};
+use reddington::ops_guard::{self, Counter};
 use reddington::ports::{ExecutionQueue, WorkflowStore};
 use reddington::published_apps::{
     ChatCompletionsRequest, PublishDraft, PublishedApp, RunAppResponse, authorize_published_app,
@@ -526,13 +527,90 @@ impl Wire {
     }
 }
 
+/// Events a stream may have written that its caller has not read yet.
+const QUEUED_FRAMES: usize = 8;
+
+/// Where a stream's events go: the queue the body of the response is read
+/// from. A caller who stays connected and does not read fills it. The task
+/// that writes the stream waits for room only so long, in all: after that
+/// the stream is over for this caller, as it is for one who hung up, and the
+/// run is followed to its end and recorded without them.
+pub(crate) struct Outlet {
+    sender: Option<tokio::sync::mpsc::Sender<Frame>>,
+    /// How much longer this stream may wait for its reader, in all.
+    patience: Duration,
+}
+
+impl Outlet {
+    /// A stream, and what the body of its response reads. `patience` is how
+    /// long the stream waits, in all, for a reader that is not reading.
+    pub(crate) fn open(patience: Duration) -> (Self, tokio::sync::mpsc::Receiver<Frame>) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(QUEUED_FRAMES);
+        let outlet = Self {
+            sender: Some(sender),
+            patience,
+        };
+        (outlet, receiver)
+    }
+
+    /// With the wait the server is set to (`REDDINGTON_STREAM_READER_WAIT_SECS`).
+    pub(crate) fn for_caller() -> (Self, tokio::sync::mpsc::Receiver<Frame>) {
+        Self::open(Duration::from_millis(
+            ops_guard::limits().stream_reader_wait_ms,
+        ))
+    }
+
+    /// Whether the caller can still be written to.
+    pub(crate) fn is_open(&self) -> bool {
+        self.sender
+            .as_ref()
+            .is_some_and(|sender| !sender.is_closed())
+    }
+
+    /// Hands one event over. False when it was not taken: the caller is
+    /// gone, or did not read in time. Nothing is written after that, so a
+    /// stream never goes on past a hole: what was queued can still be read,
+    /// and then it ends without its last event.
+    pub(crate) async fn send(&mut self, frame: Frame) -> bool {
+        use tokio::sync::mpsc::error::{SendTimeoutError, TrySendError};
+        let Some(sender) = self.sender.as_ref() else {
+            return false;
+        };
+        let frame = match sender.try_send(frame) {
+            Ok(()) => return true,
+            Err(TrySendError::Closed(_)) => {
+                self.sender = None;
+                return false;
+            }
+            Err(TrySendError::Full(frame)) => frame,
+        };
+        let begun = Instant::now();
+        let sent = sender.send_timeout(frame, self.patience).await;
+        // The wait is spent, not renewed: a reader that takes one event
+        // every so often cannot hold the stream's task for ever.
+        self.patience = self.patience.saturating_sub(begun.elapsed());
+        match sent {
+            Ok(()) => true,
+            Err(error) => {
+                if matches!(error, SendTimeoutError::Timeout(_)) {
+                    ops_guard::count(Counter::StreamsStalled, 1);
+                }
+                self.sender = None;
+                false
+            }
+        }
+    }
+}
+
 /// Follows an admitted run to its end. When its workflow ends in one model
 /// node, that node's text is handed on, as `frame` shapes it, while it is
 /// written. Returns how the run ended and what of its answer was sent.
+/// A caller who does not take the text is not waited for past the outlet's
+/// patience: the run is then followed as it is for a caller who hung up.
 pub(crate) async fn follow_answer(
     store: Store,
     run_id: i64,
-    sender: &tokio::sync::mpsc::Sender<Frame>,
+    outlet: &mut Outlet,
     frame: &mut (dyn FnMut(&str) -> Frame + Send),
     patience: Duration,
 ) -> (Result<reddington::model::RunView, Error>, AnswerStream) {
@@ -552,7 +630,10 @@ pub(crate) async fn follow_answer(
     let mut caller_gone = false;
     let run = loop {
         for text in waiting.drain(..) {
-            caller_gone |= sender.send(frame(&text)).await.is_err();
+            if !outlet.send(frame(&text)).await {
+                caller_gone = true;
+                break;
+            }
         }
         if caller_gone {
             break None;
@@ -580,8 +661,10 @@ pub(crate) async fn follow_answer(
         // Text still on its way, also from a separate worker process.
         token_streams::settle_relay(store.clone(), run_id).await;
         while let Ok(token) = tokens.try_recv() {
-            if let Some(text) = live_text(&mut live, &node, Ok(token)) {
-                let _ = sender.send(frame(&text)).await;
+            if let Some(text) = live_text(&mut live, &node, Ok(token))
+                && !outlet.send(frame(&text)).await
+            {
+                break;
             }
         }
     }
@@ -589,8 +672,9 @@ pub(crate) async fn follow_answer(
     token_streams::release_run(run_id);
     let run = match run {
         Some(run) => run,
-        // The caller hung up. The run goes on and is counted, as it is for a
-        // caller who hangs up while waiting for the whole answer.
+        // The caller hung up, or stayed and did not read. The run goes on
+        // and is counted, as it is for a caller who hangs up while waiting
+        // for the whole answer.
         None => wait_for(store, run_id, patience).await,
     };
     (run, live)
@@ -614,58 +698,67 @@ pub(crate) fn sse_response(receiver: tokio::sync::mpsc::Receiver<Frame>) -> Resp
         .into_response()
 }
 
-fn completion_stream(store: Store, mut wire: Wire) -> Response {
-    let (sender, receiver) = tokio::sync::mpsc::channel::<Frame>(8);
-    let run_id = wire.run_id;
-    tokio::spawn(async move {
-        for frame in wire.open() {
-            if sender.send(frame).await.is_err() {
-                return;
-            }
-        }
-        let (run, live) = follow_answer(
-            store.clone(),
-            run_id,
-            &sender,
-            &mut |text| wire.text(text),
-            RUN_TIMEOUT,
-        )
-        .await;
-        let counted = {
-            let slug = wire.app.slug.clone();
-            db(store.clone(), move |store| {
-                store.record_published_invocation(&slug, now_ms())
-            })
-            .await
-        };
-        let frames = match (run, counted) {
-            (Ok(run), Ok(_)) if run.state == "succeeded" => {
-                let spent = run_spend(store, run_id).await;
-                let sent_live = !live.sent().is_empty();
-                match live.finish(&run_output_text(&run)) {
-                    Ok(rest) => wire.stop(&run, &rest, sent_live, &spent),
-                    Err(Changed) => vec![wire.failure(
-                        "answer_changed",
-                        "the stored answer is not what was sent while it was written; read the run for it",
-                    )],
-                }
-            }
-            (Ok(run), Ok(_)) => {
-                let (code, message) = run_failure(&run);
-                vec![wire.failure(code, &message)]
-            }
-            _ => vec![wire.failure("run_unreadable", "the run could not be read")],
-        };
-        for frame in frames {
-            if sender.send(frame).await.is_err() {
-                return;
-            }
-        }
-        if let Some(frame) = wire.end() {
-            let _ = sender.send(frame).await;
-        }
-    });
+fn completion_stream(store: Store, wire: Wire) -> Response {
+    let (outlet, receiver) = Outlet::for_caller();
+    tokio::spawn(write_completion(store, wire, outlet));
     sse_response(receiver)
+}
+
+/// Writes a published answer as events. The call is counted when its run
+/// has ended, before the last events are written and whether or not anyone
+/// is still reading: what the caller does with the stream decides what they
+/// are sent, never what is recorded.
+async fn write_completion(store: Store, mut wire: Wire, mut outlet: Outlet) {
+    let run_id = wire.run_id;
+    for frame in wire.open() {
+        if !outlet.send(frame).await {
+            break;
+        }
+    }
+    let (run, live) = follow_answer(
+        store.clone(),
+        run_id,
+        &mut outlet,
+        &mut |text| wire.text(text),
+        RUN_TIMEOUT,
+    )
+    .await;
+    let counted = {
+        let slug = wire.app.slug.clone();
+        db(store.clone(), move |store| {
+            store.record_published_invocation(&slug, now_ms())
+        })
+        .await
+    };
+    if !outlet.is_open() {
+        return;
+    }
+    let frames = match (run, counted) {
+        (Ok(run), Ok(_)) if run.state == "succeeded" => {
+            let spent = run_spend(store, run_id).await;
+            let sent_live = !live.sent().is_empty();
+            match live.finish(&run_output_text(&run)) {
+                Ok(rest) => wire.stop(&run, &rest, sent_live, &spent),
+                Err(Changed) => vec![wire.failure(
+                    "answer_changed",
+                    "the stored answer is not what was sent while it was written; read the run for it",
+                )],
+            }
+        }
+        (Ok(run), Ok(_)) => {
+            let (code, message) = run_failure(&run);
+            vec![wire.failure(code, &message)]
+        }
+        _ => vec![wire.failure("run_unreadable", "the run could not be read")],
+    };
+    for frame in frames {
+        if !outlet.send(frame).await {
+            return;
+        }
+    }
+    if let Some(frame) = wire.end() {
+        outlet.send(frame).await;
+    }
 }
 
 /// Whether the caller asked for the answer as server-sent events.
@@ -916,4 +1009,345 @@ async fn runner_page(State(store): State<Store>, Path(slug): Path<String>) -> Re
         .replace("{{AUTH}}", if app.auth_required { "true" } else { "false" })
         .replace("{{SCHEMA}}", &schema);
     Html(html).into_response()
+}
+
+/// What the tests of an answer sent as events share: a store whose worker
+/// and model are played by the test, so that no process, socket or model is
+/// part of what is measured.
+#[cfg(test)]
+pub(crate) mod stream_fixture {
+    use super::*;
+    use reddington::model::{NodeKind, Payload, Publication, StartRun, Workflow};
+    use reddington::sqlite::SqliteStore;
+    use std::sync::{Arc, Mutex};
+
+    impl Frame {
+        pub(crate) fn name(&self) -> Option<&'static str> {
+            self.event
+        }
+
+        pub(crate) fn body(&self) -> Value {
+            serde_json::from_str(&self.data).unwrap_or(Value::Null)
+        }
+    }
+
+    pub(crate) fn store() -> Store {
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let provider = json!({
+            "id": "stand-in", "name": "Stand-in", "kind": "openai_compatible",
+            "classification": "standard", "locality": "local", "model_id": "stand-in",
+            "base_url": "http://127.0.0.1:9/v1", "enabled": true,
+        });
+        store
+            .create_model_provider(serde_json::from_value(provider).unwrap(), "test", now_ms())
+            .unwrap();
+        Arc::new(Mutex::new(store))
+    }
+
+    /// A workflow that ends in one model node: its answer is sent while it is written.
+    pub(crate) fn publish(store: &Store, id: &str, trigger: Value) -> Workflow {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version": 30, "id": id, "name": id, "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": trigger},
+                {"id": "ask", "kind": "llm",
+                 "model": {"provider_id": "stand-in", "prompt": "{{input.prompt}}"}},
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "ask", "to_port": "main"}],
+        }))
+        .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .publish(Publication {
+                workflow: workflow.clone(),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        workflow
+    }
+
+    /// Uses up run ids, so that the next run of this store is `next`. A
+    /// run's live text is kept by run id for the whole process, and every
+    /// test has a store of its own: each test takes a run id nobody else has.
+    pub(crate) fn skip_to(store: &Store, workflow_id: &str, next: i64) {
+        let mut store = store.lock().unwrap();
+        for _ in 1..next {
+            let run = store
+                .submit(
+                    StartRun {
+                        stop_after: None,
+                        workflow_id: workflow_id.into(),
+                        input: Payload::new(),
+                        idempotency_key: None,
+                        revision: None,
+                    },
+                    now_ms(),
+                )
+                .unwrap()
+                .run_id;
+            store.cancel(run, now_ms()).unwrap();
+        }
+    }
+
+    pub(crate) fn prompt() -> Payload {
+        json!({"prompt": "hi"}).as_object().cloned().unwrap()
+    }
+
+    pub(crate) fn words(count: usize) -> Vec<String> {
+        (0..count).map(|n| format!("word{n} ")).collect()
+    }
+
+    /// The worker and the model, by hand, once a reader is following the
+    /// run: every step of the run is handed out and finished, and the model
+    /// step writes `words` one at a time before it returns them as its
+    /// reply. Answers with how many steps were handed out.
+    pub(crate) async fn work(store: &Store, run_id: i64, words: Vec<String>) -> usize {
+        let followed = tokio::time::timeout(Duration::from_secs(10), async {
+            while token_streams::run_readers(run_id) != Some(1) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        followed.await.expect("nothing followed the run");
+        let store = store.clone();
+        let worker = tokio::task::spawn_blocking(move || {
+            let mut steps = 0;
+            loop {
+                let claim = store.lock().unwrap().claim("by-hand", now_ms()).unwrap();
+                let Some(claim) = claim else {
+                    return steps;
+                };
+                assert_eq!(claim.run_id, run_id, "a step of another run was handed out");
+                steps += 1;
+                let output = if claim.node.kind == NodeKind::Llm {
+                    token_streams::begin_run_node(run_id, &claim.node.id, claim.epoch);
+                    for word in &words {
+                        token_streams::publish_run(run_id, &claim.node.id, claim.epoch, word);
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    token_streams::finish_run_node(run_id, &claim.node.id, claim.epoch);
+                    json!({"reply": words.concat().trim_end()})
+                        .as_object()
+                        .cloned()
+                        .unwrap()
+                } else {
+                    claim.input.clone()
+                };
+                store
+                    .lock()
+                    .unwrap()
+                    .finish(&claim, &output, now_ms())
+                    .unwrap();
+            }
+        });
+        worker.await.unwrap()
+    }
+
+    /// Everything a stream wrote, once its writer is done with it.
+    pub(crate) async fn read_all(mut body: tokio::sync::mpsc::Receiver<Frame>) -> Vec<Frame> {
+        let mut frames = Vec::new();
+        while let Some(frame) = body.recv().await {
+            frames.push(frame);
+        }
+        frames
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::stream_fixture::*;
+    use super::*;
+    use reddington::published_apps::PublishDraft;
+
+    fn frame() -> Frame {
+        Frame::named_json("text", json!({"text": "x"}))
+    }
+
+    /// One event handed over, by a test that fails if that is waited for without end.
+    async fn send(outlet: &mut Outlet) -> bool {
+        tokio::time::timeout(Duration::from_secs(10), outlet.send(frame()))
+            .await
+            .expect("a reader that does not read was waited for without end")
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_takes_nothing_is_waited_for_once_and_then_never_again() {
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        let (mut outlet, body) = Outlet::open(Duration::from_millis(200));
+        let begun = Instant::now();
+        for _ in 0..QUEUED_FRAMES {
+            assert!(send(&mut outlet).await);
+        }
+        assert!(
+            begun.elapsed() < Duration::from_millis(150),
+            "a queue with room was waited for"
+        );
+        // The queue is full and nobody reads: this one waits, and is not taken.
+        let begun = Instant::now();
+        assert!(!send(&mut outlet).await);
+        let waited = begun.elapsed();
+        assert!(
+            waited >= Duration::from_millis(190) && waited < Duration::from_secs(5),
+            "{waited:?}"
+        );
+        assert!(ops_guard::counted(Counter::StreamsStalled) > stalled);
+        // After that nothing is written, and nothing is waited for.
+        let begun = Instant::now();
+        assert!(!send(&mut outlet).await && !outlet.is_open());
+        assert!(begun.elapsed() < Duration::from_millis(100));
+        // What was queued can still be read; then the stream ends.
+        assert_eq!(read_all(body).await.len(), QUEUED_FRAMES);
+    }
+
+    #[tokio::test]
+    async fn the_wait_for_a_slow_reader_is_spent_not_renewed() {
+        let (mut outlet, mut body) = Outlet::open(Duration::from_millis(1_000));
+        for _ in 0..QUEUED_FRAMES {
+            assert!(send(&mut outlet).await);
+        }
+        let begun = Instant::now();
+        // One event is taken after half the wait, and none after it.
+        let reader = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            body.recv().await;
+            body
+        });
+        assert!(
+            send(&mut outlet).await,
+            "a reader that took an event in time was cut off"
+        );
+        assert!(!send(&mut outlet).await);
+        // Half the wait was left: a wait that started again would end at 1.5 s.
+        let waited = begun.elapsed();
+        assert!(
+            waited >= Duration::from_millis(950) && waited < Duration::from_millis(1_300),
+            "{waited:?}"
+        );
+        drop(reader.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_hung_up_is_not_waited_for() {
+        let (mut outlet, body) = Outlet::open(Duration::from_secs(60));
+        assert!(outlet.is_open());
+        drop(body);
+        assert!(!outlet.is_open());
+        let begun = Instant::now();
+        assert!(!send(&mut outlet).await);
+        assert!(begun.elapsed() < Duration::from_millis(100));
+    }
+
+    fn app(store: &Store, slug: &str) -> PublishedApp {
+        publish(store, slug, json!({"trigger_type": "manual"}));
+        let draft = PublishDraft {
+            workspace_id: None,
+            slug: slug.into(),
+            title: slug.into(),
+            description: String::new(),
+            mode: "chat".into(),
+            input_schema: None,
+            auth_env_var: None,
+            enabled: true,
+            require_tests: None,
+        };
+        store
+            .lock()
+            .unwrap()
+            .publish_workflow_app(slug, draft, now_ms())
+            .unwrap()
+    }
+
+    fn admit(store: &Store, app: &PublishedApp) -> Wire {
+        let started = now_ms();
+        let run_id = store
+            .lock()
+            .unwrap()
+            .submit_published_request(app, prompt(), started, "api", None)
+            .unwrap()
+            .run_id;
+        Wire {
+            app: app.clone(),
+            run_id,
+            started,
+            form: Form::Run,
+        }
+    }
+
+    fn invocations(store: &Store, slug: &str) -> i64 {
+        let store = store.lock().unwrap();
+        store
+            .enabled_published_app_by_slug(slug)
+            .unwrap()
+            .invocation_count
+    }
+
+    #[tokio::test]
+    async fn a_published_call_is_counted_while_its_caller_stays_and_reads_nothing() {
+        let store = store();
+        let app = app(&store, "stall-app");
+        skip_to(&store, "stall-app", 11);
+        let wire = admit(&store, &app);
+        let run_id = wire.run_id;
+        assert_eq!(run_id, 11);
+        // The body of the response, held and never read: a caller who is
+        // connected and takes nothing.
+        let (outlet, body) = Outlet::open(Duration::from_millis(250));
+        let writer = tokio::spawn(write_completion(store.clone(), wire, outlet));
+        // The model writes more than the queue holds.
+        let steps = work(&store, run_id, words(40)).await;
+        tokio::time::timeout(Duration::from_secs(20), writer)
+            .await
+            .expect("a caller who does not read held the stream's task")
+            .unwrap();
+        // The run was not stopped, and nothing in it ran twice.
+        let run = store.lock().unwrap().run(run_id).unwrap();
+        assert_eq!((run.state.as_str(), steps), ("succeeded", 2));
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .claim("by-hand", now_ms())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(invocations(&store, "stall-app"), 1);
+        // Nothing follows the run's live text any more, and it is not kept.
+        assert_eq!(token_streams::run_readers(run_id), None);
+        // What was queued can be read; the stream then ends without `done`.
+        let frames = read_all(body).await;
+        assert_eq!(frames.len(), QUEUED_FRAMES);
+        assert_eq!(frames[0].name(), Some("run"));
+        assert!(frames[1..].iter().all(|frame| frame.name() == Some("text")));
+    }
+
+    #[tokio::test]
+    async fn a_published_caller_who_reads_gets_the_whole_answer_and_is_counted_once() {
+        let store = store();
+        let app = app(&store, "read-app");
+        skip_to(&store, "read-app", 12);
+        let wire = admit(&store, &app);
+        let run_id = wire.run_id;
+        let (outlet, body) = Outlet::open(Duration::from_millis(250));
+        let reader = tokio::spawn(read_all(body));
+        let writer = tokio::spawn(write_completion(store.clone(), wire, outlet));
+        assert_eq!(work(&store, run_id, words(40)).await, 2);
+        writer.await.unwrap();
+        let frames = reader.await.unwrap();
+        let text: String = frames
+            .iter()
+            .filter(|frame| frame.name() == Some("text"))
+            .map(|frame| frame.body()["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(text, words(40).concat().trim_end());
+        assert_eq!(frames.first().unwrap().name(), Some("run"));
+        assert_eq!(frames.last().unwrap().name(), Some("done"));
+        assert!(
+            frames.len() > QUEUED_FRAMES,
+            "the answer came as {} events",
+            frames.len()
+        );
+        assert_eq!(invocations(&store, "read-app"), 1);
+        assert_eq!(token_streams::run_readers(run_id), None);
+    }
 }

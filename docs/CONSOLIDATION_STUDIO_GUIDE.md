@@ -884,6 +884,13 @@ Rules that hold for both, and for `stream: true` on the OpenAI-compatible endpoi
 - Only whole words are sent, redacted as the stored answer is. What was sent is never taken back, so a stream whose sent text is not how the stored answer begins ends with `error` and never with `done`.
 - A request that is not let in is refused as JSON with its usual status, before any event.
 - A caller who hangs up does not stop the run. It is counted, and a webhook's history records it.
+- A caller who stays connected and stops reading is treated as one who hung up, after a wait. A stream holds eight events its caller has not read (`Outlet` in `src/published_apps_api.rs`); when that is full its writer waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all (30 by default, counted over the whole stream). Then nothing more is written: what was queued can be read and the stream ends without `done` (without `[DONE]` on the OpenAI-shaped endpoints). The call is counted and the history written when the run has ended, before the last events and whether or not they can be delivered. `protection.counters.streams_stalled` in `GET /api/system/health` counts such streams.
+
+| The caller | What they read | The run | Counted, and in a webhook's history |
+| --- | --- | --- | --- |
+| reads to the end | `run`, `text`…, `done` or `error` | ends as it ends | once, when the run has ended |
+| hangs up | what came before | goes on | once, when the run has ended |
+| stays and stops reading | what was queued, then the end of the stream with no `done` | goes on | once, when the run has ended |
 
 The hosted page `/app/{slug}` asks for the stream in chat mode and shows the answer growing; a form app is as before.
 

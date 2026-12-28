@@ -31,6 +31,9 @@ pub struct Limits {
     pub stream_bytes: usize,
     /// How long an unwatched, silent run's live text is kept in memory.
     pub stream_idle_ms: i64,
+    /// How long, in all, an answer sent as events waits for a caller who is
+    /// connected and not reading. After that the stream is over for them.
+    pub stream_reader_wait_ms: u64,
     /// How often the janitor runs, whether or not anything else is happening.
     pub janitor_interval_ms: u64,
     /// Days unpinned chat threads are kept after their last activity. `None`: for ever.
@@ -68,6 +71,7 @@ impl Default for Limits {
             stream_runs: 512,
             stream_bytes: 8 * 1024 * 1024,
             stream_idle_ms: 600_000,
+            stream_reader_wait_ms: 30_000,
             janitor_interval_ms: 30_000,
             retain_chat_days: None,
             retain_trace_days: None,
@@ -94,6 +98,7 @@ pub const VARIABLES: &[(&str, u64, u64)] = &[
     ("REDDINGTON_STREAM_RUNS", 8, 65_536),
     ("REDDINGTON_STREAM_BYTES", 65_536, 1024 * 1024 * 1024),
     ("REDDINGTON_STREAM_IDLE_SECS", 5, 86_400),
+    ("REDDINGTON_STREAM_READER_WAIT_SECS", 1, 3_600),
     ("REDDINGTON_JANITOR_SECS", 1, 3_600),
     // History keep times. Unset keeps that history for ever, which is the default.
     ("REDDINGTON_RETAIN_CHAT_DAYS", 1, 3_650),
@@ -140,6 +145,9 @@ impl Limits {
                 "REDDINGTON_STREAM_RUNS" => limits.stream_runs = value as usize,
                 "REDDINGTON_STREAM_BYTES" => limits.stream_bytes = value as usize,
                 "REDDINGTON_STREAM_IDLE_SECS" => limits.stream_idle_ms = value as i64 * 1_000,
+                "REDDINGTON_STREAM_READER_WAIT_SECS" => {
+                    limits.stream_reader_wait_ms = value * 1_000;
+                }
                 "REDDINGTON_JANITOR_SECS" => limits.janitor_interval_ms = value * 1_000,
                 "REDDINGTON_RETAIN_CHAT_DAYS" => limits.retain_chat_days = Some(value),
                 "REDDINGTON_RETAIN_TRACE_DAYS" => limits.retain_trace_days = Some(value),
@@ -229,9 +237,12 @@ pub enum Counter {
     RunsStoppedByLimit,
     /// Run-time watchdog passes/checks that could not be completed.
     RunTimeWatchFailures,
+    /// Answers sent as events that were ended because their caller stayed
+    /// connected and did not read them.
+    StreamsStalled,
 }
 
-const COUNTERS: usize = 15;
+const COUNTERS: usize = 16;
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 const NAMES: [&str; COUNTERS] = [
     "stale_relay_refused",
@@ -249,6 +260,7 @@ const NAMES: [&str; COUNTERS] = [
     "model_calls_refused",
     "runs_stopped_by_limit",
     "run_time_watch_failures",
+    "streams_stalled",
 ];
 
 pub fn count(counter: Counter, amount: u64) {
@@ -298,6 +310,7 @@ pub fn snapshot() -> Value {
             "stream_runs": limits.stream_runs,
             "stream_bytes": limits.stream_bytes,
             "stream_idle_secs": limits.stream_idle_ms / 1_000,
+            "stream_reader_wait_secs": limits.stream_reader_wait_ms / 1_000,
             "janitor_secs": limits.janitor_interval_ms / 1_000,
             "webhook_files_at_once": limits.webhook_files_at_once,
         },
@@ -341,9 +354,12 @@ mod tests {
             "REDDINGTON_STREAM_QUEUE_EVENTS" => Some("64".into()),
             "REDDINGTON_STREAM_RETAIN_SECS" => Some(" 5 ".into()),
             "REDDINGTON_JANITOR_SECS" => Some("1".into()),
+            "REDDINGTON_STREAM_READER_WAIT_SECS" => Some("5".into()),
             _ => None,
         })
         .unwrap();
+        assert_eq!(Limits::default().stream_reader_wait_ms, 30_000);
+        assert_eq!(limits.stream_reader_wait_ms, 5_000);
         assert_eq!(limits.stream_queue_events, 64);
         assert_eq!(limits.stream_retain_ms, 5_000);
         assert_eq!(limits.janitor_interval_ms, 1_000);
@@ -356,6 +372,8 @@ mod tests {
             ("REDDINGTON_STREAM_QUEUE_BYTES", "unlimited"),
             ("REDDINGTON_STREAM_RETAIN_SECS", "-1"),
             ("REDDINGTON_STREAM_RUNS", "99999999"),
+            ("REDDINGTON_STREAM_READER_WAIT_SECS", "0"),
+            ("REDDINGTON_STREAM_READER_WAIT_SECS", "3601"),
             ("REDDINGTON_JANITOR_SECS", ""),
         ] {
             let error =
@@ -481,7 +499,7 @@ mod tests {
 
     #[test]
     fn every_variable_and_counter_has_a_name_in_the_snapshot() {
-        assert_eq!(VARIABLES.len(), 20);
+        assert_eq!(VARIABLES.len(), 21);
         assert_eq!(NAMES.len(), COUNTERS);
         count(Counter::JanitorPasses, 2);
         let snapshot = snapshot();
