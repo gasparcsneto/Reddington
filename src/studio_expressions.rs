@@ -183,9 +183,33 @@ impl SqliteStore {
         if request.template.len() > 16_384 {
             return Err(Error::Invalid("template exceeds 16 KiB".into()));
         }
-        let workspace_id = resolve_workspace_id(request.workspace_id.as_deref())?;
+        let requested = request
+            .workspace_id
+            .as_deref()
+            .map(|id| resolve_workspace_id(Some(id)))
+            .transpose()?;
+        let linked = match request.workflow_id.as_deref() {
+            Some(id) => match self.workflow_workspace_id(id) {
+                Ok(workspace) => Some(workspace),
+                // The editor can preview a new, not yet published workflow.
+                Err(Error::NotFound) => None,
+                Err(error) => return Err(error),
+            },
+            None => None,
+        };
+        if let (Some(requested), Some(linked)) = (&requested, &linked)
+            && requested != linked
+        {
+            return Err(Error::Invalid(
+                "workflow belongs to another workspace".into(),
+            ));
+        }
+        let saved_workflow = linked.is_some();
+        let workspace_id = requested
+            .or(linked)
+            .unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned());
         self.require_workspace(&workspace_id)?;
-        let (vars, input) = self.expression_context(request, &workspace_id)?;
+        let (vars, input) = self.expression_context(request, &workspace_id, saved_workflow)?;
         let rendered_raw = interpolate(&request.template, &vars, &input)?;
         let mut resolved_tokens = Vec::new();
         let mut unresolved_tokens = Vec::new();
@@ -217,11 +241,17 @@ impl SqliteStore {
         if workflow.node(node_id).is_none() {
             return Err(Error::NotFound);
         }
-        let workspace_id = match workspace_id {
-            Some(value) => resolve_workspace_id(Some(value))?,
-            None => self
-                .workflow_workspace_id(workflow_id)
-                .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned()),
+        let workspace_id = {
+            let linked = self.workflow_workspace_id(workflow_id)?;
+            if let Some(requested) = workspace_id {
+                let requested = resolve_workspace_id(Some(requested))?;
+                if requested != linked {
+                    return Err(Error::Invalid(
+                        "workflow belongs to another workspace".into(),
+                    ));
+                }
+            }
+            linked
         };
         self.require_workspace(&workspace_id)?;
         let run_id = self.latest_run_id_for_workflow(workflow_id)?;
@@ -277,14 +307,11 @@ impl SqliteStore {
         &self,
         request: &PreviewRequest,
         workspace_id: &str,
+        saved_workflow: bool,
     ) -> Result<(BTreeMap<String, String>, Payload)> {
-        let mut vars = self.variable_map(workspace_id).unwrap_or_default();
+        let mut vars = self.variable_map(workspace_id)?;
         let mut input = Payload::new();
-        if let Some(workflow_id) = request.workflow_id.as_deref() {
-            if !valid_id(workflow_id) {
-                return Err(Error::Invalid("invalid workflow id".into()));
-            }
-            vars = self.vars_for_workflow(workflow_id).unwrap_or(vars);
+        if saved_workflow && let Some(workflow_id) = request.workflow_id.as_deref() {
             let run_id = self.latest_run_id_for_workflow(workflow_id)?;
             if let Some(run_id) = run_id
                 && let Ok(view) = self.run(run_id)
@@ -479,6 +506,82 @@ fn mask_preview_text(rendered: &str, vars: &BTreeMap<String, String>) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_and_upstream_use_only_the_linked_workspace() {
+        use serde_json::json;
+        let mut db = SqliteStore::open(":memory:").unwrap();
+        db.create_studio_workspace(
+            serde_json::from_value(json!({"id": "other-space", "name": "Other space"})).unwrap(),
+            1,
+        )
+        .unwrap();
+        for (workspace, value) in [("default", "local"), ("other-space", "foreign")] {
+            db.create_workspace_variable(
+                crate::workspace_vars::VariableDraft {
+                    id: format!("var-{workspace}"),
+                    workspace_id: Some(workspace.into()),
+                    key: "REGION".into(),
+                    value: value.into(),
+                    description: String::new(),
+                },
+                2,
+            )
+            .unwrap();
+        }
+        let workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "expression-scope", "name": "Expression scope",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "answer", "kind": "set", "fields": {"done": true}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "answer", "to_port": "main"}]
+        }))
+        .unwrap();
+        db.publish(crate::model::Publication {
+            workflow,
+            expected_revision: None,
+            version_note: None,
+        })
+        .unwrap();
+        db.assign_workflow_workspace("expression-scope", "other-space")
+            .unwrap();
+        let request = |workspace: Option<&str>, workflow: &str| PreviewRequest {
+            template: "{{vars.REGION}} / {{input.sample}}".into(),
+            context: json!({"input": {"sample": "typed"}}),
+            workflow_id: Some(workflow.into()),
+            workspace_id: workspace.map(str::to_owned),
+            ..Default::default()
+        };
+        for workspace in [None, Some("other-space")] {
+            assert_eq!(
+                db.preview_expression(&request(workspace, "expression-scope"))
+                    .unwrap()
+                    .rendered,
+                "foreign / typed"
+            );
+            let fields = db
+                .upstream_fields("expression-scope", "answer", workspace)
+                .unwrap();
+            assert_eq!(fields.workspace_id, "other-space");
+            assert_eq!(fields.workspace_variables[0].preview, "foreign");
+        }
+        assert!(
+            db.preview_expression(&request(Some("default"), "expression-scope"))
+                .is_err()
+        );
+        assert!(
+            db.upstream_fields("expression-scope", "answer", Some("default"))
+                .is_err()
+        );
+        assert_eq!(
+            db.preview_expression(&request(Some("default"), "new-workflow"))
+                .unwrap()
+                .rendered,
+            "local / typed"
+        );
+    }
 
     #[test]
     fn whole_node_and_leaf_previews_mask_secret_material() {
