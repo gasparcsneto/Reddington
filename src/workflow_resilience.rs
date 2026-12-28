@@ -16,7 +16,7 @@ pub(crate) const SCHEMA_VERSION: i64 = 32;
 pub const MAX_RETRIES: u32 = 3;
 pub const MAX_BACKOFF_MS: i64 = 250;
 const MAX_SUMMARY: usize = 240;
-const BUNDLE_KIND: &str = "reddington.workflow";
+pub const BUNDLE_KIND: &str = "reddington.workflow";
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE workflow_node_telemetry (
@@ -157,6 +157,30 @@ pub struct ImportRequest {
     pub bundle: WorkflowBundle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_id: Option<String>,
+}
+
+/// How one document handed to `SqliteStore::import_document` ended.
+#[derive(Clone, Debug)]
+pub enum Imported {
+    /// A new workflow. `renamed_from` is the id the document had, when that
+    /// id was taken and the workflow got another.
+    Created {
+        revision: Revision,
+        renamed_from: Option<String>,
+    },
+    /// The next revision of the workflow that had the document's id.
+    Updated(Revision),
+    /// The stored workflow already was this document: nothing written.
+    Unchanged(Revision),
+}
+
+/// The checks every import runs on a document, writing nothing.
+pub fn check_import(workflow: &Workflow) -> Result<()> {
+    reject_secrets(
+        &serde_json::to_value(workflow)
+            .map_err(|_| Error::Invalid("invalid workflow document".into()))?,
+    )?;
+    workflow.validate_manual()
 }
 
 pub fn validate_node(node: &Node, schema_version: u32) -> Result<()> {
@@ -919,6 +943,58 @@ impl SqliteStore {
                 version_note: None,
             },
         )
+    }
+
+    /// Takes in one workflow document, as `reddington import` does.
+    ///
+    /// Without `replace` this is the Studio's import: a document whose id is
+    /// taken becomes a new workflow under another id. With `replace` it
+    /// becomes the next revision of the workflow that has its id, and a
+    /// document equal to the stored one writes nothing.
+    pub fn import_document(
+        &mut self,
+        workflow: Workflow,
+        replace: bool,
+        note: &str,
+    ) -> Result<Imported> {
+        check_import(&workflow)?;
+        let stored = match WorkflowStore::revision(self, &workflow.id, None) {
+            Ok(stored) => Some(stored),
+            Err(Error::NotFound) => None,
+            Err(error) => return Err(error),
+        };
+        match stored {
+            Some(stored) if replace => {
+                if stored.workflow == workflow {
+                    return Ok(Imported::Unchanged(stored));
+                }
+                WorkflowStore::publish(
+                    self,
+                    Publication {
+                        workflow,
+                        expected_revision: Some(stored.revision),
+                        version_note: Some(note.to_owned()),
+                    },
+                )
+                .map(Imported::Updated)
+            }
+            _ => {
+                let asked = workflow.id.clone();
+                let revision = self.import_workflow(ImportRequest {
+                    bundle: WorkflowBundle {
+                        format: BUNDLE_KIND.into(),
+                        workflow,
+                        revision: None,
+                    },
+                    workflow_id: None,
+                })?;
+                let renamed_from = (revision.workflow.id != asked).then_some(asked);
+                Ok(Imported::Created {
+                    revision,
+                    renamed_from,
+                })
+            }
+        }
     }
 
     pub fn instantiate_template(&mut self, id: &str) -> Result<InstantiatedTemplate> {

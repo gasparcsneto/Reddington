@@ -315,6 +315,31 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Limits of the export, import and audit commands (Phase 161)
+- Workflows only. Variables, credential profiles, data tables, prompts and
+  skills travel in a workspace bundle or a package from the Studio, not
+  through these commands.
+- No credential export: the store holds names of environment variables,
+  never values.
+- An import of several files is not one transaction. Every file is checked
+  before the first is written; if a write then fails (the workflow changed
+  under it, the disk is full), the earlier files stay written and the
+  output lists them. That path was reached in tests only by breaking the
+  check on purpose.
+- `import --replace` on a workflow someone is editing in the Studio makes
+  their next save answer "revision conflict", as any other save from
+  elsewhere would.
+- An import registers no webhook or schedule. A workflow brought in by
+  `import` does not answer its webhook or run on its schedule until its
+  triggers are registered in the Studio, and after `--replace` a trigger
+  registered earlier keeps its old path and schedule until then. No command
+  registers triggers.
+- `export --all` leaves the files of deleted workflows where they are.
+- Whoever can run the commands can read and write the SQLite file: no
+  sign-in is asked, and the audit log names the actor `cli`, not a person.
+- Not tried against a store of thousands of workflows, nor on Windows
+  (the whole-file replace is a rename in the same folder).
+
 ### Limits of the list of runs (Phase 160)
 - No filter by data a workflow attaches to its run (n8n's custom
   execution data), no saved filters, no deleting or retrying several runs

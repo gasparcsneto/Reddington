@@ -312,6 +312,14 @@ impl SqliteStore {
             return Err(Error::Invalid("invalid audit action".into()));
         }
         let limit = query.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
+        // The words searched for are part of the query: a page is the newest
+        // events that match, not what matches among the newest events.
+        let needle = query
+            .q
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_ascii_lowercase());
         let mut statement = self.connection.prepare(
             "SELECT id, workspace_id, entity_type, entity_id, entity_name, action, summary, metadata_json, created_at, actor, actor_role
              FROM audit_events
@@ -319,6 +327,7 @@ impl SqliteStore {
                AND (?2 IS NULL OR entity_type=?2)
                AND (?3 IS NULL OR action=?3)
                AND (?5 IS NULL OR actor=?5)
+               AND (?6 IS NULL OR instr(lower(entity_type || ' ' || entity_id || ' ' || entity_name || ' ' || action || ' ' || summary || ' ' || actor), ?6) > 0)
              ORDER BY created_at DESC, id DESC
              LIMIT ?4",
         )?;
@@ -327,40 +336,83 @@ impl SqliteStore {
                 workspace_id,
                 query.entity_type.as_deref(),
                 query.action.as_deref(),
-                (limit * 4) as i64,
-                query.actor.as_deref()
+                limit as i64,
+                query.actor.as_deref(),
+                needle
             ],
             read_event,
         )?;
-        let needle = query
-            .q
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| value.to_ascii_lowercase());
-        let mut events = Vec::new();
-        for row in rows {
-            let event = row?;
-            if let Some(needle) = &needle {
-                let haystack = format!(
-                    "{} {} {} {} {} {}",
-                    event.entity_type,
-                    event.entity_id,
-                    event.entity_name,
-                    event.action,
-                    event.summary,
-                    event.actor
-                )
-                .to_ascii_lowercase();
-                if !haystack.contains(needle) {
-                    continue;
-                }
-            }
-            events.push(event);
-            if events.len() >= limit {
-                break;
-            }
-        }
+        let events = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(events)
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use crate::file_receipts::testing::store;
+
+    fn note(store: &mut SqliteStore, id: &str, summary: &str, at: i64) {
+        store
+            .record_audit(
+                AuditDraft {
+                    workspace_id: "default",
+                    entity_type: "variable",
+                    entity_id: id,
+                    entity_name: id,
+                    action: "update",
+                    summary,
+                    metadata: Value::Null,
+                },
+                at,
+            )
+            .unwrap();
+    }
+
+    fn search(store: &SqliteStore, q: &str, limit: usize) -> Vec<String> {
+        store
+            .list_audit_events(&AuditQuery {
+                q: Some(q.into()),
+                limit: Some(limit),
+                ..AuditQuery::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|event| event.entity_id)
+            .collect()
+    }
+
+    #[test]
+    fn a_search_finds_an_old_event_behind_many_newer_ones() {
+        let (_dir, mut store) = store("audit-search");
+        note(&mut store, "first", "Rotated the Quarterly key", 1_000);
+        for index in 0..60 {
+            note(
+                &mut store,
+                &format!("later-{index}"),
+                "Changed a value",
+                2_000 + index,
+            );
+        }
+        // Ten asked for: the old way read the newest forty and found none.
+        assert_eq!(search(&store, "quarterly", 10), ["first"]);
+        // Words are matched without regard to case, in the name and the id too.
+        assert_eq!(search(&store, "LATER-59", 10), ["later-59"]);
+        assert_eq!(search(&store, "  ", 3).len(), 3);
+        assert!(search(&store, "no such words", 10).is_empty());
+    }
+
+    #[test]
+    fn a_search_is_text_and_not_a_pattern() {
+        let (_dir, mut store) = store("audit-text");
+        note(&mut store, "plain", "Changed a value", 1_000);
+        note(&mut store, "odd", "Set 100% of_it", 2_000);
+        assert_eq!(search(&store, "%", 10), ["odd"]);
+        assert_eq!(search(&store, "of_it", 10), ["odd"]);
+        assert!(search(&store, "' OR 1=1 --", 10).is_empty());
+        // The newest first, and no more than asked.
+        note(&mut store, "newer", "Changed a value again", 3_000);
+        assert_eq!(search(&store, "changed", 1), ["newer"]);
+        assert_eq!(search(&store, "changed", 10), ["newer", "plain"]);
     }
 }
