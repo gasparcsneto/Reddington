@@ -351,4 +351,5 @@ jobs:
           python3 tests/studio_phase94_multi_selection_smoke.py
           python3 tests/studio_phase142_delete_selection_smoke.py
           python3 tests/studio_phase164_copy_selection_smoke.py
+          python3 tests/studio_phase165_duplicate_selection_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
