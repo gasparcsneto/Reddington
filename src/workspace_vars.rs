@@ -15,7 +15,7 @@ pub const MAX_VARIABLES: i64 = 128;
 const MAX_KEY: usize = 64;
 const MAX_VALUE: usize = 4_096;
 const MAX_DESCRIPTION: usize = 512;
-const MAX_TEMPLATE: usize = 16_384;
+pub(crate) const MAX_TEMPLATE: usize = 16_384;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS workspace_variables (
