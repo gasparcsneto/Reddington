@@ -507,6 +507,21 @@ impl SqliteStore {
             ));
         }
         let selected = crate::sqlite::check_new_run(&tx, &request, None)?;
+        if let Some((original, previous, skip)) = &restoration {
+            crate::run_expiry::require_content(
+                &tx,
+                original.id,
+                "start a full replay instead of restoring removed outputs",
+            )?;
+            validate_replay_prefix(
+                original,
+                previous,
+                &selected.workflow,
+                skip,
+                &request.input,
+                entry.failed_node_id.as_deref().ok_or(Error::NotFound)?,
+            )?;
+        }
         let run_id = crate::sqlite::enqueue_run(
             &tx,
             &request,
@@ -664,6 +679,46 @@ impl SqliteStore {
             )
             .optional()?)
     }
+}
+
+/// Reusing a saved prefix with changed document inputs or node bindings
+/// would silently inject stale results. Require an explicit full replay.
+fn validate_replay_prefix(
+    original: &crate::model::RunView,
+    previous: &crate::model::Workflow,
+    selected: &crate::model::Workflow,
+    skip: &BTreeSet<String>,
+    input: &Payload,
+    failed_node: &str,
+) -> Result<()> {
+    let refuse = || {
+        Error::Conflict(
+            "partial replay cannot restore a changed input or prefix; start a full replay instead"
+                .into(),
+        )
+    };
+    if &original.input != input
+        || previous.schema_version != selected.schema_version
+        || previous.permission_mode != selected.permission_mode
+        || selected.node(failed_node).is_none()
+    {
+        return Err(refuse());
+    }
+    for step in &original.steps {
+        if step.state != "succeeded" || step.output.is_none() || skip.contains(&step.node_id) {
+            continue;
+        }
+        let id = &step.node_id;
+        if previous.node(id) != selected.node(id) {
+            return Err(refuse());
+        }
+        let before: Vec<_> = previous.edges.iter().filter(|edge| &edge.to == id).collect();
+        let after: Vec<_> = selected.edges.iter().filter(|edge| &edge.to == id).collect();
+        if before.len() != after.len() || before.iter().any(|edge| !after.contains(edge)) {
+            return Err(refuse());
+        }
+    }
+    Ok(())
 }
 
 fn downstream_inclusive(workflow: &crate::model::Workflow, node_id: &str) -> BTreeSet<String> {
