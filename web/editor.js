@@ -1130,6 +1130,17 @@ function draw() {
     const kind = document.createElement('span')
     kind.textContent = { manual: 'Manual trigger', set: 'Set fields', mcp_pure: 'MCP preview', condition: 'Condition', wait: 'Timed wait', join: 'Join branches', batch: 'Batch items', llm: 'LLM model', agent: 'Agent', trigger: 'Trigger', memory: 'Memory', checkpoint: 'Checkpoint', switch: 'Switch', subworkflow: 'Subworkflow', mcp_tool: 'MCP tool', compare: 'Compare / Arena', http: 'HTTP request', transform: 'Transform', knowledge: 'Knowledge', crew: 'Crew', router: 'Router', human_input: 'Human input', code: 'Code', loop: 'Loop', guardrail: 'Guardrail', media: 'Media / File', notify: 'Notify / Alert', cache: 'Cache / TTL', web_extract: 'Web Extract', data_table: 'Data Table' }[node.kind]
     element.append(name, kind)
+    if (node.notes) {
+      element.title = node.notes
+      if (node.notes_in_flow) {
+        const note = document.createElement('span')
+        note.className = 'node-note'
+        note.dataset.note = 'true'
+        const line = node.notes.trim().split('\n')[0]
+        note.textContent = [...line].length > 90 ? [...line].slice(0, 89).join('') + '…' : line
+        element.append(note)
+      }
+    }
     const badges = document.createElement('span')
     badges.className = 'node-badges'
     const mode = node.permission_mode || state.doc.permission_mode || 'auto'
@@ -1755,6 +1766,10 @@ function renderInspector() {
   }
   renderJoin(isJoin ? selected : null)
   byId('remove-node').disabled = !editable
+  byId('node-notes').value = selected?.notes ?? ''
+  byId('node-notes').disabled = !editable || !selected
+  byId('node-notes-in-flow').checked = selected?.notes_in_flow === true
+  byId('node-notes-in-flow').disabled = !editable || !selected
   byId('node-deactivated').checked = selected?.disabled === true
   byId('node-deactivated').disabled = !editable || !selected || CANNOT_DEACTIVATE.includes(selected.kind)
   byId('duplicate-node').disabled = !editable || !selected || CANNOT_COPY.includes(selected.kind)
@@ -2161,6 +2176,7 @@ function storeInspector() {
   storeWebExtract()
   storeDataTable()
   storeOutputSchema()
+  storeNotes()
   storeResilience()
   storeNodePermission()
   pinning.storeInspector()
@@ -2578,6 +2594,31 @@ function renderTransformTrace(node) {
     : 'Select a run to inspect this transform node.'
 }
 
+// A note says what a node is for. It is kept with the node and a run does not read it.
+function storeNotes() {
+  const node = selectedNode()
+  if (!node) return
+  const text = byId('node-notes').value
+  if (!text.trim()) {
+    byId('node-notes-in-flow').checked = false
+    if (node.notes !== undefined || node.notes_in_flow) {
+      delete node.notes
+      delete node.notes_in_flow
+      markDirty()
+    }
+    return
+  }
+  if ([...text].length > 2000) throw new Error('A note is at most 2000 characters.')
+  const shown = byId('node-notes-in-flow').checked
+  if (node.notes === text && Boolean(node.notes_in_flow) === shown) return
+  node.notes = text
+  if (shown) node.notes_in_flow = true
+  else delete node.notes_in_flow
+  // Notes on a node arrived with the options of schema 31.
+  bumpSchema(31)
+  markDirty()
+}
+
 function storeResilience() {
   const node = selectedNode()
   if (!node || node.kind === 'manual' || node.kind === 'trigger') return
@@ -2592,8 +2633,8 @@ function storeResilience() {
   } else {
     const maxRetries = Number(retries || 0)
     const backoffMs = Number(backoff || 0)
-    if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 3) throw new Error('Max retries must be an integer from 0 to 3.')
-    if (!Number.isInteger(backoffMs) || backoffMs < 0 || backoffMs > 250) throw new Error('Retry backoff must be an integer from 0 to 250 ms.')
+    if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 4) throw new Error('Max retries must be an integer from 0 to 4.')
+    if (!Number.isInteger(backoffMs) || backoffMs < 0 || backoffMs > 5000) throw new Error('Retry backoff must be an integer from 0 to 5000 ms.')
     node.retry = { max_retries: maxRetries, backoff_ms: backoffMs }
     markDirty()
   }
@@ -5035,6 +5076,12 @@ byId('import-workflow').onclick = action(async () => {
   }
   await importWorkflowJson()
 })
+for (const id of ['node-notes', 'node-notes-in-flow']) {
+  byId(id).onchange = action(() => {
+    storeInspector()
+    draw()
+  })
+}
 for (const id of ['node-max-retries', 'node-backoff-ms', 'node-on-error']) {
   byId(id).onchange = action(() => {
     storeInspector()

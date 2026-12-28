@@ -1803,6 +1803,13 @@
           <input id="node-deactivated" type="checkbox">
           Deactivate: a run skips this node and hands on what it received
         </label>
+        <label for="node-notes">Notes
+          <textarea id="node-notes" rows="3" maxlength="2000" spellcheck="true" placeholder="What this node is for. A run does not read it."></textarea>
+        </label>
+        <label class="provider-enabled" for="node-notes-in-flow">
+          <input id="node-notes-in-flow" type="checkbox">
+          Show the note under the node's name on the canvas
+        </label>
         <div class="chat-actions">
           <button id="duplicate-node" type="button">Duplicate node</button>
         </div>
@@ -1824,10 +1831,10 @@
       </section>
       <section id="resilience-fields">
         <label for="node-max-retries">Max retries
-          <input id="node-max-retries" type="number" min="0" max="3" step="1" inputmode="numeric">
+          <input id="node-max-retries" type="number" min="0" max="4" step="1" inputmode="numeric">
         </label>
         <label for="node-backoff-ms">Retry backoff (ms)
-          <input id="node-backoff-ms" type="number" min="0" max="250" step="1" inputmode="numeric">
+          <input id="node-backoff-ms" type="number" min="0" max="5000" step="1" inputmode="numeric">
         </label>
         <label for="node-on-error">On error
           <select id="node-on-error">

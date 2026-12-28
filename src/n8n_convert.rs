@@ -1626,6 +1626,73 @@ fn convert_node(
     })
 }
 
+/// What n8n keeps under a node's Settings tab, as far as it is carried.
+#[derive(Default)]
+struct NodeSettings {
+    /// The note and whether it is shown on the canvas.
+    note: Option<(String, bool)>,
+    /// `{"max_retries": …, "backoff_ms": …}`.
+    retry: Option<Value>,
+    /// The run goes on after an error of this node.
+    carry_on: bool,
+}
+
+/// Reads Retry On Fail, On Error and the note of an n8n node, and says in
+/// `pending` what is not carried as it was.
+fn node_settings(source: &Value, name: &str, kind: &str, pending: &mut Vec<Value>) -> NodeSettings {
+    let mut settings = NodeSettings::default();
+    let mut say =
+        |reason: String| pending.push(json!({ "node": name, "type": kind, "reason": reason }));
+    if let Some(note) = source.get("notes").and_then(Value::as_str).map(str::trim)
+        && !note.is_empty()
+    {
+        let clean: String = note
+            .chars()
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .collect();
+        if crate::model_providers::contains_secret_material(&clean) {
+            say("this node's note looks like it holds a credential and was left out".into());
+        } else {
+            let limit = crate::workflow_node_notes::MAX_NOTE_CHARS;
+            if clean.chars().count() > limit {
+                say(format!("this node's note was cut to {limit} characters"));
+            }
+            let kept: String = clean.chars().take(limit).collect();
+            settings.note = Some((kept, source.get("notesInFlow") == Some(&json!(true))));
+        }
+    }
+    if source.get("retryOnFail") == Some(&json!(true)) {
+        // n8n counts tries (3 unless set) and waits a second between them unless told otherwise.
+        let tries = source.get("maxTries").and_then(Value::as_u64).unwrap_or(3);
+        let wait = source
+            .get("waitBetweenTries")
+            .and_then(Value::as_u64)
+            .unwrap_or(1_000);
+        let most_tries = u64::from(crate::workflow_resilience::MAX_RETRIES) + 1;
+        let most_wait = crate::workflow_resilience::MAX_BACKOFF_MS as u64;
+        if tries > most_tries || wait > most_wait {
+            say(format!(
+                "Retry On Fail asked for {tries} tries {wait} ms apart; here a node is tried {most_tries} times at most, {most_wait} ms apart at most"
+            ));
+        }
+        settings.retry = Some(json!({
+            "max_retries": tries.clamp(1, most_tries) - 1,
+            "backoff_ms": wait.min(most_wait),
+        }));
+    }
+    match source.get("onError").and_then(Value::as_str) {
+        Some("continueRegularOutput") => settings.carry_on = true,
+        Some("continueErrorOutput") => say(
+            "this node sent its errors to a second output in n8n; that output is not carried: an error of this node stops the run until an error branch is drawn (On error: Route error branch)".into(),
+        ),
+        _ => settings.carry_on = source.get("continueOnFail") == Some(&json!(true)),
+    }
+    if source.get("executeOnce") == Some(&json!(true)) {
+        say("Execute Once made this node run for the first item only in n8n; here a step runs once on the whole payload".into());
+    }
+    settings
+}
+
 /// The schema the converted nodes need: 26 unless a newer feature is used.
 fn needed_schema(nodes: &[Value]) -> u32 {
     nodes
@@ -1638,7 +1705,7 @@ fn needed_schema(nodes: &[Value]) -> u32 {
             if tests > crate::workflow_disabled::IR_VERSION {
                 return tests;
             }
-            if node["disabled"] == json!(true) {
+            if node["disabled"] == json!(true) || node.get("notes").is_some() {
                 return crate::workflow_disabled::IR_VERSION;
             }
             if node.pointer("/trigger/options").is_some() {
@@ -1858,8 +1925,26 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         // A node switched off in n8n stays switched off, where a node of its
         // kind can be: otherwise it would run here, so the report says so.
         let off = source_node.get("disabled") == Some(&json!(true));
+        let settings = node_settings(source_node, original, kind, &mut pending);
         let mut ids = Vec::new();
         for (step, mut value) in piece.nodes.into_iter().enumerate() {
+            let root = matches!(value["kind"].as_str(), Some("manual" | "trigger"));
+            if step == 0
+                && let Some((note, shown)) = &settings.note
+            {
+                value["notes"] = json!(note);
+                if *shown {
+                    value["notes_in_flow"] = json!(true);
+                }
+            }
+            if !root {
+                if let Some(retry) = &settings.retry {
+                    value["retry"] = retry.clone();
+                }
+                if settings.carry_on {
+                    value["on_error"] = json!("continue");
+                }
+            }
             if off {
                 let written = serde_json::from_value(value["kind"].clone()).ok();
                 if written.is_some_and(crate::workflow_disabled::can_deactivate) {
@@ -3328,6 +3413,110 @@ mod tests {
             converted["report"]
                 .to_string()
                 .contains("could not be read")
+        );
+    }
+
+    #[test]
+    fn what_a_node_has_under_settings_is_carried_or_named() {
+        let set = |name: &str| {
+            n8n(
+                "set",
+                name,
+                json!({"assignments": {"assignments": [{"name": "a", "value": "1", "type": "string"}]}}),
+            )
+        };
+        let mut flow = export(
+            vec![
+                n8n("manualTrigger", "Start", json!({})),
+                set("Mark"),
+                set("Tag"),
+                set("Loud"),
+                set("Plain"),
+            ],
+            vec![
+                wire("Start", &[&["Mark"]]),
+                wire("Mark", &[&["Tag"]]),
+                wire("Tag", &[&["Loud"]]),
+                wire("Loud", &[&["Plain"]]),
+            ],
+        );
+        let key = format!("sk-{}", "a1b2c3d4e5f6a7b8c9d0e1f2");
+        for node in flow["nodes"].as_array_mut().unwrap() {
+            let extra = match node["name"].as_str().unwrap() {
+                // A trigger keeps its note and is not retried.
+                "Start" => {
+                    json!({"notes": "Run by hand.", "retryOnFail": true, "continueOnFail": true})
+                }
+                "Mark" => {
+                    json!({"notes": "  Marks the order.\nAsk Ana first.  ", "notesInFlow": true,
+                    "retryOnFail": true, "maxTries": 5, "waitBetweenTries": 2000, "onError": "continueRegularOutput"})
+                }
+                // n8n's own defaults: three tries, a second apart.
+                "Tag" => {
+                    json!({"retryOnFail": true, "continueOnFail": true, "notes": format!("key {key}"),
+                    "alwaysOutputData": true})
+                }
+                "Loud" => json!({"retryOnFail": true, "maxTries": 9, "waitBetweenTries": 60000,
+                    "onError": "continueErrorOutput", "executeOnce": true, "notes": "x".repeat(2_500)}),
+                _ => {
+                    json!({"retryOnFail": false, "maxTries": 5, "onError": "stopWorkflow", "notes": " "})
+                }
+            };
+            node.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+        }
+        let converted = convert_n8n(&flow).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        // A note needs the schema that brought it.
+        assert_eq!(converted["workflow"]["schema_version"], json!(31));
+
+        let start = find(&converted, "start");
+        assert_eq!(start["notes"], json!("Run by hand."));
+        assert!(start.get("retry").is_none() && start.get("on_error").is_none());
+
+        let mark = find(&converted, "mark");
+        assert_eq!(mark["notes"], json!("Marks the order.\nAsk Ana first."));
+        assert_eq!(mark["notes_in_flow"], json!(true));
+        assert_eq!(mark["retry"], json!({"max_retries": 4, "backoff_ms": 2000}));
+        assert_eq!(mark["on_error"], json!("continue"));
+
+        let tag = find(&converted, "tag");
+        assert_eq!(tag["retry"], json!({"max_retries": 2, "backoff_ms": 1000}));
+        assert_eq!(tag["on_error"], json!("continue"));
+        assert!(tag.get("notes").is_none() && tag.get("notes_in_flow").is_none());
+
+        let loud = find(&converted, "loud");
+        assert_eq!(loud["retry"], json!({"max_retries": 4, "backoff_ms": 5000}));
+        assert!(loud.get("on_error").is_none());
+        assert_eq!(loud["notes"].as_str().unwrap().chars().count(), 2_000);
+
+        let plain = find(&converted, "plain");
+        for key in ["retry", "on_error", "notes", "notes_in_flow"] {
+            assert!(plain.get(key).is_none(), "{key}");
+        }
+
+        let pending = converted["report"]["pending"].to_string();
+        for said in [
+            "looks like it holds a credential and was left out",
+            "Retry On Fail asked for 9 tries 60000 ms apart; here a node is tried 5 times at most, 5000 ms apart at most",
+            "sent its errors to a second output",
+            "Execute Once made this node run for the first item only",
+            "note was cut to 2000 characters",
+        ] {
+            assert!(pending.contains(said), "{said}: {pending}");
+        }
+        // The credential in the note is nowhere in what came out.
+        assert!(!converted.to_string().contains(&key));
+        // What was carried as it was is not reported.
+        assert!(
+            !pending.contains("\"Mark\"") && !pending.contains("\"Plain\""),
+            "{pending}"
         );
     }
 

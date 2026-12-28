@@ -115,6 +115,7 @@ pub mod workflow_mcp;
 pub mod workflow_mcp_tool;
 pub mod workflow_media;
 pub mod workflow_model;
+pub mod workflow_node_notes;
 pub mod workflow_nodes;
 pub mod workflow_notify;
 pub mod workflow_output_schema;

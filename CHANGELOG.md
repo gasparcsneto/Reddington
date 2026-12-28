@@ -169,6 +169,13 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### What a node has under its settings (Phase 167)
+- A node takes `notes` (1 to 2000 characters of plain text) and `notes_in_flow`. The note is kept with the node, shown in its editor, as its tooltip on the canvas and, with `notes_in_flow`, its first line under the node's name. A run does not read it. A note that looks like it holds a credential is refused at save. Notes need workflow schema 31.
+- Retry: `retry.max_retries` goes up to 4 (five attempts; it was 3) and `retry.backoff_ms` up to 5000 (it was 250), the ranges n8n's Retry On Fail offers. Workflows that set neither are unchanged.
+- The n8n converter carries a node's Retry On Fail (`retryOnFail`, `maxTries`, `waitBetweenTries`, with n8n's own defaults of three tries a second apart), On Error (`continueRegularOutput`, and the older `continueOnFail`) and its note (`notes`, `notesInFlow`). The report names what is not carried as it was: tries or waits above the ranges here, an error output (`continueErrorOutput`), Execute Once, a note cut to length or left out because it looks like a credential.
+- In the Studio: **Notes** and **Show the note under the node's name on the canvas** in the node's editor; the retry fields take the new ranges.
+- No SQLite change.
+
 ### A webhook whose callers sign the time with the body (Phase 166)
 - With `auth: signature`, a webhook trigger's `options.signature_time` takes `stripe` or `slack`: the caller signs the time of the call together with the body, and a call whose time is more than five minutes from the server's clock, either way, is refused. A call caught on its way and sent again later is of no use, and its time cannot be changed without the signature failing.
 - `stripe`: `Stripe-Signature: t=<seconds>,v1=<hex>`, signed over `<t>.<body>`. Several `v1` are taken (a secret being replaced is signed with the old and the new), eight at most; other schemes in the header are passed over.

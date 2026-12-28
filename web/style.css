@@ -568,6 +568,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .graph-node .node-badge-pin { background: #f4d48a; color: #5a3b00; font-weight: 700; }
 .graph-node .node-badge-off { background: #d9dce1; color: #3d4450; font-weight: 700; }
 .graph-node[data-deactivated="true"] { opacity: .55; border-style: dashed; }
+.graph-node .node-note { font-style: italic; }
 .triggers-drawer { position: fixed; z-index: 21; top: 7.6rem; right: 0; width: min(460px, 100vw); height: calc(100vh - 7.6rem); overflow: auto; display: grid; gap: 8px; align-content: start; padding: 16px; background: #fbf9f5; border-left: 1px solid var(--edge); box-shadow: -8px 0 24px #32201522; }
 .triggers-drawer[hidden] { display: none !important; }
 .tables-drawer { width: min(860px, 100vw); }

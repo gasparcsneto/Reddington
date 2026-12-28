@@ -848,6 +848,26 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 167: what a node has under its settings
+
+`src/workflow_node_notes.rs`, `src/workflow_resilience.rs` (`MAX_RETRIES`, `MAX_BACKOFF_MS`), `node_settings` in `src/n8n_convert.rs`.
+
+```json
+{"id": "charge", "kind": "http", "http": {"method": "POST", "url": "https://api.example/charge"},
+ "retry": {"max_retries": 4, "backoff_ms": 2000}, "on_error": "route_error",
+ "notes": "Charges the card. PAYMENTS_API_KEY is read from the environment.", "notes_in_flow": true}
+```
+
+| n8n, under a node's Settings | Here |
+| --- | --- |
+| Retry On Fail, Max Tries (2 to 5), Wait Between Tries (0 to 5000 ms) | `retry.max_retries` 0 to 4 (attempts are one more), `retry.backoff_ms` 0 to 5000 |
+| On Error: stop, continue, continue with an error output | `on_error`: `fail`, `continue`, `route_error` (the `error` port) |
+| Notes, Display Note in Flow | `notes`, `notes_in_flow` |
+| Always Output Data | nothing to switch: a step always hands on one payload, and what follows it runs |
+| Execute Once | nothing to switch: a step runs once in a run, on the whole payload |
+
+A note is for people: a run does not read it, and it is not part of any step's input or output. It is stored with the workflow and leaves with its exports, so it is refused when it looks like it holds a credential; name the environment variable instead. The last two rows follow from a step carrying one payload instead of a list of items (see "Item model" in `docs/PARITY_MATRIX.md`): a workflow that relied on Execute Once to take the first of several items takes that item with a `transform` step here, and the converter says so in its report.
+
 ## Phase 166: a webhook whose callers sign the time with the body
 
 `src/webhook_options.rs` (`SignedTime`, `timed_signature_matches`, `SIGNED_TIME_TOLERANCE_S`), `authorize_webhook` in `src/studio_triggers.rs`.

@@ -547,6 +547,8 @@ mod tests {
             pin_enabled: false,
             pinned_output: None,
             disabled: false,
+            notes: None,
+            notes_in_flow: false,
             position: None,
         };
         let input = json!({"text":"hello world"}).as_object().unwrap().clone();

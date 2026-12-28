@@ -158,6 +158,12 @@ pub struct Node {
     /// Kept in the workflow and skipped by a run: hands on what it received.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
+    /// What the node is for, in its builder's words. A run does not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// Show the note under the node's name on the canvas.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notes_in_flow: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
 }
@@ -484,6 +490,7 @@ impl Workflow {
             crate::workflow_resilience::validate_node(node, self.schema_version)?;
             crate::workflow_pin::validate_node(node)?;
             crate::workflow_disabled::validate_node(node, self.schema_version)?;
+            crate::workflow_node_notes::validate_node(node, self.schema_version)?;
             crate::workflow_output_schema::validate_node(node, self.schema_version)?;
             match (
                 node.kind,

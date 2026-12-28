@@ -13,8 +13,9 @@ use std::collections::BTreeSet;
 
 pub const IR_VERSION: u32 = 12;
 pub(crate) const SCHEMA_VERSION: i64 = 32;
-pub const MAX_RETRIES: u32 = 3;
-pub const MAX_BACKOFF_MS: i64 = 250;
+/// Five attempts at most, and up to five seconds between two of them.
+pub const MAX_RETRIES: u32 = 4;
+pub const MAX_BACKOFF_MS: i64 = 5_000;
 const MAX_SUMMARY: usize = 240;
 pub const BUNDLE_KIND: &str = "reddington.workflow";
 
