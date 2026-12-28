@@ -169,6 +169,13 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A workflow's own count of runs that keep their data (Phase 180)
+
+- `run_keep.success_count` and `run_keep.failure_count`, beside the minutes of Phase 108: the newest runs of the workflow that ended that way, that many (1 to 100,000), keep their input and outputs. An older one loses them at the janitor's next pass; it stays listed and can no longer be replayed.
+- Counted among the workflow's runs that ended the same way (succeeded, or not), with or without their content and whatever revision they ran with. A run is held to the count of the revision it ran with. With minutes and a count both set, the content goes at whichever is reached first; the instance's own bounds hold beside them.
+- In the editor: two fields in the `•••` menu, after the two keep times. Nothing is stored for it; SQLite `user_version` stays 72 and the workflow schema is unchanged.
+- A binary from before this phase refuses a workflow document that carries a count (the setting takes no field it does not know).
+
 ### A schedule that repeats may be spread with `jitter:` (Phase 179)
 - A schedule line that repeats may end with `jitter:` and a length of time from 1 second to 1 hour: `0 9 * * * jitter:5m`, `@every 15m jitter:30s`, `TZ=America/Sao_Paulo 0 9 * * MON-FRI jitter:10m`. Each of its times then runs from none up to that much later. It is read on a schedule trigger and on a routine.
 - How much later is worked out from the trigger's place (workspace, workflow and node) or the routine's id, and from the time itself: triggers written alike start at different moments, and the same trigger gives the same moment for the same time after a save, a change that leaves the line as it is, or a restart. Nothing is kept for it: no SQLite change and no workflow schema change.

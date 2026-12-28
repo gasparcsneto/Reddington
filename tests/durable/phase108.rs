@@ -15,11 +15,11 @@ const DAY: i64 = 86_400_000;
 const NOW: i64 = 1_800_000_000_000;
 const BATCH: usize = 2_000;
 
-fn off() -> Policy {
+pub(super) fn off() -> Policy {
     Policy::default()
 }
 
-fn raw(path: &Database) -> rusqlite::Connection {
+pub(super) fn raw(path: &Database) -> rusqlite::Connection {
     let connection = rusqlite::Connection::open(path.0.join("ledger.sqlite")).unwrap();
     connection
         .pragma_update(None, "foreign_keys", false)
@@ -28,7 +28,7 @@ fn raw(path: &Database) -> rusqlite::Connection {
 }
 
 /// Publishes a revision of `id`; `keep` is its `run_keep`, if it has one.
-fn publish(store: &mut SqliteStore, id: &str, keep: Option<Value>) -> i64 {
+pub(super) fn publish(store: &mut SqliteStore, id: &str, keep: Option<Value>) -> i64 {
     let mut workflow = json!({"schema_version": 1, "id": id, "name": id,
         "nodes": [{"id": "start", "kind": "manual"},
             {"id": "set", "kind": "set", "fields": {"note": "WRITTEN-BY-THE-STEP"}}],
@@ -66,7 +66,7 @@ fn start(store: &mut SqliteStore, workflow: &str, secret: &str, at: i64) -> i64 
 }
 
 /// A run that started at `at` and succeeded a millisecond later.
-fn succeeded(store: &mut SqliteStore, workflow: &str, secret: &str, at: i64) -> i64 {
+pub(super) fn succeeded(store: &mut SqliteStore, workflow: &str, secret: &str, at: i64) -> i64 {
     let run = start(store, workflow, secret, at);
     while tick(store, &PureExecutor, "worker", || at + 1).unwrap() {}
     assert_eq!(ExecutionQueue::run(store, run).unwrap().state, "succeeded");
@@ -74,13 +74,13 @@ fn succeeded(store: &mut SqliteStore, workflow: &str, secret: &str, at: i64) -> 
 }
 
 /// A run that was asked for at `at` and cancelled a millisecond later.
-fn cancelled(store: &mut SqliteStore, workflow: &str, secret: &str, at: i64) -> i64 {
+pub(super) fn cancelled(store: &mut SqliteStore, workflow: &str, secret: &str, at: i64) -> i64 {
     let run = start(store, workflow, secret, at);
     assert_eq!(store.cancel(run, at + 1).unwrap().state, "cancelled");
     run
 }
 
-fn expired(store: &SqliteStore, runs: &[i64]) -> Vec<bool> {
+pub(super) fn expired(store: &SqliteStore, runs: &[i64]) -> Vec<bool> {
     runs.iter()
         .map(|run| {
             ExecutionQueue::run(store, *run)
@@ -91,11 +91,11 @@ fn expired(store: &SqliteStore, runs: &[i64]) -> Vec<bool> {
         .collect()
 }
 
-fn pass(store: &mut SqliteStore, now: i64) -> usize {
+pub(super) fn pass(store: &mut SqliteStore, now: i64) -> usize {
     store.purge_history(now, &off(), BATCH).unwrap().total()
 }
 
-fn entries_of_the_passes(path: &Database) -> Vec<Value> {
+pub(super) fn entries_of_the_passes(path: &Database) -> Vec<Value> {
     let connection = raw(path);
     let mut statement = connection
         .prepare(

@@ -848,6 +848,32 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 180: a workflow's own count of runs that keep their data
+
+Phase 108 let a workflow say for how many minutes its runs keep what they carried. Some workflows are better served by a number: "the last twenty that succeeded, and the last hundred that failed", whatever their age.
+
+| Field of the workflow | In the editor (`•••` menu) | Applies to |
+| --- | --- | --- |
+| `run_keep.success_count` | Successful runs that keep data | runs that ended `succeeded` |
+| `run_keep.failure_count` | Failed runs that keep data | runs that ended any other way: failed (dead-letter), cancelled, stopped at a ceiling |
+
+Each is optional, from 1 to 100,000, and stands beside `success_minutes` and `failure_minutes`.
+
+```json
+{ "run_keep": { "success_count": 20, "failure_count": 100, "success_minutes": 1440 } }
+```
+
+- **Which runs keep their content.** Of the workflow's runs that ended that way, the ones that ended last, as many as the count. A run loses its content once that many have ended after it.
+- **What counts.** Every run of the workflow that ended the same way: a replay, a run started by hand, a sub-workflow's run of it, a run of another revision, a run that has already lost its content. A failure never pushes out a success, and another workflow's runs push out nothing.
+- **Judged by its revision.** A run is held to the count of the revision it ran with. A run of a revision without a count is never taken by a count; taking the count away does not spare the runs that ran with it.
+- **Whichever comes first.** With minutes and a count on the same runs, the content goes at the first that is reached; `REDDINGTON_RETAIN_RUN_DAYS` and `REDDINGTON_RETAIN_RUN_COUNT` hold beside them. A workflow cannot ask for more than the instance gives.
+- **When.** At the janitor's next pass after the run goes over the count, also while the server is idle. Not at the moment the newer run ends.
+- **What a run loses, what is left alone, and the audit entry** are those of Phase 108 and Phase 100, by the same code: the run stays listed and refuses a replay with the reason; the dead-letter queue keeps its own copy of the input; each pass that removes anything writes one audit entry per workspace, with `runs_by_workflow_setting`.
+- **Ties.** Runs that ended in the same millisecond as the oldest kept one are kept with it, as the instance's count does.
+- **Nothing stored.** The counts are read from the revisions; SQLite `user_version` stays 72.
+
+Compared with n8n: n8n prunes by a count of executions for the whole instance and chooses per workflow whether an outcome is saved at all. Here the count is per workflow and per outcome, the run is always listed, and one run is the least that can be asked for.
+
 ## Phase 179: a schedule that repeats may be spread with `jitter:`
 
 `split_jitter`, `jitter_offset_ms` and `next_due_ms` in `src/workflow_nodes.rs`; `next_trigger_due_ms` and the four places a trigger's next run is set in `src/studio_triggers.rs`; `next_due` in `src/workspace_routines.rs`. No workflow schema change and no SQLite change.

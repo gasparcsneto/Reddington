@@ -21,7 +21,9 @@ class Phase108ContractTests(unittest.TestCase):
         keep = code("src/workflow_run_keep.rs")
         self.assertIn("pub const MAX_MINUTES: u32 = 5_256_000;", keep)
         setting = keep[keep.index("pub struct RunKeep {"):keep.index("impl RunKeep {")]
-        self.assertEqual(re.findall(r"pub (\w+): Option<u32>", setting), ["success_minutes", "failure_minutes"])
+        # Phase 180 added the two counts after the two minutes.
+        self.assertEqual(re.findall(r"pub (\w+): Option<u32>", setting),
+                         ["success_minutes", "failure_minutes", "success_count", "failure_count"])
         self.assertIn("#[serde(deny_unknown_fields)]\npub struct RunKeep {", keep)
         self.assertIn('"run_keep.{name} must be from 1 to {MAX_MINUTES}"', keep)
         model = read("src/model.rs")
@@ -52,7 +54,7 @@ class Phase108ContractTests(unittest.TestCase):
         self.assertIn("AND (r.state='succeeded') = ?4", candidates)
         self.assertIn("AND r.revision IN (SELECT value FROM json_each(?5))", candidates)
         find = keep[keep.index("pub(crate) fn find("):keep.index("pub(crate) fn take(")]
-        self.assertIn(".is_some_and(|keep| ended.saturating_add(*keep) <= now);", find)
+        self.assertIn("minutes.is_some_and(|keep| ended.saturating_add(keep) <= now)", find)
         # Only the workflow's own field counts, and only one a save would accept.
         refresh = keep[keep.index("pub(crate) fn refresh("):keep.index("const CANDIDATES")]
         self.assertIn('.and_then(|document| document.get("run_keep").cloned())', refresh)
