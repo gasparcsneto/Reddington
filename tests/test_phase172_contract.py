@@ -79,11 +79,21 @@ class AskedWait(unittest.TestCase):
             self.assertIsNone(self.wait(429, {"Retry-After": line}), line)
         self.assertIsNone(self.wait(429, {"retry-after-ms": "0"}))
 
-    def test_no_answer_is_believed_to_ask_for_more_than_an_hour(self):
+    def test_a_long_wait_is_reported_whole_and_never_as_a_shorter_one(self):
+        self.assertEqual(self.wait(429, {"Retry-After": "300"}), 300_000)
+        self.assertEqual(self.wait(429, {"Retry-After": "301"}), 301_000)
+        self.assertEqual(self.wait(503, {"Retry-After": "900"}), 900_000)
         self.assertEqual(self.wait(429, {"Retry-After": "3600"}), 3_600_000)
-        self.assertEqual(self.wait(429, {"Retry-After": "999999999999"}), 3_600_000)
-        self.assertEqual(self.wait(429, {"retry-after-ms": "99999999999999"}), 3_600_000)
-        self.assertEqual(self.wait(429, {"Retry-After": date(86_400)}), 3_600_000)
+        self.assertEqual(self.wait(429, {"Retry-After": "3601"}), 3_601_000)
+        self.assertEqual(self.wait(429, {"retry-after-ms": "3600001"}), 3_600_001)
+        self.assertEqual(self.wait(429, {"Retry-After": date(86_400)}), 86_400_000)
+        # More seconds than the caller counts: that many, not fewer and not none.
+        most = 4_294_967_295_000
+        self.assertEqual(helper().MAX_WAIT_MS, most)
+        self.assertEqual(self.wait(429, {"Retry-After": "4294967295"}), most)
+        self.assertEqual(self.wait(429, {"Retry-After": "4294967296"}), most)
+        self.assertEqual(self.wait(429, {"Retry-After": "9" * 30}), most)
+        self.assertEqual(self.wait(429, {"retry-after-ms": "9" * 30}), most)
 
 
 class Throttled(BaseHTTPRequestHandler):
@@ -151,12 +161,33 @@ class Phase172Contract(unittest.TestCase):
         self.assertEqual(model.count("return Err(refusal(&body));"), 2)
         store = read("src/sqlite.rs")
         retry = store[store.index("fn fail_as("):store.index("settle_node_failure(")]
-        self.assertIn("crate::workflow_resilience::retry_wait_ms(", retry)
+        self.assertIn("Some(crate::workflow_resilience::retry_plan(", retry)
         self.assertNotIn("retry_backoff_ms(", retry)
         self.assertIn("VALUES (?1,?2,'step.retry_scheduled',?3,?4)", retry)
+        # Only a step that is to wait goes back to the queue, and for that long.
+        self.assertIn("if let Some(crate::workflow_resilience::RetryPlan::After(wait)) = plan {", retry)
+        # A ceiling stops the run before any retry is thought of.
+        self.assertLess(retry.index("stop_at_limit("), retry.index("should_retry("))
+        self.assertIn("let ready = now.saturating_add(wait);", retry)
+        self.assertIn("Failure::Throttled(_) => run_time_left(&tx, claim.run_id, now)?,", retry)
         resilience = read("src/workflow_resilience.rs")
         self.assertIn("pub const MAX_PROVIDER_WAIT_MS: i64 = 300_000;", resilience)
-        self.assertIn("own.max((i64::from(seconds) * 1_000).min(MAX_PROVIDER_WAIT_MS))", resilience)
+
+    def test_a_wait_asked_is_never_cut_short(self):
+        resilience = read("src/workflow_resilience.rs")
+        plan = resilience[resilience.index("pub fn retry_plan("):resilience.index("pub fn failure_label(")]
+        self.assertIn("if asked > MAX_PROVIDER_WAIT_MS {\n        return RetryPlan::AskedTooLong;", plan)
+        self.assertIn("if left_ms.is_some_and(|left| wait >= left) {\n        return RetryPlan::PastRunTime;", plan)
+        self.assertIn("let wait = own.max(asked);", plan)
+        # No lesser of two waits anywhere in what decides a retry.
+        self.assertNotIn(".min(", plan)
+        self.assertNotIn("retry_wait_ms", resilience + read("src/sqlite.rs"))
+        helper_text = read("integrations/openai_chat.py")
+        self.assertIn("MAX_WAIT_MS = 4_294_967_295_000", helper_text)
+        guide = read("docs/CONSOLIDATION_STUDIO_GUIDE.md")
+        self.assertIn("| a wait longer than five minutes (301 s, 900 s, a day) | never: the step fails at once and says so |", guide)
+        self.assertNotIn("| five minutes after |", guide)
+        self.assertIn("is not waited for and not called\n  again", read("docs/RELEASE_READINESS.md"))
 
     def test_a_router_passes_a_throttled_provider_over_at_once(self):
         router = read("src/workflow_router.rs")

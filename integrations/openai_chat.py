@@ -114,8 +114,10 @@ def fail(message, wait_ms=None):
     return 1
 
 
-# The longest wait a provider's answer is believed to ask for.
-MAX_WAIT_MS = 3_600_000
+# The longest wait this helper can report: as many seconds as its caller
+# counts. A provider's wait is never reported as shorter than it asked;
+# one longer than this is reported as this, which no step waits for.
+MAX_WAIT_MS = 4_294_967_295_000
 
 
 def asked_wait_ms(error, now=None):
