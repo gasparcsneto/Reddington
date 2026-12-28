@@ -766,6 +766,15 @@ pub(crate) fn subscribe_run(run_id: i64) -> (Vec<(String, String)>, broadcast::R
     (backlog, tokens.sender.subscribe())
 }
 
+/// How many readers a run's live text has in this process, if it is kept at all.
+#[cfg(test)]
+pub(crate) fn run_readers(run_id: i64) -> Option<usize> {
+    let runs = hub().runs.lock().unwrap();
+    runs.map
+        .get(&run_id)
+        .map(|tokens| tokens.sender.receiver_count())
+}
+
 pub(crate) fn release_run(run_id: i64) {
     let mut runs = hub().runs.lock().unwrap();
     if runs

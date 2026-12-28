@@ -143,7 +143,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Item model with paired-item lineage | Partial | `src/model.rs` | One JSON payload per step; no item arrays or lineage |
 | Data tables | Has | `src/workspace_tables.rs`, `src/workflow_data_table.rs` | CSV export; no CSV import found |
 | Custom variables `[paid in n8n]` | Has | `src/workspace_vars.rs` | |
-| Workflow static data | Partial | `src/workflow_cache.rs` | `cache` and `data_table` nodes persist between runs; Phase 92 inspector previews roll back SQL effects (`src/node_preview.rs`); Phase 135 resolves cache trigger aliases in one pass; Phase 136 guards serialized cache values and masks credential-shaped historical cache entries (`src/workflow_cache.rs`); no in-code API |
+| Workflow static data | Partial | `src/workflow_cache.rs` | `cache` and `data_table` nodes persist between runs; Phase 92 inspector previews roll back SQL effects (`src/node_preview.rs`); Phase 135 resolves cache trigger aliases in one pass; Phase 136 guards serialized cache values and masks credential-shaped historical cache entries; Phase 147 uses only the executing run for cache expressions (`src/workflow_cache.rs`); no in-code API |
 
 ### 7. Integrations
 
@@ -318,7 +318,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| SKILL.md format | Partial | `src/skill_markdown.rs`, `src/skill_registry_api.rs`, `web/visual-explorer.js` | Phase 110: name/description scalar front matter and Markdown instructions, imported disabled; no extra YAML, resources or tool grants |
+| SKILL.md format | Partial | `src/skill_markdown.rs`, `src/skill_registry_api.rs`, `web/visual-explorer.js` | Phase 110: name/description scalar front matter and Markdown instructions, imported disabled; Phase 146 accepts single quotes and restricted two-space-indented folded/literal description blocks; no other metadata, general YAML, resources or tool grants |
 | Progressive disclosure and self-authoring | Has | `src/agent_tools.rs`, `src/agent_memory.rs` | `skill_list`, `skill_read`, create, update, rollback |
 | `/learn`, curator, project-local and per-channel skills | Missing | — | |
 | Bundled (43) and optional (142) skills | Missing | — | |
@@ -413,7 +413,7 @@ Sizes: S = days, M = one phase, L = several phases.
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M. Phase 111: incomplete tool loops fail honestly, bounded follow-up and no automatic re-execution after a loop stop. Phase 112: bounded attempt-local todo list/write. ACP threads: reviewed context compaction (Phase 122), queued prompt configuration fencing (Phase 123), inert crash recovery drafts (Phase 124), cumulative protocol time reservations (Phase 125). Remaining: native context steering, token/cost limits, real harness qualification.
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M. Phases 127 and 137: people can create independent ACP children, read status and explicitly dispatch one prompt to selected children; agent-driven creation, automatic parent notification and dynamic task decomposition are not implemented.
 7. Agent tools: file search and exact literal patch (Phases 133–134), bounded and scoped listing/read (Phase 138); Phase 143 adds bounded linked session title search; remaining background processes, clarify, cron, message-content search, command blocklist (Hermes, Cloudroom) — M
-8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phase 110: portable two-field SKILL.md import/export; left: richer metadata, resource files, bundled skills and curator
+8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phases 110 and 146: portable two-field SKILL.md import/export and restricted description scalars; left: richer metadata, resource files, bundled skills and curator
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M. Done: published workflows as tools at `/mcp` and `/mcp/{slug}` (Phase 150). Left: agents as tools, a stream with progress, OAuth for clients
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
 11. API surface: scoped keys with expiry, OpenAPI file, `/v1/responses` (n8n, Hermes) — M. Done: streaming on `/v1/chat/completions` while the model writes (Phase 102), API keys with a role and an end (Phase 107), `/v1/responses` for published workflows (Phase 151), an OpenAPI document of the routes a program uses (Phase 152). Left: stored responses

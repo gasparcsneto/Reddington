@@ -395,6 +395,12 @@ def main():
                 the_webhook_keeps_its_history(base, hooks)
                 a_webhook_call_not_let_in_is_refused_as_json(base)
                 the_mode_is_a_document_setting(base, "p169-model")
+                # The wait for a reader that does not read is in force, and none of the
+                # streams above was ended by it: not those read to the end, and not those
+                # whose caller hung up.
+                protection = call(base, "/api/system/health")["protection"]
+                check(protection["limits"]["stream_reader_wait_secs"] == 30, protection["limits"])
+                check(protection["counters"]["streams_stalled"] == 0, protection["counters"])
             check(sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 72)
             for name in ("stream.sqlite", "stream.sqlite-wal"):
                 stored = (Path(tmp) / name).read_bytes() if (Path(tmp) / name).exists() else b""
