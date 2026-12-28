@@ -704,3 +704,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 133: add allow-listed read-only `fs_search` for bounded case-sensitive literal matching in one UTF-8 file; return line numbers and truncation rather than excerpts. No schema/database change.
 
 - Phase 134: allow-listed `fs_patch` performs one unambiguous exact literal replacement in an existing bounded text file; refuse missing, overlapping, ambiguous or credential-shaped patches. No schema/database change.
+
+- Phase 135: resolve cache-specific trigger aliases in one interpolation pass, preventing trigger data from being parsed as an expression. No schema/database change.
