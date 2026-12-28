@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CURRENT_SCHEMA_VERSION: i64 = 72;
+const CURRENT_SCHEMA_VERSION: i64 = 73;
 
 struct Database(PathBuf);
 
@@ -1403,3 +1403,6 @@ fn partial_dlq_replay_refuses_changed_input_and_prefix() {
     assert_eq!(resumed.node.id, "set");
     assert_eq!(resumed.input["saved_value"], json!(1));
 }
+
+#[path = "durable/phase177.rs"]
+mod phase177;

@@ -265,7 +265,7 @@ def stored(database, keys):
                 check(key.encode() not in data, (name.name, key))
             check(os.environ[AUTH_ENV].encode() not in data, name.name)
     with sqlite3.connect(database, timeout=20) as connection:
-        check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+        check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
 
 
 def main():

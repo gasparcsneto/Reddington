@@ -312,7 +312,7 @@ def main():
             assert health["schema_version"] == max_schema(), health
             assert health["studio_phase"] == 35, health
             version = sqlite3.connect(db).execute("PRAGMA user_version").fetchone()[0]
-            assert version == 72, version
+            assert version == 73, version
             tables = {
                 row[0]
                 for row in sqlite3.connect(db).execute(
