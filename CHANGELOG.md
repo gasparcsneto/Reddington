@@ -851,3 +851,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 156-R: make agent and compare prompt interpolation run-local and single-pass, retaining received data as literal text and preventing a second rendering in agent candidates. No schema/database change.
 
 - Phase 157-R: scope runtime data-table record templates, auto-create seeds and filters to the executing run. Explicit previews are unchanged; no schema or migration.
+
+- Phase 158-R: separate configured LLM prompt expressions from received data and use the executing run for actual claims. No schema/database change.
