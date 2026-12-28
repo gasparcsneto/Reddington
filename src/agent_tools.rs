@@ -70,6 +70,12 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         effect: Effect::Read,
     },
     ToolSpec {
+        id: "fs_find",
+        description: "Find literal, case-sensitive file or directory names recursively inside the workspace; no file contents or symlinks.",
+        arguments: r#"{"path": "relative dir, default .", "query": "literal name fragment"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
         id: "fs_search",
         description: "Find a literal single-line string in a UTF-8 workspace file; return matching line numbers, not file contents.",
         arguments: r#"{"path": "relative file", "query": "literal text"}"#,
@@ -472,6 +478,135 @@ pub fn fs_list_scoped(
     truncated |= entries.len() > MAX_LIST_ENTRIES;
     entries.truncate(MAX_LIST_ENTRIES);
     Ok(json!({ "path": relative, "entries": entries, "truncated": truncated }))
+}
+
+/// A bounded name-only walk. Never follow symlinks, including a symlink
+/// in the supplied starting path, and apply the sandbox policy at every hop.
+pub fn fs_find_scoped(
+    root: &Path,
+    arguments: &Map<String, Value>,
+    permitted: impl Fn(&Path) -> bool,
+) -> Result<Value> {
+    const MAX_SCAN: usize = 1000;
+    const MAX_DEPTH: usize = 8;
+    const MAX_MATCHES: usize = 100;
+    const MAX_MATCH_BYTES: usize = 4000;
+    let relative = match arguments.get("path") {
+        Some(value) => value
+            .as_str()
+            .ok_or_else(|| Error::Invalid("path must be a string".into()))?,
+        None => ".",
+    };
+    let query = text_arg(arguments, "query")?;
+    let safe = |value: &str| {
+        !value.chars().any(char::is_control)
+            && !crate::model_providers::contains_secret_material(value)
+    };
+    if arguments
+        .keys()
+        .any(|key| !matches!(key.as_str(), "path" | "query"))
+        || query.is_empty()
+        || query.len() > 256
+        || !safe(query)
+        || !safe(relative)
+    {
+        return Err(Error::Invalid(
+            "find requires a non-secret literal name of 1–256 bytes and an optional directory"
+                .into(),
+        ));
+    }
+    let directory = resolve_path(root, relative)?;
+    let denied = || Error::Invalid("directory cannot be searched".into());
+    let plain_dir = |directory: &Path| {
+        directory
+            .ancestors()
+            .take_while(|path| path.starts_with(root))
+            .all(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_dir()))
+    };
+    if !plain_dir(&directory) || !permitted(&directory) {
+        return Err(denied());
+    }
+    let start = directory.strip_prefix(root).map_err(|_| denied())?;
+    let mut pending = vec![(start.to_path_buf(), 0_usize)];
+    let mut matches = Vec::<String>::new();
+    let mut bytes = 0;
+    let mut scanned = 0;
+    let mut truncated = false;
+    'walk: while let Some((path, depth)) = pending.pop() {
+        let Some(relative_dir) = path.to_str() else {
+            continue;
+        };
+        let Ok(directory) = resolve_path(root, relative_dir) else {
+            continue;
+        };
+        if !plain_dir(&directory) || !permitted(&directory) {
+            continue;
+        }
+        let listing = match std::fs::read_dir(&directory) {
+            Ok(listing) => listing,
+            Err(_) if depth == 0 => return Err(denied()),
+            Err(_) => {
+                truncated = true;
+                continue;
+            }
+        };
+        for entry in listing {
+            if scanned == MAX_SCAN {
+                truncated = true;
+                break 'walk;
+            }
+            scanned += 1;
+            let Ok(entry) = entry else {
+                truncated = true;
+                continue;
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let candidate = path.join(name);
+            let Some(relative) = candidate.to_str() else {
+                continue;
+            };
+            if relative.len() > 512 {
+                truncated = true;
+                continue;
+            }
+            if !safe(relative) {
+                continue;
+            }
+            let Ok(target) = resolve_path(root, relative) else {
+                continue;
+            };
+            if !permitted(&target) {
+                continue;
+            }
+            let Ok(metadata) = target.symlink_metadata() else {
+                continue;
+            };
+            if !metadata.is_dir() && !metadata.is_file() {
+                continue;
+            }
+            if name.contains(query) {
+                let cost = json!(relative).to_string().len() + 1;
+                if matches.len() == MAX_MATCHES || bytes + cost > MAX_MATCH_BYTES {
+                    truncated = true;
+                    break 'walk;
+                }
+                bytes += cost;
+                matches.push(relative.to_owned());
+            }
+            if metadata.is_dir() {
+                if depth + 1 < MAX_DEPTH {
+                    pending.push((candidate, depth + 1));
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+    }
+    matches.sort();
+    Ok(json!({ "path": relative, "matches": matches, "truncated": truncated }))
 }
 
 pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
@@ -1099,6 +1234,88 @@ mod tests {
         let denied = fs_list_scoped(&root, &args(json!({})), |_| false).unwrap();
         assert_eq!(denied["entries"], json!([]));
         assert_eq!(denied["truncated"], json!(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_walk_is_literal_bounded_and_scoped() {
+        let root = workspace();
+        std::fs::create_dir_all(root.join("match-dir")).unwrap();
+        std::fs::create_dir_all(root.join("hidden")).unwrap();
+        std::fs::create_dir_all(root.join(crate::sandbox::SESSIONS_DIR)).unwrap();
+        for name in [
+            "match-dir/match-a.txt",
+            "match-b.txt",
+            "Match-case.txt",
+            "hidden/match-private.txt",
+            ".sessions/match-session.txt",
+        ] {
+            std::fs::write(root.join(name), "not returned").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("match-dir"), root.join("match-alias"))
+                .unwrap();
+            assert!(
+                fs_find_scoped(
+                    &root,
+                    &args(json!({"path": "match-alias", "query": "match"})),
+                    |_| true,
+                )
+                .is_err()
+            );
+        }
+        let result = fs_find_scoped(&root, &args(json!({"query":"match"})), |entry| {
+            !entry.starts_with(root.join("hidden"))
+        })
+        .unwrap();
+        assert_eq!(
+            result["matches"],
+            json!(["match-b.txt", "match-dir", "match-dir/match-a.txt"])
+        );
+        assert_eq!(result["truncated"], json!(false));
+        for query in ["", "two\nlines", "\0"] {
+            assert!(fs_find_scoped(&root, &args(json!({"query":query})), |_| true).is_err());
+        }
+        assert!(
+            fs_find_scoped(&root, &args(json!({"path": "../", "query": "match"})), |_| true)
+                .is_err()
+        );
+        let mut deep = root.join("deep");
+        for _ in 0..9 {
+            deep.push("next");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("match-too-deep"), "").unwrap();
+        let result = fs_find_scoped(
+            &root,
+            &args(json!({"path": "deep", "query": "match"})),
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(result["matches"], json!([]));
+        assert_eq!(result["truncated"], json!(true));
+        let crowded = root.join("crowded");
+        std::fs::create_dir(&crowded).unwrap();
+        for index in 0..1005 {
+            std::fs::write(crowded.join(format!("item-{index}")), "").unwrap();
+        }
+        let result = fs_find_scoped(
+            &root,
+            &args(json!({"path":"crowded","query":"absent"})),
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(result["matches"], json!([]));
+        assert_eq!(result["truncated"], json!(true));
+        let result = fs_find_scoped(
+            &root,
+            &args(json!({"path":"crowded","query":"item"})),
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(result["matches"].as_array().unwrap().len(), 100);
+        assert_eq!(result["truncated"], json!(true));
         let _ = std::fs::remove_dir_all(&root);
     }
 
