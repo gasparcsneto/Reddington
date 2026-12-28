@@ -1190,3 +1190,5 @@ Phase 148: runtime HTTP and web_extract preparation no longer reads outputs from
 Phase 149: router and crew runtime prompt templates use run-local expressions, without the editor preview's historical fallback. Crew trace uses the original prepared task. The separate agent and compare preparation paths still need review.
 
 Phase 156-R: graph agent and compare runtime templates use only their executing run; received text and pre-rendered comparison prompts are not scanned again as templates. Explicit previews retain their separate historical scope for configured templates. No previous data is rewritten.
+
+Phase 157-R: actual data-table claims render record templates and filters using the executing run rather than historical node outputs. Editor test routes preserve their previous behavior; existing table rows are unchanged.
