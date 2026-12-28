@@ -1150,3 +1150,5 @@ Phase 157-R: actual data-table claims render record templates and filters using 
 Phase 158-R: claimed direct LLM nodes render configured prompts in the executing run only. Prompt-path and multimodal text stays literal instead of being interpolated as instructions. No rewrite of existing documents.
 
 Phase 159-R: implicit knowledge ingest content is data, not a template. Explicit configuration continues to render once; existing documents are unchanged. Plan-mode previews use the same distinction.
+
+Phase 160-R: the permission-mode smoke now uses a bounded elapsed-time wait rather than 40 tight requests; terminal states and timeout remain failures. This is a test reliability correction, not a change in the permission gate itself.
