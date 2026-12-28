@@ -3281,3 +3281,8 @@ The stdio helper starts a separate group leader (`integrations/mcp_stdio_guard.p
 ### Phase 206-R — Refuse duplicate mapping keys in YAML API import
 
 `src/integrations_hub.rs` refuses a repeated key in a single supported YAML mapping before inserting its value, for both preview and save requests. This avoids silent last-value-wins selection of endpoint, server or authentication declarations. The error is generic and does not include the key. Same key names in separate mappings/sequence items and literal lines in block scalars remain valid. The narrow YAML grammar, JSON behavior and credential checks are otherwise unchanged. CI registers a real-server smoke for rejected preview/save and valid imported HTTP action on canvas and linked chat using a local fixture. No new dependency, schema, route or provider account.
+
+
+### Phase 207-R — Own and close shell reader tasks
+
+`shell_run` still drains limited tails while the command is running, but each reader is now owned by an abort-on-drop guard. A child retaining the pipe after command completion can no longer cause a detached reader to survive a two-second collection timeout. Both readers collect concurrently; timed-out readers are aborted and joined, and cancellation also aborts them. Normal output is unchanged; a timed-out pipe returns the previous empty-output behavior. The Linux regression uses an explicitly enabled shared shell and a local scripted model to inspect reader file descriptors after canvas and linked-chat runs. It cleans its own background child, and does not assert shared-mode process isolation or change the sandbox/Hermes gate. No schema, dependency or API change.
