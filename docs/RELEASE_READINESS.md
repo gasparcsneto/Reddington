@@ -1152,3 +1152,5 @@ Phase 158-R: claimed direct LLM nodes render configured prompts in the executing
 Phase 159-R: implicit knowledge ingest content is data, not a template. Explicit configuration continues to render once; existing documents are unchanged. Plan-mode previews use the same distinction.
 
 Phase 160-R: the permission-mode smoke now uses a bounded elapsed-time wait rather than 40 tight requests; terminal states and timeout remain failures. This is a test reliability correction, not a change in the permission gate itself.
+
+Phase 161-R: an explicit node reference with a present node map cannot resolve a missing node or field from a same-named incoming data field. Standalone template callers without the map retain their historic fallback.
