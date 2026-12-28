@@ -35,6 +35,8 @@ pub enum Argument {
     Literal(Value),
     /// Path within the current input. Only binary arithmetic accepts it.
     NumericInput(String),
+    /// Exact scalar input value, accepted only by the conditional.
+    ScalarInput(String),
 }
 
 /// What the Studio lists for people to pick from.
@@ -116,7 +118,7 @@ pub const CATALOG: [Described; 35] = [
         name: "if_equal",
         group: "Text",
         usage: "if_equal: \"yes\", \"accepted\", \"other\"",
-        about: "Choose between two literal values using exact scalar JSON equality",
+        about: "Exact scalar JSON equality; operands may be literals or input paths",
     },
     Described {
         name: "json",
@@ -330,7 +332,7 @@ fn binary_arithmetic(name: &str) -> bool {
 }
 
 fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
-    if binary_arithmetic(name)
+    if (binary_arithmetic(name) || name == "if_equal")
         && let Some(path) = text.trim().strip_prefix("input.")
         && path.len() <= 256
         && path.split('.').all(|part| {
@@ -340,7 +342,11 @@ fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         })
     {
-        return Some(Argument::NumericInput(path.to_owned()));
+        return Some(if name == "if_equal" {
+            Argument::ScalarInput(path.to_owned())
+        } else {
+            Argument::NumericInput(path.to_owned())
+        });
     }
     argument(text).map(Argument::Literal)
 }
@@ -690,8 +696,8 @@ pub fn apply(value: Value, calls: &[Call]) -> Option<Value> {
     apply_with(value, calls, |_| None)
 }
 
-/// Resolve numeric references exactly once from the supplied input; never
-/// interpret a value as another expression or convert numeric-looking text.
+/// Resolve references exactly once from the supplied input; never interpret
+/// a value as another expression or convert numeric-looking text.
 pub fn apply_with(
     value: Value,
     calls: &[Call],
@@ -714,7 +720,17 @@ pub fn apply_with(
                     float_of(&number)?;
                     Some(number)
                 }
-                Argument::NumericInput(_) => None,
+                Argument::ScalarInput(path) if current.name == "if_equal" => {
+                    if path
+                        .split('.')
+                        .any(crate::workspace_vars::looks_like_secret_key)
+                    {
+                        return None;
+                    }
+                    let value = lookup(path)?;
+                    (!value.is_array() && !value.is_object()).then_some(value)
+                }
+                Argument::NumericInput(_) | Argument::ScalarInput(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         if args.iter().any(holds_secret) {
@@ -791,6 +807,74 @@ mod tests {
         assert!(run(json!(1), "if_equal: input.b, 'yes', 'no'").is_none());
         let secret = format!("{}{}", "sk-", "example".repeat(4));
         assert!(run(json!(1), &format!("if_equal: 1, 'yes', '{secret}'")).is_none());
+    }
+
+    #[test]
+    fn conditional_reads_scalar_input_fields_once_and_checks_all_branches() {
+        let (_, calls) = split("input.a | if_equal: input.b, input.yes, input.no")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            calls[0].args,
+            vec![
+                Argument::ScalarInput("b".into()),
+                Argument::ScalarInput("yes".into()),
+                Argument::ScalarInput("no".into()),
+            ]
+        );
+        let answer = |path: &str| match path {
+            "b" => Some(json!(1)),
+            "yes" => Some(json!("{{input.other}}")),
+            "no" => Some(json!(false)),
+            _ => None,
+        };
+        assert_eq!(
+            apply_with(json!(1), &calls, answer),
+            Some(json!("{{input.other}}"))
+        );
+        assert_eq!(apply_with(json!("1"), &calls, answer), Some(json!(false)));
+        assert!(apply(json!(1), &calls).is_none());
+        assert!(
+            apply_with(json!(1), &calls, |path| {
+                if path == "no" {
+                    Some(json!(format!("{}{}", "sk-", "example".repeat(4))))
+                } else {
+                    answer(path)
+                }
+            })
+            .is_none()
+        );
+        assert!(
+            apply_with(json!(1), &calls, |path| {
+                if path == "no" {
+                    Some(json!({"nested": "not scalar"}))
+                } else {
+                    answer(path)
+                }
+            })
+            .is_none()
+        );
+        assert!(
+            apply_with(json!(1), &calls, |path| {
+                answer(path).filter(|_| path != "no")
+            })
+            .is_none()
+        );
+        let (_, sensitive) = split("input.a | if_equal: input.auth.password, 'yes', 'no'")
+            .unwrap()
+            .unwrap();
+        assert!(apply_with(json!(1), &sensitive, |_| Some(json!(1))).is_none());
+        assert_eq!(
+            run(json!("input.b"), "if_equal: 'input.b', 'yes', 'no'"),
+            Some(json!("yes"))
+        );
+        for token in [
+            "input.a | if_equal: vars.b, 'yes', 'no'",
+            "input.a | if_equal: input.b(), 'yes', 'no'",
+            "input.a | if_equal: input.b + 1, 'yes', 'no'",
+        ] {
+            assert!(split(token).unwrap().is_err(), "{token}");
+        }
     }
 
     #[test]
