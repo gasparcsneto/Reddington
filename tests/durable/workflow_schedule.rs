@@ -92,6 +92,63 @@ fn v19_migration_preserves_manual_queue_and_creates_empty_schedule_data() {
 }
 
 #[test]
+fn credential_shaped_legacy_schedule_does_not_starve_other_due_registrations() {
+    let database = Database::new();
+    let mut store = database.open();
+    publish(&mut store, 11, None);
+    let key = format!("sk-{}", "p6q7".repeat(6));
+    assert!(matches!(
+        store.create_workflow_schedule(
+            OPERATOR,
+            &key,
+            definition(1, MissedOccurrencePolicy::Skip),
+            || Ok(90_000)
+        ),
+        Err(Error::Invalid(_))
+    ));
+    create(&mut store, "old");
+    enable(&mut store, "old");
+    create(&mut store, "healthy");
+    enable(&mut store, "healthy");
+    let raw = Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    raw.execute(
+        "UPDATE workflow_schedules SET schedule_key=?1 WHERE schedule_key='old'",
+        [&key],
+    )
+    .unwrap();
+    assert_eq!(
+        plan(&mut store, 120_000),
+        [
+            ("healthy".into(), Outcome::Scheduled),
+            ("[redacted]".into(), Outcome::Skipped),
+        ]
+    );
+    let legacy = store
+        .workflow_schedule_history(OPERATOR, &key, None, 10)
+        .unwrap();
+    assert_eq!(legacy.decisions[0].outcome, Outcome::Skipped);
+    assert_eq!(legacy.decisions[0].run_id, None);
+    assert_eq!(legacy.decisions[0].skipped, 1);
+    assert_eq!(legacy.schedule.next_ms, Some(180_000));
+    assert!(
+        store
+            .workflow_schedule_history(OPERATOR, "healthy", None, 10)
+            .unwrap()
+            .decisions[0]
+            .run_id
+            .is_some()
+    );
+    assert!(
+        !store
+            .change_workflow_schedule(OPERATOR, &key, 2, WorkflowScheduleCommand::Pause, || {
+                Ok(120_001)
+            })
+            .unwrap()
+            .enabled
+    );
+}
+
+#[test]
 fn operator_only_pure_pin_validated_and_configuration_rechecks_authority() {
     let mut store = SqliteStore::open(":memory:").unwrap();
     publish(&mut store, 11, None);
