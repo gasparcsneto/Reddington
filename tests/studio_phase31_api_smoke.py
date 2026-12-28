@@ -267,7 +267,7 @@ def main():
             assert replay["ok"] is False, replay
             assert replay["run_id"] != failed_id, replay
 
-            retry = call(
+            refused = call(
                 base,
                 f"/api/dlq/{entry['id']}/replay",
                 method="POST",
@@ -276,11 +276,25 @@ def main():
                     "override_input": {"prompt": "retry"},
                 },
                 timeout=20,
+                status=409,
+            )
+            assert "full replay" in refused["message"], refused
+
+            retry = call(
+                base,
+                f"/api/dlq/{entry['id']}/replay",
+                method="POST",
+                payload={
+                    "from_failed_node": False,
+                    "override_input": {"prompt": "retry"},
+                },
+                timeout=20,
             )
             assert retry["run_id"], retry
             retried = wait_run(base, retry["run_id"], {"succeeded", "dead_letter", "failed"})
             start_step = next(step for step in retried["steps"] if step["node_id"] == "start")
             assert start_step["state"] == "succeeded", retried
+            assert start_step["output"]["prompt"] == "retry", start_step
 
             dismissed = call(base, f"/api/dlq/{entry['id']}/dismiss", method="POST", payload={})
             assert dismissed["status"] == "dismissed", dismissed
