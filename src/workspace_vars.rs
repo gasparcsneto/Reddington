@@ -450,6 +450,41 @@ fn value_has_secret_expression(value: &Value) -> bool {
     }
 }
 
+/// A narrow revision-admission fence for a long, token-shaped provider key.
+/// Short examples, ordinary words and text about authorization are not keys.
+/// This is deliberately not a general-purpose detector for arbitrary input.
+fn has_long_provider_key(text: &str) -> bool {
+    const MIN_BODY_ALPHANUMERIC: usize = 20;
+    let bytes = text.as_bytes();
+    text.match_indices("sk-").any(|(at, prefix)| {
+        if at
+            .checked_sub(1)
+            .and_then(|previous| bytes.get(previous))
+            .is_some_and(u8::is_ascii_alphanumeric)
+        {
+            return false;
+        }
+        bytes[at + prefix.len()..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-' || **byte == b'_')
+            .filter(|byte| byte.is_ascii_alphanumeric())
+            .take(MIN_BODY_ALPHANUMERIC)
+            .count()
+            == MIN_BODY_ALPHANUMERIC
+    })
+}
+
+fn value_has_long_provider_key(value: &Value) -> bool {
+    match value {
+        Value::String(text) => has_long_provider_key(text),
+        Value::Array(items) => items.iter().any(value_has_long_provider_key),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| has_long_provider_key(key) || value_has_long_provider_key(value)),
+        _ => false,
+    }
+}
+
 pub(crate) fn validate_workflow_expression_literals(
     workflow: &crate::model::Workflow,
 ) -> Result<()> {
@@ -458,6 +493,11 @@ pub(crate) fn validate_workflow_expression_literals(
     if value_has_secret_expression(&document) {
         return Err(Error::Invalid(
             "workflow expressions cannot contain credential-shaped literal text; use an approved credential binding".into(),
+        ));
+    }
+    if value_has_long_provider_key(&document) {
+        return Err(Error::Invalid(
+            "workflow documents cannot contain credential-shaped provider keys; use an approved credential binding".into(),
         ));
     }
     Ok(())
@@ -791,6 +831,29 @@ mod tests {
             "template": "{{input.x | default: 'task-1'}}",
             "description": "Authorization: documented separately"
         })));
+    }
+
+    #[test]
+    fn revision_provider_key_fence_is_narrow_and_recursive() {
+        let fixture = format!("{}{}", "sk-", "a7B2".repeat(5));
+        assert!(has_long_provider_key(&fixture));
+        assert!(has_long_provider_key(&format!("key: {fixture}")));
+        assert!(value_has_long_provider_key(&serde_json::json!({
+            "nodes": [{"fields": {"nested": [{(fixture.clone()): "value"}]}}]
+        })));
+        assert!(value_has_long_provider_key(&serde_json::json!({
+            "nodes": [{"model": {"prompt": format!("literal {fixture}")}}]
+        })));
+        for plain in [
+            "short sk-example",
+            "a risk-free task-management note",
+            "Authorization: Bearer $TOKEN",
+            "sk-",
+            "sk-____________________",
+        ] {
+            assert!(!has_long_provider_key(plain));
+        }
+        assert!(!has_long_provider_key(&format!("prefix{fixture}")));
     }
 
     use serde_json::json;
