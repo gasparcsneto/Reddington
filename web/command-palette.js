@@ -172,6 +172,7 @@ export function commandPalette({ collectItems }) {
   })
 
   window.addEventListener('keydown', (event) => {
+    if (document.body.dataset.role === 'profile') return
     const key = event.key.toLowerCase()
     if ((event.ctrlKey || event.metaKey) && key === 'k') {
       event.preventDefault()
