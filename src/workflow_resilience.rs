@@ -277,6 +277,33 @@ pub fn retry_backoff_ms(node: &Node, attempt: u32) -> i64 {
         .unwrap_or_else(|| 100 * 2_i64.pow(attempt.saturating_sub(1)))
 }
 
+/// The longest a retry waits because a provider asked it to.
+pub const MAX_PROVIDER_WAIT_MS: i64 = 300_000;
+
+/// How long before a failed step is tried again: the node's own wait, or
+/// what the provider asked for when that is longer, five minutes at most.
+/// A provider cannot shorten the wait a node was given.
+pub fn retry_wait_ms(node: &Node, attempt: u32, cause: crate::ports::Failure) -> i64 {
+    let own = retry_backoff_ms(node, attempt);
+    match cause {
+        crate::ports::Failure::Throttled(seconds) => {
+            own.max((i64::from(seconds) * 1_000).min(MAX_PROVIDER_WAIT_MS))
+        }
+        _ => own,
+    }
+}
+
+/// What a step's failure says for `cause`, before any reason.
+pub fn failure_label(cause: crate::ports::Failure) -> String {
+    match cause {
+        crate::ports::Failure::Throttled(seconds) => format!(
+            "{}: the provider asked for {seconds} s before another call",
+            cause.code()
+        ),
+        _ => cause.code().to_owned(),
+    }
+}
+
 pub fn should_retry(node: &Node, retryable: bool, attempt: u32) -> bool {
     if let Some(policy) = &node.retry {
         attempt < policy.max_attempts()
@@ -1185,5 +1212,72 @@ mod fetched_tests {
         let mut broken = document();
         broken["edges"][0]["to"] = json!("nowhere");
         assert!(bundle_from_fetched(broken).is_err());
+    }
+}
+
+#[cfg(test)]
+mod provider_wait_tests {
+    use super::*;
+    use crate::ports::Failure;
+    use serde_json::json;
+
+    fn node(retry: Option<Value>) -> Node {
+        let mut node = json!({"id": "ask", "kind": "set", "fields": {}});
+        if let Some(retry) = retry {
+            node["retry"] = retry;
+        }
+        serde_json::from_value(node).unwrap()
+    }
+
+    #[test]
+    fn a_step_waits_what_the_provider_asked_or_its_own_delay_whichever_is_longer() {
+        let plain = node(None);
+        // The node's own delays: 100 ms, then 200 ms.
+        assert_eq!(retry_wait_ms(&plain, 1, Failure::Transient), 100);
+        assert_eq!(retry_wait_ms(&plain, 2, Failure::Transient), 200);
+        assert_eq!(retry_wait_ms(&plain, 1, Failure::InvalidOutput), 100);
+        assert_eq!(retry_wait_ms(&plain, 1, Failure::Throttled(9)), 9_000);
+        assert_eq!(retry_wait_ms(&plain, 2, Failure::Throttled(1)), 1_000);
+        // Nothing asked: the node's own delay, not none.
+        assert_eq!(retry_wait_ms(&plain, 2, Failure::Throttled(0)), 200);
+
+        // A provider cannot shorten the delay a node was given.
+        let slow = node(Some(json!({"max_retries": 2, "backoff_ms": 5_000})));
+        assert_eq!(retry_wait_ms(&slow, 1, Failure::Throttled(2)), 5_000);
+        assert_eq!(retry_wait_ms(&slow, 1, Failure::Throttled(5)), 5_000);
+        assert_eq!(retry_wait_ms(&slow, 1, Failure::Throttled(6)), 6_000);
+    }
+
+    #[test]
+    fn no_provider_makes_a_step_wait_longer_than_five_minutes() {
+        let plain = node(None);
+        assert_eq!(MAX_PROVIDER_WAIT_MS, 300_000);
+        assert_eq!(retry_wait_ms(&plain, 1, Failure::Throttled(300)), 300_000);
+        assert_eq!(retry_wait_ms(&plain, 1, Failure::Throttled(301)), 300_000);
+        assert_eq!(
+            retry_wait_ms(&plain, 1, Failure::Throttled(u32::MAX)),
+            300_000
+        );
+    }
+
+    #[test]
+    fn a_throttled_call_is_a_transient_failure_that_says_what_was_asked() {
+        assert_eq!(Failure::Throttled(4).code(), "transient");
+        assert!(Failure::Throttled(4).retryable());
+        assert_eq!(
+            failure_label(Failure::Throttled(4)),
+            "transient: the provider asked for 4 s before another call"
+        );
+        assert_eq!(failure_label(Failure::Transient), "transient");
+        assert_eq!(failure_label(Failure::InvalidOutput), "invalid_output");
+        assert_eq!(failure_label(Failure::Stopped), "stopped");
+        // Retried as a transient failure is: by default, and not past the last attempt.
+        let plain = node(None);
+        assert!(should_retry(&plain, Failure::Throttled(4).retryable(), 1));
+        assert!(!should_retry(
+            &plain,
+            Failure::Throttled(4).retryable(),
+            crate::model::MAX_ATTEMPTS
+        ));
     }
 }

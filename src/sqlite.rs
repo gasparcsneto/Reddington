@@ -1407,7 +1407,8 @@ impl ExecutionQueue for SqliteStore {
     }
 
     fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
-        self.fail_as(claim, cause, cause.code(), now)
+        let label = crate::workflow_resilience::failure_label(cause);
+        self.fail_as(claim, cause, &label, now)
     }
 }
 
@@ -1422,10 +1423,11 @@ impl SqliteStore {
         now: i64,
     ) -> Result<()> {
         let reason = crate::workflow_resilience::redact_summary(reason);
+        let label = crate::workflow_resilience::failure_label(cause);
         if reason.is_empty() {
-            return self.fail_as(claim, cause, cause.code(), now);
+            return self.fail_as(claim, cause, &label, now);
         }
-        self.fail_as(claim, cause, &format!("{}: {reason}", cause.code()), now)
+        self.fail_as(claim, cause, &format!("{label}: {reason}"), now)
     }
 
     fn fail_as(&mut self, claim: &Claim, cause: Failure, failure: &str, now: i64) -> Result<()> {
@@ -1449,21 +1451,21 @@ impl SqliteStore {
                 claim.attempt,
             )
         {
-            let ready = now.saturating_add(crate::workflow_resilience::retry_backoff_ms(
+            let ready = now.saturating_add(crate::workflow_resilience::retry_wait_ms(
                 &claim.node,
                 claim.attempt,
+                cause,
             ));
             tx.execute(
                 "UPDATE steps SET state='ready',ready_ms=?3,failure=?4,worker=NULL,deadline_ms=NULL
                  WHERE run_id=?1 AND node_id=?2",
                 params![claim.run_id, claim.node.id, ready, failure],
             )?;
-            event(
-                &tx,
-                claim.run_id,
-                Some(&claim.node.id),
-                "step.retry_scheduled",
-                now,
+            // The event says when the step is tried again.
+            tx.execute(
+                "INSERT INTO events(run_id,node_id,kind,time_ms,wake_ms)
+                 VALUES (?1,?2,'step.retry_scheduled',?3,?4)",
+                params![claim.run_id, claim.node.id, now, ready],
             )?;
             crate::workflow_resilience::refresh_run_telemetry(&tx, claim.run_id, now)?;
         } else {

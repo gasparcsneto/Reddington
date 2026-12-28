@@ -378,6 +378,87 @@ fn exhausted_attempts_move_to_dead_letter_and_retry_has_a_delay() {
 }
 
 #[test]
+fn a_step_a_provider_asked_to_wait_for_is_not_tried_again_before_then() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    let run = db.submit(admission(None), 0).unwrap();
+    let retries = |db: &SqliteStore| -> Vec<(i64, Option<i64>)> {
+        db.events(run.run_id, 0, 30)
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == "step.retry_scheduled")
+            .map(|event| (event.time_ms, event.wake_ms))
+            .collect()
+    };
+    let failure = |db: &SqliteStore, node: &str| -> Option<String> {
+        let view = db.run(run.run_id).unwrap();
+        let step = view.steps.iter().find(|step| step.node_id == node).unwrap();
+        assert_eq!(step.state, "ready");
+        step.failure.clone()
+    };
+
+    // Seven seconds asked: the step is not handed out one millisecond early.
+    let first = db.claim("w1", 0).unwrap().unwrap();
+    let node = first.node.id.clone();
+    db.fail(&first, Failure::Throttled(7), 10).unwrap();
+    assert_eq!(
+        failure(&db, &node).as_deref(),
+        Some("transient: the provider asked for 7 s before another call")
+    );
+    assert_eq!(retries(&db), [(10, Some(7_010))]);
+    assert!(db.claim("w1", 7_009).unwrap().is_none());
+    let second = db.claim("w1", 7_010).unwrap().unwrap();
+    assert_eq!(
+        (second.node.id.as_str(), second.attempt),
+        (node.as_str(), 2)
+    );
+
+    // A day asked: five minutes is the longest a step waits for a provider.
+    db.fail(&second, Failure::Throttled(86_400), 8_000).unwrap();
+    assert_eq!(retries(&db)[1], (8_000, Some(308_000)));
+    assert!(db.claim("w1", 307_999).unwrap().is_none());
+    let third = db.claim("w1", 308_000).unwrap().unwrap();
+    assert_eq!(third.attempt, MAX_ATTEMPTS);
+
+    // Asked to wait once more on the last attempt: the step has failed.
+    db.fail(&third, Failure::Throttled(1), 308_500).unwrap();
+    assert_eq!(retries(&db).len(), 2);
+    assert!(db.claim("w1", 999_999).unwrap().is_none());
+    assert_eq!(db.run(run.run_id).unwrap().state, "dead_letter");
+}
+
+#[test]
+fn a_retry_nobody_asked_to_wait_for_keeps_its_own_short_delay() {
+    let path = Database::new();
+    let mut db = path.open();
+    publish(&mut db, 7, None);
+    let run = db.submit(admission(None), 0).unwrap();
+    let first = db.claim("w1", 0).unwrap().unwrap();
+    db.fail(&first, Failure::Transient, 10).unwrap();
+    let view = db.run(run.run_id).unwrap();
+    let step = view
+        .steps
+        .iter()
+        .find(|step| step.node_id == first.node.id)
+        .unwrap();
+    assert_eq!(step.failure.as_deref(), Some("transient"));
+    let scheduled: Vec<_> = db
+        .events(run.run_id, 0, 30)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "step.retry_scheduled")
+        .map(|event| (event.time_ms, event.wake_ms))
+        .collect();
+    assert_eq!(scheduled, [(10, Some(110))]);
+    // A provider that asks for no time at all changes nothing either.
+    let second = db.claim("w1", 110).unwrap().unwrap();
+    db.fail(&second, Failure::Throttled(0), 200).unwrap();
+    assert!(db.claim("w1", 399).unwrap().is_none());
+    assert!(db.claim("w1", 400).unwrap().is_some());
+}
+
+#[test]
 fn admission_backpressure_keeps_known_idempotency_keys_retrievable() {
     let path = Database::new();
     let mut db = path.open();

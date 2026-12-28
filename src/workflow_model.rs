@@ -254,6 +254,18 @@ fn helper_command(
     Ok((command, encoded))
 }
 
+/// What a call the helper could not complete failed with. A provider that
+/// refused for now and said how long to wait (`retry_after_ms`, which the
+/// helper reads from the answer's headers) is not asked again before then.
+fn refusal(body: &Value) -> Failure {
+    match body.get("retry_after_ms").and_then(Value::as_u64) {
+        Some(wait) if wait > 0 => {
+            Failure::Throttled(u32::try_from(wait.div_ceil(1_000)).unwrap_or(u32::MAX))
+        }
+        _ => Failure::Transient,
+    }
+}
+
 /// Receives the text of model calls made while a workflow step runs.
 pub struct LiveTokens {
     sink: Box<dyn Fn(&str) + Send + Sync>,
@@ -360,7 +372,7 @@ async fn dispatch_unmetered(request: &DispatchRequest) -> std::result::Result<St
     }
     let body: Value = serde_json::from_slice(&output).map_err(|_| Failure::InvalidOutput)?;
     if body.get("ok") != Some(&Value::Bool(true)) {
-        return Err(Failure::Transient);
+        return Err(refusal(&body));
     }
     let text = body
         .get("text")
@@ -478,7 +490,7 @@ async fn stream_unmetered(
             continue;
         }
         if body.get("ok") != Some(&Value::Bool(true)) {
-            return Err(Failure::Transient);
+            return Err(refusal(&body));
         }
         let text = body
             .get("text")
@@ -495,6 +507,30 @@ mod tests {
     use super::*;
     use crate::model_providers::{Locality, ModelBinding};
     use serde_json::json;
+
+    #[test]
+    fn a_refusal_that_names_a_wait_is_throttled_and_any_other_is_transient() {
+        let wait = |body: Value| match refusal(&body) {
+            Failure::Throttled(seconds) => Some(seconds),
+            Failure::Transient => None,
+            other => panic!("unexpected failure: {other:?}"),
+        };
+        assert_eq!(wait(json!({"ok": false, "error": "x"})), None);
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": 0})), None);
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": "7000"})), None);
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": -5})), None);
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": 1.5})), None);
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": null})), None);
+        // Whole seconds, rounded up: a step is never tried before the time asked.
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": 1})), Some(1));
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": 1_000})), Some(1));
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": 1_001})), Some(2));
+        assert_eq!(wait(json!({"ok": false, "retry_after_ms": 7_000})), Some(7));
+        assert_eq!(
+            wait(json!({"ok": false, "retry_after_ms": u64::MAX})),
+            Some(u32::MAX)
+        );
+    }
 
     #[test]
     fn assembles_prompt_from_binding_and_input_path() {

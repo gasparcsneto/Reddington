@@ -308,5 +308,17 @@ fn retry_events_surface_as_node_retried() {
             .iter()
             .any(|event| event.event_type == "node_retried")
     );
+    // The retry's event, and no other, says when the step is due again.
+    let backoff = store
+        .revision("retry-live", None)
+        .unwrap()
+        .workflow
+        .node("mark")
+        .and_then(|node| node.retry.as_ref().map(|retry| retry.backoff_ms))
+        .unwrap();
+    for event in &events {
+        let due = (event.event_type == "node_retried").then_some(event.time_ms + backoff);
+        assert_eq!(event.wake_ms, due, "{}", event.kind);
+    }
     let _ = PureExecutor;
 }

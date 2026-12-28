@@ -36,6 +36,9 @@ pub struct LiveRunEvent {
     pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
+    /// For a scheduled retry: when the step is due again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wake_ms: Option<i64>,
 }
 
 pub fn live_type(kind: &str) -> &'static str {
@@ -248,6 +251,9 @@ impl SqliteStore {
             redacted: kind_redacted || preview_redacted,
             pinned,
             duration_ms: pinned.then_some(0),
+            wake_ms: event
+                .wake_ms
+                .filter(|_| event.kind == "step.retry_scheduled"),
         };
         let encoded =
             serde_json::to_string(&payload).map_err(|error| Error::Storage(error.to_string()))?;

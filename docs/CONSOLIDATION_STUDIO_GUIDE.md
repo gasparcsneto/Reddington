@@ -2899,3 +2899,25 @@ The existing text-only importer accepts single-quoted scalars (doubled quotes es
 ### Phase 147 — Cache expressions use the executing run
 
 Runtime cache set/get/get-or-pass/invalidate interpolation now uses the same run-and-pinned-revision scope as ordinary workflow expressions. The earlier implementation called the editor preview scope, which may include a different run's outputs, including a later node's output from a previous run. The original input is still forwarded without adding scope fields; workspace variables, inspector previews, TTL and mode semantics are unchanged. The Rust test runs a cache step before a later node twice, and the server smoke executes the same workflow twice directly and once in linked chat, checking actual current trigger/upstream values and absence of the earlier output in stored cache keys and values. Missing ordinary dotted tokens retain their existing unresolved literal behaviour. Historical entries are not rewritten. No schema or dependency change.
+
+## Phase 172: a step waits as long as its model provider asked
+
+`asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_wait_ms` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
+
+A provider that is over its limit says so with status 429 (or 503) and usually says how long to wait. The step that made the call is retried as any failed step is, and now not before that time:
+
+| The provider's answer | The step is tried again |
+| --- | --- |
+| 429 or 503 with `Retry-After: 20` | 20 s after the failure |
+| 429 or 503 with `retry-after-ms: 1500` (it wins over `Retry-After` beside it) | 2 s after: whole seconds, rounded up |
+| 429 or 503 with `Retry-After:` a date | at that date |
+| a wait longer than five minutes | five minutes after |
+| 429 or 503 with no such line, or one that cannot be read, or a date already past | after the node's own delay (100 ms, then 200 ms, or `retry.backoff_ms`) |
+| any other status, whatever it says about waiting | after the node's own delay |
+
+The wait is never shorter than the node's own delay, and it changes how long a retry waits, not whether there is one: a node with `"retry": {"max_retries": 0}` is not retried, and the third attempt of a node without `retry` is the last. A run with `limits.max_seconds` ends at its ceiling while a step waits, as it does during any wait.
+
+While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call"`, and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
+
+What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
+
