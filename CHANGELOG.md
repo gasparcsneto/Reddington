@@ -744,3 +744,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 137: allow an editor to explicitly send one prompt to selected existing ACP children, with independently admitted background turns and per-child receipts. Preserve each child's permission mode and budget. No schema/database change.
 
 - Phase 138: bound native directory inspection, omit inaccessible paths from listings, and enforce the actual file-read byte bound. No schema/database change.
+
+- Phase 139: check opened file type and mode before native writes, enforce final text append size, and refuse credential-shaped combined text or multiply linked files. No schema/database change.

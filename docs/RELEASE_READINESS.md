@@ -1047,3 +1047,5 @@ Phase 136: new cache writes check the final serialized value including fallback 
 Phase 137: explicit operator-selected fan-out to up to eight existing ACP child threads. Each admission is independently reported; no agent-driven spawning, task decomposition, parent notification or cross-thread context sharing. Only the fake ACP harness is exercised; no real account, no automatic paid service, and existing graph ACP prohibitions remain in place.
 
 Phase 138: file listing bounds enumeration at 1,000 entries and response at 200 accessible entries, excluding paths denied by scope or dedicated UID ownership. File reading enforces the byte bound on the opened file. Concurrent filesystem replacement remains outside this guarantee; truncated listings are partial inventories.
+
+Phase 139: native text writes refuse observed non-regular, hard-linked and special-mode files; append validates the final bounded UTF-8 text including credential-shaped material spanning calls. Concurrent filesystem writers can still race these checks; this is neither a kernel quota nor a complete secret detector.
