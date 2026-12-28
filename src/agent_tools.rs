@@ -70,6 +70,12 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         effect: Effect::Read,
     },
     ToolSpec {
+        id: "fs_search",
+        description: "Find a literal single-line string in a UTF-8 workspace file; return matching line numbers, not file contents.",
+        arguments: r#"{"path": "relative file", "query": "literal text"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
         id: "fs_write",
         description: "Create or replace a text file inside the agent workspace.",
         arguments: r#"{"path": "relative file", "content": "text", "append": false}"#,
@@ -440,6 +446,52 @@ pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     Ok(json!({ "path": relative, "content": content, "truncated": truncated }))
 }
 
+/// Literal, case-sensitive search in one bounded file. Returning locations
+/// instead of excerpts keeps the response small and avoids echoing file data.
+pub fn fs_search(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    use std::io::Read;
+    const MAX_MATCHES: usize = 100;
+    let relative = text_arg(arguments, "path")?;
+    let query = text_arg(arguments, "query")?;
+    if arguments.len() != 2
+        || query.is_empty()
+        || query.len() > 256
+        || query.contains(['\r', '\n', '\0'])
+        || crate::model_providers::contains_secret_material(query)
+    {
+        return Err(Error::Invalid(
+            "search requires a non-secret, single-line literal of 1–256 bytes".into(),
+        ));
+    }
+    let path = resolve_path(root, relative)?;
+    let metadata =
+        std::fs::metadata(&path).map_err(|_| Error::Invalid("file does not exist".into()))?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Err(Error::Invalid(
+            "only regular files up to 256 KiB can be searched".into(),
+        ));
+    }
+    let mut content = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_string(&mut content))
+        .map_err(|_| Error::Invalid("file cannot be read as UTF-8 text".into()))?;
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(Error::Invalid("file exceeds 256 KiB".into()));
+    }
+    let mut lines = Vec::new();
+    for (index, line) in content.lines().enumerate() {
+        if line.contains(query) {
+            lines.push(index + 1);
+            if lines.len() > MAX_MATCHES {
+                break;
+            }
+        }
+    }
+    let truncated = lines.len() > MAX_MATCHES;
+    lines.truncate(MAX_MATCHES);
+    Ok(json!({ "path": relative, "lines": lines, "truncated": truncated }))
+}
+
 pub fn fs_write(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     let relative = text_arg(arguments, "path")?;
     let content = text_arg(arguments, "content")?;
@@ -718,6 +770,31 @@ mod tests {
             fs_read(&root, &args(json!({"path": "public"}))).unwrap()["content"],
             json!("public")
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn file_search_returns_bounded_literal_line_numbers() {
+        let root = workspace();
+        std::fs::write(root.join("notes.txt"), "other\nmatch [a]\nMatch [a]\nmatch [a]\n").unwrap();
+        let input = |query: &str| args(json!({"path": "notes.txt", "query": query}));
+        let found = fs_search(&root, &input("match [a]")).unwrap();
+        assert_eq!(found["lines"], json!([2, 4]));
+        assert_eq!(found["truncated"], json!(false));
+        assert_eq!(fs_search(&root, &input("absent")).unwrap()["lines"], json!([]));
+        for query in ["", "two\nlines", "\0"] {
+            assert!(fs_search(&root, &input(query)).is_err());
+        }
+        assert!(fs_search(&root, &input(&"a".repeat(257))).is_err());
+        std::fs::write(root.join("notes.txt"), "match\n".repeat(101)).unwrap();
+        let found = fs_search(&root, &input("match")).unwrap();
+        assert_eq!(found["lines"].as_array().unwrap().len(), 100);
+        assert_eq!(found["truncated"], json!(true));
+        std::fs::write(root.join("notes.txt"), vec![b'a'; MAX_FILE_BYTES as usize + 1]).unwrap();
+        assert!(fs_search(&root, &input("a")).is_err());
+        std::fs::write(root.join("notes.txt"), [0xff]).unwrap();
+        assert!(fs_search(&root, &input("a")).is_err());
+        assert!(fs_search(&root, &args(json!({"path": "../outside", "query": "a"}))).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

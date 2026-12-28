@@ -172,6 +172,7 @@ async fn file_tool(
             let value = match tool.as_str() {
                 "fs_list" => agent_tools::fs_list(root, &arguments)?,
                 "fs_read" => agent_tools::fs_read(root, &arguments)?,
+                "fs_search" => agent_tools::fs_search(root, &arguments)?,
                 _ => {
                     if sandboxed && sandbox::measure(&session).1 {
                         return Err(Error::Invalid(OVER_ALLOWANCE.into()));
@@ -500,7 +501,7 @@ async fn execute(
         "todo_list" if arguments.is_empty() => Ok(todo.read()),
         "todo_list" => Err(Error::Invalid("todo_list does not accept arguments".into())),
         "todo_write" => todo.replace(arguments),
-        "fs_list" | "fs_read" | "fs_write" => {
+        "fs_list" | "fs_read" | "fs_search" | "fs_write" => {
             file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
         "shell_run" => shell_tool(store, context, arguments).await,
