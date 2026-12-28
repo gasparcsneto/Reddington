@@ -453,7 +453,7 @@ fn arithmetic(value: &Value, args: &[Value], name: &str) -> Option<Value> {
             "minus" => left.checked_sub(right),
             "times" => left.checked_mul(right),
             "modulo" => left.checked_rem_euclid(right),
-            "divided_by" if right == 0 => None,
+            "divided_by" if left.checked_rem(right).is_none() => None,
             "divided_by" if left.checked_rem(right) == Some(0) => left.checked_div(right),
             "divided_by" => return number(left as f64 / right as f64),
             _ => None,
@@ -1210,6 +1210,13 @@ mod tests {
         assert_eq!(run(json!(i64::MAX), "plus: 1"), None);
         assert_eq!(run(json!(i64::MAX), "times: 2"), None);
         assert_eq!(run(json!(i64::MIN), "abs"), None);
+        assert_eq!(run(json!(i64::MIN), "divided_by: -1"), None);
+        assert_eq!(
+            run(json!(i64::MIN), "divided_by: 1"),
+            Some(json!(i64::MIN))
+        );
+        let (_, division) = split("input.a | divided_by: input.b").unwrap().unwrap();
+        assert!(apply_with(json!(i64::MIN), &division, |_| Some(json!(-1))).is_none());
         assert_eq!(run(json!(1e308), "times: 10"), None);
     }
 
