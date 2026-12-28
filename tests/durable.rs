@@ -1386,6 +1386,102 @@ fn a_wait_that_ended_by_itself_or_was_cancelled_is_not_ended_by_a_call() {
     assert!(!tick(&mut db, &PureExecutor, "w1", || 60_010).unwrap());
 }
 
+/// The worker is late: the wait's time has come and nothing has ended it yet.
+/// The time wins. A call at that instant or after it changes nothing, and
+/// the wait ends by its time as if the call had never been made.
+#[test]
+fn a_call_at_or_after_the_waits_time_is_refused_and_the_time_ends_it() {
+    for late in [60_010, 60_011, 90_000] {
+        let path = Database::new();
+        let mut db = path.open();
+        let run = held_at_a_wait(&mut db);
+        let before = db.run(run).unwrap();
+        let events_before = db.events(run, 0, 100).unwrap().len();
+
+        // No tick in between: the timer is still pending when the call comes.
+        let refused = db.resume_wait(run, "pause", Some(json!({"late": true})), late);
+        match refused {
+            Err(Error::Conflict(reason)) => assert_eq!(
+                reason,
+                "this wait's time has come: it carries on by itself, and a call no longer ends it"
+            ),
+            other => panic!("a call at {late} was not refused: {other:?}"),
+        }
+        // Nothing changed: the step still sleeps on its pending timer.
+        let view = db.run(run).unwrap();
+        let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+        assert_eq!(
+            (view.state.as_str(), pause.state.as_str()),
+            ("running", "sleeping")
+        );
+        assert_eq!(pause.timer_state.as_deref(), Some("pending"));
+        assert_eq!(pause.output, None);
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            serde_json::to_value(&before).unwrap()
+        );
+        assert_eq!(db.events(run, 0, 100).unwrap().len(), events_before);
+        // A second late call is refused the same way.
+        assert!(matches!(
+            db.resume_wait(run, "pause", None, late),
+            Err(Error::Conflict(_))
+        ));
+
+        // The worker comes back: the wait ends by its time, once.
+        assert!(tick(&mut db, &PureExecutor, "w1", || late + 1).unwrap());
+        assert!(!tick(&mut db, &PureExecutor, "w1", || late + 2).unwrap());
+        let view = db.run(run).unwrap();
+        assert_eq!(view.state, "succeeded");
+        let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+        assert_eq!(pause.timer_state.as_deref(), Some("resumed"));
+        assert!(pause.output.as_ref().unwrap().get("resumed").is_none());
+        assert_eq!(view.output["after"]["went_on"], json!(true));
+        assert!(view.output["after"].get("resumed").is_none());
+        assert_eq!(
+            kinds_of(&db, run, "pause"),
+            [
+                "step.claimed",
+                "step.wait_armed",
+                "step.wait_elapsed",
+                "step.succeeded"
+            ]
+        );
+        assert_eq!(
+            kinds_of(&db, run, "after"),
+            ["step.claimed", "step.succeeded"]
+        );
+        // And a call after that is refused as for any wait that is over.
+        assert!(matches!(
+            db.resume_wait(run, "pause", Some(json!({"late": true})), late + 3),
+            Err(Error::Conflict(_))
+        ));
+    }
+
+    // A millisecond before its time, the call still ends it.
+    let path = Database::new();
+    let mut db = path.open();
+    let run = held_at_a_wait(&mut db);
+    let view = db
+        .resume_wait(run, "pause", Some(json!({"just": "in time"})), 60_009)
+        .unwrap();
+    let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+    assert_eq!(
+        pause.output.as_ref().unwrap()["resumed"],
+        json!({"by": "call", "at_ms": 60_009, "body": {"just": "in time"}})
+    );
+    assert!(tick(&mut db, &PureExecutor, "w1", || 60_010).unwrap());
+    assert!(!tick(&mut db, &PureExecutor, "w1", || 60_011).unwrap());
+    assert_eq!(
+        kinds_of(&db, run, "pause"),
+        [
+            "step.claimed",
+            "step.wait_armed",
+            "step.wait_resumed",
+            "step.succeeded"
+        ]
+    );
+}
+
 #[test]
 fn what_a_call_hands_a_wait_is_kept_without_secrets() {
     let path = Database::new();

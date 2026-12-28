@@ -8,6 +8,9 @@ pub(crate) const SCHEMA_VERSION: i64 = 23;
 pub(crate) const MAX_DURATION_MS: i64 = 86_400_000;
 const MAX_UTC_MS: i64 = 253_402_300_799_999;
 const RESUME_BATCH: u32 = 32;
+/// What a call is told when it comes at or after the wait's own time.
+const WAIT_TIME_HAS_COME: &str =
+    "this wait's time has come: it carries on by itself, and a call no longer ends it";
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE workflow_wait_timers (
@@ -123,6 +126,13 @@ impl SqliteStore {
     /// which its time ending would let it go on. Anything else is a
     /// conflict and changes nothing, so a second call for the same wait
     /// does not run what follows twice.
+    ///
+    /// The wait's own time comes first. A call is taken while `now` is
+    /// before the wait's time and refused from that instant on, which is
+    /// exactly where `resume_due` begins to take the wait (`wake_ms <= now`):
+    /// at no instant can both end it. A wait whose time has come while no
+    /// worker was there to end it stays as it is until one comes, and then
+    /// ends by its time, without `resumed`.
     pub fn resume_wait(
         &mut self,
         run: i64,
@@ -158,6 +168,12 @@ impl SqliteStore {
                 "this step is not waiting, or its run is not running".into(),
             ));
         };
+        // The wait's own time wins. From that instant on the wait ends by
+        // itself, also when no worker has come round to it yet: a call that
+        // arrives late changes nothing and hands nothing on.
+        if now >= wake_ms {
+            return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));
+        }
         let mut output: Payload = decode(&input)?;
         output.insert(
             "resumed".into(),
