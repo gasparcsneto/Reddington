@@ -1107,32 +1107,45 @@ impl ExecutionQueue for SqliteStore {
         // A run at one of its ceilings gets no further step. Tokens and cost
         // stop only steps that call models; the step and time ceilings stop any step.
         let limits = crate::run_limits::effective(&workflow);
-        let budget = if limits.is_empty() {
-            crate::run_limits::Budget::default()
+        let calls_models = crate::run_token_relay::streams(node.kind);
+        // The workspace's monthly limit, where it is set to stop model calls:
+        // once the month's spend has reached it, a step that calls models is
+        // not handed out. Steps that spend nothing still run.
+        let month_left = if calls_models {
+            crate::studio_budget::month_left(&tx, &workflow_id, now)?
         } else {
-            let spent = crate::run_limits::spent(&tx, run_id)?;
-            let stop = if crate::run_limits::overdue(&limits, created_ms, now) {
+            None
+        };
+        let spent = if limits.is_empty() {
+            None
+        } else {
+            Some(crate::run_limits::spent(&tx, run_id)?)
+        };
+        let stop = match &spent {
+            Some(_) if crate::run_limits::overdue(&limits, created_ms, now) => {
                 Some(crate::run_limits::LimitKind::Time)
-            } else {
-                crate::run_limits::stops_claim(
-                    &limits,
-                    &spent,
-                    crate::run_token_relay::streams(node.kind),
-                )
-            };
-            if let Some(kind) = stop {
-                stop_at_limit(&tx, run_id, &node_id, kind, now)?;
-                tx.commit()?;
-                self.refresh_delegation_traces(run_id, now)?;
-                let _ = self.refresh_routine_history(now);
-                let _ = self.capture_run_failure(run_id, now);
-                return Ok(None);
             }
-            crate::run_limits::Budget {
-                limits,
-                tokens: spent.tokens,
-                cost_usd: spent.cost_usd,
-            }
+            Some(spent) => crate::run_limits::stops_claim(&limits, spent, calls_models),
+            None => None,
+        }
+        .or_else(|| {
+            month_left
+                .filter(|left| *left <= 0.0)
+                .map(|_| crate::run_limits::LimitKind::MonthBudget)
+        });
+        if let Some(kind) = stop {
+            stop_at_limit(&tx, run_id, &node_id, kind, now)?;
+            tx.commit()?;
+            self.refresh_delegation_traces(run_id, now)?;
+            let _ = self.refresh_routine_history(now);
+            let _ = self.capture_run_failure(run_id, now);
+            return Ok(None);
+        }
+        let budget = crate::run_limits::Budget {
+            limits,
+            tokens: spent.map_or(0, |spent| spent.tokens),
+            cost_usd: spent.map_or(0.0, |spent| spent.cost_usd),
+            month_left_usd: month_left,
         };
         let input: String = if node.kind == NodeKind::Join {
             "{}".into()

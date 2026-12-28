@@ -315,6 +315,26 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Limits of the monthly limit that stops model calls (Phase 162)
+- It holds workflow steps only. The direct chat, the Arena, the side chat,
+  the workflow generator and harness sessions call models without being
+  counted or stopped by it.
+- It is not exact. Cost is an estimate (four characters a token, the price
+  typed into the provider), and steps that run at the same time do not see
+  each other's spend until they end: the month can close above the limit.
+- No paid provider was called in the tests. A provider that charges must be
+  reached over https, so the smoke writes the month's spend into the
+  ledger and checks that steps are refused; the refusal between two calls
+  of one step is covered by Rust tests only.
+- A month is the calendar month in UTC, by the start of the run. There is
+  no other period, no limit per workflow or per person, and no count of
+  executions.
+- A run stopped by the limit is a dead letter like any failed run; nothing
+  queues it for the next month.
+- The check is one query over the month's spend rows when a model step is
+  handed out in a workspace with an enforced limit. It was not timed on a
+  large ledger.
+
 ### Limits of the export, import and audit commands (Phase 161)
 - Workflows only. Variables, credential profiles, data tables, prompts and
   skills travel in a workspace bundle or a package from the Studio, not

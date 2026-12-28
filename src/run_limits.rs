@@ -126,6 +126,8 @@ pub enum LimitKind {
     Cost,
     Steps,
     Time,
+    /// Not a ceiling of the run: its workspace's enforced monthly limit.
+    MonthBudget,
 }
 
 impl LimitKind {
@@ -136,13 +138,20 @@ impl LimitKind {
             Self::Cost => "run_limit_cost",
             Self::Steps => "run_limit_steps",
             Self::Time => "run_limit_time",
+            Self::MonthBudget => "run_limit_month_budget",
         }
     }
 
     pub fn from_code(code: &str) -> Option<Self> {
-        [Self::Tokens, Self::Cost, Self::Steps, Self::Time]
-            .into_iter()
-            .find(|kind| kind.code() == code)
+        [
+            Self::Tokens,
+            Self::Cost,
+            Self::Steps,
+            Self::Time,
+            Self::MonthBudget,
+        ]
+        .into_iter()
+        .find(|kind| kind.code() == code)
     }
 
     fn tag(self) -> u8 {
@@ -151,6 +160,7 @@ impl LimitKind {
             Self::Cost => 2,
             Self::Steps => 3,
             Self::Time => 4,
+            Self::MonthBudget => 5,
         }
     }
 
@@ -160,6 +170,7 @@ impl LimitKind {
             2 => Some(Self::Cost),
             3 => Some(Self::Steps),
             4 => Some(Self::Time),
+            5 => Some(Self::MonthBudget),
             _ => None,
         }
     }
@@ -172,6 +183,9 @@ pub struct Budget {
     pub limits: RunLimits,
     pub tokens: u64,
     pub cost_usd: f64,
+    /// What the workspace's enforced monthly limit still allowed when the
+    /// step was handed out; `None` when no limit stops anything.
+    pub month_left_usd: Option<f64>,
 }
 
 /// What one attempt of a step spent on model calls.
@@ -223,8 +237,13 @@ impl Meter {
             .saturating_add(self.completion_tokens.load(Ordering::Relaxed))
     }
 
+    /// What this attempt's own calls have cost so far.
+    fn own_cost_usd(&self) -> f64 {
+        self.micro_usd.load(Ordering::Relaxed) as f64 / MICRO
+    }
+
     fn cost_usd(&self) -> f64 {
-        self.budget.cost_usd + self.micro_usd.load(Ordering::Relaxed) as f64 / MICRO
+        self.budget.cost_usd + self.own_cost_usd()
     }
 
     /// Whether a call sending `prompt` may start. A refusal is remembered:
@@ -243,6 +262,13 @@ impl Meter {
             .is_some_and(|max| self.cost_usd() >= max)
         {
             Some(LimitKind::Cost)
+        } else if self
+            .budget
+            .month_left_usd
+            .is_some_and(|left| self.own_cost_usd() >= left)
+        {
+            // What this attempt has spent used up what the month had left.
+            Some(LimitKind::MonthBudget)
         } else {
             None
         };
@@ -800,6 +826,7 @@ mod tests {
             },
             tokens: 10,
             cost_usd: 0.0,
+            month_left_usd: None,
         };
         let meter = Meter::new(1, "agent", 1, budget);
         let cloud = provider(Locality::Cloud);
@@ -826,6 +853,7 @@ mod tests {
             },
             tokens: 0,
             cost_usd: 0.0,
+            month_left_usd: None,
         };
         let prompt = "x".repeat(40);
         let reply = "y".repeat(40);
@@ -842,6 +870,63 @@ mod tests {
         cloud.charge(&provider(Locality::Cloud), &prompt, &reply);
         assert!((cloud.spend().cost_usd - 0.00006).abs() < 1e-9);
         assert_eq!(cloud.admit(&prompt), Err(LimitKind::Cost));
+    }
+
+    #[test]
+    fn what_the_month_had_left_stops_the_call_after_it_is_spent() {
+        let prompt = "x".repeat(40);
+        let reply = "y".repeat(40);
+        // 10 prompt tokens at $2 and 10 completion tokens at $4 a million: $0.00006 a call.
+        let budget = Budget {
+            month_left_usd: Some(0.0001),
+            ..Budget::default()
+        };
+        let cloud = Meter::new(1, "llm", 1, budget);
+        assert_eq!(cloud.admit(&prompt), Ok(()));
+        cloud.charge(&provider(Locality::Cloud), &prompt, &reply);
+        // $0.00006 spent of the $0.0001 that was left: one more call may start.
+        assert_eq!(cloud.admit(&prompt), Ok(()));
+        cloud.charge(&provider(Locality::Cloud), &prompt, &reply);
+        assert_eq!(cloud.admit(&prompt), Err(LimitKind::MonthBudget));
+        let spend = cloud.spend();
+        assert_eq!(
+            (spend.calls, spend.refused),
+            (2, Some(LimitKind::MonthBudget))
+        );
+        assert_eq!(LimitKind::MonthBudget.code(), "run_limit_month_budget");
+        assert_eq!(
+            LimitKind::from_code("run_limit_month_budget"),
+            Some(LimitKind::MonthBudget)
+        );
+
+        // Calls that cost nothing are not stopped by what the month has left.
+        let local = Meter::new(1, "llm", 1, budget);
+        for _ in 0..5 {
+            assert_eq!(local.admit(&prompt), Ok(()));
+            local.charge(&provider(Locality::Local), &prompt, &reply);
+        }
+        // Without an enforced limit nothing is held against the month.
+        let free = Meter::new(1, "llm", 1, Budget::default());
+        for _ in 0..5 {
+            assert_eq!(free.admit(&prompt), Ok(()));
+            free.charge(&provider(Locality::Cloud), &prompt, &reply);
+        }
+        // A run ceiling that is reached first names itself.
+        let both = Meter::new(
+            1,
+            "llm",
+            1,
+            Budget {
+                limits: RunLimits {
+                    max_cost_usd: Some(0.00005),
+                    ..RunLimits::default()
+                },
+                month_left_usd: Some(0.00005),
+                ..Budget::default()
+            },
+        );
+        both.charge(&provider(Locality::Cloud), &prompt, &reply);
+        assert_eq!(both.admit(&prompt), Err(LimitKind::Cost));
     }
 
     #[test]

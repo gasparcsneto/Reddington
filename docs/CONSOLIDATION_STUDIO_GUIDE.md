@@ -825,6 +825,26 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 162: a monthly limit that stops model calls
+
+`src/studio_budget.rs` (`month_left`, `month_metered_cost`), `src/run_limits.rs` (`LimitKind::MonthBudget`), and the step claim in `src/sqlite.rs`.
+
+```bash
+curl -s -X PUT "$BASE/api/workspaces/default/budget" -H 'Content-Type: application/json' \
+  -d '{"monthly_limit_usd": 25, "warn_at_pct": 80, "enforce": true}'
+curl -s "$BASE/api/analytics/costs?workspace_id=default"   # month_metered_cost_usd, budget_blocked
+```
+
+| Setting | What happens at the limit |
+| --- | --- |
+| `enforce` absent or `false` | Nothing is stopped; the status says `exceeded` (as before) |
+| `enforce: true`, limit above zero | A step that calls models is not started: failure `run_limit_month_budget`, the run ends as a dead letter (and is in the dead-letter queue, from where it can be replayed once the limit is raised or the month has turned) |
+| `enforce: true`, limit `0` | No limit |
+
+What is counted: every model call a step of the workspace's workflows made that reached a provider, at that provider's price per million tokens, tokens estimated at four characters each, for runs started in the current calendar month (UTC). Local providers cost nothing. The older figure "this month" on the same panel is estimated once per step from its output and can differ; `month_metered_cost_usd` is the one the limit is held against, and with `enforce` on the status (`ok`, `warn`, `exceeded`) and the bar follow it too.
+
+The limit is looked at when a step is handed out, and again before each further call of the same step against what that step itself has spent. Steps running at the same time do not see each other's spend until they end, so the month can end above the limit by what those steps spent.
+
 ## Phase 161: workflows as files and the audit log, from a shell
 
 `src/admin_cli.rs`. The three commands open the SQLite file named by `REDDINGTON_DB` (or the data directory), as `reddington run` does, and work with or without a server on the same file. They print JSON on standard output; errors go to standard error.

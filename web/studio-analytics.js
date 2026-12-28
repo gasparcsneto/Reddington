@@ -113,7 +113,11 @@ export function studioAnalytics({ request, scoped = path => path, onInspectRun }
     const costs = state.costs
     if (!costs) return
     if (budgetStatus) {
-      budgetStatus.textContent = `Spend ${money(costs.estimated_cost_usd)} (this month ${money(costs.month_cost_usd ?? 0)}) · ${costs.total_tokens ?? 0} tokens · local $0 runs ${costs.local_zero_cost_runs ?? 0} · budget ${costs.budget_status ?? 'ok'}`
+      // With a limit that stops calls, say what it is held against and whether it holds now.
+      const held = costs.budget?.enforce
+        ? ` · metered this month ${money(costs.month_metered_cost_usd ?? 0)}${costs.budget_blocked ? ' · model calls stopped until the limit is raised or the month ends' : ''}`
+        : ''
+      budgetStatus.textContent = `Spend ${money(costs.estimated_cost_usd)} (this month ${money(costs.month_cost_usd ?? 0)}) · ${costs.total_tokens ?? 0} tokens · local $0 runs ${costs.local_zero_cost_runs ?? 0} · budget ${costs.budget_status ?? 'ok'}${held}`
       budgetStatus.dataset.status = costs.budget_status ?? 'ok'
     }
     if (budgetFill) {
@@ -125,6 +129,8 @@ export function studioAnalytics({ request, scoped = path => path, onInspectRun }
     const warn = document.getElementById('analytics-budget-warn')
     if (limit) limit.value = costs.budget?.monthly_limit_usd ?? 0
     if (warn) warn.value = costs.budget?.warn_at_pct ?? 80
+    const enforce = document.getElementById('analytics-budget-enforce')
+    if (enforce) enforce.checked = costs.budget?.enforce === true
     if (!costBreakdown) return
     costBreakdown.replaceChildren()
     const rows = [
@@ -169,6 +175,7 @@ export function studioAnalytics({ request, scoped = path => path, onInspectRun }
       await request(`/api/workspaces/${encodeURIComponent(workspaceId)}/budget`, {
         monthly_limit_usd: Number(document.getElementById('analytics-budget-limit')?.value || 0),
         warn_at_pct: Number(document.getElementById('analytics-budget-warn')?.value || 80),
+        enforce: document.getElementById('analytics-budget-enforce')?.checked === true,
       }, 'PUT')
       await refresh()
     } catch (error) {

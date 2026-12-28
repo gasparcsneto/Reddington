@@ -201,6 +201,7 @@ jobs:
           python3 tests/studio_phase159_workspace_or_none_smoke.py
           python3 tests/studio_phase160_run_history_filters_smoke.py
           python3 tests/studio_phase161_cli_export_import_smoke.py
+          python3 tests/studio_phase162_month_budget_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

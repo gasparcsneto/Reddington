@@ -149,7 +149,10 @@ class Phase63ContractTests(unittest.TestCase):
         self.assertIn("let calls_model = crate::run_token_relay::streams(node.kind);", resilience)
         self.assertIn("finished_ms=COALESCE(workflow_node_telemetry.finished_ms, excluded.finished_ms)", resilience)
         budget = read("src/studio_budget.rs")
-        self.assertIn("month_cost_usd >= budget.monthly_limit_usd", budget)
+        # The limit is compared with a month's figure (since Phase 162 the metered one when the limit stops calls).
+        self.assertIn("let held_against = if budget.enforce {\n            month_metered_cost_usd\n        } else {\n            month_cost_usd\n        };", budget)
+        self.assertIn("held_against >= budget.monthly_limit_usd", budget)
+        self.assertIn("month_metered_cost(&self.connection, &workspace_id, month_start)?", budget)
         self.assertIn("pub fn month_start_ms(now_ms: i64) -> i64", read("src/datetime.rs"))
 
     def test_the_smoke_is_wired_into_ci(self):
