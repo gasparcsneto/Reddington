@@ -1087,27 +1087,19 @@ pub async fn shell_run(
     let stdout = running
         .stdout
         .take()
-        .map(|pipe| tokio::spawn(keep_tail(pipe)));
+        .map(|pipe| TailTask(tokio::spawn(keep_tail(pipe))));
     let stderr = running
         .stderr
         .take()
-        .map(|pipe| tokio::spawn(keep_tail(pipe)));
+        .map(|pipe| TailTask(tokio::spawn(keep_tail(pipe))));
     let ended = tokio::time::timeout(Duration::from_secs(timeout_s), running.wait()).await;
     if ended.is_err() {
         let _ = running.kill().await;
     }
-    let collect = |task: Option<tokio::task::JoinHandle<Vec<u8>>>| async move {
-        match task {
-            // What the command left running may hold the pipe open: do not wait for it.
-            Some(task) => tokio::time::timeout(Duration::from_secs(2), task)
-                .await
-                .ok()
-                .and_then(|joined| joined.ok())
-                .unwrap_or_default(),
-            None => Vec::new(),
-        }
-    };
-    let (stdout, stderr) = (collect(stdout).await, collect(stderr).await);
+    // Collect both streams concurrently. If a descendant holds a pipe open,
+    // stop and join its reader instead of detaching it by dropping JoinHandle.
+    let grace = Duration::from_secs(2);
+    let (stdout, stderr) = tokio::join!(collect_tail(stdout, grace), collect_tail(stderr, grace));
     match ended {
         Ok(Ok(status)) => Ok(json!({
             "exit_code": status.code(),
@@ -1119,6 +1111,30 @@ pub async fn shell_run(
         Err(_) => Err(Error::Invalid(format!(
             "shell command timed out after {timeout_s}s"
         ))),
+    }
+}
+
+/// The command owns its readers even if the surrounding future is cancelled.
+struct TailTask(tokio::task::JoinHandle<Vec<u8>>);
+
+impl Drop for TailTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn collect_tail(task: Option<TailTask>, grace: Duration) -> Vec<u8> {
+    let Some(mut task) = task else {
+        return Vec::new();
+    };
+    match tokio::time::timeout(grace, &mut task.0).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => Vec::new(),
+        Err(_) => {
+            task.0.abort();
+            let _ = (&mut task.0).await;
+            Vec::new()
+        }
     }
 }
 
@@ -1560,6 +1576,47 @@ mod tests {
         assert_eq!(transcript("Do it", &[]), "Do it");
         let big = json!("x".repeat(MAX_RESULT_CHARS * 2));
         assert_eq!(clip(&big)["truncated"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn abandoned_shell_readers_are_stopped() {
+        // Holding the writer open reproduces a pipe inherited by a descendant.
+        let (reader, mut writer) = tokio::io::duplex(128);
+        let task = TailTask(tokio::spawn(keep_tail(reader)));
+        use tokio::io::AsyncWriteExt;
+        writer.write_all(b"partial").await.unwrap();
+        assert!(
+            collect_tail(Some(task), Duration::from_millis(20))
+                .await
+                .is_empty()
+        );
+        // After collection the read half is actually closed, not detached.
+        assert!(writer.write_all(b"further").await.is_err());
+
+        let (reader, mut writer) = tokio::io::duplex(128);
+        let task = TailTask(tokio::spawn(keep_tail(reader)));
+        let collection = tokio::spawn(collect_tail(Some(task), Duration::from_secs(60)));
+        collection.abort();
+        let _ = collection.await;
+        // Cancellation aborts the inner task as well; allow it to be scheduled.
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if writer.write_all(&[0; 128]).await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("cancelled collection left its reader alive");
+
+        let (reader, mut writer) = tokio::io::duplex(128);
+        let task = TailTask(tokio::spawn(keep_tail(reader)));
+        writer.write_all(b"complete").await.unwrap();
+        drop(writer);
+        assert_eq!(
+            collect_tail(Some(task), Duration::from_secs(1)).await,
+            b"complete".to_vec()
+        );
     }
 
     #[tokio::test]
