@@ -4,8 +4,8 @@
 //! takes the value on its left and, after a colon, fixed arguments:
 //! `{{input.total | times: 1.2 | round: 2}}`. Binary arithmetic also accepts a
 //! numeric input field, e.g. `{{input.price | times: input.quantity}}`.
-//! The conditional accepts scalar input fields; replace, split and join accept
-//! exact text input fields as arguments.
+//! The conditional, default and integer-sized filters accept scalar input
+//! fields; replace, split and join accept exact text input fields as arguments.
 //! Everything here is plain deterministic code over supplied JSON values:
 //! no evaluation of user code, no external access, and bounded work/output.
 //!
@@ -37,7 +37,7 @@ pub enum Argument {
     Literal(Value),
     /// Path within the current input. Only binary arithmetic accepts it.
     NumericInput(String),
-    /// Exact scalar input value, accepted only by the conditional.
+    /// Exact scalar input value; each accepting function validates its type.
     ScalarInput(String),
     /// Exact bounded string input, accepted by replace, split and join.
     TextInput(String),
@@ -86,13 +86,13 @@ pub const CATALOG: [Described; 35] = [
         name: "truncate",
         group: "Text",
         usage: "truncate: 80",
-        about: "At most that many characters",
+        about: "At most that many characters; count may be an integer input.path",
     },
     Described {
         name: "slice",
         group: "Text",
         usage: "slice: 0, 10",
-        about: "Part of a text or list: start, then how many (a negative start counts from the end)",
+        about: "Part of a text or list: start, then count; either may be an integer input.path (negative start counts from the end)",
     },
     Described {
         name: "split",
@@ -116,7 +116,7 @@ pub const CATALOG: [Described; 35] = [
         name: "default",
         group: "Text",
         usage: "default: \"n/a\"",
-        about: "The given value when the field is missing or empty",
+        about: "The given value when missing or empty; a scalar input.path is also accepted",
     },
     Described {
         name: "if_equal",
@@ -224,7 +224,7 @@ pub const CATALOG: [Described; 35] = [
         name: "round",
         group: "Number",
         usage: "round: 2",
-        about: "Rounded to that many decimal places (none: a whole number)",
+        about: "Rounded to that many decimal places (none: a whole number); count may be an integer input.path",
     },
     Described {
         name: "floor",
@@ -335,12 +335,16 @@ fn binary_arithmetic(name: &str) -> bool {
     matches!(name, "plus" | "minus" | "times" | "divided_by" | "modulo")
 }
 
+fn scalar_operands(name: &str) -> bool {
+    matches!(name, "if_equal" | "default" | "truncate" | "slice" | "round")
+}
+
 fn text_operands(name: &str) -> bool {
     matches!(name, "replace" | "split" | "join")
 }
 
 fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
-    if (binary_arithmetic(name) || name == "if_equal" || text_operands(name))
+    if (binary_arithmetic(name) || scalar_operands(name) || text_operands(name))
         && let Some(path) = text.trim().strip_prefix("input.")
         && path.len() <= 256
         && path.split('.').all(|part| {
@@ -352,7 +356,7 @@ fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
     {
         return Some(if binary_arithmetic(name) {
             Argument::NumericInput(path.to_owned())
-        } else if name == "if_equal" {
+        } else if scalar_operands(name) {
             Argument::ScalarInput(path.to_owned())
         } else {
             Argument::TextInput(path.to_owned())
@@ -730,7 +734,7 @@ pub fn apply_with(
                     float_of(&number)?;
                     Some(number)
                 }
-                Argument::ScalarInput(path) if current.name == "if_equal" => {
+                Argument::ScalarInput(path) if scalar_operands(&current.name) => {
                     if path
                         .split('.')
                         .any(crate::workspace_vars::looks_like_secret_key)
@@ -738,6 +742,11 @@ pub fn apply_with(
                         return None;
                     }
                     let value = lookup(path)?;
+                    if current.name == "default"
+                        && value.as_str().is_some_and(|text| text.len() > MAX_TEXT)
+                    {
+                        return None;
+                    }
                     (!value.is_array() && !value.is_object()).then_some(value)
                 }
                 Argument::TextInput(path) if text_operands(&current.name) => {
@@ -933,6 +942,52 @@ mod tests {
         assert!(apply_with(json!(3), &zero, |_| Some(json!(0))).is_none());
         let (_, overflow) = split("input.a | plus: input.b").unwrap().unwrap();
         assert!(apply_with(json!(i64::MAX), &overflow, |_| Some(json!(1))).is_none());
+    }
+
+    #[test]
+    fn scalar_fallback_and_integer_sized_arguments_read_input_once() {
+        fn field(value: Value, functions: &str, argument: Value) -> Option<Value> {
+            let token = format!("input.x | {functions}");
+            let (_, calls) = split(&token)?.ok()?;
+            apply_with(value, &calls, |_| Some(argument.clone()))
+        }
+        assert_eq!(
+            field(json!(""), "default: input.x", json!("{{input.other}}")),
+            Some(json!("{{input.other}}"))
+        );
+        assert_eq!(
+            field(Value::Null, "default: input.x", json!(false)),
+            Some(json!(false))
+        );
+        assert_eq!(
+            field(json!("present"), "default: input.x", json!(2)),
+            Some(json!("present"))
+        );
+        assert_eq!(
+            field(json!("ação"), "truncate: input.x", json!(3)),
+            Some(json!("açã"))
+        );
+        assert_eq!(
+            field(json!([1, 2, 3]), "slice: input.x, 1", json!(-2)),
+            Some(json!([2]))
+        );
+        assert_eq!(
+            field(json!(12.375), "round: input.x", json!(2)),
+            Some(json!(12.38))
+        );
+        for argument in [json!("2"), json!(2.0), json!(false), Value::Null] {
+            assert!(field(json!(12.375), "round: input.x", argument).is_none());
+        }
+        assert!(field(json!("abc"), "truncate: input.x", json!(-1)).is_none());
+        assert!(field(json!(""), "default: input.x", json!([1])).is_none());
+        assert!(field(json!(""), "default: input.x", json!("x".repeat(MAX_TEXT + 1))).is_none());
+        let (_, calls) = split("input.x | default: input.auth.password")
+            .unwrap()
+            .unwrap();
+        assert!(apply_with(Value::Null, &calls, |_| panic!("must not read")).is_none());
+        let (_, missing) = split("input.x | default: input.absent").unwrap().unwrap();
+        assert!(apply_with(json!("present"), &missing, |_| None).is_none());
+        assert_eq!(run(json!(""), "default: 'input.x'"), Some(json!("input.x")));
     }
 
     #[test]
