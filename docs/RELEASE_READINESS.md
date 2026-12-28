@@ -1059,3 +1059,5 @@ Phase 149: router and crew runtime prompt templates use run-local expressions, w
 Phase 156-R: graph agent and compare runtime templates use only their executing run; received text and pre-rendered comparison prompts are not scanned again as templates. Explicit previews retain their separate historical scope for configured templates. No previous data is rewritten.
 
 Phase 157-R: actual data-table claims render record templates and filters using the executing run rather than historical node outputs. Editor test routes preserve their previous behavior; existing table rows are unchanged.
+
+Phase 158-R: claimed direct LLM nodes render configured prompts in the executing run only. Prompt-path and multimodal text stays literal instead of being interpolated as instructions. No rewrite of existing documents.

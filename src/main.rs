@@ -2965,11 +2965,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let node = claim.node.clone();
                 let input = claim.input.clone();
                 db(store.clone(), move |s| {
-                    let view = s.run(run_id)?;
-                    let mut request = reddington::workflow_model::prepare(s, &node, &input)?;
-                    request.prompt =
-                        s.interpolate_workflow_text(&view.workflow_id, &request.prompt, &input)?;
-                    Ok(request)
+                    reddington::workflow_model::prepare_run(s, &node, &input, run_id)
                 })
                 .await
             };
