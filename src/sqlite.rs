@@ -1367,6 +1367,7 @@ impl ExecutionQueue for SqliteStore {
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, clock())?;
         let _ = self.refresh_routine_history(clock());
+        let _ = self.settle_linked_replay_success(claim.run_id, clock());
         let _ = self.capture_open_failures(clock());
         Ok(())
     }
@@ -1450,6 +1451,7 @@ impl SqliteStore {
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, now)?;
         let _ = self.refresh_routine_history(now);
+        let _ = self.settle_linked_replay_success(claim.run_id, now);
         let _ = self.capture_run_failure(claim.run_id, now);
         Ok(())
     }
