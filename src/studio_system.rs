@@ -210,6 +210,12 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
             protection["relay"] = store.run_token_relay_health()?;
             protection["sandbox"] = crate::sandbox::snapshot();
             protection["sandbox"]["sessions"] = serde_json::json!(store.sandboxes(None)?.len());
+            // Files stored for a run that has not taken them yet, and
+            // calls with files whose bodies are in memory now.
+            protection["held_files"] = serde_json::json!({
+                "waiting_for_a_run": store.held_file_count()?,
+                "webhook_calls_in_memory": crate::webhook_files::Room::held(),
+            });
             protection
         },
         env: env_status(),

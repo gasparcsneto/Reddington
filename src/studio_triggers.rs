@@ -229,7 +229,14 @@ pub struct PreparedFire {
     pub response_mode: crate::webhook_response::ResponseMode,
     /// The workflow's `respond` steps, in document order.
     pub respond_nodes: Vec<String>,
+    /// Files stored for this fire and held by a receipt until its run is
+    /// queued: the call that queues the run lets the receipts go.
+    pub held_files: Vec<String>,
 }
+
+/// What a call is refused with when its webhook is not, after its body was
+/// read, what it was when the caller was let in.
+pub const WEBHOOK_CHANGED: &str = "the webhook changed while the call was being read";
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     add_column(
@@ -1080,6 +1087,38 @@ impl SqliteStore {
         self.prepare_webhook_call(path, method, headers, query, body, false)
     }
 
+    /// Whether the webhook at `path` is still what the caller was let into:
+    /// the same registration, for the same workflow and step, asking for
+    /// the same credential and options, with the workflow in the same
+    /// workspace. A body takes time to arrive, and the webhook can be
+    /// edited, moved or replaced meanwhile; a call is not handed to a
+    /// webhook its caller was not checked against.
+    pub fn webhook_still_admitted(
+        &self,
+        path: &str,
+        admitted: &TriggerRegistration,
+        options: &crate::webhook_options::WebhookOptions,
+        workspace_id: &str,
+    ) -> Result<()> {
+        let changed = || Error::Conflict(WEBHOOK_CHANGED.into());
+        let now = self
+            .trigger_registration_by_path(path)
+            .map_err(|_| changed())?;
+        let same = now.id == admitted.id
+            && now.workflow_id == admitted.workflow_id
+            && now.node_id == admitted.node_id
+            && now.trigger_type == admitted.trigger_type
+            && now.http_method == admitted.http_method
+            && now.auth_env_var == admitted.auth_env_var
+            && now.workspace_id == admitted.workspace_id
+            && self.webhook_options(&now).map_err(|_| changed())? == *options
+            && self
+                .workflow_workspace_id(&now.workflow_id)
+                .map_err(|_| changed())?
+                == workspace_id;
+        if same { Ok(()) } else { Err(changed()) }
+    }
+
     /// A test call an editor is listening for: prepared as a live call is,
     /// also while the trigger is paused.
     pub fn prepare_webhook_test_call(
@@ -1131,6 +1170,7 @@ impl SqliteStore {
             input,
             response_mode,
             respond_nodes,
+            held_files: Vec::new(),
         })
     }
 
@@ -1170,6 +1210,7 @@ impl SqliteStore {
             input,
             response_mode: Default::default(),
             respond_nodes: Vec::new(),
+            held_files: Vec::new(),
         })
     }
 

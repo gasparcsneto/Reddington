@@ -1,7 +1,8 @@
 //! Schema-14 HTTP request nodes with env-only auth and SSRF guards.
-use crate::model::{Error, Node, NodeKind, Payload, Result, valid_text};
+use crate::file_receipts::{Hold, Origin};
+use crate::model::{Claim, Error, Node, NodeKind, Payload, Result, valid_text};
 use crate::model_providers::{contains_secret_material, valid_env_name};
-use crate::ports::Failure;
+use crate::ports::{ExecutionQueue, Failure};
 use crate::sqlite::SqliteStore;
 use crate::workspace_vars::{interpolate, interpolate_value};
 use serde::{Deserialize, Serialize};
@@ -676,6 +677,9 @@ pub fn resolve_request(
             };
             let filled = ResponseFile { filename };
             filled.validate()?;
+            // A name the node asks for must be a file name before the
+            // request leaves, not only once a response has come back.
+            kept_name(filled.filename.as_deref(), None, "")?;
             Some(filled)
         }
         None => None,
@@ -1106,9 +1110,13 @@ impl SqliteStore {
         if parts.iter().all(|part| part.file.is_none()) {
             return Ok(());
         }
-        let workspace_id = self
-            .workflow_workspace_id(workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        // A workflow whose workspace cannot be read sends no file: none is
+        // looked for in another workspace instead.
+        let workspace_id = self.workflow_workspace_id(workflow_id).map_err(|_| {
+            Error::Invalid(format!(
+                "{PART_ERROR}: the workspace of the workflow could not be read"
+            ))
+        })?;
         let mut total = 0;
         for part in parts {
             let Some(file) = part.file.as_mut() else {
@@ -1193,19 +1201,106 @@ fn kept_name(wanted: Option<&str>, suggested: Option<&str>, url: &str) -> Result
 }
 
 impl SqliteStore {
-    /// Puts a response that was kept as a file into the File Vault of the
-    /// workflow's workspace, and says what it is there: its id, name, type,
-    /// size and SHA-256. Nothing of its content.
-    pub fn keep_response_file(
-        &mut self,
+    /// Where a response kept as a file will go: the workspace the workflow
+    /// is in as the request leaves. A workflow whose workspace cannot be
+    /// read keeps no file: nothing is put into another workspace instead.
+    pub fn response_file_workspace(
+        &self,
         workflow_id: &str,
         request: &PreparedHttp,
+    ) -> Result<Option<String>> {
+        if request.response_file.is_none() {
+            return Ok(None);
+        }
+        self.workflow_workspace_id(workflow_id)
+            .map(Some)
+            .map_err(|_| {
+                Error::Invalid(format!(
+                    "{FILE_ERROR}: the workspace of the workflow could not be read"
+                ))
+            })
+    }
+
+    /// Stores a response that was kept as a file and settles its step, in
+    /// one database call: the step must still be this worker's, the
+    /// workflow must still be in the workspace it was in as the request
+    /// left, and the file is taken back if the step cannot be finished.
+    pub fn settle_kept_response(
+        &mut self,
+        claim: &Claim,
+        request: &PreparedHttp,
         saved: &SavedBody,
+        workspace_id: Option<&str>,
+        response: HttpResponse,
+        now: i64,
+    ) -> Result<()> {
+        self.keep_response_then(claim, request, saved, workspace_id, now, |store, file| {
+            let output = apply_kept_response(claim.input.clone(), response, Some(file))?;
+            ExecutionQueue::finish(store, claim, &output, now)
+        })
+    }
+
+    /// The same, with what settles the step handed in. The file is stored
+    /// only for a step that is still leased to the worker; it is held by a
+    /// receipt until `settle` has succeeded, and deleted if it has not.
+    pub fn keep_response_then<T>(
+        &mut self,
+        claim: &Claim,
+        request: &PreparedHttp,
+        saved: &SavedBody,
+        workspace_id: Option<&str>,
+        now: i64,
+        settle: impl FnOnce(&mut Self, Value) -> Result<T>,
+    ) -> Result<T> {
+        let refused = |message: &str| Error::Invalid(format!("{FILE_ERROR}: {message}"));
+        crate::sqlite::valid_lease(&self.connection, claim, now)?;
+        let workflow_id = self.run(claim.run_id)?.workflow_id;
+        let workspace_id =
+            workspace_id.ok_or_else(|| refused("the request was prepared without a workspace"))?;
+        let current = self
+            .workflow_workspace_id(&workflow_id)
+            .map_err(|_| refused("the workspace of the workflow could not be read"))?;
+        if current != workspace_id {
+            return Err(refused(
+                "the workflow changed workspace while the request was out",
+            ));
+        }
+        let hold = Hold {
+            origin: Origin::HttpResponse,
+            workflow_id,
+            run_id: Some(claim.run_id),
+            node_id: Some(claim.node.id.clone()),
+        };
+        let file = self.keep_response_file(workspace_id, request, saved, &hold)?;
+        let id = [file
+            .get("file_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()];
+        match settle(self, file) {
+            Ok(done) => {
+                // Should this fail, recovery finds the step holding the file.
+                let _ = self.release_file_receipts(&id);
+                Ok(done)
+            }
+            Err(error) => {
+                self.take_back_held_files(workspace_id, &id);
+                Err(error)
+            }
+        }
+    }
+
+    /// Puts a response that was kept as a file into the File Vault of the
+    /// workspace it is told, held by a receipt, and says what it is there:
+    /// its id, name, type, size and SHA-256. Nothing of its content.
+    fn keep_response_file(
+        &mut self,
+        workspace_id: &str,
+        request: &PreparedHttp,
+        saved: &SavedBody,
+        hold: &Hold,
     ) -> Result<Value> {
         let refused = |message: &str| Error::Invalid(format!("{FILE_ERROR}: {message}"));
-        let workspace_id = self
-            .workflow_workspace_id(workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
         let wanted = request
             .response_file
             .as_ref()
@@ -1220,11 +1315,12 @@ impl SqliteStore {
             return Err(refused("the response has no body"));
         }
         let stored = self
-            .upload_workspace_file(
-                Some(&workspace_id),
+            .upload_held_file(
+                workspace_id,
                 &name,
                 saved.content_type.as_deref(),
                 &bytes,
+                hold,
             )
             .map_err(|error| match error {
                 Error::Invalid(message) => refused(&message),
@@ -1270,6 +1366,7 @@ pub fn planned_http_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_receipts::testing::{Home, bytes_on_disk, files, leased, publish, store};
     use serde_json::json;
 
     fn binding() -> HttpBinding {
@@ -1671,5 +1768,224 @@ mod tests {
         assert_eq!(host, "medium.com");
         let (host, _) = parse_host("https://example.com?to=a@b.c").unwrap();
         assert_eq!(host, "example.com");
+    }
+
+    /// A response of `bytes` as the helper leaves one: in a private file.
+    fn saved(bytes: &[u8]) -> SavedBody {
+        let held = TempBody::create().unwrap();
+        std::fs::write(&held.path, bytes).unwrap();
+        SavedBody {
+            held: Arc::new(held),
+            size_bytes: bytes.len() as u64,
+            content_type: Some("application/pdf".into()),
+            suggested_filename: None,
+        }
+    }
+
+    fn answered(saved: &SavedBody) -> HttpResponse {
+        HttpResponse {
+            status: 200,
+            ok: true,
+            headers_subset: json!({}),
+            body_json_or_text: Value::Null,
+            duration_ms: 1,
+            truncated: false,
+            saved: Some(saved.clone()),
+        }
+    }
+
+    /// A store with `keeper` published, its HTTP step leased at `NOW`, and
+    /// the request and workspace as they were when the request left.
+    fn out(name: &str) -> (Home, SqliteStore, Claim, PreparedHttp, Option<String>) {
+        let (home, mut store) = store(name);
+        publish(&mut store);
+        let claim = leased(&mut store, json!({}), NOW);
+        let request = store
+            .prepare_http("keeper", &claim.node, &claim.input)
+            .unwrap();
+        let workspace = store.response_file_workspace("keeper", &request).unwrap();
+        assert_eq!(workspace.as_deref(), Some("default"));
+        (home, store, claim, request, workspace)
+    }
+
+    const NOW: i64 = 5_000;
+
+    #[test]
+    fn a_kept_response_is_stored_and_its_step_settled_in_one_call() {
+        let (_home, mut store, claim, request, workspace) = out("settled");
+        let body = saved(b"%PDF-1.7 kept");
+        store
+            .settle_kept_response(
+                &claim,
+                &request,
+                &body,
+                workspace.as_deref(),
+                answered(&body),
+                NOW + 1,
+            )
+            .unwrap();
+        let stored = files(&store);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].0, "default");
+        // The step holds the file: no receipt is left, and recovery has
+        // nothing to do however late it runs.
+        assert_eq!(store.held_file_count().unwrap(), 0);
+        let run = store.run(claim.run_id).unwrap();
+        let step = run
+            .steps
+            .iter()
+            .find(|step| step.node_id == "fetch")
+            .unwrap();
+        assert_eq!(step.state, "succeeded");
+        assert_eq!(
+            step.output.as_ref().unwrap().get("file_id"),
+            Some(&json!(stored[0].1))
+        );
+        // The same response a second time: the step is not leased any more,
+        // so nothing is stored twice.
+        let again = store.settle_kept_response(
+            &claim,
+            &request,
+            &body,
+            workspace.as_deref(),
+            answered(&body),
+            NOW + 2,
+        );
+        assert!(matches!(again, Err(Error::StaleLease)));
+        assert_eq!(files(&store).len(), 1);
+        assert_eq!(bytes_on_disk(&store), 1);
+    }
+
+    #[test]
+    fn a_step_cancelled_or_past_its_lease_stores_nothing() {
+        // Cancelled while the request was out.
+        let (_home, mut store, claim, request, workspace) = out("cancelled");
+        store.cancel(claim.run_id, NOW + 1).unwrap();
+        let body = saved(b"late");
+        let refused =
+            store.keep_response_then(&claim, &request, &body, workspace.as_deref(), NOW + 2, {
+                |_, _| -> Result<()> { panic!("a cancelled step was settled") }
+            });
+        assert!(matches!(refused, Err(Error::StaleLease)));
+        assert!(files(&store).is_empty());
+        assert_eq!(bytes_on_disk(&store), 0);
+        assert_eq!(store.held_file_count().unwrap(), 0);
+
+        // Past its lease: another worker may hold the step by now.
+        let (_home, mut store, claim, request, workspace) = out("expired");
+        let deadline: i64 = store
+            .connection
+            .query_row(
+                "SELECT deadline_ms FROM steps WHERE run_id=?1 AND node_id='fetch'",
+                [claim.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let late = deadline;
+        let refused =
+            store.keep_response_then(&claim, &request, &body, workspace.as_deref(), late, {
+                |_, _| -> Result<()> { panic!("a step past its lease was settled") }
+            });
+        assert!(matches!(refused, Err(Error::StaleLease)));
+        assert!(files(&store).is_empty());
+        assert_eq!(store.held_file_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_file_whose_step_cannot_be_finished_is_taken_back() {
+        let (_home, mut store, claim, request, workspace) = out("unfinished");
+        let body = saved(b"stored, then the step could not be finished");
+        let mut seen = None;
+        let failed = store.keep_response_then(
+            &claim,
+            &request,
+            &body,
+            workspace.as_deref(),
+            NOW + 1,
+            |store, file| -> Result<()> {
+                // The file is in the vault, held by its receipt, as the
+                // step is about to be finished.
+                seen = Some((files(store).len(), store.held_file_count().unwrap(), file));
+                Err(Error::Storage("the step could not be finished".into()))
+            },
+        );
+        assert!(matches!(failed, Err(Error::Storage(_))));
+        let (in_vault, receipts, file) = seen.unwrap();
+        assert_eq!((in_vault, receipts), (1, 1));
+        assert!(file.get("file_id").is_some());
+        assert!(files(&store).is_empty());
+        assert_eq!(bytes_on_disk(&store), 0);
+        assert_eq!(store.held_file_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_workflow_whose_workspace_cannot_be_read_keeps_no_file_anywhere() {
+        let (_home, mut store, claim, request, _) = out("unread");
+        // As the request leaves: no workspace, so the step fails before it.
+        let unread = store
+            .response_file_workspace("no-such-workflow", &request)
+            .unwrap_err();
+        assert_eq!(
+            preparing_reason(&unread).as_deref(),
+            Some("response_file: the workspace of the workflow could not be read")
+        );
+        // A request that keeps nothing asks for no workspace.
+        let mut plain = request.clone();
+        plain.response_file = None;
+        assert_eq!(
+            store
+                .response_file_workspace("no-such-workflow", &plain)
+                .unwrap(),
+            None
+        );
+        // And as the response is stored: without the workspace settled
+        // beforehand nothing is stored, the default workspace included.
+        let body = saved(b"private");
+        let refused = store.keep_response_then(&claim, &request, &body, None, NOW + 1, {
+            |_, _| -> Result<()> { panic!("a file without a workspace was settled") }
+        });
+        assert!(preparing_reason(&refused.unwrap_err()).is_some());
+        assert!(files(&store).is_empty());
+        assert_eq!(bytes_on_disk(&store), 0);
+    }
+
+    #[test]
+    fn a_workflow_that_changed_workspace_while_the_request_was_out_keeps_no_file() {
+        let (_home, mut store, claim, request, workspace) = out("moved");
+        let draft = serde_json::from_value(json!({"id": "other", "name": "Other"})).unwrap();
+        store.create_studio_workspace(draft, NOW).unwrap();
+        store.assign_workflow_workspace("keeper", "other").unwrap();
+        let body = saved(b"asked for from the first workspace");
+        let refused =
+            store.keep_response_then(&claim, &request, &body, workspace.as_deref(), NOW + 1, {
+                |_, _| -> Result<()> { panic!("a moved workflow's file was settled") }
+            });
+        assert_eq!(
+            preparing_reason(&refused.unwrap_err()).as_deref(),
+            Some("response_file: the workflow changed workspace while the request was out")
+        );
+        // Not in the workspace it left, not in the one it is in now.
+        assert!(files(&store).is_empty());
+        assert_eq!(bytes_on_disk(&store), 0);
+        assert_eq!(store.held_file_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_name_that_is_no_file_name_is_refused_before_the_request_leaves() {
+        let named = |name: &str| {
+            let binding = with_body(json!({"response_file": {"filename": name}})).unwrap();
+            let mut input = Payload::new();
+            input.insert("name".into(), json!("../../etc/passwd"));
+            resolve_request(&binding, &BTreeMap::new(), &input)
+        };
+        assert!(named("report.pdf").is_ok());
+        for name in ["../../etc/passwd", "{{input.name}}"] {
+            let refused = named(name).unwrap_err();
+            let reason = preparing_reason(&refused).unwrap();
+            assert!(
+                reason.starts_with("response_file: ") && reason.ends_with("is not a file name"),
+                "{reason}"
+            );
+        }
     }
 }

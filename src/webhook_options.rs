@@ -56,6 +56,11 @@ pub struct WebhookOptions {
     /// Hand the body on as the text that was sent, not parsed as JSON.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub raw_body: bool,
+    /// Take files: a form with files, or a body that is one file. They are
+    /// put into the File Vault of the workflow's workspace
+    /// (`crate::webhook_files`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub files: bool,
 }
 
 impl WebhookOptions {
@@ -64,6 +69,21 @@ impl WebhookOptions {
             return Err(Error::Invalid(
                 "basic and jwt webhook sign-in require secret_env".into(),
             ));
+        }
+        if self.files {
+            // A file is stored, and a vault has room for so many: not from
+            // whoever finds the address.
+            if !has_secret && self.allowed_ips.is_empty() {
+                return Err(Error::Invalid(
+                    "a webhook that takes files needs secret_env or allowed_ips".into(),
+                ));
+            }
+            if self.raw_body {
+                return Err(Error::Invalid(
+                    "a webhook hands its body on as text (raw_body) or takes files, not both"
+                        .into(),
+                ));
+            }
         }
         if self.allowed_ips.len() > MAX_ADDRESSES {
             return Err(Error::Invalid(format!(
@@ -333,6 +353,40 @@ mod tests {
         ] {
             assert!(options(&[], &[bad]).validate(false).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn taking_files_needs_a_caller_who_is_known() {
+        let files = |ips: &[&str], raw_body| WebhookOptions {
+            files: true,
+            raw_body,
+            ..options(ips, &[])
+        };
+        assert!(
+            files(&[], false)
+                .validate(false)
+                .unwrap_err()
+                .to_string()
+                .contains("secret_env or allowed_ips")
+        );
+        files(&[], false).validate(true).unwrap();
+        files(&["10.0.0.0/8"], false).validate(false).unwrap();
+        assert!(
+            files(&[], true)
+                .validate(true)
+                .unwrap_err()
+                .to_string()
+                .contains("not both")
+        );
+        // Written only when set, so a webhook saved before reads as it was.
+        assert_eq!(
+            serde_json::to_value(files(&[], false)).unwrap(),
+            serde_json::json!({"files": true})
+        );
+        assert_eq!(
+            serde_json::to_value(WebhookOptions::default()).unwrap(),
+            serde_json::json!({})
+        );
     }
 
     #[test]

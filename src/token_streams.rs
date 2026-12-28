@@ -438,6 +438,21 @@ pub(crate) async fn janitor(store: Store) {
             Ok(purged) => ops_guard::count(Counter::HistoryRowsPurged, purged.total() as u64),
             Err(_) => ops_guard::count(Counter::JanitorFailures, 1),
         }
+        // Files stored for a run that never took them: after a server that
+        // stopped, a caller that hung up, or a file that could not be
+        // deleted at the time.
+        match db(store.clone(), |s| {
+            s.recover_held_files(now_ms(), reddington::file_receipts::GRACE_MS)
+        })
+        .await
+        {
+            Ok(done) if done.removed + done.failed > 0 => eprintln!(
+                "held files without a run: {} deleted, {} could not be deleted yet",
+                done.removed, done.failed
+            ),
+            Ok(_) => {}
+            Err(_) => ops_guard::count(Counter::JanitorFailures, 1),
+        }
         // Sandboxes of runs nobody touched for the idle time: folder, row and user id.
         crate::sandbox_api::sweep_idle(&store).await;
         // Sandboxes of chat threads that are gone, or unused for the harness idle time.

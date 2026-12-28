@@ -736,6 +736,31 @@ impl SqliteStore {
         mime_type: Option<&str>,
         bytes: &[u8],
     ) -> Result<UploadResponse> {
+        self.store_workspace_file(workspace_id, filename, mime_type, bytes, None)
+    }
+
+    /// Stores a file for a run that does not hold it yet: its row and its
+    /// receipt are written in one transaction, so there is no moment at
+    /// which the file is in the vault with nothing that answers for it.
+    pub fn upload_held_file(
+        &mut self,
+        workspace_id: &str,
+        filename: &str,
+        mime_type: Option<&str>,
+        bytes: &[u8],
+        hold: &crate::file_receipts::Hold,
+    ) -> Result<UploadResponse> {
+        self.store_workspace_file(Some(workspace_id), filename, mime_type, bytes, Some(hold))
+    }
+
+    fn store_workspace_file(
+        &mut self,
+        workspace_id: Option<&str>,
+        filename: &str,
+        mime_type: Option<&str>,
+        bytes: &[u8],
+        hold: Option<&crate::file_receipts::Hold>,
+    ) -> Result<UploadResponse> {
         validate_upload_bytes(bytes)?;
         let workspace_id = resolve_workspace_id(workspace_id)?;
         self.require_workspace(&workspace_id)?;
@@ -770,23 +795,37 @@ impl SqliteStore {
         // to the size of the file, and listed with every file.
         let meta_json = serde_json::to_string(&stored_meta(extraction.meta))
             .map_err(|error| Error::Storage(error.to_string()))?;
-        self.connection.execute(
-            "INSERT INTO workspace_files (id,workspace_id,filename,safe_relpath,mime_type,size_bytes,sha256,kind,extracted_text,extracted_meta_json,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-            params![
-                id,
-                workspace_id,
-                filename,
-                safe_relpath,
-                mime_type,
-                bytes.len() as i64,
-                sha256,
-                extraction.kind,
-                extracted_text,
-                meta_json,
-                created_at
-            ],
-        )?;
+        // The row, and the receipt of a held file, are written together or
+        // not at all; bytes whose row was not written are taken away again.
+        let written = (|| -> Result<()> {
+            let tx = self.connection.transaction()?;
+            tx.execute(
+                "INSERT INTO workspace_files (id,workspace_id,filename,safe_relpath,mime_type,size_bytes,sha256,kind,extracted_text,extracted_meta_json,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![
+                    id,
+                    workspace_id,
+                    filename,
+                    safe_relpath,
+                    mime_type,
+                    bytes.len() as i64,
+                    sha256,
+                    extraction.kind,
+                    extracted_text,
+                    meta_json,
+                    created_at
+                ],
+            )?;
+            if let Some(hold) = hold {
+                crate::file_receipts::write(&tx, &id, &workspace_id, hold, created_at)?;
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        if let Err(error) = written {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
         let file = self.workspace_file(&id, Some(&workspace_id))?;
         Ok(UploadResponse {
             preview: truncate_chars(&file.extracted_text, MAX_PREVIEW),

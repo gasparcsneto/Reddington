@@ -264,6 +264,7 @@ Cost: with no keep time set, none. With one set, each janitor pass runs one inde
 | `REDDINGTON_RUN_MAX_COST_CENTS` | 1–100,000,000 | Estimated model cost, in US cents |
 | `REDDINGTON_RUN_MAX_STEPS` | 1–100,000 | Step executions, retries included |
 | `REDDINGTON_RUN_MAX_SECONDS` | 1–604,800 | Seconds from when the run is asked for until it ends, waits included (Phase 103; in a workflow, `limits.max_seconds`) |
+| `REDDINGTON_WEBHOOK_FILES_AT_ONCE` | 1–64 | Calls to webhooks that take files whose bodies are in memory at once; not a run ceiling, listed here with the other limits (Phase 156) |
 
 **Where they are enforced** (`src/run_limits.rs`). Both checks are plain arithmetic in Rust; no model is asked anything.
 
@@ -537,3 +538,21 @@ The existing one-second run-time watchdog used to abort an entire pass when read
 The latest completed sweep's failed-check count appears in `protection.run_time_watch_unresolved` and degrades `/api/system/health` while nonzero. `protection.counters.run_time_watch_failures` is cumulative for the process; a successful subsequent sweep clears the current health issue but not this counter. A total sweep error contributes one incomplete check rather than pretending all runs were evaluated. The process logs a bounded, generic diagnostic on first failure, every 60 consecutive failures and recovery, without revision contents, run identifiers or raw errors. These are process-local watchdog diagnostics, not proof that an external worker's own watchdog is healthy or that an unresponsive watchdog can be detected. The existing deadline, terminal failure code and cancellation logic are unchanged.
 
 A Rust test and real Studio smoke deliberately corrupt a revision in a disposable test database, show that another overdue run is still settled, and restore the document to demonstrate recovery of the degraded health state. This addresses a confirmed failure-isolation weakness; it does not claim to explain or fix the intermittent older Phase 103 separate-worker timing failure. No workflow or SQLite schema change, no dependency.
+
+## Files held for a run (Phases 155 and 156)
+
+A webhook call's files and a kept HTTP response are stored before the run or step that will hold them is settled. Review of both changes found four ways for that to go wrong; each is closed in `src/file_receipts.rs`, `src/webhook_files.rs`, `src/workflow_http.rs` and `src/studio_triggers_api.rs`.
+
+| Risk | Before | Now |
+| --- | --- | --- |
+| A file lands in the `default` workspace when the workflow's cannot be read | `unwrap_or_else(DEFAULT_WORKSPACE)` on storing and on reading a form's file | The error is returned; nothing is stored or read elsewhere |
+| A JSON body names a file of the vault | Only form fields named `file_id`/`attachments` were dropped | Dropped from every body a webhook that takes files reads |
+| The webhook changes between sign-in and storing | The registration was read again by path and used as found | The registration, its options, secret variable and the workflow's workspace are compared with what the caller was checked against, in the call that stores; a difference answers `409 changed` |
+| A file is left with nothing that names it | Possible after a stop, a caller that hung up, a failed delete, a cancelled run or a lost lease | A receipt is written with the file and let go by the call that hands the file over; recovery settles what waited ten minutes |
+| Many large bodies at once | Unbounded | `REDDINGTON_WEBHOOK_FILES_AT_ONCE` (1–64, default 4); one more is answered `429`, unread |
+
+`GET /api/system/health` → `protection.held_files` shows `waiting_for_a_run` (receipts) and `webhook_calls_in_memory`.
+
+Checked by Rust tests (workspace that cannot be read, workflow in another workspace, lease lost or run cancelled, step that cannot be finished after the file was stored, recovery before and after the grace time, a file its run did take) and by `tests/studio_phase156_held_files_smoke.py` against a real server (a body sent in two halves with the webhook changed in between, three calls against a limit of two, a response held back while the workflow is moved or the run cancelled, and the rows a stopped server leaves, settled at the next start). No measurement of memory or throughput was made for this change; none is claimed.
+
+Left open: bytes written before their row (see `docs/RELEASE_READINESS.md`), a second process writing between the check and the queueing, and the other nodes' fallback to the `default` workspace.

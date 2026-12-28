@@ -89,7 +89,7 @@ class Phase50ContractTests(unittest.TestCase):
         table = table[:table.index("];")]
         variables = [line.split('"')[1] for line in table.splitlines() if line.strip().startswith('("REDDINGTON_')]
         # 16 until Phase 100, which added REDDINGTON_RETAIN_RUN_DAYS.
-        self.assertEqual(len(variables), 19)
+        self.assertEqual(len(variables), 20)
         for variable in variables:
             self.assertIn(f"`{variable}`", doc, variable)
             self.assertIn(variable, env, variable)
