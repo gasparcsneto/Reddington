@@ -207,14 +207,27 @@ async fn submit_app(
     input: reddington::model::Payload,
     source: &'static str,
 ) -> Result<(i64, i64), Error> {
+    let (run_id, started, _) = submit_keyed(store, app, input, source, None).await?;
+    Ok((run_id, started))
+}
+
+/// As `submit_app`, with the caller's `Idempotency-Key`. The last value is
+/// true when the key named the run of an earlier request and nothing was started.
+async fn submit_keyed(
+    store: Store,
+    app: &PublishedApp,
+    input: reddington::model::Payload,
+    source: &'static str,
+    key: Option<String>,
+) -> Result<(i64, i64, bool), Error> {
     let started = now_ms();
     let app = app.clone();
     let admission = db(store, move |store| {
-        store.submit_published_run_from(&app, input, started, source)
+        store.submit_published_request(&app, input, started, source, key.as_deref())
     })
     .await
     .map_err(|error| error.0)?;
-    Ok((admission.run_id, started))
+    Ok((admission.run_id, started, admission.reused))
 }
 
 /// Waits for an admitted run and counts the invocation.
@@ -237,10 +250,24 @@ async fn invoke_app(
     app: PublishedApp,
     input: reddington::model::Payload,
     source: &'static str,
-) -> Result<(PublishedApp, reddington::model::RunView, i64), Error> {
-    let (run_id, started) = submit_app(store.clone(), &app, input, source).await?;
+    key: Option<String>,
+) -> Result<(PublishedApp, reddington::model::RunView, i64, bool), Error> {
+    let (run_id, started, replayed) = submit_keyed(store.clone(), &app, input, source, key).await?;
     let (updated, run) = finish_app(store, app.slug.clone(), run_id).await?;
-    Ok((updated, run, started))
+    Ok((updated, run, started, replayed))
+}
+
+/// The caller's `Idempotency-Key`, if one was sent. A header that is not
+/// text is refused instead of being read as "no key": the caller asked for
+/// a request that is safe to send again and would not get one.
+fn idempotency_header(headers: &HeaderMap) -> Result<Option<String>, Error> {
+    match headers.get(reddington::published_apps::IDEMPOTENCY_HEADER) {
+        None => Ok(None),
+        Some(value) => value
+            .to_str()
+            .map(|key| Some(key.to_owned()))
+            .map_err(|_| Error::Invalid("Idempotency-Key must be visible ASCII text".into())),
+    }
 }
 
 /// What the run's model calls came to. A run whose record cannot be read counts as none.
@@ -586,8 +613,12 @@ async fn run_published(
     } else {
         "api"
     };
-    match invoke_app(store, app, payload, source).await {
-        Ok((updated, run, started)) => {
+    let key = match idempotency_header(&headers) {
+        Ok(key) => key,
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    };
+    match invoke_app(store, app, payload, source, key).await {
+        Ok((updated, run, started, replayed)) => {
             // A run the wait gave up on is still going: say so, with its id,
             // and give no output, for there is none yet.
             let finished = terminal_state(&run.state);
@@ -603,11 +634,18 @@ async fn run_published(
                 },
                 duration_ms: duration_ms(&run, started),
             });
-            if finished {
+            let mut response = if finished {
                 body.into_response()
             } else {
                 (StatusCode::ACCEPTED, body).into_response()
+            };
+            if replayed {
+                response.headers_mut().insert(
+                    reddington::published_apps::REPLAYED_HEADER,
+                    axum::http::HeaderValue::from_static("true"),
+                );
             }
+            response
         }
         Err(error) => crate::ApiError::from(error).into_response(),
     }

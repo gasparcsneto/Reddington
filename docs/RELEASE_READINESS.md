@@ -315,6 +315,36 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Limits of a published request sent again (Phase 163)
+- Only `POST /api/run/{slug}` and `POST /api/runs`. `/v1/chat/completions`,
+  `/v1/responses`, the MCP endpoints, chat and every other write ignore the
+  header and act again.
+- It makes the start of a run happen once. What the run's steps do
+  outside (an HTTP call, a notification) is not made to happen once by it:
+  a run that is replayed from the dead-letter queue, or a step that is
+  retried, acts again as before.
+- The answer to a request sent again is the run as it stands then. If the
+  first request is still running after the 20 second wait, both get 202
+  and the run's id, and the caller reads the run later.
+- A key is known while its run is kept. Once the run's content has been
+  removed by retention the key is refused; once the run row itself is gone
+  the key starts a new run. No separate time limit can be set for keys.
+- A request sent again does not go through the release gate or the queue's
+  capacity check again, and is counted as an invocation.
+- Two requests at once were tried with two connections on one machine, not
+  under load; twelve at once, half of them through the run API with the
+  same text, with one connection each to one file.
+- The key's space follows the *name* of the variable the publication's
+  sign-in reads. Changing the token in that variable does not change it: a
+  key used with the old token is still answered to whoever has the new one.
+- A client that sends a request again across a change of the
+  publication's sign-in starts a second run.
+- The two other internal uses of a run's key are as they were, ids in the
+  run API's space: a checkpoint continuation (`resume-<checkpoint>`, which
+  refuses a key held by a run that is not its own) and an MCP tool call's
+  run reference (looked up together with where the run came from). An
+  operator who may start runs can still pick those texts as keys.
+
 ### Limits of the monthly limit that stops model calls (Phase 162)
 - It holds workflow steps only. The direct chat, the Arena, the side chat,
   the workflow generator and harness sessions call models without being

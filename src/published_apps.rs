@@ -552,21 +552,140 @@ impl SqliteStore {
         now: i64,
         source: &str,
     ) -> Result<crate::model::Admission> {
+        self.submit_published_request(app, input, now, source, None)
+    }
+
+    /// Admits a run for a published endpoint. With the caller's
+    /// `Idempotency-Key`, a request sent again is the run it started the
+    /// first time: nothing is started, and `reused` says so.
+    pub fn submit_published_request(
+        &mut self,
+        app: &PublishedApp,
+        input: Payload,
+        now: i64,
+        source: &str,
+        key: Option<&str>,
+    ) -> Result<crate::model::Admission> {
         validate_payload(&input)?;
-        let revision = self.published_revision(app)?;
-        let admission = self.submit(
-            crate::model::StartRun {
-                stop_after: None,
-                workflow_id: app.workflow_id.clone(),
-                input,
-                idempotency_key: None,
-                revision,
-            },
-            now,
-        )?;
-        self.set_run_trigger_source(admission.run_id, source)?;
+        let stored = key
+            .map(|key| published_idempotency_key(app, key))
+            .transpose()?;
+        let domain = idempotency_domain(app);
+        // A request sent again names the run it started, on the revision
+        // that run has: what the endpoint serves by now, and whether its
+        // tests still pass, is a matter for new requests. Only a run this
+        // publication admitted under the key is that run.
+        let earlier = match &stored {
+            Some(stored) => self
+                .connection
+                .query_row(
+                    "SELECT revision FROM runs
+                     WHERE workflow_id=?1 AND idempotency_key=?2 AND idempotency_domain=?3",
+                    params![app.workflow_id, stored, domain],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        let revision = match earlier {
+            Some(revision) => Some(revision),
+            None => self.published_revision(app)?,
+        };
+        let request = crate::model::StartRun {
+            stop_after: None,
+            workflow_id: app.workflow_id.clone(),
+            input,
+            idempotency_key: stored,
+            revision,
+        };
+        let admission = if request.idempotency_key.is_some() {
+            self.submit_in_domain(request, &domain, now)?
+        } else {
+            self.submit(request, now)?
+        };
+        if !admission.reused {
+            self.set_run_trigger_source(admission.run_id, source)?;
+        }
         Ok(admission)
     }
+}
+
+/// The header a caller of a published endpoint may send so that a request
+/// can be sent again without starting a second run.
+pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
+/// The header that marks an answer as the run of an earlier request.
+pub const REPLAYED_HEADER: &str = "idempotent-replayed";
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 255;
+
+/// What a stored key of a publication begins with. An id, which is what
+/// every other way of starting a run uses as its key, holds no colon: the
+/// two can never be the same text.
+pub const STORED_KEY_PREFIX: &str = "p:";
+const STORED_KEY_HEX: usize = 40;
+
+/// Adds the column that says which way of starting runs holds a run's
+/// idempotency key: empty for the run API, triggers and everything that
+/// was there before; a publication's name for a published request.
+pub(crate) fn migrate_idempotency(tx: &Transaction<'_>) -> Result<()> {
+    let present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runs') WHERE name='idempotency_domain')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        tx.execute_batch("ALTER TABLE runs ADD COLUMN idempotency_domain TEXT;")?;
+    }
+    Ok(())
+}
+
+/// Which publication a key belongs to: this row of `published_apps` since
+/// it was first published. Renaming its slug, or switching it off and on,
+/// keeps it the same publication; one removed and made again is another.
+pub fn idempotency_domain(app: &PublishedApp) -> String {
+    format!("published:{}:{}", app.id, app.created_at)
+}
+
+/// Whether a stored key has the shape only a publication's key has.
+pub fn is_published_key(stored: &str) -> bool {
+    stored.strip_prefix(STORED_KEY_PREFIX).is_some_and(|hex| {
+        hex.len() == STORED_KEY_HEX
+            && hex
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// The key a published request is stored under: never the caller's own
+/// text, which may be anything a client library generates, and one space
+/// per publication and per sign-in it asks for (the name of the variable
+/// that holds its token, or none), so that a key used before the endpoint
+/// asked for another sign-in names nothing afterwards.
+pub fn published_idempotency_key(app: &PublishedApp, key: &str) -> Result<String> {
+    if key.is_empty()
+        || key.len() > MAX_IDEMPOTENCY_KEY_BYTES
+        || !key.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return Err(Error::Invalid(
+            "Idempotency-Key must be 1 to 255 visible ASCII characters without spaces".into(),
+        ));
+    }
+    let mut hash = Sha256::new();
+    for part in [
+        "reddington published idempotency v1",
+        &idempotency_domain(app),
+        app.auth_env_var.as_deref().unwrap_or(""),
+    ] {
+        hash.update(part.as_bytes());
+        hash.update([0]);
+    }
+    hash.update(key.as_bytes());
+    let digest = hash.finalize();
+    let mut stored = String::with_capacity(STORED_KEY_PREFIX.len() + STORED_KEY_HEX);
+    stored.push_str(STORED_KEY_PREFIX);
+    for byte in &digest[..STORED_KEY_HEX / 2] {
+        stored.push_str(&format!("{byte:02x}"));
+    }
+    Ok(stored)
 }
 
 /// Refuses to enable a published app held to its tests while no revision has passed them.
@@ -1024,5 +1143,161 @@ mod tests {
             preferred_text(&payload(json!({"prompt": "asked", "result": "computed"}))),
             Some("computed".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod idempotency_tests {
+    use super::*;
+
+    fn app(id: &str, created_at: i64, auth: Option<&str>) -> PublishedApp {
+        PublishedApp {
+            id: id.into(),
+            workflow_id: "orders".into(),
+            workspace_id: "default".into(),
+            slug: "orders".into(),
+            title: "Orders".into(),
+            description: String::new(),
+            mode: "form".into(),
+            input_schema: serde_json::json!({}),
+            auth_env_var: auth.map(str::to_owned),
+            auth_required: auth.is_some(),
+            enabled: true,
+            require_tests: false,
+            invocation_count: 0,
+            last_invoked_at: None,
+            created_at,
+            updated_at: created_at,
+        }
+    }
+
+    #[test]
+    fn a_callers_key_is_stored_as_something_no_id_can_be() {
+        let orders = app("app-orders", 10, None);
+        let stored = published_idempotency_key(&orders, "req-1").unwrap();
+        assert!(stored.starts_with("p:") && stored.len() == 42 && is_published_key(&stored));
+        // The run API, triggers and continuations use ids as keys: never this.
+        assert!(!valid_id(&stored));
+        assert!(!stored.contains("req-1"));
+        assert_eq!(stored, published_idempotency_key(&orders, "req-1").unwrap());
+        assert_ne!(stored, published_idempotency_key(&orders, "req-2").unwrap());
+        // Another publication, one made again later, or another sign-in: another key.
+        for other in [
+            app("app-refunds", 10, None),
+            app("app-orders", 11, None),
+            app("app-orders", 10, Some("ORDERS_APP_TOKEN")),
+        ] {
+            assert_ne!(stored, published_idempotency_key(&other, "req-1").unwrap());
+        }
+        // The slug is not part of it: a renamed publication keeps its keys.
+        let mut renamed = orders.clone();
+        renamed.slug = "orders-v2".into();
+        assert_eq!(
+            stored,
+            published_idempotency_key(&renamed, "req-1").unwrap()
+        );
+        // Where one part ends and the next begins is part of it.
+        assert_ne!(
+            published_idempotency_key(&app("app-orders", 10, Some("AB")), "c").unwrap(),
+            published_idempotency_key(&app("app-orders", 10, Some("A")), "Bc").unwrap()
+        );
+        // A stored key sent back as a caller's key names something else again.
+        assert_ne!(stored, published_idempotency_key(&orders, &stored).unwrap());
+    }
+
+    #[test]
+    fn only_the_stored_shape_is_a_publications_key() {
+        let hex = "0123456789abcdef0123456789abcdef01234567";
+        assert!(is_published_key(&format!("p:{hex}")));
+        for other in [
+            hex.to_owned(),
+            format!("pub-{hex}"),
+            format!("p:{}", &hex[1..]),
+            format!("p:{hex}0"),
+            format!("p:{}", hex.to_uppercase()),
+            format!("P:{hex}"),
+            format!("p:{}g", &hex[1..]),
+            "p:".to_owned(),
+            String::new(),
+        ] {
+            assert!(!is_published_key(&other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_visible_ascii_of_a_bounded_length() {
+        let orders = app("app-orders", 10, None);
+        for key in ["a", "req:2026/12/28#1~a.b", &"k".repeat(255)] {
+            assert!(published_idempotency_key(&orders, key).is_ok(), "{key}");
+        }
+        for key in [
+            "",
+            "with space",
+            "tab\there",
+            "line\nbreak",
+            "caf\u{e9}",
+            &"k".repeat(256),
+        ] {
+            assert!(
+                matches!(
+                    published_idempotency_key(&orders, key),
+                    Err(Error::Invalid(_))
+                ),
+                "{key:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod domain_tests {
+    use super::*;
+    use crate::file_receipts::testing::{publish, store};
+    use crate::model::StartRun;
+
+    fn keyed(key: Option<&str>) -> StartRun {
+        StartRun {
+            stop_after: None,
+            workflow_id: "keeper".into(),
+            input: Default::default(),
+            idempotency_key: key.map(str::to_owned),
+            revision: None,
+        }
+    }
+
+    /// Admission itself, below the endpoint: a domain takes its own shape of
+    /// key and no other, and needs one.
+    #[test]
+    fn a_domain_admits_only_its_own_shape_of_key() {
+        let (_home, mut store) = store("idempotency-domain");
+        publish(&mut store);
+        let domain = "published:app-keeper:10";
+        let shaped = format!("p:{}", "0a".repeat(20));
+        for refused in [Some("plain-id"), Some("pub-0a0a"), None] {
+            assert!(
+                matches!(
+                    store.submit_in_domain(keyed(refused), domain, 20),
+                    Err(Error::Invalid(_))
+                ),
+                "{refused:?}"
+            );
+        }
+        let first = store
+            .submit_in_domain(keyed(Some(&shaped)), domain, 21)
+            .unwrap();
+        let again = store
+            .submit_in_domain(keyed(Some(&shaped)), domain, 22)
+            .unwrap();
+        assert!(!first.reused && again.reused && again.run_id == first.run_id);
+        // The same text asked for by another domain is not that run.
+        assert!(matches!(
+            store.submit_in_domain(keyed(Some(&shaped)), "published:app-keeper:11", 23),
+            Err(Error::Conflict(_))
+        ));
+        let runs: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(runs, 1);
     }
 }

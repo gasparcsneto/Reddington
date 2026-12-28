@@ -513,8 +513,25 @@ async fn submit(
     Extension(supervisor): Extension<mcp_workflow::Config>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<identity::Access>,
-    Json(request): Json<StartRun>,
+    headers: axum::http::HeaderMap,
+    Json(mut request): Json<StartRun>,
 ) -> ApiResult<(StatusCode, Json<model::Admission>)> {
+    // The key may come as the `Idempotency-Key` header, which HTTP clients
+    // and proxies that retry know how to send, or in the body as before.
+    if let Some(value) = headers.get("idempotency-key") {
+        let key = value
+            .to_str()
+            .map_err(|_| Error::Invalid("invalid idempotency key".into()))?;
+        match &request.idempotency_key {
+            Some(named) if named != key => {
+                return Err(Error::Invalid(
+                    "the Idempotency-Key header and idempotency_key name different keys".into(),
+                )
+                .into());
+            }
+            _ => request.idempotency_key = Some(key.to_owned()),
+        }
+    }
     let response = if supervisor.is_some() {
         mcp_workflow::authorized(
             store,
