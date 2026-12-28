@@ -160,6 +160,13 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### The list of runs, narrowed by the database (Phase 160)
+- `GET /api/runs/history` used to read the newest runs (four times the limit) and filter those: a failed run older than that was never listed under `status=failed`. The filters are now part of the query, so a page holds the newest runs that match, however far back they are.
+- New filters: `workflow_id`, `started_after` and `started_before` (milliseconds, or text such as `2027-01-05`, `2027-01-05T09:00:00-03:00`; UTC without an offset; from included, to not), and `before` (a run id: the last run of the page before) for older pages.
+- `status` takes `succeeded`, `failed` (dead letter or cancelled), `queued`, `running`, `waiting_human`, `dead_letter`, `cancelled`, or `all`. Any other word is answered `400`; it used to list nothing. `trigger_type` takes any source a run can have (`mcp` too), not only four.
+- Run history drawer: a status list, "Started from" and "to" on the browser's clock, "This workflow only", **Clear**, and **Load older runs** under the list. Nothing added to the header.
+- The answer is the same list as before; no workflow schema or SQLite change.
+
 ### A workflow's steps read its own workspace, or none (Phase 159)
 - Variables, credential profiles, files, data tables, the cache, knowledge, notifications, agent memory, the dead-letter queue and the audit trail belong to a workspace, and a step finds its workspace through its workflow. Where that lookup failed, the `default` workspace stood in: eighteen places said `unwrap_or_else(|_| DEFAULT_WORKSPACE…)`. None does now.
 - One lookup decides, `workspace_for_workflow`. A workflow that was never saved (no row, no revision: a draft previewed in the editor) is in the default workspace, as before. A workflow that has revisions is in the workspace its row names, and when that row cannot be read the error is returned.

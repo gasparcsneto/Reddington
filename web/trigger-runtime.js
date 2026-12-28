@@ -68,7 +68,33 @@ export function triggerRuntime({
   draw,
   onCompareToggle,
 }) {
-  const state = { triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null }
+  const PAGE = 40
+  const state = {
+    triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null,
+    // The other filters of the run history, and whether older runs than those shown may exist.
+    status: 'all', from: '', to: '', thisWorkflow: false, older: false,
+  }
+
+  // A time typed on this computer's clock, as the instant the server compares with.
+  function instant(value) {
+    const millis = value ? new Date(value).getTime() : NaN
+    return Number.isFinite(millis) && millis >= 0 ? millis : null
+  }
+
+  // The list of runs that the filters ask for; `before` is the last run of the page already shown.
+  function historyPath(before) {
+    const query = new URLSearchParams({ limit: String(PAGE) })
+    if (state.filter !== 'all') query.set('trigger_type', state.filter)
+    if (state.status !== 'all') query.set('status', state.status)
+    const from = instant(state.from)
+    const to = instant(state.to)
+    if (from !== null) query.set('started_after', String(from))
+    if (to !== null) query.set('started_before', String(to))
+    const workflow = state.thisWorkflow ? getDoc?.()?.id : null
+    if (workflow) query.set('workflow_id', workflow)
+    if (before) query.set('before', String(before))
+    return scoped(`/api/runs/history?${query}`)
+  }
 
   function registrationFor(node) {
     const doc = getDoc?.()
@@ -129,14 +155,25 @@ export function triggerRuntime({
   async function refresh() {
     const [triggers, history] = await Promise.all([
       request(scoped('/api/triggers'), undefined, 'GET'),
-      request(scoped(`/api/runs/history?trigger_type=${encodeURIComponent(state.filter)}&limit=40`), undefined, 'GET'),
+      request(historyPath(), undefined, 'GET'),
     ])
     state.triggers = triggers ?? []
     state.history = history ?? []
+    state.older = state.history.length === PAGE
     renderPanel()
     // Redrawing fills the trigger section for the selected node, and hides it for any other kind.
     draw?.()
     return state
+  }
+
+  // The page after the runs shown: older ones, with the same filters.
+  async function loadOlder() {
+    const last = state.history[state.history.length - 1]
+    if (!last) return
+    const page = (await request(historyPath(last.run_id), undefined, 'GET')) ?? []
+    state.history = state.history.concat(page)
+    state.older = page.length === PAGE
+    renderPanel()
   }
 
   async function syncActiveWorkflow() {
@@ -339,6 +376,8 @@ export function triggerRuntime({
         historyList.append(row)
       }
     }
+    const older = byId('history-older')
+    if (older) older.hidden = !state.older
   }
 
   async function open() {
@@ -405,6 +444,26 @@ export function triggerRuntime({
         await runUi(() => refresh())
       })
     }
+    const fields = { 'history-status': 'status', 'history-from': 'from', 'history-to': 'to' }
+    for (const [id, key] of Object.entries(fields)) {
+      byId(id)?.addEventListener('change', event => {
+        state[key] = event.target.value
+        runUi(() => refresh())
+      })
+    }
+    byId('history-this-workflow')?.addEventListener('change', event => {
+      state.thisWorkflow = event.target.checked
+      runUi(() => refresh())
+    })
+    byId('history-clear')?.addEventListener('click', () => {
+      Object.assign(state, { status: 'all', from: '', to: '', thisWorkflow: false })
+      byId('history-status').value = 'all'
+      byId('history-from').value = ''
+      byId('history-to').value = ''
+      byId('history-this-workflow').checked = false
+      runUi(() => refresh())
+    })
+    byId('history-older')?.addEventListener('click', () => runUi(() => loadOlder()))
   }
 
   bind()

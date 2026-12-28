@@ -825,6 +825,28 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 160: the list of runs, narrowed by the database
+
+`GET /api/runs/history` (`src/studio_triggers.rs`, `HistoryQuery`). Every filter is part of the SQL query; a page is the newest runs that match.
+
+| Query | Meaning |
+| --- | --- |
+| `workspace_id` | Runs of workflows of that workspace |
+| `workflow_id` | Runs of one workflow |
+| `status` | `succeeded`, `failed` (dead letter or cancelled), `queued`, `running`, `waiting_human`, `dead_letter`, `cancelled`, `all` |
+| `trigger_type` | The run's source: `manual`, `webhook`, `schedule`, `api`, `mcp`, … |
+| `started_after` | Started at or after this instant: milliseconds, or `2027-01-05`, `2027-01-05T09:00:00Z`, `2027-01-05T09:00-03:00` |
+| `started_before` | Started before this instant |
+| `before` | Only runs older than this run id (the last of the page before) |
+| `limit` | 1–100, 40 when not given |
+
+```bash
+curl -s "$BASE/api/runs/history?status=failed&started_after=2027-01-01&limit=20"
+curl -s "$BASE/api/runs/history?status=failed&started_after=2027-01-01&limit=20&before=4123"
+```
+
+In the Studio: **Triggers** → Run History. The date fields are on the browser's clock; the list shows UTC.
+
 ## Phase 159: a workflow's steps read its own workspace, or none
 
 Nothing to set. A step reads variables, credential profiles, files, tables, the cache and knowledge of the workspace its workflow is saved in.
