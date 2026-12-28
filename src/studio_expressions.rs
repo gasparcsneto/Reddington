@@ -278,6 +278,7 @@ impl SqliteStore {
     ) -> Result<(BTreeMap<String, String>, Payload)> {
         let mut vars = self.variable_map(workspace_id).unwrap_or_default();
         let mut input = Payload::new();
+        let mut zone = None;
         if let Some(workflow_id) = request.workflow_id.as_deref() {
             if !valid_id(workflow_id) {
                 return Err(Error::Invalid("invalid workflow id".into()));
@@ -300,8 +301,15 @@ impl SqliteStore {
                 input = view.input;
             }
             input = self.enrich_expression_input(workflow_id, run_id, &input);
+            zone = crate::workflow_zone::newest(&self.connection, workflow_id)?;
         }
         merge_context(&mut vars, &mut input, &request.context);
+        // No run is in hand here: the data shown is borrowed from the
+        // workflow's latest run, but what is previewed is the workflow as
+        // saved. Its clock is the newest revision's, the one a run started
+        // now would read; a request does not bring its own.
+        vars.remove(crate::workflow_zone::VARS_KEY);
+        crate::workflow_zone::carry(&mut vars, zone)?;
         Ok((vars, input))
     }
 }

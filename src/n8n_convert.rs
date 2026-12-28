@@ -2127,6 +2127,20 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
     if !keep.is_empty() {
         workflow["run_keep"] = Value::Object(keep);
     }
+    // The zone the workflow reads its clock in. Each schedule, date step and
+    // `$now` above was already written with it; the setting keeps what is
+    // added to the workflow later on the same clock.
+    match zone {
+        Some(zone) if crate::workflow_zone::validate(zone).is_ok() => {
+            workflow["time_zone"] = json!(zone);
+        }
+        Some("DEFAULT") => pending.push(json!({ "node": "(workflow settings)", "type": "timezone",
+            "reason": "the workflow follows the time zone of its n8n instance, which the export does not carry; here it reads its clock in UTC until a time zone is set" })),
+        Some(zone) => pending.push(json!({ "node": "(workflow settings)", "type": "timezone",
+            "reason": format!("time zone `{}` cannot be read here; the workflow reads its clock in UTC",
+                zone.chars().take(64).collect::<String>()) })),
+        None => {}
+    }
     let validation = serde_json::from_value::<Workflow>(workflow.clone())
         .map_err(|error| error.to_string())
         .and_then(|parsed| {
@@ -3620,6 +3634,44 @@ mod tests {
             Some("America/Sao_Paulo"),
         );
         assert_eq!(schedule, json!("@every 15m"));
+    }
+
+    #[test]
+    fn the_time_zone_of_the_workflow_is_kept_as_its_setting() {
+        let converted = |zone: Option<&str>| {
+            let mut source = export(vec![n8n("manualTrigger", "Go", json!({}))], vec![]);
+            if let Some(zone) = zone {
+                source["settings"] = json!({ "timezone": zone });
+            }
+            let converted = convert_n8n(&source).unwrap();
+            assert_eq!(
+                converted["report"]["valid"],
+                json!(true),
+                "{}",
+                converted["report"]
+            );
+            (
+                converted["workflow"]["time_zone"].clone(),
+                reasons(&converted),
+            )
+        };
+        let (zone, noted) = converted(Some("America/Sao_Paulo"));
+        assert_eq!(zone, json!("America/Sao_Paulo"));
+        assert!(!noted.contains("reads its clock in UTC"), "{noted}");
+        // Without one the workflow has none, and nothing is said.
+        let (zone, noted) = converted(None);
+        assert_eq!(zone, Value::Null);
+        assert!(!noted.contains("clock"), "{noted}");
+        // The instance's default is not in the export; a name this system
+        // cannot read is not written. Both are said.
+        let (zone, noted) = converted(Some("DEFAULT"));
+        assert_eq!(zone, Value::Null);
+        assert!(noted.contains("time zone of its n8n instance"), "{noted}");
+        for unread in ["Nowhere/Missing", "../etc/passwd"] {
+            let (zone, noted) = converted(Some(unread));
+            assert_eq!(zone, Value::Null, "{unread}");
+            assert!(noted.contains("cannot be read here"), "{unread}: {noted}");
+        }
     }
 
     #[test]

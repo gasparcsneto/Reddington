@@ -928,8 +928,10 @@ impl SqliteStore {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
-            parse_trigger_schedule(expr)?;
-            Some(expr.to_owned())
+            // A line that names no zone is registered in the workflow's.
+            let expr = crate::workflow_zone::scheduled(expr, workflow.time_zone.as_deref());
+            parse_trigger_schedule(&expr)?;
+            Some(expr.into_owned())
         } else {
             None
         };
@@ -1087,8 +1089,11 @@ impl SqliteStore {
                 .as_deref()
                 .or(current.schedule_expr.as_deref())
                 .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
-            parse_trigger_schedule(expr)?;
-            Some(expr.trim().to_owned())
+            // A new line follows the zone the workflow had when it was registered.
+            let zone = crate::workflow_zone::named(&self.stored_workflow_json(id)?);
+            let expr = crate::workflow_zone::scheduled(expr.trim(), zone.as_deref());
+            parse_trigger_schedule(&expr)?;
+            Some(expr.into_owned())
         } else {
             None
         };

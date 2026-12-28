@@ -45,7 +45,7 @@ class Phase159ContractTests(unittest.TestCase):
             "src/studio_dlq.rs": 1, "src/studio_expressions.rs": 2, "src/workflow_cache.rs": 1,
             "src/workflow_data_table.rs": 1, "src/workflow_knowledge.rs": 1, "src/workflow_media.rs": 1,
             "src/workflow_notify.rs": 4, "src/workflow_versions.rs": 1, "src/workflow_web_extract.rs": 1,
-            "src/workspace_knowledge.rs": 1, "src/workspace_vars.rs": 1, "src/run_limits.rs": 1,
+            "src/workspace_knowledge.rs": 1, "src/workspace_vars.rs": 2, "src/run_limits.rs": 1,
         }
         for path, count in uses.items():
             self.assertEqual(read(path).count(".workspace_for_workflow("), count, path)

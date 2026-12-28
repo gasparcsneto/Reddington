@@ -810,6 +810,19 @@ fn date_at(binding: &TransformBinding, input: &Payload, path: &[String]) -> Resu
     })
 }
 
+/// The operations whose result depends on the zone they are read in.
+fn reads_a_clock(operation: TransformOp) -> bool {
+    matches!(
+        operation,
+        TransformOp::DateNow
+            | TransformOp::DateFormat
+            | TransformOp::DateAdd
+            | TransformOp::DateDiff
+            | TransformOp::DateExtract
+            | TransformOp::DateRound
+    )
+}
+
 /// The offset or time zone a date operation was given.
 fn zone_of(binding: &TransformBinding) -> Option<Zone> {
     binding
@@ -1078,6 +1091,18 @@ fn transform(
     input: &Payload,
 ) -> Result<Payload> {
     binding.validate()?;
+    // A date operation that names no zone reads the clock of its workflow.
+    let zoned;
+    let binding = match crate::workflow_zone::name_in(vars) {
+        Some(zone) if binding.utc_offset.is_none() && reads_a_clock(binding.operation) => {
+            zoned = TransformBinding {
+                utc_offset: Some(zone.to_owned()),
+                ..binding.clone()
+            };
+            &zoned
+        }
+        _ => binding,
+    };
     let mut output = input.clone();
     match binding.operation {
         TransformOp::Pick => {
@@ -1260,7 +1285,7 @@ impl SqliteStore {
             claim.node.transform.as_ref().ok_or_else(|| {
                 Error::Invalid("transform nodes require a transform binding".into())
             })?;
-        let vars = self.vars_for_workflow(&view.workflow_id)?;
+        let vars = self.vars_for_run(claim.run_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         match apply_scoped_transform(binding, &vars, &claim.input, &scoped) {
             Ok(mut output) => {

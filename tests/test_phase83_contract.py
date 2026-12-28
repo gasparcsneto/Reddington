@@ -23,8 +23,12 @@ class Phase83ContractTests(unittest.TestCase):
         # The same reader as schedules and date steps: no second list of zones.
         self.assertIn("crate::schedule_zone::zone(name).ok()", zone)
         self.assertIn("name.len() <= 64", zone)
-        # The clock tokens themselves stay in UTC.
-        self.assertIn('"$now" => Some(datetime::to_iso(datetime::now())),', read("src/workspace_vars.rs"))
+        # The clock tokens themselves stay in UTC unless the workflow names a zone (Phase 168).
+        variables = read("src/workspace_vars.rs")
+        clock = variables[variables.index("fn clock(raw: &str, vars: &BTreeMap<String, String>)"):]
+        clock = clock[:clock.index("\n}\n")]
+        self.assertIn("None => datetime::now(),", clock)
+        self.assertIn('"$now" => Some(datetime::to_iso(now())),', clock)
         cargo = read("Cargo.toml")
         for crate in ("chrono", "time =", "tz"):
             self.assertNotIn(f"\n{crate}", cargo)

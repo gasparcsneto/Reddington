@@ -951,7 +951,7 @@ impl SqliteStore {
             .notify
             .clone()
             .ok_or_else(|| Error::Invalid("notify nodes require a notify binding".into()))?;
-        let vars = self.vars_for_workflow(&view.workflow_id)?;
+        let vars = self.vars_for_run(claim.run_id)?;
         let dry_run = crate::permission::is_plan(crate::permission::effective_mode(
             &WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow,
             &claim.node,

@@ -72,6 +72,10 @@ pub struct Workflow {
     /// is less than the instance allows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_keep: Option<crate::workflow_run_keep::RunKeep>,
+    /// The zone this workflow's clock is read in: its schedules, `$now` and
+    /// `$today`, and its date steps, each where it names no zone of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -344,6 +348,9 @@ impl Workflow {
         }
         if let Some(keep) = &self.run_keep {
             keep.validate()?;
+        }
+        if let Some(zone) = &self.time_zone {
+            crate::workflow_zone::validate(zone)?;
         }
         if self.nodes.is_empty() || self.nodes.len() > MAX_NODES || self.edges.len() >= MAX_NODES {
             return Err(Error::Invalid(

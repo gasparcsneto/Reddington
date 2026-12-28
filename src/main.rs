@@ -3182,13 +3182,12 @@ async fn run_loop_provider_claim(
         let input = claim.input.clone();
         let run_id = claim.run_id;
         db(store.clone(), move |s| {
-            let view = s.run(run_id)?;
             let binding = node
                 .loop_node
                 .clone()
                 .ok_or_else(|| model::Error::Invalid("loop nodes require a loop binding".into()))?;
             binding.validate()?;
-            let vars = s.vars_for_workflow(&view.workflow_id)?;
+            let vars = s.vars_for_run(run_id)?;
             let items = reddington::workflow_loop::resolve_items(&binding, &input)?;
             Ok((binding, vars, items))
         })

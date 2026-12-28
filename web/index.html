@@ -107,6 +107,10 @@
         <label class="toolbar-field" for="run-keep-failure" title="Minutes a run that failed, was cancelled or was stopped keeps its input and outputs after it ends. Empty: as long as the instance keeps them.">Keep run data after failure (min)
           <input id="run-keep-failure" type="number" min="1" max="5256000" step="1" inputmode="numeric" placeholder="As the instance">
         </label>
+        <label class="toolbar-field" for="workflow-time-zone" title="The zone this workflow's clock is read in: its schedules, {{$now}} and {{$today}}, and its date steps, each where it names no zone of its own. A zone name such as America/Sao_Paulo or an offset such as -03:00. Empty: UTC.">Time zone
+          <input id="workflow-time-zone" maxlength="64" spellcheck="false" autocomplete="off" placeholder="UTC" list="workflow-time-zones">
+          <datalist id="workflow-time-zones"><option value="UTC"><option value="America/Sao_Paulo"><option value="America/New_York"><option value="America/Chicago"><option value="America/Los_Angeles"><option value="America/Mexico_City"><option value="Europe/Lisbon"><option value="Europe/London"><option value="Europe/Berlin"><option value="Asia/Kolkata"><option value="Asia/Tokyo"><option value="Australia/Sydney"></datalist>
+        </label>
         <label class="toolbar-field" for="version-note">Note
           <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
         </label>

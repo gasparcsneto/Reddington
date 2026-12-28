@@ -308,7 +308,7 @@ impl SqliteStore {
                 "loop llm and router actions require async dispatch".into(),
             ));
         }
-        let vars = self.vars_for_workflow(&view.workflow_id)?;
+        let vars = self.vars_for_run(claim.run_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         Ok(LoopJob {
             binding,

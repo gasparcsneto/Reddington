@@ -349,6 +349,38 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of one time zone for a whole workflow (Phase 168)
+- A run reads the zone of the revision it was started with, for all of
+  its steps and when it is replayed. The workspace's variables are not
+  kept that way: a step reads their values as they are when it runs, as
+  before.
+- A child workflow run by a `subworkflow` step is read at its newest
+  revision, and so is its zone; the parent's zone is not handed down.
+- A step run by a worker of this program knows its run. A caller of the
+  library that fills a text by workflow id outside a step in progress
+  (`interpolate_workflow_text`, `prepare_http` and the like, without
+  `set_step_spend`) gets the newest revision's zone.
+- The expression preview reads the zone of the newest saved revision,
+  though the example data it shows comes from the latest run, which may
+  be of an older revision.
+- A registered schedule keeps the zone it was registered with. A newer
+  revision in another zone does not move it until the workflow's triggers
+  are registered again (**Register / Sync Trigger** in the Studio).
+- The schedule of a workspace routine is the routine's own: it does not
+  take the zone of the workflow it runs. Write `TZ=` in its line.
+- A date a step is given without an offset (`2027-01-04 09:00`) is still
+  read as UTC and then shown on the workflow's clock; it is not read as a
+  time on that clock.
+- `$today` is the date as text, not the instant of midnight.
+- The expression preview reads the zone of the saved workflow. A zone
+  typed in the Studio and not yet saved is not what the preview shows.
+- The Studio checks only the shape of what is typed; whether the host
+  knows the zone is answered when the workflow is saved.
+- The zone database is the host's. Two hosts with different versions of
+  it can disagree about a zone whose rules changed between them.
+- The row of the parity matrix stays `Partial`: there is no setting for
+  whether runs started by hand keep their data.
+
 ### Limits of a webhook whose callers sign the time with the body (Phase 166)
 - Two forms only, Stripe's and Slack's. Other timestamped schemes (Svix's
   `webhook-timestamp` with a base64 key, Twilio's signed address, a key
