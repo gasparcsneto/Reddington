@@ -395,10 +395,25 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - A database of an older layout is not checked further, because the doctor
   does not bring it up to date. Reading its layout changes nothing in the
   database file; SQLite may leave its `-shm` and `-wal` companions beside it.
-- A database of this layout is opened as the server opens it (the file is
-  made owner-only, as the server makes it) and one scratch table is written
-  and removed. Beside a running server this is safe; it waits up to three
-  seconds for the database when the server is writing.
+- **The doctor is not read-only on a database of this layout.** It opens
+  it as the server does (`SqliteStore::open`): the file is made owner-only,
+  SQLite's write-ahead mode is set and its `-wal` and `-shm` companions may
+  be made, and the write check commits one transaction to the file. That
+  transaction makes a scratch table named `reddington_self_check`, writes
+  one row, reads it and drops the table again: no table and no row is left,
+  but the file is written (its schema counter moves by two), which is what
+  proves that it can be. To look without any write, read the file with
+  another tool; `reddington verify-backup` reads a copy.
+- The write check is one transaction, taken for writing at once: a check
+  that fails or a process that stops half-way leaves nothing, and a second
+  check at the same moment (the command beside the Studio's **Run
+  Self-Check**) waits for the first, up to three seconds, as it waits for
+  the server's own writes. A wait longer than that fails the check with
+  "database is locked", which says the database is busy, not broken.
+- Anything already named `reddington_self_check` in the database (a table,
+  view, index or trigger, in any letter case) is left as it is: the check
+  fails, says so, and tries no write. Before Phase 178's correction it
+  emptied and dropped a table of that name.
 - SQLite's integrity check reads the whole file: on a large database the
   command, and **Run Self-Check** in the Studio, take as long as that read,
   and the Studio answers nothing else meanwhile.

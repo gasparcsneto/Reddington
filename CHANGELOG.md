@@ -185,6 +185,9 @@ Each phase landed as one pull request with its own smoke test in
 - `POST /api/system/self-check`: each check now has a `level` (`ok`, `warning`, `failed`) and, where there is one, a `fix`. `ok` keeps its meaning: a warning does not make a check or the report not ok. System Health shows a warning as `WARN` with its fix under it.
 - Only the names of variables are read and shown, never what they hold. No SQLite change and no workflow schema change.
 
+- **The write check of the self-check** (in the Studio and in `reddington doctor`) is one transaction now, committed to the file. It made, emptied and dropped its scratch table `reddington_self_check` step by step: stopped half-way it left the table behind, two checks at once could meet each other's table, and a table of that name that was already there was emptied and dropped. Now a check that fails or stops half-way leaves nothing, a second check waits for the first, and anything already bearing that name is left as it is: the check fails and says so.
+- The doctor is not read-only on a database of this binary's layout: it opens it as the server does, and the write check commits a transaction that leaves no table and no row. This is written in the limits.
+
 ### A schedule that fires once, a length of time after it is set (Phase 177)
 - A schedule line `in:30m` (also `in:90s`, `in:2h`, `in:1d`; one unit, from 1 second to 365 days) fires once, that long after the line is set, and never again. It is read where `at:` is: on a schedule trigger and on a routine.
 - The time counts from when the line is first set there: when the workflow's triggers are registered with it, when the line is changed to it, or when the trigger or routine is turned on again. Saving the same line again leaves the time where it stands, waiting or fired; a run by hand of a routine leaves it waiting.

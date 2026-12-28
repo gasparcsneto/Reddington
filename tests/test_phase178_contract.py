@@ -80,6 +80,33 @@ class Phase178ContractTests(unittest.TestCase):
         for function in ("fn model_providers(", "fn credential_profiles("):
             self.assertNotIn("env::var(", body_of(system, function))
 
+    def test_the_write_check_is_one_transaction_and_touches_nothing_of_that_name(self):
+        system = (ROOT / "src/studio_system.rs").read_text()
+        body = system[system.index("fn write_round_trip("):system.index("fn validate_templates(")]
+        # One write transaction, committed; no step outside it.
+        self.assertIn("let tx = store.write()?;", body)
+        self.assertIn("tx.commit()?;", body)
+        self.assertNotIn("store.connection", body)
+        # What already bears the name is looked for first, in any letter case, and stops the check.
+        taken = body.index("FROM main.sqlite_master WHERE name=?1 COLLATE NOCASE")
+        made = body.index("CREATE TABLE main.reddington_self_check")
+        self.assertLess(taken, body.index("if taken != 0 {"))
+        self.assertLess(body.index("if taken != 0 {"), made)
+        self.assertLess(made, body.index("DROP TABLE main.reddington_self_check;"))
+        for gone in ("IF NOT EXISTS", "IF EXISTS", "DELETE FROM"):
+            self.assertNotIn(gone, body)
+        self.assertIn("it was left as it is and no write was tried", body)
+        for name in ("the_write_check_is_committed_to_the_file_and_leaves_nothing",
+                     "the_write_check_leaves_what_already_bears_its_name_as_it_is",
+                     "a_write_check_that_fails_half_way_leaves_nothing",
+                     "two_write_checks_at_once_do_not_meet_each_other_s_table"):
+            self.assertIn(f"fn {name}()", system)
+        smoke = (ROOT / "tests/studio_phase178_doctor_smoke.py").read_text()
+        self.assertIn("the_write_check_beside_another(binary, tmp)", smoke)
+        limits = (ROOT / "docs/RELEASE_READINESS.md").read_text()
+        self.assertIn("**The doctor is not read-only on a database of this layout.**", limits)
+        self.assertIn("is left as it is: the check", limits)
+
     def test_an_older_database_is_not_opened(self):
         database = body_of(read("src/studio_doctor.rs"), "pub fn database(")
         self.assertIn("Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)", database)
