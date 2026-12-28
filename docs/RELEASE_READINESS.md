@@ -109,10 +109,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 - **Panels the node editor hides.** The redesign hides every panel of the older
   layout that sat in the inspector, and nothing else shows these yet: profile
-  goals, kanban and routines, the local agent panel with profile memory, skill
-  administration (saved revisions), the effect panel, the MCP catalog and the MCP
-  preview. Their APIs work and have smokes; in the Studio they cannot be reached.
-  Where they should live is a design decision.
+  goals, kanban and routines and the local agent panel with profile memory (fixed for private profiles in Phase 186-R), skill administration (saved revisions), the effect panel, the MCP catalog and the MCP preview (restored for authenticated owners in the Explorer in Phase 187-R). The legacy route permissions and fixture restrictions are unchanged.
 - **Chat while a reply streams.** A refresh of the thread list redraws the open
   thread, which detaches the reply being written and a pending permission card;
   a send that fails loses the typed text; searching threads can change which
@@ -1438,3 +1435,5 @@ Phase 184-R: signed 64-bit integer division rejects the overflow of the minimum 
 Phase 185-R adds bounded scalar fallback references and exact integer size references in four existing expression functions. No arbitrary evaluation, numeric-string coercion, fallback arrays or objects, or recursive expansion. The missing-input, sensitive-name and credential-shape refusals are preserved; preview, graph and linked chat share the renderer. No schema or dependency change.
 
 Phase 186-R restores the existing private-profile goals, Kanban, routines and local-agent panels after they were hidden by the redesign. The authenticated profile view has no workflow canvas/header/rail or workflow keyboard shortcuts. Existing server scope is unchanged; the owner/editor/viewer Studio shell is unaffected. Desktop/mobile browser coverage is added for profile panel access, a goal mutation and cross-profile sign-out/sign-in. Operator-only skill/effect/MCP legacy panels remain a separate UI issue.
+
+Phase 187-R mounts legacy owner panels only for an authenticated Studio owner. The MCP discovery and preview panels appear only with configured pinned fixtures; the effect panel only when enabled. No broader MCP dispatch, effect permission, real external service, or new server role is introduced.
