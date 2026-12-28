@@ -48,14 +48,18 @@ export function workspaceVariables({ request, scoped = path => path, message }) 
     const title = document.createElement('strong')
     title.textContent = variable.key
     const meta = document.createElement('span')
-    meta.textContent = `${variable.value} · ${variable.description || variable.id}`
+    meta.textContent = variable.redacted
+      ? 'Sensitive legacy data hidden. Delete and recreate as a non-secret variable.'
+      : `${variable.value} · ${variable.description || variable.id}`
     const actions = document.createElement('span')
     actions.className = 'explorer-actions'
     const edit = document.createElement('button')
     edit.type = 'button'
     edit.textContent = 'Edit'
+    edit.disabled = Boolean(variable.redacted)
     edit.onclick = event => {
       event.stopPropagation()
+      if (variable.redacted) return
       state.selected = variable.id
       fillForm(variable)
     }
@@ -71,6 +75,7 @@ export function workspaceVariables({ request, scoped = path => path, message }) 
     actions.append(edit, remove)
     card.append(title, meta, actions)
     card.onclick = () => {
+      if (variable.redacted) return
       state.selected = variable.id
       fillForm(variable)
     }
@@ -97,6 +102,10 @@ export function workspaceVariables({ request, scoped = path => path, message }) 
   async function refresh() {
     try {
       state.variables = await request(scoped('/api/variables'), undefined, 'GET')
+      if (state.selected && !state.variables.some(item => item.id === state.selected && !item.redacted)) {
+        state.selected = null
+        fillForm(null)
+      }
       state.env = await request(scoped('/api/variables/env-status'), undefined, 'GET')
       render()
       setStatus(`${state.variables.length} variables · ${state.env.filter(item => !item.is_set).length} missing secrets`)
