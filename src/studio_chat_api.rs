@@ -223,6 +223,7 @@ async fn admit_user_message(
     draft: ChatMessageDraft,
     streaming: bool,
     queued: Option<crate::harness_api::queue::Claim>,
+    child_parent: Option<(String, Access)>,
 ) -> ApiResult<AdmittedMessage> {
     let id = id.to_owned();
     let background = draft.background;
@@ -243,6 +244,35 @@ async fn admit_user_message(
             ));
         }
         let session = store.chat_session(&id)?;
+        if let Some((parent_id, authority)) = child_parent.as_ref() {
+            use reddington::access_roles::StudioRole;
+            if !authority.active()
+                || !authority
+                    .studio_role()
+                    .is_some_and(|role| role >= StudioRole::Editor)
+            {
+                return Err(Error::Forbidden);
+            }
+            let parent_id = parent_id.as_str();
+            let parent = store.chat_session(parent_id)?;
+            let allowed = parent.parent_session_id.is_none()
+                && parent.mode == "direct_model"
+                && session.workspace_id == parent.workspace_id
+                && session.parent_session_id.as_deref() == Some(parent_id)
+                && session.forked_from_message_id.is_none();
+            if !allowed {
+                return Err(Error::Invalid(
+                    "destination is not an explicit child of this root".into(),
+                ));
+            }
+            let parent_provider = parent
+                .provider_id
+                .as_deref()
+                .and_then(|id| store.model_provider(id).ok())
+                .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
+                .ok_or_else(|| Error::Invalid("root has no enabled ACP provider".into()))?;
+            crate::harness_api::harness_of(&parent_provider)?;
+        }
         let provider = if session.mode == "direct_model" {
             session
                 .provider_id
@@ -258,6 +288,13 @@ async fn admit_user_message(
                 "background turns require an enabled ACP provider and the streaming endpoint"
                     .into(),
             ));
+        }
+        if child_parent.is_some() {
+            let provider = provider
+                .as_ref()
+                .filter(|provider| provider.enabled)
+                .ok_or_else(|| Error::Invalid("child has no enabled ACP provider".into()))?;
+            crate::harness_api::harness_of(provider)?;
         }
         if let Some(claim) = queued.as_ref() {
             let mode = store
@@ -339,7 +376,7 @@ async fn post_message(
         attachments,
         harness,
         ..
-    } = admit_user_message(store.clone(), &id, draft, false, None).await?;
+    } = admit_user_message(store.clone(), &id, draft, false, None, None).await?;
 
     let (reply, run_id, traces, provider_id, model_id) = if let Some(admission) = &harness {
         (
@@ -808,7 +845,7 @@ async fn stream_message(
     draft: ChatMessageDraft,
     access: Access,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
-    let admitted = admit_user_message(store.clone(), &id, draft, true, None).await?;
+    let admitted = admit_user_message(store.clone(), &id, draft, true, None, None).await?;
     Ok(start_admitted(store, id, admitted, access))
 }
 
@@ -825,7 +862,43 @@ pub(crate) async fn launch_queued(
         attachments: None,
         background: true,
     };
-    let admitted = admit_user_message(store.clone(), &id, draft, true, Some(claim)).await?;
+    let admitted = admit_user_message(store.clone(), &id, draft, true, Some(claim), None).await?;
+    let user = admitted.user.id.clone();
+    drop(start_admitted(store, id, admitted, access));
+    Ok(user)
+}
+
+/// Explicit child dispatch only; the ordinary admission rechecks parentage,
+/// permissions and the child budget before storing a durable turn receipt.
+pub(crate) async fn launch_child(
+    store: Store,
+    parent: String,
+    id: String,
+    content: String,
+    access: Access,
+) -> ApiResult<String> {
+    use reddington::access_roles::StudioRole;
+    if !access.active()
+        || !access
+            .studio_role()
+            .is_some_and(|role| role >= StudioRole::Editor)
+    {
+        return Err(Error::Forbidden.into());
+    }
+    let draft = ChatMessageDraft {
+        content,
+        attachments: None,
+        background: true,
+    };
+    let admitted = admit_user_message(
+        store.clone(),
+        &id,
+        draft,
+        true,
+        None,
+        Some((parent, access.clone())),
+    )
+    .await?;
     let user = admitted.user.id.clone();
     drop(start_admitted(store, id, admitted, access));
     Ok(user)
