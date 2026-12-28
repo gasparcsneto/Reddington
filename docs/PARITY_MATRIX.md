@@ -102,7 +102,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| AI Agent node; Model Selector | Has | `src/agent_runtime.rs`, `src/workflow_router.rs` | Tool loop, structured output, streaming; router with fallback chain; Phase 149 scopes router prompt expressions to their executing run; Phase 156-R scopes agent and compare prompts and prevents reinterpreting input text as a new template (`src/agent_profiles.rs`, `src/workflow_compare.rs`) |
+| AI Agent node; Model Selector | Has | `src/agent_runtime.rs`, `src/workflow_router.rs` | Tool loop, structured output, streaming; router with fallback chain; Phase 149 scopes router prompt expressions to their executing run; Phase 156-R scopes agent and compare prompts and prevents reinterpreting input text as a new template (`src/agent_profiles.rs`, `src/workflow_compare.rs`); Phase 158-R scopes direct LLM templates to their executing run and keeps prompt-path/media data literal (`src/workflow_model.rs`) |
 | Chains and task nodes (Q&A, summarize, extract, classify) | Partial | `src/workflow_model.rs`, `src/workflow_output_schema.rs` | Built from `llm` + `output_schema` + `knowledge`; no dedicated nodes |
 | Chat model providers (21 native) | Partial | `src/model_providers.rs` | llama.cpp, any OpenAI-compatible endpoint, ACP; no native Anthropic, Gemini, Bedrock, Vertex |
 | Vendor action nodes (image, audio, files) | Missing | — | |
@@ -141,7 +141,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Item model with paired-item lineage | Partial | `src/model.rs` | One JSON payload per step; no item arrays or lineage |
-| Data tables | Has | `src/workspace_tables.rs`, `src/workflow_data_table.rs` | CSV export; no CSV import found |
+| Data tables | Has | `src/workspace_tables.rs`, `src/workflow_data_table.rs` | CSV export; no CSV import found; Phase 157-R scopes runtime record and filter expressions to their executing run |
 | Custom variables `[paid in n8n]` | Has | `src/workspace_vars.rs` | |
 | Workflow static data | Partial | `src/workflow_cache.rs` | `cache` and `data_table` nodes persist between runs; Phase 92 inspector previews roll back SQL effects (`src/node_preview.rs`); Phase 135 resolves cache trigger aliases in one pass; Phase 136 guards serialized cache values and masks credential-shaped historical cache entries; Phase 147 uses only the executing run for cache expressions (`src/workflow_cache.rs`); no in-code API |
 
