@@ -2922,6 +2922,10 @@ Actual table claims use only node outputs from their own run when rendering reco
 
 The claimed LLM node renders only the configured prompt and published skill instructions, using the executing run's expression scope. Received prompt-path text and appended multimodal data are not interpreted as new templates; configured expression results are likewise not rescanned. The raw 8 KiB and final 16 KiB runtime prompt ceilings remain. Non-claim preparation retains its existing behavior. The graph and linked workflow chat smoke captures requests against a local stand-in model and checks that a future node's previous output and template-like data never enter the prompt by secondary expansion. Implementation: `src/workflow_model.rs`, `src/main.rs`; smoke: `tests/studio_phase158_llm_run_scope_smoke.py`. No schema, migration, dependency or UI change.
 
+### Phase 159-R — Knowledge ingest preserves received text as data
+
+The knowledge ingest node no longer interprets template delimiters in the content received from earlier steps when `content_template` is absent. This applies to the actual write and to a node in plan mode. Explicitly configured content templates retain their existing one-pass interpolation and content redaction/chunking is unchanged. The graph and linked workflow chat smoke checks two writes and a no-write preview per run, and retrieves the actual stored documents. Implementation: `src/workflow_knowledge.rs`; smoke: `tests/studio_phase159_knowledge_literal_content_smoke.py`. No schema, migration, dependency or UI change.
+
 ## Phase 172: a step waits as long as its model provider asked
 
 `asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_plan` and `planned_label` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
