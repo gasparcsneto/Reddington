@@ -21,7 +21,7 @@ def preview(base, template):
 def check_previews(base):
     listed = call(base, "/api/expressions/functions")
     by_name = {item["name"]: item for item in listed["functions"]}
-    assert len(by_name) == 35 and by_name["date_in"]["group"] == "Date", sorted(by_name)
+    assert len(by_name) == 38 and by_name["date_in"]["group"] == "Date", sorted(by_name)
     assert "time zone" in by_name["date_add"]["about"], by_name["date_add"]
 
     cases = {

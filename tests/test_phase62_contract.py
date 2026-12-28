@@ -39,10 +39,10 @@ class Phase62ContractTests(unittest.TestCase):
         functions = read("src/expression_filters.rs")
         code = functions[:functions.index("#[cfg(test)]")]
         listed = re.findall(r'Described \{\s+name: "([a-z_]+)"', code)
-        # 33 in Phase 62; `date_in` came with Phase 83.
-        self.assertEqual(len(listed), 35)
-        self.assertEqual(len(set(listed)), 35)
-        self.assertIn("pub const CATALOG: [Described; 35]", code)
+        # Phase 83 added date_in, Phase 128 added if_equal, Phase 191-R adds three booleans.
+        self.assertEqual(len(listed), 38)
+        self.assertEqual(len(set(listed)), 38)
+        self.assertIn("pub const CATALOG: [Described; 38]", code)
         dispatch = body_of(code, "fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {")
         for name in listed:
             self.assertIn(f'"{name}"', dispatch, name)
