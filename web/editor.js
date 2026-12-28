@@ -3426,6 +3426,10 @@ function appendEvent(event) {
     const time = document.createElement('time')
     if (displayUtcTime(time, event.wake_ms, true)) line.append(' · Deadline ', time)
   }
+  if (event.kind === 'step.retry_scheduled') {
+    const time = document.createElement('time')
+    if (displayUtcTime(time, event.wake_ms, true)) line.append(' · Next try ', time)
+  }
   byId('events').append(line)
 }
 

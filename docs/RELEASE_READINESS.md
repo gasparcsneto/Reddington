@@ -349,6 +349,43 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the wait a model provider asks for (Phase 172)
+- Checked against a stand-in provider on this host that answers 429 and
+  503 with the lines named. No real provider was called: which of them
+  send `Retry-After`, `retry-after-ms` or neither when a limit is hit was
+  not seen.
+- Only those two lines are read. Rate-limit lines of other names
+  (`x-ratelimit-reset-requests`, `x-ratelimit-reset-tokens` and the like)
+  and a wait written in the body of the answer are not.
+- Only for OpenAI-compatible providers, and only where a failed call
+  fails the step: the `llm` node, and the first call of an `agent` node
+  without a fallback provider. Inside an agent's tool loop, a crew, a
+  compare or a loop node a refused call is not waited for; a `router`
+  passes on to its next provider at once. Chat, Arena and the published
+  endpoints' own calls do not wait either.
+- The wait belongs to one step. Other steps and other runs that call the
+  same provider are not held back, so a workspace that sends many runs at
+  a provider over its limit still sends each of them once before waiting.
+- Five minutes at most, in whole seconds rounded up, and it does not add
+  attempts: a provider that asks three times for five minutes ends the
+  step after ten minutes of waiting. The limit is not a setting.
+- A provider that asks for more than five minutes, or for longer than
+  the run's `limits.max_seconds` leaves, is not waited for and not called
+  again: the step fails at once. Nothing starts it again when the
+  provider's time has passed; a person can, from the dead-letter queue,
+  and a schedule or an `on_error` path can be built for it. A wait is
+  not carried over to a later run or to another step.
+- The time a run has left is counted from `limits.max_seconds` and the
+  instance's ceiling only. A run with no time ceiling waits up to the
+  five minutes, three or more times over.
+- That a step asked to wait 300 s is given to no worker before then is
+  shown with a clock under test (`tests/durable.rs`), not by waiting
+  five minutes against the stand-in provider.
+- A step that waits holds no worker, but its run counts as open, and as
+  running against `limits.max_seconds`.
+- The time shown as **Next try** in the run's event list is written when
+  the retry is scheduled; it is not updated if the run is cancelled.
+
 ### Limits of copies on an e-mail and of the converted Send Email node (Phase 171)
 - Checked against the stand-in mail servers of the Phase 158 smoke, in
   the clear. No real mail server was used: whether a given provider

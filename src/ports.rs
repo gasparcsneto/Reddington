@@ -41,6 +41,9 @@ pub trait NodeExecutor {
 #[derive(Debug, Clone, Copy)]
 pub enum Failure {
     Transient,
+    /// A model provider refused a call for now and said how many seconds to
+    /// wait. Retried as a transient failure is, and not before that time.
+    Throttled(u32),
     InvalidOutput,
     /// A model call was refused because the run is at one of its ceilings.
     LimitExceeded(crate::run_limits::LimitKind),
@@ -51,7 +54,7 @@ pub enum Failure {
 impl Failure {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Transient => "transient",
+            Self::Transient | Self::Throttled(_) => "transient",
             Self::InvalidOutput => "invalid_output",
             Self::LimitExceeded(kind) => kind.code(),
             Self::Stopped => "stopped",
@@ -59,6 +62,6 @@ impl Failure {
     }
 
     pub fn retryable(self) -> bool {
-        matches!(self, Self::Transient)
+        matches!(self, Self::Transient | Self::Throttled(_))
     }
 }

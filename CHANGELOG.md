@@ -169,6 +169,15 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A step waits as long as its model provider asked (Phase 172)
+- A model provider that answers 429 or 503 and names a wait (`Retry-After` in seconds or as a date, or `retry-after-ms`) is not asked again before that time: the step's retry waits for it, in whole seconds rounded up. Until now every retry came 100 or 200 ms after the failure, whatever the provider said.
+- A wait is kept whole or not begun, never cut short. Five minutes is the longest a step waits because a provider asked: a provider that asks for more (301 s, a quarter of an hour, a day) is not called again by that step, which fails at once with `…, longer than the 300 s a step waits; not tried again`. The same when the run has a time ceiling (`limits.max_seconds`) and the wait would not end before it: `…, and the run's time ends before that; not tried again`. The failed step takes its `on_error` path if it has one; otherwise the run is in the dead-letter queue, where it can be started again by hand.
+- A provider cannot shorten the delay a node was given (`retry.backoff_ms`), nor add attempts: three by default, or what the node's `retry` says.
+- The step's failure says what was asked and what was done about it: `transient: the provider asked for N s before another call; scheduled M s after this one` while it waits (M is N, or the node's own longer delay). Every `step.retry_scheduled` event now carries the time the step is due again (`wake_ms`), and the run's event list shows it as **Next try**.
+- For the `llm` node, and for the first call of an `agent` node that has no fallback provider. A `router` node passes a provider that asks for a wait over at once, as it does one that failed.
+- Changed: a retried step whose provider named a wait now takes that long to be tried again, and one whose provider named a wait longer than five minutes, or than the run has left, is not retried. A refusal that names no wait, or any other failure, is retried as before.
+- No workflow schema or SQLite change.
+
 ### Copies and a reply address on an e-mail, and n8n's Send Email node converted (Phase 171)
 - A notify node on the `email` channel takes three more lines: `email_cc` and `email_bcc` (addresses separated by commas, `{{...}}` allowed) and `email_reply_to` (one address). **Cc**, **Bcc** and **Reply-To** in the node editor.
 - A hidden copy is given to the mail server and written nowhere in the message. An address named in more than one line gets one copy, under the first of To, Cc, Bcc that names it. All three together name ten addresses at most, as `email_to` alone did; one address the server refuses, and nobody gets the message.

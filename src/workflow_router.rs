@@ -501,7 +501,9 @@ fn redact_value(value: &mut Value) {
 pub async fn dispatch_provider(request: &DispatchRequest) -> std::result::Result<String, String> {
     match workflow_model::dispatch(request).await {
         Ok(text) => Ok(text),
-        Err(Failure::Transient) => Err("provider error or timeout".into()),
+        // A provider that asks for a wait is passed over as one that failed:
+        // the next candidate is asked at once.
+        Err(Failure::Transient | Failure::Throttled(_)) => Err("provider error or timeout".into()),
         Err(_) => Err("provider dispatch failed".into()),
     }
 }

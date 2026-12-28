@@ -4,6 +4,8 @@ The helper reads a JSON request from stdin. API keys are taken only from the
 named environment variable and are never written to stdout or stderr.
 """
 
+import datetime
+import email.utils
 import json
 import os
 import sys
@@ -94,7 +96,7 @@ def stream_completion(http_request, timeout_ms, completion):
     except urllib.error.HTTPError as error:
         if refused_temperature(error, completion):
             return REFUSED_TEMPERATURE
-        return fail(f"provider returned HTTP {error.code}")
+        return fail(f"provider returned HTTP {error.code}", asked_wait_ms(error))
     except Exception:
         return fail("provider request failed")
     if not finished:
@@ -103,10 +105,48 @@ def stream_completion(http_request, timeout_ms, completion):
     return 0
 
 
-def fail(message):
-    json.dump({"ok": False, "error": message}, sys.stdout)
+def fail(message, wait_ms=None):
+    answer = {"ok": False, "error": message}
+    if wait_ms:
+        answer["retry_after_ms"] = wait_ms
+    json.dump(answer, sys.stdout)
     sys.stdout.write("\n")
     return 1
+
+
+# The longest wait this helper can report: as many seconds as its caller
+# counts. A provider's wait is never reported as shorter than it asked;
+# one longer than this is reported as this, which no step waits for.
+MAX_WAIT_MS = 4_294_967_295_000
+
+
+def asked_wait_ms(error, now=None):
+    """How long a provider that refused for now asked to wait, in milliseconds.
+
+    Read from an answer with status 429 or 503: `retry-after-ms`, or
+    `Retry-After` as whole seconds or as an HTTP date. None when the answer
+    names no wait, or names one that cannot be read.
+    """
+    if error.code not in (429, 503) or error.headers is None:
+        return None
+    try:
+        exact = error.headers.get("retry-after-ms")
+        plain = error.headers.get("Retry-After")
+        if exact is not None and exact.strip().isdigit():
+            wait = int(exact.strip())
+        elif plain is None:
+            return None
+        elif plain.strip().isdigit():
+            wait = int(plain.strip()) * 1000
+        else:
+            until = email.utils.parsedate_to_datetime(plain.strip())
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=datetime.timezone.utc)
+            now = now or datetime.datetime.now(datetime.timezone.utc)
+            wait = int((until - now).total_seconds() * 1000)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return min(wait, MAX_WAIT_MS) if wait > 0 else None
 
 
 def main():
@@ -201,7 +241,7 @@ def ask(url, completion, headers, stream, timeout_ms):
     except urllib.error.HTTPError as error:
         if refused_temperature(error, completion):
             return REFUSED_TEMPERATURE
-        return fail(f"provider returned HTTP {error.code}")
+        return fail(f"provider returned HTTP {error.code}", asked_wait_ms(error))
     except Exception:
         return fail("provider request failed")
     if len(payload) > MAX_RESPONSE:

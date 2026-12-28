@@ -590,6 +590,15 @@ fn run_row(connection: &Connection, id: i64) -> Result<RunRow> {
         .ok_or(Error::NotFound)
 }
 
+/// How long a run has before its time ceiling, when it has one.
+fn run_time_left(tx: &Transaction<'_>, run: i64, now: i64) -> Result<Option<i64>> {
+    let (workflow_id, revision_number, _, created_ms, _, _, _) = run_row(tx, run)?;
+    let workflow = revision(tx, &workflow_id, Some(revision_number))?.workflow;
+    Ok(crate::run_limits::effective(&workflow)
+        .max_seconds
+        .map(|max| (created_ms + i64::from(max) * 1_000).saturating_sub(now)))
+}
+
 pub(crate) fn terminal_failure(
     tx: &Transaction<'_>,
     run: i64,
@@ -1407,7 +1416,7 @@ impl ExecutionQueue for SqliteStore {
     }
 
     fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
-        self.fail_as(claim, cause, cause.code(), now)
+        self.fail_as(claim, cause, "", now)
     }
 }
 
@@ -1422,13 +1431,13 @@ impl SqliteStore {
         now: i64,
     ) -> Result<()> {
         let reason = crate::workflow_resilience::redact_summary(reason);
-        if reason.is_empty() {
-            return self.fail_as(claim, cause, cause.code(), now);
-        }
-        self.fail_as(claim, cause, &format!("{}: {reason}", cause.code()), now)
+        self.fail_as(claim, cause, &reason, now)
     }
 
-    fn fail_as(&mut self, claim: &Claim, cause: Failure, failure: &str, now: i64) -> Result<()> {
+    /// The step's failure reads `label`, or `label: reason` when there is a
+    /// reason. The label is the cause's code and, for a provider that asked
+    /// for time, what it asked and what was done about it.
+    fn fail_as(&mut self, claim: &Claim, cause: Failure, reason: &str, now: i64) -> Result<()> {
         let spend = self.step_spend_for(claim);
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
@@ -1442,43 +1451,62 @@ impl SqliteStore {
         };
         if let Some(kind) = refused {
             stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
-        } else if !matches!(cause, Failure::Stopped)
-            && crate::workflow_resilience::should_retry(
-                &claim.node,
-                cause.retryable(),
-                claim.attempt,
-            )
-        {
-            let ready = now.saturating_add(crate::workflow_resilience::retry_backoff_ms(
-                &claim.node,
-                claim.attempt,
-            ));
-            tx.execute(
-                "UPDATE steps SET state='ready',ready_ms=?3,failure=?4,worker=NULL,deadline_ms=NULL
-                 WHERE run_id=?1 AND node_id=?2",
-                params![claim.run_id, claim.node.id, ready, failure],
-            )?;
-            event(
-                &tx,
-                claim.run_id,
-                Some(&claim.node.id),
-                "step.retry_scheduled",
-                now,
-            )?;
-            crate::workflow_resilience::refresh_run_telemetry(&tx, claim.run_id, now)?;
         } else {
-            let (workflow_id, revision_number, _, _, _, _, _) = run_row(&tx, claim.run_id)?;
-            let workflow = revision(&tx, &workflow_id, Some(revision_number))?.workflow;
-            if !crate::workflow_resilience::settle_node_failure(
-                &tx,
-                &workflow,
-                claim.run_id,
-                &claim.node,
-                &claim.input,
-                failure,
-                now,
-            )? {
-                terminal_failure(&tx, claim.run_id, &claim.node.id, failure, now)?;
+            // What a step with attempts left does next. Only a provider
+            // that asked for time makes the run's own time matter here.
+            let plan = if !matches!(cause, Failure::Stopped)
+                && crate::workflow_resilience::should_retry(
+                    &claim.node,
+                    cause.retryable(),
+                    claim.attempt,
+                ) {
+                let left = match cause {
+                    Failure::Throttled(_) => run_time_left(&tx, claim.run_id, now)?,
+                    _ => None,
+                };
+                Some(crate::workflow_resilience::retry_plan(
+                    &claim.node,
+                    claim.attempt,
+                    cause,
+                    left,
+                ))
+            } else {
+                None
+            };
+            let label = crate::workflow_resilience::planned_label(cause, plan);
+            let failure = if reason.is_empty() {
+                label
+            } else {
+                format!("{label}: {reason}")
+            };
+            let failure = failure.as_str();
+            if let Some(crate::workflow_resilience::RetryPlan::After(wait)) = plan {
+                let ready = now.saturating_add(wait);
+                tx.execute(
+                    "UPDATE steps SET state='ready',ready_ms=?3,failure=?4,worker=NULL,deadline_ms=NULL
+                     WHERE run_id=?1 AND node_id=?2",
+                    params![claim.run_id, claim.node.id, ready, failure],
+                )?;
+                // The event says when the step is tried again.
+                tx.execute(
+                    "INSERT INTO events(run_id,node_id,kind,time_ms,wake_ms)
+                     VALUES (?1,?2,'step.retry_scheduled',?3,?4)",
+                    params![claim.run_id, claim.node.id, now, ready],
+                )?;
+            } else {
+                let (workflow_id, revision_number, _, _, _, _, _) = run_row(&tx, claim.run_id)?;
+                let workflow = revision(&tx, &workflow_id, Some(revision_number))?.workflow;
+                if !crate::workflow_resilience::settle_node_failure(
+                    &tx,
+                    &workflow,
+                    claim.run_id,
+                    &claim.node,
+                    &claim.input,
+                    failure,
+                    now,
+                )? {
+                    terminal_failure(&tx, claim.run_id, &claim.node.id, failure, now)?;
+                }
             }
             crate::workflow_resilience::refresh_run_telemetry(&tx, claim.run_id, now)?;
         }
