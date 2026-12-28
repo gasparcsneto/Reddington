@@ -52,10 +52,16 @@ fn concurrent_workers_claim_every_step_exactly_once() {
         .map(|index| submit(&mut store, 100 + index as i64))
         .collect();
     let seen: Arc<Mutex<BTreeMap<(i64, String), usize>>> = Arc::default();
-    let handles: Vec<_> = (0..WORKERS)
-        .map(|index| {
-            // Each worker has its own SQLite connection, like separate processes.
-            let mut store = database.open();
+    // Each worker has its own SQLite connection, like separate processes. All
+    // are opened before any worker starts: opening takes the write lock for
+    // the migrations, and a connection opened while the others already spin
+    // on claims has waited past its busy timeout on a slow disk ("database is
+    // locked"), which is about this test's loop and not about claiming.
+    let stores: Vec<_> = (0..WORKERS).map(|_| database.open()).collect();
+    let handles: Vec<_> = stores
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut store)| {
             let seen = seen.clone();
             let total = RUNS * 2;
             std::thread::spawn(move || {
