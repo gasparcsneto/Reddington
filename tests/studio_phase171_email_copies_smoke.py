@@ -348,7 +348,7 @@ def main():
             converted(base, relay)
             received = sum(1 for talk in relay.talks if talk["data"] is not None)
         with sqlite3.connect(database) as connection:
-            check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+            check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
         # The server's address is in no file of the database: only the variable's name is.
         for name in (database, Path(str(database) + "-wal")):
             if name.exists():

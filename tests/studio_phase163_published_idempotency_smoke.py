@@ -333,7 +333,7 @@ def main():
         for text in (key, "req:2026/12/28#1~a.b", "together-1", "locked-1", "gate-1", "k" * 255, "moved-1", "to-plant"):
             check(text.encode() not in blob, text)
         check(AUTH_TOKEN.encode() not in blob)
-        check(rows(database, "PRAGMA user_version")[0][0] == 72)
+        check(rows(database, "PRAGMA user_version")[0][0] == 73)
     print(json.dumps({"studio_phase163_published_idempotency": "passed", "checks": CHECKS}))
 
 
