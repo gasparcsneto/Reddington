@@ -136,6 +136,12 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         effect: Effect::Read,
     },
     ToolSpec {
+        id: "schedule_list",
+        description: "Read existing Studio schedule and routine metadata for this workflow only; never create, change or run a schedule.",
+        arguments: r#"{"limit": 5}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
         id: "memory_read",
         description: "Read one of your saved memories by key.",
         arguments: r#"{"key": "name"}"#,
