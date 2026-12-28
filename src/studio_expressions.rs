@@ -210,7 +210,7 @@ impl SqliteStore {
         let saved_workflow = linked.is_some();
         let workspace_id = requested
             .or(linked)
-            .unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned());
+            .unwrap_or_else(|| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
         self.require_workspace(&workspace_id)?;
         let (vars, input) = self.expression_context(request, &workspace_id, saved_workflow)?;
         let rendered_raw = interpolate(&request.template, &vars, &input)?;
