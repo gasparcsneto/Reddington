@@ -1083,3 +1083,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 217-R: package inspection selects a same-ID credential or MCP connector automatically only with compatible declared type/transport (and an enabled connector). Conflicting local matches require explicit compatible remapping; unknown type declarations require explicit selection, and absent resources retain the existing warning. No schema or dependency change.
 
 - Phase 218-R: enforce the 10,000-row limit in all merge_lists modes, including append, and bound the serialized joined array during construction to the existing 64 KiB payload limit. Valid merges preserve order, matching and collision handling; the final payload still has its existing check. No schema or dependency change.
+
+- Phase 219-R: omit credential-shaped object keys from passive upstream, trigger and input reference catalogs, and mask aggregate previews containing such keys, before rendering Schema, Table or JSON. Uses the existing opaque-value heuristic; benign long identifiers can be omitted. No schema or dependency change.
