@@ -386,6 +386,35 @@ impl SqliteStore {
             .ok_or(Error::NotFound)
     }
 
+    /// The workspace whose variables, credentials, files, tables and records
+    /// a workflow's steps and previews use.
+    ///
+    /// A workflow that was never saved has no row and no revision: a draft
+    /// previewed in the editor, which is in the default workspace until it
+    /// is saved somewhere. A workflow that has revisions is in the workspace
+    /// its row names, and when that row cannot be read the error is
+    /// returned: the default workspace does not stand in for a workspace
+    /// that could not be read.
+    pub fn workspace_for_workflow(&self, workflow_id: &str) -> Result<String> {
+        match self.workflow_workspace_id(workflow_id) {
+            Err(Error::NotFound) => {
+                let saved: bool = self.connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM revisions WHERE workflow_id=?1)",
+                    [workflow_id],
+                    |row| row.get(0),
+                )?;
+                if saved {
+                    Err(Error::Storage(format!(
+                        "the workspace of workflow {workflow_id} could not be read"
+                    )))
+                } else {
+                    Ok(DEFAULT_WORKSPACE.to_owned())
+                }
+            }
+            read => read,
+        }
+    }
+
     pub fn assign_checkpoint_workspace(&self, id: &str, workspace_id: &str) -> Result<()> {
         let workspace_id = resolve_workspace_id(Some(workspace_id))?;
         self.require_workspace(&workspace_id)?;
@@ -449,5 +478,134 @@ pub fn memory_entry_id(workspace_id: &str, namespace: &str, key: &str, scope: &s
         format!("{scope}:{namespace}:{key}")
     } else {
         format!("ws:{workspace_id}:{scope}:{namespace}:{key}")
+    }
+}
+
+#[cfg(test)]
+mod workspace_for_workflow_tests {
+    use crate::file_receipts::testing::{leased, publish, store};
+    use crate::model::Error;
+    use crate::run_limits::StepSpend;
+    use crate::sqlite::SqliteStore;
+    use serde_json::json;
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    /// A saved workflow whose row cannot be read: its revisions are there,
+    /// its row is not. Nothing in the product leaves a database like this;
+    /// a damaged one, or another program writing to it, can.
+    fn unread(store: &SqliteStore) {
+        store
+            .connection
+            .execute_batch(
+                "PRAGMA foreign_keys=OFF; DELETE FROM workflows WHERE id='keeper'; PRAGMA foreign_keys=ON;",
+            )
+            .unwrap();
+    }
+
+    /// A second workspace, and a variable of the same name in both.
+    fn two_workspaces(store: &mut SqliteStore) {
+        let draft = serde_json::from_value(json!({"id": "other", "name": "Other"})).unwrap();
+        store.create_studio_workspace(draft, NOW).unwrap();
+        for (workspace, value) in [("default", "of-default"), ("other", "of-other")] {
+            let draft = serde_json::from_value(json!({
+                "id": format!("whose-{workspace}"), "workspace_id": workspace,
+                "key": "WHOSE", "value": value}))
+            .unwrap();
+            store.create_workspace_variable(draft, NOW).unwrap();
+        }
+    }
+
+    fn in_progress(store: &mut SqliteStore, run_id: i64) {
+        store.set_step_spend(Some(StepSpend {
+            run_id,
+            node_id: "fetch".into(),
+            epoch: 1,
+            calls: 0,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cost_usd: 0.0,
+            refused: None,
+        }));
+    }
+
+    #[test]
+    fn a_draft_is_in_the_default_workspace_and_a_saved_workflow_in_its_own() {
+        let (_home, mut store) = store("ws-own");
+        two_workspaces(&mut store);
+        assert_eq!(
+            store.workspace_for_workflow("never-saved").unwrap(),
+            "default"
+        );
+        publish(&mut store);
+        assert_eq!(store.workspace_for_workflow("keeper").unwrap(), "default");
+        store.assign_workflow_workspace("keeper", "other").unwrap();
+        assert_eq!(store.workspace_for_workflow("keeper").unwrap(), "other");
+        assert_eq!(
+            store.vars_for_workflow("keeper").unwrap()["WHOSE"],
+            "of-other"
+        );
+        // A draft reads the default workspace, where it is until it is saved.
+        assert_eq!(
+            store.vars_for_workflow("never-saved").unwrap()["WHOSE"],
+            "of-default"
+        );
+    }
+
+    #[test]
+    fn a_saved_workflow_whose_row_cannot_be_read_is_in_no_workspace() {
+        let (_home, mut store) = store("ws-unread");
+        two_workspaces(&mut store);
+        publish(&mut store);
+        store.assign_workflow_workspace("keeper", "other").unwrap();
+        unread(&store);
+        let refused = store.workspace_for_workflow("keeper").unwrap_err();
+        assert!(
+            matches!(&refused, Error::Storage(why) if why == "the workspace of workflow keeper could not be read"),
+            "{refused:?}"
+        );
+        // Neither its variables nor a credential profile come from the
+        // default workspace in its place.
+        assert!(matches!(
+            store.vars_for_workflow("keeper"),
+            Err(Error::Storage(_))
+        ));
+        assert!(matches!(
+            store.credential_auth_for_workflow("keeper", "any-profile"),
+            Err(Error::Storage(_))
+        ));
+        assert!(matches!(
+            store.workspace_for_workflow("not an id"),
+            Err(Error::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn a_step_whose_workspace_cannot_be_read_is_handed_no_file() {
+        let (_home, mut store) = store("ws-step");
+        publish(&mut store);
+        let claim = leased(&mut store, json!({}), NOW);
+        let file = store
+            .upload_workspace_file(None, "notes.txt", Some("text/plain"), b"what the notes say")
+            .unwrap()
+            .file;
+        let input = serde_json::from_value(json!({"file_id": file.id})).unwrap();
+        let read = |store: &SqliteStore| crate::workflow_media::multimodal_context(store, &input).0;
+
+        // No step in progress: there is no workspace to keep to.
+        assert!(store.step_workspace().is_none());
+        assert!(read(&store).contains("what the notes say"));
+        // A step of a run in the file's workspace reads it.
+        in_progress(&mut store, claim.run_id);
+        assert_eq!(store.step_workspace().unwrap().unwrap(), "default");
+        assert!(read(&store).contains("what the notes say"));
+        // A step whose workspace cannot be read reads no file: not the
+        // files of every workspace, which is what no workspace used to mean.
+        unread(&store);
+        assert!(matches!(
+            store.step_workspace(),
+            Some(Err(Error::Storage(_)))
+        ));
+        assert_eq!(read(&store), "");
     }
 }

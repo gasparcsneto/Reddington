@@ -208,6 +208,55 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of email from a notify node (Phase 158)
+- Checked against mail servers written for the test, over TLS, STARTTLS
+  and in the clear. No real mail server or provider was used; sign-in
+  methods other than PLAIN and LOGIN, and providers that want OAuth2
+  (Gmail and Microsoft 365 for most accounts), were not exercised and
+  OAuth2 is not there.
+- Plain text only. No HTML, attachments, Cc, Bcc, Reply-To or display
+  names; addresses are ASCII.
+- "Delivered" means the mail server took the message. Bounces, spam
+  filtering and whether the sender's domain is allowed to send from that
+  server (SPF, DKIM) are outside what the step sees.
+- The addresses a message went to are kept in the run, in the step's
+  output and in the notifications, in the clear. Where `email_to` comes
+  from a run's input, anyone who can start that run can make the server
+  send its text to up to ten addresses of their choosing.
+- A reason for a step that failed before anything was sent (variable not
+  set, an address that is not one) is not on the run; it is in the
+  editor's test and the health check. That is so on the other channels
+  too.
+- An uncertain delivery is not resolved by the program. Nothing asks the
+  mail server afterwards whether it took the message (SMTP has no such
+  question), and there is no screen or API to mark one as delivered or
+  not: a person looks for the `Message-ID` in the mail server's log and,
+  if the message did not go, replays the run. The count under
+  `protection.email_deliveries.unconfirmed` falls only when the run's
+  history is removed.
+- The stable `Message-ID` lets a mail server or a reader that removes
+  duplicates do so. Whether a given server does was not checked, and
+  nothing here relies on it: a second copy is prevented by not sending.
+- A message whose text was only partly written when the connection broke
+  is also reported as "may have been delivered", though a server that
+  follows the protocol delivers nothing without the final line. The
+  program cannot tell how much arrived.
+- On the other channels (Slack, Discord, Telegram, webhook) a call whose
+  answer is lost is still an ordinary failure, and a node with retries
+  posts again.
+- The relays of the test take the message and then lose the answer, hold
+  it, or refuse; a server stopped by `kill -9` and a cancelled run were
+  exercised. A worker in another process (`REDDINGTON_WORKER=external`)
+  goes through the same code and was not exercised for this.
+- Each message starts a helper process and a new connection; nothing is
+  pooled. A step waits up to 20 s a stage of the conversation and 40 s in
+  all.
+- With `?tls=none` the account, if the URL names one, and the message
+  travel in the clear.
+- The notifications table is made again once when an older database is
+  opened. With very many notifications that first start takes longer; it
+  was timed with none.
+
 ### Limits of a schedule that fires once (Phase 157)
 - The server's own scheduler looks for due triggers once a second: a
   one-shot time fires up to a second after its instant.
@@ -266,15 +315,29 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
-### Other nodes still fall back to the default workspace
-The HTTP node and the webhook no longer do. Variables, credential
-profiles, the cache, data tables, knowledge, media, notify, web extract,
-expressions preview, the dead-letter queue, session checkpoints and side
-chat still read or write the `default` workspace when the workflow's own
-cannot be read (`unwrap_or_else(|_| DEFAULT_WORKSPACE…)`, fourteen places).
-The lookup fails only for a workflow that is not in the database, which a
-run's workflow always is, and an unsaved workflow previewed in the editor
-relies on the fallback. Found while fixing the two above; not changed here.
+### Limits of "its own workspace, or none" (Phase 159)
+- The earlier note here counted fourteen places that fell back to the
+  `default` workspace; a search of every use of the lookup found eighteen,
+  and a nineteenth of another shape (a model step that read files of every
+  workspace). All are changed.
+- A workflow that was never saved is still in the default workspace: the
+  editor previews drafts there, or in the workspace the preview names.
+  "Never saved" is read as "has no revision".
+- The failure this closes does not happen by itself: nothing in the
+  product removes a workflow's row. The test removes it from outside. No
+  failure of the lookup by a storage error (a damaged page, a full disk)
+  was produced; the code path is the same, the cause was not exercised.
+- A step whose workspace cannot be read is not failed with a reason: the
+  worker cannot settle it, the queue retries it and the run ends in the
+  dead-letter queue as `lease_attempt_limit` after about fifteen seconds.
+  The reason is in the server's log line, not on the run.
+- Workspaces separate data; they are not a sign-in boundary. Roles are for
+  the whole instance, so a member who may read one workspace may read all.
+  This change keeps a step from crossing workspaces by accident, not a
+  person from doing so on purpose.
+- Places that take a workspace from the caller and default it when none
+  is given (`?workspace_id=` on the API, `--workspace` on the CLI) are
+  unchanged: that is a default the caller can see, not a failed lookup.
 
 ### Limits of a response kept as a file (Phase 155)
 - Checked against a local server that sends files, not against a real API.

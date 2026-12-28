@@ -315,7 +315,8 @@ pub fn apply_data_table(
         return merge_output(input, extra);
     }
     let vars = workflow_id
-        .map(|id| store.vars_for_workflow(id).unwrap_or_default())
+        .map(|id| store.vars_for_workflow(id))
+        .transpose()?
         .unwrap_or_default();
     let scoped_owned = workflow_id.map(|id| store.scoped_input_for_workflow(id, input));
     let scoped = scoped_owned.as_ref().unwrap_or(input);
@@ -570,9 +571,7 @@ impl SqliteStore {
             .data_table
             .clone()
             .ok_or_else(|| Error::Invalid("data_table nodes require a binding".into()))?;
-        let workspace_id = self
-            .workflow_workspace_id(&view.workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         match apply_data_table(
             self,
             &binding,

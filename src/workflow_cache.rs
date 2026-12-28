@@ -408,7 +408,8 @@ pub fn apply_cache(
 ) -> Result<Payload> {
     binding.validate()?;
     let vars = workflow_id
-        .map(|id| store.vars_for_workflow(id).unwrap_or_default())
+        .map(|id| store.vars_for_workflow(id))
+        .transpose()?
         .unwrap_or_default();
     let scoped_owned = workflow_id.map(|id| store.scoped_input_for_workflow(id, input));
     let scoped = scoped_owned.as_ref().unwrap_or(input);
@@ -866,9 +867,7 @@ impl SqliteStore {
             .cache
             .clone()
             .ok_or_else(|| Error::Invalid("cache nodes require a cache binding".into()))?;
-        let workspace_id = self
-            .workflow_workspace_id(&view.workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         match apply_cache(
             self,
             &binding,

@@ -389,6 +389,8 @@ impl SqliteStore {
         crate::harness_queue_drafts::migrate(&tx)?;
         crate::harness_time::migrate(&tx)?;
         crate::file_receipts::migrate(&tx)?;
+        crate::workflow_notify::migrate_email_channel(&tx)?;
+        crate::notify_receipts::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -502,9 +504,7 @@ impl SqliteStore {
             revision,
             note.as_deref().or(Some(default_note.as_str())),
         )?;
-        let workspace_id = self
-            .workflow_workspace_id(&saved.workflow.id)
-            .unwrap_or_else(|_| "default".into());
+        let workspace_id = self.workspace_for_workflow(&saved.workflow.id)?;
         let action = if revision == 1 { "create" } else { "update" };
         self.try_record_audit(
             crate::studio_audit::AuditDraft {
@@ -1482,7 +1482,7 @@ impl SqliteStore {
             crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
         let outcome: Result<(Payload, crate::workflow_mcp_tool::McpCall, bool)> = (|| {
             let connector = self.mcp_connector(&binding.connector_id)?;
-            let vars = self.vars_for_workflow(&workflow.id).unwrap_or_default();
+            let vars = self.vars_for_workflow(&workflow.id)?;
             let call =
                 crate::workflow_mcp_tool::resolve(&connector, Some(binding), &vars, &claim.input)?;
             let mut output = crate::workflow_mcp_tool::describe(

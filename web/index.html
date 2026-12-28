@@ -2320,6 +2320,7 @@
             <option value="discord">Discord</option>
             <option value="telegram">Telegram</option>
             <option value="webhook">Webhook</option>
+            <option value="email">Email (SMTP)</option>
           </select>
         </label>
         <label for="notify-severity">Severity
@@ -2348,6 +2349,19 @@
           <label for="notify-chat-id">Chat ID
             <input id="notify-chat-id" maxlength="64" spellcheck="false" placeholder="123456789">
           </label>
+        </div>
+        <div id="notify-email-fields" hidden>
+          <label for="notify-smtp-env">SMTP URL env var
+            <input id="notify-smtp-env" maxlength="64" spellcheck="false" placeholder="SMTP_URL">
+          </label>
+          <span class="field-hint">The variable holds <code>smtps://user:password@host</code> or <code>smtp://user:password@host:587</code>. Only its name is stored here.</span>
+          <label for="notify-email-from">From
+            <input id="notify-email-from" maxlength="254" spellcheck="false" placeholder="alerts@example.com">
+          </label>
+          <label for="notify-email-to">To (up to 10 addresses, separated by commas)
+            <input id="notify-email-to" maxlength="512" spellcheck="false" placeholder="ops@example.com, {{input.email}}">
+          </label>
+          <span class="field-hint">The title is the subject and the message is the text. Plain text only.</span>
         </div>
         <label for="notify-credential-profile">Credential Profile
           <select id="notify-credential-profile"></select>

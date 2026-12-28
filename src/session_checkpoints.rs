@@ -599,8 +599,7 @@ impl SqliteStore {
         let variables = redacted_json(draft.variables);
         let memory_keys = draft.memory_keys.unwrap_or_default();
         let workspace_id = if let Some(workflow_id) = &draft.workflow_id {
-            self.workflow_workspace_id(workflow_id)
-                .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.into())
+            self.workspace_for_workflow(workflow_id)?
         } else {
             crate::studio_workspaces::DEFAULT_WORKSPACE.into()
         };

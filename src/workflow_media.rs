@@ -475,9 +475,7 @@ impl SqliteStore {
             .media
             .clone()
             .ok_or_else(|| Error::Invalid("media nodes require a media binding".into()))?;
-        let workspace_id = self
-            .workflow_workspace_id(&view.workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         match apply_media(self, &binding, &claim.input, &workspace_id, dry_run) {
             Ok(output) => self.finish(claim, &output, now),
             Err(_) => self.fail(claim, Failure::InvalidOutput, now),
@@ -575,8 +573,13 @@ fn collect_file_ids(input: &Payload) -> Vec<String> {
 /// workflow step they are read from the run's workspace only: a payload can
 /// come from anyone who can reach a webhook, and a file id is not a secret.
 pub fn multimodal_context(store: &SqliteStore, input: &Payload) -> (String, Vec<String>) {
-    let workspace = store.step_workspace();
-    multimodal_context_in(store, input, workspace.as_deref())
+    match store.step_workspace() {
+        None => multimodal_scoped(store, input, Some(None)),
+        Some(Ok(workspace)) => multimodal_scoped(store, input, Some(Some(&workspace))),
+        // A step whose workspace could not be read is handed no file at all,
+        // not the files of every workspace.
+        Some(Err(_)) => multimodal_scoped(store, input, None),
+    }
 }
 
 /// As `multimodal_context`, reading only files of the named workspace: a file
@@ -586,6 +589,16 @@ pub fn multimodal_context_in(
     input: &Payload,
     workspace_id: Option<&str>,
 ) -> (String, Vec<String>) {
+    multimodal_scoped(store, input, Some(workspace_id))
+}
+
+/// `files` is which files may be read: none, those of any workspace
+/// (`Some(None)`), or those of one.
+fn multimodal_scoped(
+    store: &SqliteStore,
+    input: &Payload,
+    files: Option<Option<&str>>,
+) -> (String, Vec<String>) {
     let mut texts = Vec::new();
     let mut images = Vec::new();
     let media_text = input.get("text").and_then(Value::as_str).unwrap_or("");
@@ -594,7 +607,12 @@ pub fn multimodal_context_in(
     {
         texts.push(media_text.to_owned());
     }
-    for file_id in collect_file_ids(input) {
+    let named = match files {
+        Some(_) => collect_file_ids(input),
+        None => Vec::new(),
+    };
+    let workspace_id = files.flatten();
+    for file_id in named {
         if let Ok(file) = store.workspace_file(&file_id, workspace_id) {
             if file.kind == "image" {
                 if let Ok((_, bytes)) =

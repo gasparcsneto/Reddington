@@ -26,6 +26,8 @@ export function notifyStudio({ request, scoped, message }) {
     const telegram = byId('notify-telegram-fields')
     if (webhook) webhook.hidden = !['slack', 'discord', 'webhook'].includes(channel)
     if (telegram) telegram.hidden = channel !== 'telegram'
+    const email = byId('notify-email-fields')
+    if (email) email.hidden = channel !== 'email'
   }
 
   function fillInspector(node) {
@@ -42,6 +44,9 @@ export function notifyStudio({ request, scoped, message }) {
     byId('notify-webhook-env').value = binding.webhook_url_env ?? ''
     byId('notify-bot-token-env').value = binding.bot_token_env ?? ''
     byId('notify-chat-id').value = binding.chat_id ?? ''
+    if (byId('notify-smtp-env')) byId('notify-smtp-env').value = binding.smtp_url_env ?? ''
+    if (byId('notify-email-from')) byId('notify-email-from').value = binding.email_from ?? ''
+    if (byId('notify-email-to')) byId('notify-email-to').value = binding.email_to ?? ''
     byId('notify-dry-run').checked = binding.dry_run !== false
     if (byId('notify-credential-profile')) byId('notify-credential-profile').value = binding.credential_profile_id ?? ''
     syncCredentialFields()
@@ -61,6 +66,16 @@ export function notifyStudio({ request, scoped, message }) {
     if (webhook) next.webhook_url_env = webhook
     if (token) next.bot_token_env = token
     if (chatId) next.chat_id = chatId
+    // An email's own fields are kept only on that channel: another channel refuses nothing for them,
+    // and a stale address should not travel with a Slack node.
+    if (next.channel === 'email') {
+      const smtp = byId('notify-smtp-env')?.value.trim()
+      const from = byId('notify-email-from')?.value.trim()
+      const to = byId('notify-email-to')?.value.trim()
+      if (smtp) next.smtp_url_env = smtp
+      if (from) next.email_from = from
+      if (to) next.email_to = to
+    }
     const credential = byId('notify-credential-profile')?.value.trim()
     if (credential) next.credential_profile_id = credential
     return next
@@ -72,8 +87,11 @@ export function notifyStudio({ request, scoped, message }) {
     if (json) json.textContent = JSON.stringify(result, null, 2)
     if (!card) return
     const payload = result.payload ?? {}
-    const title = payload.title || payload.text || payload.content || result.channel || 'Notify preview'
-    const message = payload.message || payload.description || payload.embeds?.[0]?.description || payload.blocks?.[1]?.text?.text || ''
+    const email = payload.channel === 'email'
+    const title = email
+      ? `${payload.subject} → ${(payload.to ?? []).join(', ')}`
+      : payload.title || payload.text || payload.content || result.channel || 'Notify preview'
+    const message = (email && payload.text) || payload.message || payload.description || payload.embeds?.[0]?.description || payload.blocks?.[1]?.text?.text || ''
     card.hidden = false
     card.dataset.severity = payload.severity || byId('notify-severity')?.value || 'info'
     card.replaceChildren()

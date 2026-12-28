@@ -520,9 +520,7 @@ impl SqliteStore {
             },
         )?;
         let meta = self.workflow_version_meta(workflow_id, revision.revision)?;
-        let workspace_id = self
-            .workflow_workspace_id(workflow_id)
-            .unwrap_or_else(|_| "default".into());
+        let workspace_id = self.workspace_for_workflow(workflow_id)?;
         self.try_record_audit(
             crate::studio_audit::AuditDraft {
                 workspace_id: &workspace_id,

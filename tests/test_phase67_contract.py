@@ -34,8 +34,11 @@ class Phase67ContractTests(unittest.TestCase):
 
     def test_payload_files_are_read_from_the_runs_workspace(self):
         media = read("src/workflow_media.rs")
-        self.assertIn("let workspace = store.step_workspace();", media)
-        self.assertIn("pub fn step_workspace(&self) -> Option<String>", read("src/run_limits.rs"))
+        # Phase 159: a step whose workspace cannot be read is handed no file,
+        # where it used to be handed the files of every workspace.
+        self.assertIn("match store.step_workspace() {", media)
+        self.assertIn("Some(Ok(workspace)) => multimodal_scoped(store, input, Some(Some(&workspace))),", media)
+        self.assertIn("pub fn step_workspace(&self) -> Option<crate::model::Result<String>>", read("src/run_limits.rs"))
 
     def test_tables_count_and_delete_every_match(self):
         tables = read("src/workspace_tables.rs")

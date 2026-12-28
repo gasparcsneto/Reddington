@@ -2,7 +2,7 @@
 use crate::model::{Error, Payload, Result, valid_id, valid_text};
 use crate::model_providers::{contains_secret_material, secret_configured, valid_env_name};
 use crate::sqlite::SqliteStore;
-use crate::studio_workspaces::{DEFAULT_WORKSPACE, resolve_workspace_id};
+use crate::studio_workspaces::resolve_workspace_id;
 use crate::{datetime, expression_filters};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -539,9 +539,7 @@ impl SqliteStore {
     }
 
     pub fn vars_for_workflow(&self, workflow_id: &str) -> Result<BTreeMap<String, String>> {
-        let workspace_id = self
-            .workflow_workspace_id(workflow_id)
-            .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(workflow_id)?;
         self.variable_map(&workspace_id)
     }
 
