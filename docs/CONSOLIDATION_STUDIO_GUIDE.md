@@ -3227,3 +3227,8 @@ The same absolute deadline covers writing initialize, notifications and tool req
 ### Phase 205-R — MCP stdio helper-loss guardian
 
 The stdio helper starts a separate group leader (`integrations/mcp_stdio_guard.py`) and sends bounded configuration through a private control pipe; the guarded peer receives the same authorized environment and protocol pipes, not the control or readiness descriptors. Loss of the helper closes the sole writer, so the guardian kills its own group while its PID reserves the group ID. Normal close and the phase 204 deadline are retained. Direct Linux fixture tests cover normal/timeout/blocked write and abrupt helper SIGKILL, as well as executable failure; the real-server graph/chat smoke kills only the identified transport helper. This does not confine a malicious peer or cover a killed guardian or escaped descendants. No new dependency, schema, paid service or change to Hermes qualification.
+
+
+### Phase 206-R — Refuse duplicate mapping keys in YAML API import
+
+`src/integrations_hub.rs` refuses a repeated key in a single supported YAML mapping before inserting its value, for both preview and save requests. This avoids silent last-value-wins selection of endpoint, server or authentication declarations. The error is generic and does not include the key. Same key names in separate mappings/sequence items and literal lines in block scalars remain valid. The narrow YAML grammar, JSON behavior and credential checks are otherwise unchanged. CI registers a real-server smoke for rejected preview/save and valid imported HTTP action on canvas and linked chat using a local fixture. No new dependency, schema, route or provider account.
