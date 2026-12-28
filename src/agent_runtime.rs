@@ -171,6 +171,9 @@ async fn file_tool(
                 "fs_list" => agent_tools::fs_list_scoped(root, &arguments, |entry| {
                     sandbox::owned(&session, entry).is_ok()
                 })?,
+                "fs_find" => agent_tools::fs_find_scoped(root, &arguments, |entry| {
+                    sandbox::owned(&session, entry).is_ok()
+                })?,
                 "fs_read" => agent_tools::fs_read(root, &arguments)?,
                 "fs_search" => agent_tools::fs_search(root, &arguments)?,
                 "fs_write" | "fs_patch" => {
@@ -572,7 +575,7 @@ async fn execute(
         "todo_list" if arguments.is_empty() => Ok(todo.read()),
         "todo_list" => Err(Error::Invalid("todo_list does not accept arguments".into())),
         "todo_write" => todo.replace(arguments),
-        "fs_list" | "fs_read" | "fs_search" | "fs_write" | "fs_patch" => {
+        "fs_list" | "fs_find" | "fs_read" | "fs_search" | "fs_write" | "fs_patch" => {
             file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
         "shell_run" => shell_tool(store, context, arguments).await,
