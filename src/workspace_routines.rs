@@ -224,6 +224,24 @@ fn read_history(row: &Row<'_>) -> rusqlite::Result<RoutineRunView> {
 }
 
 impl SqliteStore {
+    fn routine_workspace_id(&self, id: &str) -> Result<String> {
+        self.connection
+            .query_row(
+                "SELECT COALESCE(workspace_id, 'default') FROM workspace_routines WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    fn require_routine_workflow_workspace(&self, workflow_id: &str, workspace_id: &str) -> Result<()> {
+        if self.workflow_workspace_id(workflow_id)? != workspace_id {
+            return Err(Error::Invalid("routine workflow belongs to another workspace".into()));
+        }
+        Ok(())
+    }
+
     pub fn list_workspace_routines(&self) -> Result<Vec<RoutineView>> {
         let mut statement = self.connection.prepare(&format!(
             "SELECT {ROUTINE_COLUMNS} FROM workspace_routines ORDER BY id"
@@ -276,6 +294,7 @@ impl SqliteStore {
         draft.validate()?;
         let workspace_id = crate::studio_workspaces::resolve_workspace_id(Some(workspace_id))?;
         self.require_workspace(&workspace_id)?;
+        self.require_routine_workflow_workspace(&draft.workflow_id, &workspace_id)?;
         WorkflowStore::revision(self, &draft.workflow_id, draft.revision)?;
         let count: i64 =
             self.connection
@@ -338,6 +357,8 @@ impl SqliteStore {
             input: update.input,
         };
         draft.validate()?;
+        let workspace_id = self.routine_workspace_id(id)?;
+        self.require_routine_workflow_workspace(&draft.workflow_id, &workspace_id)?;
         WorkflowStore::revision(self, &draft.workflow_id, draft.revision)?;
         let next_ms = next_due(&draft.trigger, current.enabled, now)?;
         let input = serde_json::to_string(&draft.input)
@@ -397,6 +418,8 @@ impl SqliteStore {
 
     pub fn plan_workspace_routine(&mut self, id: &str, now: i64) -> Result<RoutineRunResult> {
         let routine = self.workspace_routine(id)?;
+        let workspace_id = self.routine_workspace_id(id)?;
+        self.require_routine_workflow_workspace(&routine.workflow_id, &workspace_id)?;
         let revision = WorkflowStore::revision(self, &routine.workflow_id, routine.revision)?;
         let plan = plan_workflow(&revision.workflow, revision.revision)?;
         let summary = format!(
@@ -445,6 +468,23 @@ impl SqliteStore {
                 "UPDATE workspace_routines SET next_ms=?2 WHERE id=?1",
                 params![id, next],
             )?;
+        }
+        let workspace_id = self.routine_workspace_id(id)?;
+        if self.workflow_workspace_id(&routine.workflow_id)? != workspace_id {
+            let reason = "Routine workflow belongs to another workspace.";
+            self.record_routine_run(RoutineRunWrite {
+                routine_id: id,
+                run_id: None,
+                source,
+                status: "blocked",
+                mode: routine.permission_mode,
+                dry_run: false,
+                duration_ms: Some(0),
+                summary: Some(reason),
+                created_ms: now,
+                finished_ms: Some(now),
+            })?;
+            return Err(Error::Conflict(reason.into()));
         }
         if routine.permission_mode == PermissionMode::Plan {
             return self.plan_workspace_routine(id, now);
@@ -806,6 +846,46 @@ fn redact_summary(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routine_workspace_mismatch_refuses_schedule_and_advances_slot() {
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let graph: Workflow = serde_json::from_value(json!({
+            "id":"routine-scope", "name":"Routine scope", "schema_version":32,
+            "permission_mode":"full_access",
+            "nodes":[{"id":"start", "kind":"trigger", "trigger":{"trigger_type":"manual"}},
+                {"id":"last", "kind":"set", "fields":{"done":true}}],
+            "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+        })).unwrap();
+        store.publish(crate::model::Publication {
+            workflow: graph, expected_revision: None, version_note: None,
+        }).unwrap();
+        store.create_studio_workspace(
+            serde_json::from_value(json!({"id":"other-space","name":"Other space"})).unwrap(), 1
+        ).unwrap();
+        let draft: RoutineDraft = serde_json::from_value(json!({
+            "id":"scope-check","name":"Scope check","workflow_id":"routine-scope",
+            "trigger":{"trigger_type":"schedule","schedule":"@every 1m"},
+            "permission_mode":"full_access","enabled":true
+        })).unwrap();
+        assert!(store.create_workspace_routine_in(draft.clone(), "other-space", 1).is_err());
+        let routine = store.create_workspace_routine(draft, 1).unwrap();
+        let due = routine.next_ms.unwrap();
+        store.connection.execute(
+            "UPDATE workspace_routines SET workspace_id='other-space' WHERE id='scope-check'",
+            [],
+        ).unwrap();
+        assert!(matches!(
+            store.run_workspace_routine("scope-check", "schedule", Payload::new(), due),
+            Err(Error::Conflict(_))
+        ));
+        assert!(store.workspace_routine("scope-check").unwrap().next_ms.unwrap() > due);
+        let history = store.list_workspace_routine_runs("scope-check", 10, due).unwrap();
+        assert_eq!(history[0].status, "blocked");
+        assert!(history[0].run_id.is_none());
+        assert!(store.claim("test-worker", due).unwrap().is_none());
+        assert!(store.plan_workspace_routine("scope-check", due).is_err());
+    }
 
     #[test]
     fn pinned_routine_refuses_different_workflow_mode_without_submitting() {
