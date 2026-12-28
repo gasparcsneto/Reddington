@@ -515,6 +515,34 @@ fn context(
 }
 
 /// Runs one turn of the thread's harness and streams what it does.
+const CLEANUP_UNCONFIRMED: &str =
+    "sandbox process cleanup could not be confirmed; the turn outcome is uncertain";
+
+fn confirm_turn_cleanup(
+    ended: Result<harness::TurnEnd, Error>,
+    stopped: bool,
+) -> Result<harness::TurnEnd, Error> {
+    if stopped {
+        return ended;
+    }
+    let mut ended = ended.unwrap_or_else(|_| harness::TurnEnd {
+        reply: String::new(),
+        tools: Vec::new(),
+        acp_session_id: None,
+        stop_reason: String::new(),
+        cancelled: false,
+        resumed: false,
+        failure: None,
+    });
+    // Keep partial text and tool evidence, but never resume an uncertain
+    // native session or report this turn as completed or safely cancelled.
+    ended.acp_session_id = None;
+    ended.stop_reason = "cleanup_unconfirmed".into();
+    ended.cancelled = false;
+    ended.failure = Some(CLEANUP_UNCONFIRMED.into());
+    Ok(ended)
+}
+
 pub(crate) async fn stream_turn(
     store: Store,
     session: &ChatSession,
@@ -643,27 +671,34 @@ pub(crate) async fn stream_turn(
         reservation.stop_requested(sender, handle),
     )
     .await;
-    // Whatever the turn left running dies before the sandbox's lock is released.
+    // Keep the sandbox lock in the blocking cleanup task itself, even if
+    // the calling future disappears while that task is still running.
     let key = sandboxed.key.clone();
     let measured = tokio::task::spawn_blocking(move || {
-        sandbox::stop_processes(&sandboxed);
-        sandbox::measure(&sandboxed)
+        let stopped = sandbox::stop_processes(&sandboxed);
+        let (bytes, over) = sandbox::measure(&sandboxed);
+        (stopped, bytes, over, guard)
     })
     .await;
-    if let Ok((bytes, over)) = measured {
-        let _ = db(store.clone(), move |store| {
-            store.measure_sandbox(&key, bytes, over, now_ms())
-        })
-        .await;
-    }
-    let ended = ended?;
-    let _ = db(store, {
+    let (stopped, guard) = match measured {
+        Ok((stopped, bytes, over, guard)) => {
+            let _ = db(store.clone(), move |store| {
+                store.measure_sandbox(&key, bytes, over, now_ms())
+            })
+            .await;
+            (stopped, Some(guard))
+        }
+        Err(_) => (false, None),
+    };
+    let ended = confirm_turn_cleanup(ended, stopped)?;
+    db(store, {
         let id = session.id.clone();
         let (resumable, reason) = (ended.acp_session_id.clone(), ended.stop_reason.clone());
         move |store| store.record_harness_turn(&id, resumable.as_deref(), &reason, now_ms())
     })
-    .await;
-    // The resumable session is recorded before discard can take the lock.
+    .await?;
+    // The turn record (including a cleared session on uncertain cleanup)
+    // is written before discard can take the lock.
     drop(guard);
     use reddington::harness_turns::Outcome;
     let outcome = if ended.cancelled {
@@ -1274,6 +1309,44 @@ pub(crate) async fn sweep(store: &Store) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unconfirmed_cleanup_cannot_be_a_completed_or_cancelled_turn() {
+        for cancelled in [false, true] {
+            let native = harness::TurnEnd {
+                reply: "partial answer".into(),
+                tools: Vec::new(),
+                acp_session_id: Some("native-session".into()),
+                stop_reason: (if cancelled { "cancelled" } else { "end_turn" }).into(),
+                cancelled,
+                resumed: true,
+                failure: None,
+            };
+            let ended = confirm_turn_cleanup(Ok(native), false).unwrap();
+            assert_eq!(ended.reply, "partial answer");
+            assert!(ended.acp_session_id.is_none());
+            assert_eq!(ended.stop_reason, "cleanup_unconfirmed");
+            assert!(!ended.cancelled);
+            assert_eq!(ended.failure.as_deref(), Some(CLEANUP_UNCONFIRMED));
+        }
+        let normal = harness::TurnEnd {
+            reply: "complete".into(),
+            tools: Vec::new(),
+            acp_session_id: Some("native-session".into()),
+            stop_reason: "end_turn".into(),
+            cancelled: false,
+            resumed: true,
+            failure: None,
+        };
+        let ended = confirm_turn_cleanup(Ok(normal), true).unwrap();
+        assert_eq!(ended.stop_reason, "end_turn");
+        assert_eq!(ended.acp_session_id.as_deref(), Some("native-session"));
+        assert!(ended.failure.is_none());
+        assert!(confirm_turn_cleanup(Err(Error::Invalid("setup".into())), true).is_err());
+        let failed = confirm_turn_cleanup(Err(Error::Invalid("setup".into())), false).unwrap();
+        assert_eq!(failed.stop_reason, "cleanup_unconfirmed");
+        assert!(failed.acp_session_id.is_none());
+    }
 
     #[test]
     fn event_cursor_query_is_strict() {
