@@ -1064,3 +1064,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 214-R: package inspection considers an identically named model provider available only if enabled and matching the required tier and location. Otherwise import requires an explicit enabled-provider mapping; compatible suggestions and explicit overrides are retained. No schema or dependency change.
 
 - Phase 215-R: package validation requires every provider reference found by the existing export/remap walker to have a declared requirement, and rejects missing IDs, duplicate IDs and a non-array provider manifest before inspection or writes. No schema, dependency or service change.
+
+- Phase 166-R gate repair: claim a newly approved rental under the store lock, detach accepted admission from the HTTP caller, and re-read the current rental before the janitor recovers a pending creation. Preserve the distinction between a definite refusal and an unconfirmed create. Regression uses the existing simulated GPU provider; no real rental, schema, dependency or budget change.

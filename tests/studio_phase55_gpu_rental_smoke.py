@@ -295,9 +295,17 @@ def main():
 
                 # The provider refuses the create call: nothing exists, nothing is owed, nothing is counted.
                 CLOUD["create_status"] = 402
-                _, broke = approve(base, 5)
-                failed = wait_rental(base, broke["id"], {"failed"})
-                assert "HTTP 402" in failed["last_error"] and failed["cost_usd"] == 0 and "instance_id" not in failed, failed
+                # Repeat close to janitor ticks: a fresh approval must never be
+                # mistaken for a creation left behind by a stopped server.
+                for _ in range(5):
+                    _, broke = approve(base, 5)
+                    failed = wait_rental(base, broke["id"], {"failed"})
+                    assert "HTTP 402" in failed["last_error"] and failed["cost_usd"] == 0 and "instance_id" not in failed, failed
+                    with LOCK:
+                        sent = [entry for entry in CLOUD["calls"] if entry["method"] == "POST"
+                                and entry["body"]["name"] == broke["label"]]
+                    assert len(sent) == 1, sent
+                    time.sleep(0.2)
                 # The provider fails while creating: it may have created something this server holds no id
                 # for and cannot destroy, so the person is told to look for it by name.
                 CLOUD["create_status"] = 503
