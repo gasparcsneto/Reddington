@@ -767,3 +767,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 140: bound the local reads and writes of native SSH compute transfers and refuse observed non-regular, multiply linked or special-mode local files. No schema/database change.
 
 - Phase 141: remove credential-shaped JSON keys and their values from shared redaction paths; preserve clean keys and redact native agent tool results before clipping. No schema/database change.
+
+- Phase 142: confirmed, undoable deletion of selected ordinary linear chains in the existing canvas, with port-preserving reconnection. No schema/database change.
