@@ -418,6 +418,19 @@ impl SqliteStore {
         })
     }
 
+    pub fn require_chat_workflow_workspace(
+        &self,
+        workflow_id: &str,
+        workspace_id: &str,
+    ) -> Result<()> {
+        if self.workflow_workspace_id(workflow_id)? != workspace_id {
+            return Err(Error::Invalid(
+                "linked workflow belongs to another workspace".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn create_chat_session(&mut self, draft: ChatSessionDraft) -> Result<ChatSession> {
         let workspace_id = resolve_workspace_id(draft.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
@@ -450,6 +463,7 @@ impl SqliteStore {
         }
         if let Some(workflow_id) = draft.workflow_id.as_deref() {
             WorkflowStore::revision(self, workflow_id, None)?;
+            self.require_chat_workflow_workspace(workflow_id, &workspace_id)?;
         }
         if let Some(provider_id) = draft.provider_id.as_deref() {
             self.model_provider(provider_id)?;
@@ -508,6 +522,9 @@ impl SqliteStore {
             }
             None => current.workflow_id.clone(),
         };
+        if let Some(workflow_id) = workflow_id.as_deref() {
+            self.require_chat_workflow_workspace(workflow_id, &current.workspace_id)?;
+        }
         let provider_id = match update.provider_id {
             Some(value) if value.trim().is_empty() => None,
             Some(value) => {
@@ -813,6 +830,9 @@ impl SqliteStore {
         from_message_id: &str,
     ) -> Result<ChatSessionDetail> {
         let source = load_session(self, session_id)?;
+        if let Some(workflow_id) = source.workflow_id.as_deref() {
+            self.require_chat_workflow_workspace(workflow_id, &source.workspace_id)?;
+        }
         let messages = self.list_chat_messages(session_id)?;
         let end = messages
             .iter()
@@ -1072,15 +1092,46 @@ mod tests {
             .unwrap();
         }
         db.create_studio_workspace(
-            serde_json::from_value(json!({"id": "other-space", "name": "Other space"})).unwrap(), 1
-        ).unwrap();
-        db.create_chat_session(ChatSessionDraft {
-            workspace_id: Some("other-space".into()),
-            workflow_id: Some("search-target".into()),
-            mode: Some("workflow".into()),
-            title: Some("Alpha % foreign".into()),
-            ..Default::default()
-        }).unwrap();
+            serde_json::from_value(json!({"id": "other-space", "name": "Other space"})).unwrap(),
+            1,
+        )
+        .unwrap();
+        let legacy = db
+            .create_chat_session(ChatSessionDraft {
+                workflow_id: Some("search-target".into()),
+                mode: Some("workflow".into()),
+                title: Some("Alpha % foreign".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        db.connection
+            .execute(
+                "UPDATE chat_sessions SET workspace_id='other-space' WHERE id=?1",
+                [&legacy.id],
+            )
+            .unwrap();
+        assert!(
+            db.create_chat_session(ChatSessionDraft {
+                workspace_id: Some("other-space".into()),
+                workflow_id: Some("search-target".into()),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            db.update_chat_session(
+                &legacy.id,
+                ChatSessionUpdate {
+                    title: Some("Cannot retain a foreign link".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            db.require_chat_workflow_workspace("search-target", "other-space")
+                .is_err()
+        );
         let found = db.search_linked_chat_titles(run.run_id, "%", 5).unwrap();
         assert_eq!(found["sessions"].as_array().unwrap().len(), 1);
         assert_eq!(found["sessions"][0]["title"], "Alpha % mark");
