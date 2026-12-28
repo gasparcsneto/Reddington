@@ -825,6 +825,26 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 157: a schedule that fires once
+
+No schema change and no SQLite change. The line is read in `src/workflow_nodes.rs` (`ScheduleSpec::Once`).
+
+A schedule trigger, and a routine, takes one time instead of a repeating rule:
+
+| Line | When |
+| --- | --- |
+| `at:2027-01-05T09:00:00Z` | that instant |
+| `at:2027-01-05T09:00-03:00` | 09:00 at three hours behind UTC, which is 12:00 UTC |
+| `TZ=America/Sao_Paulo at:2027-01-05T09:00` | 09:00 on São Paulo's clock (in the editor: the line `at:2027-01-05T09:00` and the time zone field) |
+| `at:2027-01-05 09:00` | 09:00 UTC |
+
+- **Once.** After it fired the trigger stays registered, enabled, with no next run; its line reads `once at 2027-01-05T12:00:00Z · no further run`. Saving the workflow again, or pressing Register / Sync, leaves it fired. Write a new time to use it again.
+- **A time that is behind** when the workflow is saved is not an error: the trigger is registered and does nothing. Look at the trigger's line, not at the save, to see whether a time is still ahead.
+- **Missed while the server was down**: it fires when the server is back (once), also if the workflow was saved again meanwhile. Paused through its time, it does not fire when resumed.
+- **Skipped and repeated hours.** On a zone's clock, `02:30` on the day the clock goes from 02:00 to 03:00 is 03:30 after the change; `01:30` on the day an hour comes twice is the first one.
+- **Refused when saved**: a date without a time of day, a time that does not exist (`02-30`, `24:00`), an offset together with a time zone, a zone the system does not know.
+- A date and a time are needed; seconds are optional. A number of seconds since 1970 is not read.
+
 ## Phase 156: files on a webhook
 
 No schema change and no SQLite change. The body is read in `src/webhook_files.rs`; the option is `files` in `src/webhook_options.rs`.

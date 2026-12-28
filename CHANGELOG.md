@@ -160,6 +160,17 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A schedule that fires once (Phase 157)
+- A schedule can be one time and no other: `at:2027-01-05T09:00:00Z`, with an offset (`at:2027-01-05T09:00-03:00`), or on a zone's clock (`TZ=America/Sao_Paulo at:2027-01-05T09:00`). Without an offset or a zone the time is UTC. It works on a schedule trigger and on a routine.
+- It fires once. Afterwards the trigger stays registered with no next run, and its line reads `once at 2027-01-05T12:00:00Z · no further run`. Saving the workflow again does not arm it again; a new time does.
+- A time that is already behind when it is saved is registered and does nothing, with the same line. It is not refused, so a workflow whose time has passed can still be edited and saved.
+- A time that was missed while the server was down fires when it is back, also if the workflow was saved again in between. A trigger paused through its time does not fire when resumed.
+- On a zone's clock, a time in an hour the clock skips lands after the change, and a time in an hour that comes twice is the first of the two.
+- Refused when saved: a date without a time, a time that is none, an offset together with a zone.
+- The editor's schedule field takes the line; the time zone field applies to it as to a cron line. The canvas badge reads `ONCE • 2027-01-05 09:00`.
+- Not in this change: a relative time (`in 20m`), a list of times, a routine fired by its own supervisor in the smoke (the routine paths are checked when created and run by hand).
+- No schema or SQLite change, no new dependency.
+
 ### Files on a webhook (Phase 156)
 - A webhook trigger can take files. With `options.files` it reads a `multipart/form-data` body (the text fields become the body's fields, the file parts become files) and a body of a type that is not JSON, text, XML or a form (the whole body becomes one file, named by `Content-Disposition` when that names it).
 - The files go into the File Vault of the workflow's own workspace. The run is handed `attachments` (for each file: `field`, `file_id`, `filename`, `mime_type`, `size_bytes`, `sha256`, `kind`) and `file_id`, the first file's id, where a `media` node and a multipart part of an HTTP node look for one. Nothing of a file's content is written to the run.

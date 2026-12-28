@@ -508,14 +508,24 @@ pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     let relative = text_arg(arguments, "path")?;
     let old = text_arg(arguments, "old")?;
     let new = text_arg(arguments, "new")?;
-    if arguments.len() != 3 || old.is_empty() || old == new
-        || old.len() as u64 > MAX_FILE_BYTES || new.len() as u64 > MAX_FILE_BYTES
-        || [old, new].iter().any(|text| crate::model_providers::contains_secret_material(text))
+    if arguments.len() != 3
+        || old.is_empty()
+        || old == new
+        || old.len() as u64 > MAX_FILE_BYTES
+        || new.len() as u64 > MAX_FILE_BYTES
+        || [old, new]
+            .iter()
+            .any(|text| crate::model_providers::contains_secret_material(text))
     {
-        return Err(Error::Invalid("patch requires distinct bounded, non-secret literal texts".into()));
+        return Err(Error::Invalid(
+            "patch requires distinct bounded, non-secret literal texts".into(),
+        ));
     }
-    let invalid_file = || Error::Invalid("patch requires an existing regular UTF-8 file up to 256 KiB".into());
-    let path = resolve_path(root, relative)?.canonicalize().map_err(|_| invalid_file())?;
+    let invalid_file =
+        || Error::Invalid("patch requires an existing regular UTF-8 file up to 256 KiB".into());
+    let path = resolve_path(root, relative)?
+        .canonicalize()
+        .map_err(|_| invalid_file())?;
     let metadata = path.metadata().map_err(|_| invalid_file())?;
     if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
         return Err(invalid_file());
@@ -524,7 +534,9 @@ pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.nlink() != 1 || metadata.mode() & 0o7000 != 0 {
-            return Err(Error::Invalid("patch refuses multiply linked or special-mode files".into()));
+            return Err(Error::Invalid(
+                "patch refuses multiply linked or special-mode files".into(),
+            ));
         }
     }
     let read = || -> Result<String> {
@@ -538,7 +550,9 @@ pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
         Ok(text)
     };
     let source = read()?;
-    let start = source.find(old).ok_or_else(|| Error::Invalid("patch text was not found".into()))?;
+    let start = source
+        .find(old)
+        .ok_or_else(|| Error::Invalid("patch text was not found".into()))?;
     // Start after the first character, not the entire match, to reject overlaps.
     let next = start + old.chars().next().ok_or_else(invalid_file)?.len_utf8();
     if source[next..].contains(old) {
@@ -546,11 +560,17 @@ pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     }
     let mut updated = source.clone();
     updated.replace_range(start..start + old.len(), new);
-    if updated.len() as u64 > MAX_FILE_BYTES || crate::model_providers::contains_secret_material(&updated) {
-        return Err(Error::Invalid("patched text exceeds the bound or looks like secret material".into()));
+    if updated.len() as u64 > MAX_FILE_BYTES
+        || crate::model_providers::contains_secret_material(&updated)
+    {
+        return Err(Error::Invalid(
+            "patched text exceeds the bound or looks like secret material".into(),
+        ));
     }
     let temp = path.with_file_name(format!(
-        ".reddington-patch-{}-{}", std::process::id(), NEXT_PATCH.fetch_add(1, Ordering::Relaxed)
+        ".reddington-patch-{}-{}",
+        std::process::id(),
+        NEXT_PATCH.fetch_add(1, Ordering::Relaxed)
     ));
     let failure = || Error::Invalid("patch could not replace the file".into());
     let mut options = std::fs::OpenOptions::new();
@@ -573,7 +593,8 @@ pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
                     .map_err(|_| failure())?;
             }
         }
-        file.set_permissions(metadata.permissions()).map_err(|_| failure())?;
+        file.set_permissions(metadata.permissions())
+            .map_err(|_| failure())?;
         file.sync_all().map_err(|_| failure())?;
         // Detect an observed pathname replacement before rename. Neither
         // this check nor the content check is an atomic compare-and-swap.
@@ -586,11 +607,15 @@ pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
             if (created.dev(), created.ino()) != (named.dev(), named.ino())
                 || (metadata.dev(), metadata.ino()) != (current.dev(), current.ino())
             {
-                return Err(Error::Invalid("file identity changed while preparing the patch".into()));
+                return Err(Error::Invalid(
+                    "file identity changed while preparing the patch".into(),
+                ));
             }
         }
         if read()? != source {
-            return Err(Error::Invalid("file changed while preparing the patch".into()));
+            return Err(Error::Invalid(
+                "file changed while preparing the patch".into(),
+            ));
         }
         drop(file);
         std::fs::rename(&temp, &path).map_err(|_| failure())?;
@@ -924,16 +949,26 @@ mod tests {
     fn literal_patch_refuses_ambiguous_matches_without_writing() {
         let root = workspace();
         let path = root.join("notes.txt");
-        let patch = |old: &str, new: &str| args(json!({"path": "notes.txt", "old": old, "new": new}));
+        let patch =
+            |old: &str, new: &str| args(json!({"path": "notes.txt", "old": old, "new": new}));
         std::fs::write(&path, "aaa\nunique text\n").unwrap();
         for old in ["aa", "absent", ""] {
             assert!(fs_patch(&root, &patch(old, "changed")).is_err());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nunique text\n");
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "aaa\nunique text\n"
+            );
         }
         let result = fs_patch(&root, &patch("unique text", "replaced")).unwrap();
         assert_eq!(result["replacements"], json!(1));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nreplaced\n");
-        assert!(fs_patch(&root, &patch("replaced", &"x".repeat(MAX_FILE_BYTES as usize))).is_err());
+        assert!(
+            fs_patch(
+                &root,
+                &patch("replaced", &"x".repeat(MAX_FILE_BYTES as usize))
+            )
+            .is_err()
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nreplaced\n");
         #[cfg(unix)]
         {
@@ -941,9 +976,18 @@ mod tests {
             assert!(fs_patch(&root, &patch("replaced", "bad")).is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaa\nreplaced\n");
         }
-        assert!(fs_patch(&root, &args(json!({"path": "../outside", "old": "a", "new": "b"}))).is_err());
+        assert!(
+            fs_patch(
+                &root,
+                &args(json!({"path": "../outside", "old": "a", "new": "b"}))
+            )
+            .is_err()
+        );
         assert!(!std::fs::read_dir(&root).unwrap().flatten().any(|entry| {
-            entry.file_name().to_string_lossy().starts_with(".reddington-patch-")
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".reddington-patch-")
         }));
         let _ = std::fs::remove_dir_all(&root);
     }

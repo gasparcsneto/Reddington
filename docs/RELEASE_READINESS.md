@@ -208,6 +208,21 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of a schedule that fires once (Phase 157)
+- The server's own scheduler looks for due triggers once a second: a
+  one-shot time fires up to a second after its instant.
+- A time already behind is saved without a word from the save; only the
+  trigger's line says `no further run`.
+- A trigger whose time passed while the server was down fires late. If the
+  trigger was deleted and registered anew in between, or paused and resumed,
+  it does not.
+- On a routine the line is checked when the routine is created and when it
+  is run by hand. The routine supervisor firing a one-shot routine at its
+  time was not exercised.
+- No relative times (`in 20m`) and no list of times; a second time is a
+  second trigger or a new line.
+- Zone rules come from the system's time zone database, as for cron lines.
+
 ### Limits of files on a webhook (Phase 156)
 - Checked with forms built by the test, not with a browser form or a real
   service that posts files.
