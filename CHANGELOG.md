@@ -722,3 +722,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 142: confirmed, undoable deletion of selected ordinary linear chains in the existing canvas, with port-preserving reconnection. No schema/database change.
 
 - Phase 143: add opt-in native `session_search` for bounded literal title matches in chats linked to the executing workflow and workspace only. No schema/database change.
+
+- Phase 144: ensure linked workflow chats and their forks have matching workspaces, and refuse historical mismatches at turn admission and workflow submission. No schema/database change.
