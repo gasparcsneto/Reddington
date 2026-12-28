@@ -825,6 +825,39 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 161: workflows as files and the audit log, from a shell
+
+`src/admin_cli.rs`. The three commands open the SQLite file named by `REDDINGTON_DB` (or the data directory), as `reddington run` does, and work with or without a server on the same file. They print JSON on standard output; errors go to standard error.
+
+| Command | What it does |
+| --- | --- |
+| `reddington export ID [--revision N] [--out FILE]` | The bundle of **Export JSON** (`GET /api/workflows/{id}/export`), printed or written to FILE |
+| `reddington export --all [--workspace ID] --out DIR` | One `<id>.json` per workflow, of every workspace or of one; DIR is created |
+| `reddington import FILE... [--workspace ID] [--replace]` | Takes bundles, `{"workflow": ...}` and plain documents in |
+| `reddington audit [--workspace ID] [--entity TYPE] [--action ACTION] [--actor ID] [--search TEXT] [--limit N] [--format json\|csv]` | The audit log, newest first (100 events, at most 500) |
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | Done |
+| `1` | Part of it was not done: a workflow refused by `export --all`, or an import that failed after earlier files were written. The output lists both. |
+| `64` | Nothing was done: a wrong word, an unknown workflow or workspace, a file that is not a workflow, secret material in a document |
+
+Import, in order:
+
+1. Every file is read (2 MiB each, 256 files) and checked: it is a workflow document of a schema this runtime reads, and holds no raw secret material. One bad file and nothing is written.
+2. `--workspace` is looked up.
+3. Each document is written. Without `--replace`: a new workflow, in the workspace asked for (or `default`); if its id is taken it gets a free one (`flow`, `flow-2`, …) and the report says `renamed_from`. With `--replace`: the next revision of the workflow that has its id, which stays in its workspace; a document equal to the stored one writes nothing (`unchanged`).
+
+```sh
+reddington export --all --out workflows/ && git -C workflows add -A && git -C workflows commit -m "workflows"
+REDDINGTON_DB=/srv/other/workflows.sqlite reddington import workflows/*.json --replace
+reddington audit --actor cli --format csv
+```
+
+`export --all` does not remove the file of a workflow that no longer exists.
+
+An import registers no trigger, as the Studio's own import does not: the webhook path or schedule of an imported workflow starts when its triggers are registered in the Studio (**Triggers** → register). A registration made before `--replace` keeps the path and schedule it had until it is registered again; what it starts is the newest revision.
+
 ## Phase 160: the list of runs, narrowed by the database
 
 `GET /api/runs/history` (`src/studio_triggers.rs`, `HistoryQuery`). Every filter is part of the SQL query; a page is the newest runs that match.
