@@ -208,19 +208,10 @@ async fn wait_for(
     }
 }
 
-/// Admits a run for a published app. Returns its id and when it was asked for.
-async fn submit_app(
-    store: Store,
-    app: &PublishedApp,
-    input: reddington::model::Payload,
-    source: &'static str,
-) -> Result<(i64, i64), Error> {
-    let (run_id, started, _) = submit_keyed(store, app, input, source, None).await?;
-    Ok((run_id, started))
-}
-
-/// As `submit_app`, with the caller's `Idempotency-Key`. The last value is
-/// true when the key named the run of an earlier request and nothing was started.
+/// Admits a run for a published app, under the caller's `Idempotency-Key`
+/// if one was sent. Returns its id and when it was asked for. The last value
+/// is true when the key named the run of an earlier request and nothing was
+/// started.
 async fn submit_keyed(
     store: Store,
     app: &PublishedApp,
@@ -276,6 +267,39 @@ fn idempotency_header(headers: &HeaderMap) -> Result<Option<String>, Error> {
             .map(|key| Some(key.to_owned()))
             .map_err(|_| Error::Invalid("Idempotency-Key must be visible ASCII text".into())),
     }
+}
+
+/// Admits the run of a request in one of OpenAI's shapes, under the caller's
+/// `Idempotency-Key` if one was sent. A request sent again starts nothing:
+/// it names the run of the first, and the time given back is when that run
+/// was started, so the object the caller reads says `created` as the first
+/// answer did. The last value is true for such a request.
+async fn admit_openai(
+    store: Store,
+    app: &PublishedApp,
+    payload: reddington::model::Payload,
+    headers: &HeaderMap,
+) -> Result<(i64, i64, bool), Error> {
+    let key = idempotency_header(headers)?;
+    let (run_id, started, replayed) = submit_keyed(store.clone(), app, payload, "api", key).await?;
+    if !replayed {
+        return Ok((run_id, started, false));
+    }
+    let first = db(store, move |store| store.run(run_id))
+        .await
+        .map_err(|error| error.0)?;
+    Ok((run_id, first.created_ms, true))
+}
+
+/// Says on the answer that it is the answer of an earlier request's run.
+fn mark_replayed(mut response: Response, replayed: bool) -> Response {
+    if replayed {
+        response.headers_mut().insert(
+            reddington::published_apps::REPLAYED_HEADER,
+            axum::http::HeaderValue::from_static("true"),
+        );
+    }
+    response
 }
 
 /// What the run's model calls came to. A run whose record cannot be read counts as none.
@@ -724,7 +748,7 @@ async fn run_published(
                 Ok(admitted) => admitted,
                 Err(error) => return crate::ApiError::from(error).into_response(),
             };
-        let mut response = completion_stream(
+        let response = completion_stream(
             store,
             Wire {
                 app,
@@ -733,13 +757,7 @@ async fn run_published(
                 form: Form::Run,
             },
         );
-        if replayed {
-            response.headers_mut().insert(
-                reddington::published_apps::REPLAYED_HEADER,
-                axum::http::HeaderValue::from_static("true"),
-            );
-        }
-        return response;
+        return mark_replayed(response, replayed);
     }
     match invoke_app(store, app, payload, source, key).await {
         Ok((updated, run, started, replayed)) => {
@@ -758,18 +776,12 @@ async fn run_published(
                 },
                 duration_ms: duration_ms(&run, started),
             });
-            let mut response = if finished {
+            let response = if finished {
                 body.into_response()
             } else {
                 (StatusCode::ACCEPTED, body).into_response()
             };
-            if replayed {
-                response.headers_mut().insert(
-                    reddington::published_apps::REPLAYED_HEADER,
-                    axum::http::HeaderValue::from_static("true"),
-                );
-            }
-            response
+            mark_replayed(response, replayed)
         }
         Err(error) => crate::ApiError::from(error).into_response(),
     }
@@ -801,12 +813,13 @@ async fn chat_completions(
         Err(error) => return crate::ApiError::from(error).into_response(),
     };
     // A run that is not admitted is refused as JSON, whichever form was asked for.
-    let (run_id, started) = match submit_app(store.clone(), &app, payload, "api").await {
-        Ok(admitted) => admitted,
-        Err(error) => return crate::ApiError::from(error).into_response(),
-    };
+    let (run_id, started, replayed) =
+        match admit_openai(store.clone(), &app, payload, &headers).await {
+            Ok(admitted) => admitted,
+            Err(error) => return crate::ApiError::from(error).into_response(),
+        };
     if request.stream == Some(true) {
-        return completion_stream(
+        let response = completion_stream(
             store,
             Wire {
                 app,
@@ -815,19 +828,22 @@ async fn chat_completions(
                 form: Form::Chat,
             },
         );
+        return mark_replayed(response, replayed);
     }
-    match finish_app(store.clone(), app.slug.clone(), run_id).await {
+    let response = match finish_app(store.clone(), app.slug.clone(), run_id).await {
         Ok((updated, run)) => {
             if run.state == "succeeded" {
                 let spent = run_spend(store, run_id).await;
-                return Json(openai_completion(&updated, &run, started, &spent)).into_response();
+                Json(openai_completion(&updated, &run, started, &spent)).into_response()
+            } else {
+                // Anything else is no completion: a client reading `choices`
+                // would take whatever stood there for the model's answer.
+                no_answer(&run)
             }
-            // Anything else is no completion: a client reading `choices`
-            // would take whatever stood there for the model's answer.
-            no_answer(&run)
         }
         Err(error) => crate::ApiError::from(error).into_response(),
-    }
+    };
+    mark_replayed(response, replayed)
 }
 
 /// `POST /v1/responses`: the same run as a chat completion, asked for and
@@ -857,14 +873,15 @@ async fn create_response(
         Ok(payload) => payload,
         Err(error) => return crate::ApiError::from(error).into_response(),
     };
-    let (run_id, started) = match submit_app(store.clone(), &app, payload, "api").await {
-        Ok(admitted) => admitted,
-        Err(error) => return crate::ApiError::from(error).into_response(),
-    };
+    let (run_id, started, replayed) =
+        match admit_openai(store.clone(), &app, payload, &headers).await {
+            Ok(admitted) => admitted,
+            Err(error) => return crate::ApiError::from(error).into_response(),
+        };
     let instructions = request.instructions.filter(|text| !text.trim().is_empty());
     let shape = responses::Shape::new(&app, run_id, started, instructions);
     if request.stream == Some(true) {
-        return completion_stream(
+        let response = completion_stream(
             store,
             Wire {
                 app,
@@ -873,18 +890,21 @@ async fn create_response(
                 form: Form::Response(Box::new(responses::Events::new(shape))),
             },
         );
+        return mark_replayed(response, replayed);
     }
-    match finish_app(store.clone(), app.slug.clone(), run_id).await {
+    let response = match finish_app(store.clone(), app.slug.clone(), run_id).await {
         Ok((_, run)) => {
             if run.state == "succeeded" {
                 let spent = run_spend(store, run_id).await;
-                return Json(shape.completed(&run, &spent)).into_response();
+                Json(shape.completed(&run, &spent)).into_response()
+            } else {
+                // A response object with no output would read as an empty answer.
+                no_answer(&run)
             }
-            // A response object with no output would read as an empty answer.
-            no_answer(&run)
         }
         Err(error) => crate::ApiError::from(error).into_response(),
-    }
+    };
+    mark_replayed(response, replayed)
 }
 
 async fn list_models(State(store): State<Store>) -> ApiResult<Json<Value>> {

@@ -349,6 +349,24 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of an OpenAI-shaped request sent again (Phase 170)
+- The limits of Phase 163 hold here too: the key makes the start of a run
+  happen once, not what its steps do outside; it is known while its run is
+  kept; a repeat is counted as an invocation and does not pass the release
+  gate or the capacity check again.
+- A request sent again with `stream: true` after the run has ended gets
+  the answer in one piece, not in the pieces the first caller saw.
+- What makes two requests "the same" is the input the workflow receives
+  (the messages, and for a response its instructions). `stream`, `model`
+  parameters the endpoint ignores (`temperature` and the like) and the
+  choice between the two OpenAI-shaped endpoints are not part of it.
+- A caller that sent this header before was ignored; it is now held to it.
+  A client that reuses one key for different requests gets 409.
+- The MCP endpoints, chat, Arena and every other write still ignore the
+  header.
+- Tried with a stand-in model on the same machine and six requests at
+  once; no OpenAI client library was run against it.
+
 ### Limits of answers sent while they are written (Phase 169)
 - Text is live only for a workflow that ends in one `llm` node. An `agent`,
   `crew` or `router` node at the end, a node after the model node, an output
@@ -437,9 +455,9 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   known, as for the other sign-ins of a webhook without files.
 
 ### Limits of a published request sent again (Phase 163)
-- Only `POST /api/run/{slug}` and `POST /api/runs`. `/v1/chat/completions`,
-  `/v1/responses`, the MCP endpoints, chat and every other write ignore the
-  header and act again.
+- Only `POST /api/run/{slug}`, `POST /api/runs` and, since Phase 170,
+  `/v1/chat/completions` and `/v1/responses`. The MCP endpoints, chat and
+  every other write ignore the header and act again.
 - It makes the start of a run happen once. What the run's steps do
   outside (an HTTP call, a notification) is not made to happen once by it:
   a run that is replayed from the dead-letter queue, or a step that is

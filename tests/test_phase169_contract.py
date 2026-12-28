@@ -37,7 +37,7 @@ class Phase169ContractTests(unittest.TestCase):
         self.assertLess(handler.index("idempotency_header(&headers)"), handler.index("wants_event_stream(&headers)"))
         self.assertIn("submit_keyed(store.clone(),&app,payload,source,key).await", handler)
         self.assertIn("form:Form::Run", handler)
-        self.assertIn("REPLAYED_HEADER", handler[handler.index("form:Form::Run"):handler.index("matchinvoke_app(")])
+        self.assertIn("mark_replayed(response,replayed)", handler[handler.index("form:Form::Run"):handler.index("matchinvoke_app(")])
 
     def test_done_is_never_said_over_text_the_stored_answer_does_not_begin_with(self):
         for path in ("src/published_apps_api.rs", "src/studio_triggers_api.rs"):

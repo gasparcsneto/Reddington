@@ -169,6 +169,14 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### An OpenAI-shaped request that is safe to send again (Phase 170)
+- `POST /v1/chat/completions` and `POST /v1/responses` read the `Idempotency-Key` header, as `POST /api/run/{slug}` does since Phase 163. The same key with the same input answers with the run the first request started, with the header `Idempotent-Replayed: true`, and starts nothing; with another input it is refused (409); a key that is empty, longer than 255 characters or not visible ASCII is refused (400).
+- The object answered to a request sent again is the first one: the same `id`, the same `created` (when the run was started, not when the repeat arrived), the same text and usage. A run that gave no answer gives the same error again and is not tried again.
+- With `stream: true`, a request sent again is a stream too: the stored answer in one piece if the run has ended, the rest of the answer as it is written if it has not.
+- A key is one of the publication, not of the endpoint: the same messages sent to the other OpenAI-shaped endpoint under the same key are the same run, in that endpoint's shape; the workflow's own endpoint is given another input and refuses the key.
+- Changed: a client that already sent this header to these two endpoints was ignored and started a run each time. It now gets the first run again, or 409 if it reuses one key for different requests.
+- The OpenAPI document names the header on both operations. No workflow schema or SQLite change.
+
 ### A published workflow and a webhook answer while the model writes (Phase 169)
 - `POST /api/run/{slug}` with `Accept: text/event-stream` answers as server-sent events: `run` when the run is admitted, `text` for each piece of the answer, then `done` (the object a caller without the header reads) or `error`. The `text` events together are the answer as text. Without the header the endpoint answers as before.
 - A webhook trigger takes `response_mode: "stream"` (schema 29, as the other modes): the same events, with `done` carrying the summary a webhook answers with by default. The trigger's history records the run also when the caller hangs up.

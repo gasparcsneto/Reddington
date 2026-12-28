@@ -26,7 +26,7 @@ class Phase68ContractTests(unittest.TestCase):
         api = read("src/published_apps_api.rs")
         handler = api[api.index("async fn chat_completions("):api.index("async fn list_models(")]
         # Admission is refused as JSON before any stream starts.
-        self.assertLess(handler.index("submit_app("), handler.index("if request.stream == Some(true) {"))
+        self.assertLess(handler.index("admit_openai("), handler.index("if request.stream == Some(true) {"))
         stream = api[api.index("fn completion_stream("):api.index("async fn run_published(")]
         # Since Phase 151 the frames of each form are made by `Wire`: the chat form ends with
         # the marker, and a run that gave no answer is an error frame with its reason.
