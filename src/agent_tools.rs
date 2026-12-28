@@ -776,12 +776,19 @@ mod tests {
     #[test]
     fn file_search_returns_bounded_literal_line_numbers() {
         let root = workspace();
-        std::fs::write(root.join("notes.txt"), "other\nmatch [a]\nMatch [a]\nmatch [a]\n").unwrap();
+        std::fs::write(
+            root.join("notes.txt"),
+            "other\nmatch [a]\nMatch [a]\nmatch [a]\n",
+        )
+        .unwrap();
         let input = |query: &str| args(json!({"path": "notes.txt", "query": query}));
         let found = fs_search(&root, &input("match [a]")).unwrap();
         assert_eq!(found["lines"], json!([2, 4]));
         assert_eq!(found["truncated"], json!(false));
-        assert_eq!(fs_search(&root, &input("absent")).unwrap()["lines"], json!([]));
+        assert_eq!(
+            fs_search(&root, &input("absent")).unwrap()["lines"],
+            json!([])
+        );
         for query in ["", "two\nlines", "\0"] {
             assert!(fs_search(&root, &input(query)).is_err());
         }
@@ -790,7 +797,11 @@ mod tests {
         let found = fs_search(&root, &input("match")).unwrap();
         assert_eq!(found["lines"].as_array().unwrap().len(), 100);
         assert_eq!(found["truncated"], json!(true));
-        std::fs::write(root.join("notes.txt"), vec![b'a'; MAX_FILE_BYTES as usize + 1]).unwrap();
+        std::fs::write(
+            root.join("notes.txt"),
+            vec![b'a'; MAX_FILE_BYTES as usize + 1],
+        )
+        .unwrap();
         assert!(fs_search(&root, &input("a")).is_err());
         std::fs::write(root.join("notes.txt"), [0xff]).unwrap();
         assert!(fs_search(&root, &input("a")).is_err());
