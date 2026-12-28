@@ -356,6 +356,19 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The call is not remembered. A caller that sends it again after a lost
   answer replays the same runs a second time; there is no idempotency key
   for it. The answer of a call that was taken lists each new run.
+- The Studio's button sends one call at a time and never sends it again by
+  itself, and after an unclear answer it says that runs may have been
+  replayed. That is one page's care, not a guarantee: two tabs, two people
+  or a script can still send the same runs twice, and a person who presses
+  the button again after an unclear answer replays what did start.
+- Under MCP supervision, who may make the call and by which way each run
+  is admitted are shown by program tests that switch supervision on without
+  its sandbox: the owner's call admits a supervised run, and an editor, a
+  signed-out owner, no session, another sign-in's owner and a server with
+  no sign-in are refused whole with nothing admitted. No run of this suite
+  carries out a supervised tool step after such a replay: that needs the
+  sandbox (bubblewrap), which neither this container nor the CI has, and
+  stays open.
 - The runs are admitted one after another in one turn at the database, so
   other writers wait for at most 50 admissions. A queue that fills up part
   of the way refuses the rest with `capacity`; those are sent again later.

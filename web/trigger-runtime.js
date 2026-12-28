@@ -94,6 +94,8 @@ export function triggerRuntime({
   const PAGE = 40
   // The most runs one call replays; the server refuses more.
   const REPLAY_AT_ONCE = 50
+  // A call to replay several runs is on its way. A second one would start every run again.
+  let replaying = false
   const state = {
     triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null,
     // The other filters of the run history, and whether older runs than those shown may exist.
@@ -406,8 +408,9 @@ export function triggerRuntime({
     const again = byId('replay-failed-runs')
     if (again) {
       const failed = failedShown().length
-      again.disabled = failed === 0
-      again.textContent = failed ? `Replay failed runs shown (${failed})` : 'Replay failed runs shown'
+      // While a call is on its way the button takes no second one.
+      again.disabled = failed === 0 || replaying
+      again.textContent = replaying ? 'Replaying…' : failed ? `Replay failed runs shown (${failed})` : 'Replay failed runs shown'
     }
   }
 
@@ -416,15 +419,33 @@ export function triggerRuntime({
     return state.history.filter(item => item.state === 'dead_letter').map(item => item.run_id).sort((a, b) => a - b)
   }
 
+  // What the server says when it refuses the whole call before replaying anything.
+  const REFUSED_WHOLE = ['invalid_input', 'forbidden']
+
   // Replays each failed run in the list as its own new run, and says which could not be.
+  // The call is sent once: it is not idempotent, and it is never sent again by itself.
   async function replayFailed() {
+    if (replaying) return
     const runs = failedShown().slice(0, REPLAY_AT_ONCE)
     if (!runs.length) return
     const more = failedShown().length - runs.length
     const asked = `Replay ${runs.length} failed run${runs.length === 1 ? '' : 's'}${more > 0 ? ` (the oldest; ${more} more are left)` : ''}? `
       + 'Each starts a new run with the same input and revision, and its steps can have side effects again.'
     if (!window.confirm(asked)) return
-    const result = await request('/api/runs/replay', { run_ids: runs })
+    replaying = true
+    renderPanel()
+    let result
+    try {
+      result = await request('/api/runs/replay', { run_ids: runs })
+    } catch (error) {
+      replaying = false
+      // Whatever happened, the list is read again: a run that did start shows in it.
+      await refresh().catch(() => renderPanel())
+      if (REFUSED_WHOLE.includes(error.cause?.error)) throw error
+      throw new Error('No clear answer came back, so some of these runs may have been replayed. '
+        + 'The call was not sent again. Read the list before replaying: a run replayed twice repeats its side effects.', { cause: error })
+    }
+    replaying = false
     const refused = result.refused.map(item => `#${item.run_id}: ${item.message}`)
     await refresh()
     message?.(`${result.replayed.length} replayed${refused.length ? `; ${refused.length} not replayed — ${refused.join('; ')}` : ''}.`, refused.length > 0 && result.replayed.length === 0)

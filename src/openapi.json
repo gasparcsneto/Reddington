@@ -652,7 +652,7 @@
           }
         ],
         "summary": "Replay several runs",
-        "description": "Replays each named run as `replayRun` does, on its own: a new run with the same input and revision. A run that cannot be replayed is listed under `refused` with its reason and does not stop the others. Editor or owner.",
+        "description": "Replays each named run as `replayRun` does, on its own: a new run with the same input and revision. A run that cannot be replayed is listed under `refused` with its reason and does not stop the others. The call is not idempotent: sent again, for instance after an answer that did not arrive, it replays the same runs a second time, side effects included; read the run history before sending it again. Editor or owner; with MCP supervision on, the signed-in owner only, and the call is refused whole (403) for anyone else.",
         "requestBody": {
           "required": true,
           "content": {

@@ -889,9 +889,11 @@ Each run is replayed on its own, in the order asked, and each list is in that or
 | a body over 16 KiB | 413 |
 | members are set up and the caller is not signed in / is a viewer | 401 / 403 |
 
-With MCP supervision on, the call takes the operator's sign-in, as the replay of one run does.
+With MCP supervision on, the call takes the operator's sign-in, as the replay of one run does. Anyone else is refused whole with 403: no run is admitted, and the plain replay is not taken in its place.
 
-Nothing remembers the call: sent again, it replays the runs again.
+**The call is not idempotent.** Nothing remembers it: sent again, it replays the runs again, and each replay repeats what its steps do outside. After an answer that did not arrive, read the run history (`GET /api/runs/history`) to see which runs started before sending anything again.
+
+The button sends one call at a time (it reads **Replaying…** and is off while one is on its way) and the page never repeats the call by itself. When no clear answer comes back, it reads the list again and says that some of the runs may have been replayed, instead of reporting a failure as if nothing had happened.
 
 In the Studio, **Triggers & Run History** has **Replay failed runs shown (n)** beside **Compare Runs**. It counts the failed runs in the list (state `dead_letter`; a run a person cancelled is not one), asks once, replays the oldest 50 of them and reloads the list. The message says how many were replayed and, for each that was not, why. Narrow the list first (status, workflow, start time) to choose which runs it takes.
 
