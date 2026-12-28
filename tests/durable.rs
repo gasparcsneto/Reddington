@@ -1016,3 +1016,75 @@ fn linked_dlq_success_is_repaired_after_reopening_without_reexecuting() {
         .unwrap();
     assert_eq!(count, 4);
 }
+
+#[test]
+fn partial_dlq_replay_refuses_changed_input_and_prefix() {
+    use reddington::studio_dlq::ReplayRequest;
+
+    let database = Database::new();
+    let mut store = database.open();
+    let graph = |prefix: i64, target: i64| {
+        serde_json::from_value(json!({
+            "schema_version": 1, "id": "demo", "name": "Counter",
+            "nodes": [
+                {"id": "start", "kind": "manual"},
+                {"id": "prefix", "kind": "set", "fields": {"saved_value": prefix}},
+                {"id": "set", "kind": "set", "fields": {"value": target}}
+            ],
+            "edges": [{"from": "start", "to": "prefix"}, {"from": "prefix", "to": "set"}]
+        }))
+        .unwrap()
+    };
+    store
+        .publish(Publication {
+            workflow: graph(1, 7),
+            expected_revision: None,
+            version_note: None,
+        })
+        .unwrap();
+    let failed = store.submit(admission(None), 10).unwrap().run_id;
+    assert!(tick(&mut store, &PureExecutor, "initial", || 11).unwrap());
+    assert!(tick(&mut store, &PureExecutor, "initial", || 12).unwrap());
+    let claim = store.claim("initial", 13).unwrap().unwrap();
+    assert_eq!(claim.node.id, "set");
+    store.fail(&claim, Failure::Stopped, 14).unwrap();
+    let id = store.capture_run_failure(failed, 15).unwrap().unwrap();
+    let request = ReplayRequest {
+        from_failed_node: true,
+        ..Default::default()
+    };
+    let mut changed = request.clone();
+    changed.override_input = Some(serde_json::from_value(json!({"origin":"different"})).unwrap());
+    assert!(matches!(
+        store.replay_dlq(&id, changed, 16),
+        Err(Error::Conflict(_))
+    ));
+    store
+        .publish(Publication {
+            workflow: graph(2, 9),
+            expected_revision: Some(1),
+            version_note: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        store.replay_dlq(&id, request.clone(), 17),
+        Err(Error::Conflict(_))
+    ));
+    let control = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    let count: i64 = control
+        .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    store
+        .publish(Publication {
+            workflow: graph(1, 9),
+            expected_revision: Some(2),
+            version_note: None,
+        })
+        .unwrap();
+    let (_, replay) = store.replay_dlq(&id, request, 18).unwrap();
+    let resumed = store.claim("external", 19).unwrap().unwrap();
+    assert_eq!(resumed.run_id, replay);
+    assert_eq!(resumed.node.id, "set");
+    assert_eq!(resumed.input["saved_value"], json!(1));
+}
