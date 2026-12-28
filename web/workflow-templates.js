@@ -19,5 +19,10 @@ export function workflowTemplates({ request, scoped = path => path }) {
     })
   }
 
-  return { list, instantiate, exportWorkflow, importWorkflow }
+  // The server fetches the document, checks it and hands it back; nothing is imported by this call.
+  async function fetchFromUrl(url) {
+    return request('/api/workflows/fetch-url', { url })
+  }
+
+  return { list, instantiate, exportWorkflow, importWorkflow, fetchFromUrl }
 }

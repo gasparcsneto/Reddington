@@ -204,6 +204,7 @@ jobs:
           python3 tests/studio_phase162_month_budget_smoke.py
           python3 tests/studio_phase163_published_idempotency_smoke.py
           python3 tests/studio_phase164_webhook_signature_smoke.py
+          python3 tests/studio_phase165_fetch_workflow_url_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

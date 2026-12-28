@@ -825,6 +825,29 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 165: a workflow fetched from an address
+
+`fetch_document` in `src/integrations_hub.rs` (the download the spec import already used), `bundle_from_fetched` in `src/workflow_resilience.rs`, the route in `src/workflow_resilience_api.rs`.
+
+```bash
+curl -X POST "$BASE/api/workflows/fetch-url" -H 'Content-Type: application/json' \
+  -d '{"url": "https://raw.githubusercontent.com/acme/flows/main/triage.json"}' > fetched.json
+# read fetched.json, then:
+curl -X POST "$BASE/api/workflows/import" -H 'Content-Type: application/json' -d @fetched.json
+```
+
+The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`, which is the body the import takes. Fetching and importing are two calls on purpose: a document from somewhere else is read before it becomes a workflow that can run.
+
+| The address answers with | Result |
+| --- | --- |
+| an export bundle, `{"workflow": ...}` or a bare workflow document | the bundle |
+| the same served as text (a raw file host) | the bundle |
+| an n8n export | refused: convert it under Integrations |
+| a page, other JSON, raw secret material, an invalid workflow | refused, without repeating what was fetched |
+| more than 256 KiB, an error status, a private or loopback host | refused |
+
+A link to a file's page on a code host answers with a page, not with the file: use the raw address.
+
 ## Phase 164: a webhook whose callers sign the body
 
 `src/webhook_options.rs` (`WebhookAuth::Signature`, `signature_matches`), `authorize_webhook` in `src/studio_triggers.rs`, and the handler in `src/studio_triggers_api.rs`.

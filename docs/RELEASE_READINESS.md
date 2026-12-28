@@ -315,6 +315,21 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Limits of a workflow fetched from an address (Phase 165)
+- Public addresses without a sign-in only: no header, token or cookie can
+  be sent, and a link to a file's page (not its raw content) is refused as
+  not a workflow.
+- Two steps: fetch, then import. There is no import in one call, no
+  `reddington import --url`, and no library of shared workflows.
+- No address outside the test machine was called. The file host in the
+  smoke is local, reached with the leave an instance needs to call its own
+  machine; a refusal of a redirect to a private host is the helper's
+  existing behaviour and was not exercised again here.
+- 256 KiB, which is what the import takes.
+- A fetched n8n export is not converted, only pointed at the converter.
+- Whoever may edit workflows may make the server request an address:
+  the host policy is what keeps that off the instance's own network.
+
 ### Limits of a webhook whose callers sign the body (Phase 164)
 - HMAC-SHA256 of the body alone. Senders that sign a time with the body
   (Stripe, Slack), the address (Twilio) or use SHA-1 or a key pair are not

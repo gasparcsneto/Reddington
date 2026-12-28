@@ -1564,17 +1564,26 @@ pub fn import_spec(
 /// Downloads a spec document (up to 1 MiB) through the HTTP helper and its
 /// SSRF policy. Loopback hosts need `REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT=1`.
 pub async fn fetch_spec(url: &str) -> Result<Value> {
+    fetch_document(url, "spec", MAX_SPEC_BYTES).await
+}
+
+/// Downloads one document named by its user (`what` says which, in the
+/// refusals) with a GET through the HTTP helper: no credential is sent, the
+/// host policy is checked here and again by the helper at every redirect,
+/// and an answer larger than `max_bytes` is refused rather than cut.
+pub async fn fetch_document(url: &str, what: &str, max_bytes: usize) -> Result<Value> {
     use tokio::io::AsyncWriteExt;
     let allow_private = std::env::var("REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT").as_deref() == Ok("1");
     if !valid_text(url, 2_048, false) || url.contains('@') || contains_secret_material(url) {
-        return Err(Error::Invalid("invalid spec URL".into()));
+        return Err(Error::Invalid(format!("invalid {what} URL")));
     }
     crate::workflow_http::enforce_host_policy(url, allow_private)?;
     let request = json!({
         "method": "GET", "url": url, "headers": { "Accept": "application/json, application/yaml, */*" },
-        "timeout_ms": 20_000, "allow_private_hosts": allow_private, "max_response": MAX_SPEC_BYTES,
+        "timeout_ms": 20_000, "allow_private_hosts": allow_private, "max_response": max_bytes,
     });
-    let failed = |message: &str| Error::Invalid(format!("could not download the spec: {message}"));
+    let failed =
+        |message: &str| Error::Invalid(format!("could not download the {what}: {message}"));
     let mut child = tokio::process::Command::new("/usr/bin/python3")
         .args(["-I", "-u"])
         .arg(crate::workflow_http::helper_path())
@@ -1612,6 +1621,9 @@ pub async fn fetch_spec(url: &str) -> Result<Value> {
                 .take(120)
                 .collect(),
         }));
+    }
+    if reply.get("truncated") == Some(&json!(true)) {
+        return Err(failed("the answer exceeds the size limit"));
     }
     Ok(reply["body_json_or_text"].clone())
 }

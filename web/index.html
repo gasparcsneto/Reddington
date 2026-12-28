@@ -133,7 +133,11 @@
     <label for="workflow-import-json">Workflow JSON bundle: <strong>Export JSON</strong> writes it here; paste one to import it
       <textarea id="workflow-import-json" rows="8" spellcheck="false" placeholder="Paste an exported workflow bundle to import."></textarea>
     </label>
+    <label for="workflow-import-url">Or the address of a workflow JSON file: <strong>Fetch from address</strong> writes it above to read before importing
+      <input id="workflow-import-url" type="url" maxlength="2048" spellcheck="false" placeholder="https://example.com/workflow.json">
+    </label>
     <div class="chat-actions">
+      <button id="workflow-io-fetch" type="button">Fetch from address</button>
       <button id="workflow-io-import" class="primary" type="button">Import this bundle</button>
       <button id="workflow-io-close" type="button">Close</button>
     </div>

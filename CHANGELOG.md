@@ -160,6 +160,15 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A workflow fetched from an address (Phase 165)
+- `POST /api/workflows/fetch-url` with `{"url": ...}` downloads a workflow document and hands it back as a bundle; nothing is written. Importing it is the existing `POST /api/workflows/import`, after reading it.
+- It takes what a workflow is shared as: an export bundle, `{"workflow": ...}` or the bare document, served as JSON or as text. An n8n export is refused with where to convert it.
+- The download is one GET through the HTTP helper: no credential or cookie is sent, hosts on this machine or a private network are refused unless `REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT=1` (also at every redirect), and an answer over 256 KiB is refused.
+- A refusal says what the answer was not and does not repeat it.
+- In the Studio: an address field and **Fetch from address** in the "Run input and workflow JSON" dialog (and "Import Workflow from Address" in the command palette). The document is written into the JSON field to read; **Import this bundle** imports it.
+- Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
+- No workflow schema or SQLite change.
+
 ### A webhook whose callers sign the body (Phase 164)
 - A webhook trigger's `options.auth` takes `signature`: the caller sends the HMAC-SHA256 of the body, made with the value of the trigger's `secret_env`, as 64 hex digits or base64, with or without `sha256=` before it. The secret itself is not sent. This is how GitHub, Shopify and others sign what they deliver.
 - The signature is read from `X-Hub-Signature-256`, or from the header named in `options.signature_header`.
