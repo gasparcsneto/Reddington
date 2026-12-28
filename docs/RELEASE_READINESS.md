@@ -1007,4 +1007,4 @@ Phase 161-R: an explicit node reference with a present node map cannot resolve a
 
 Phase 162-R: editor expression preview and upstream fields reject an explicit workflow/workspace mismatch and infer the saved workflow's workspace if omitted. Unsaved workflow preview stays available without history. This is context isolation, not per-workspace authorization.
 
-Phase 163-R: `if_equal` accepts scalar input fields as comparison and result operands, with exact types and one-pass resolution. All three operands must exist and be safe, even an unchosen result. No JavaScript, generalized expressions or compound conditions.
+Phase 163-R: `if_equal` accepts scalar input fields as comparison and result operands, with exact types and one-pass resolution. All three operands must exist and be safe, even an unchosen result; input references with sensitive key names are refused. No JavaScript, generalized expressions or compound conditions.

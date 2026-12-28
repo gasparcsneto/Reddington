@@ -30,6 +30,9 @@ def main():
             result = preview(base, TOKEN, payload)
             assert result["unresolved_tokens"] == [TOKEN], result
             assert KEY[3:] not in json.dumps(result)
+        named = "input.actual | if_equal: input.auth.password, 'yes', 'no'"
+        blocked = preview(base, named, {**DATA, "auth": {"password": 1}})
+        assert blocked["unresolved_tokens"] == [named], blocked
         quoted = preview(base, "input.actual | if_equal: 'input.expected', 'yes', 'no'",
                          {**DATA, "actual": "input.expected"})
         assert quoted["rendered"] == "yes", quoted
