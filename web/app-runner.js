@@ -5,13 +5,8 @@ const authRequired = body.dataset.auth === 'true'
 const messages = []
 const attachments = []
 
-async function fileToBase64(file) {
-  const buffer = await file.arrayBuffer()
-  const bytes = new Uint8Array(buffer)
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
+const MAX_FILE_BYTES = 256 * 1024
+let sending = false
 
 function renderChips() {
   const host = document.getElementById('runner-file-chips')
@@ -20,12 +15,13 @@ function renderChips() {
   for (const item of attachments) {
     const chip = document.createElement('span')
     chip.className = 'file-chip'
-    chip.textContent = item.filename
+    chip.textContent = item.name
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.textContent = '×'
     remove.onclick = () => {
-      const index = attachments.findIndex(entry => entry.id === item.id)
+      if (sending) return
+      const index = attachments.indexOf(item)
       if (index >= 0) attachments.splice(index, 1)
       renderChips()
     }
@@ -35,20 +31,13 @@ function renderChips() {
   host.hidden = attachments.length === 0
 }
 
-async function uploadAttachment(file) {
-  const response = await fetch('/api/files/upload', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      filename: file.name,
-      mime_type: file.type || undefined,
-      content_base64: await fileToBase64(file),
-    }),
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.message || `Upload failed (${response.status})`)
-  const record = data.file ?? data
-  attachments.push({ id: record.id, filename: record.filename })
+function queueAttachment(file) {
+  if (!authRequired || sending) return
+  if (attachments.length >= 4) throw new Error('Up to four files per message')
+  if (!file.size || file.size > MAX_FILE_BYTES || !/\.(txt|md|log)$/i.test(file.name)) {
+    throw new Error('Choose a UTF-8 .txt, .md or .log file up to 256 KiB')
+  }
+  attachments.push(file)
   renderChips()
 }
 
@@ -129,14 +118,23 @@ async function readEvents(response, handle) {
 
 // With `onText`, the answer is asked for as a stream and `onText` is given
 // the text so far each time more of it arrives.
-async function invoke(payload, onText) {
+async function invoke(payload, onText, files = []) {
   setStatus('Running published workflow…')
   const headers = authHeaders()
   if (onText) headers.Accept = 'text/event-stream'
-  const response = await fetch(`/api/run/${encodeURIComponent(slug)}`, {
+  let endpoint = `/api/run/${encodeURIComponent(slug)}`
+  let requestBody = JSON.stringify(payload)
+  if (files.length) {
+    endpoint += '/with-files'
+    requestBody = new FormData()
+    requestBody.append('payload', JSON.stringify(payload))
+    for (const file of files) requestBody.append('files', file)
+    delete headers['Content-Type']
+  }
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: requestBody,
   })
   let data
   const streamed = (response.headers.get('content-type') || '').startsWith('text/event-stream')
@@ -175,14 +173,17 @@ async function invoke(payload, onText) {
 
 function setupChat() {
   document.getElementById('runner-chat').hidden = false
-  document.getElementById('runner-attach')?.addEventListener('click', () => {
-    document.getElementById('runner-file-input')?.click()
-  })
+  const attach = document.getElementById('runner-attach')
+  const picker = document.getElementById('runner-file-input')
+  attach.disabled = !authRequired
+  attach.title = authRequired ? 'Attach UTF-8 text (.txt, .md, .log; 256 KiB each)' : 'Attachments require a token-protected publication'
+  picker.accept = '.txt,.md,.log'
+  attach.addEventListener('click', () => picker.click())
   document.getElementById('runner-file-input')?.addEventListener('change', async event => {
     const file = event.target.files?.[0]
     if (!file) return
     try {
-      await uploadAttachment(file)
+      queueAttachment(file)
     } catch (error) {
       setStatus(error.message, true)
     }
@@ -190,8 +191,18 @@ function setupChat() {
   })
   document.getElementById('runner-chat-form').addEventListener('submit', async event => {
     event.preventDefault()
+    if (sending) return
     const prompt = document.getElementById('runner-prompt').value.trim()
     if (!prompt) return
+    if (attachments.length && !document.getElementById('runner-token')?.value.trim()) {
+      setStatus('Enter the publication token before sending files', true)
+      return
+    }
+    sending = true
+    attach.disabled = true
+    const submit = event.currentTarget.querySelector('button[type="submit"]')
+    if (submit) submit.disabled = true
+    const files = [...attachments]
     messages.push({ role: 'user', content: prompt })
     renderMessages()
     document.getElementById('runner-prompt').value = ''
@@ -199,12 +210,11 @@ function setupChat() {
     const reply = { role: 'assistant', content: '' }
     try {
       const payload = { prompt, input: prompt, messages }
-      if (attachments.length) payload.attachments = attachments.map(item => ({ file_id: item.id }))
       const { output } = await invoke(payload, text => {
         if (!messages.includes(reply)) messages.push(reply)
         reply.content = text
         renderMessages()
-      })
+      }, files)
       attachments.splice(0, attachments.length)
       renderChips()
       if (!messages.includes(reply)) messages.push(reply)
@@ -216,6 +226,10 @@ function setupChat() {
       if (at >= 0) messages.splice(at, 1)
       renderMessages()
       setStatus(error.message, true)
+    } finally {
+      sending = false
+      attach.disabled = !authRequired
+      if (submit) submit.disabled = false
     }
   })
 }

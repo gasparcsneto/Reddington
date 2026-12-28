@@ -782,6 +782,62 @@ pub fn message_text(content: &Value) -> String {
     }
 }
 
+/// An attachment submission is a whole, authenticated call, never a general
+/// upload. Only small UTF-8 text files are handled here: extraction stays
+/// bounded and does not start an external process while holding the store.
+pub const APP_FILE_BYTES: usize = 256 * 1024;
+pub const APP_FILE_BODY_BYTES: usize = 4 * APP_FILE_BYTES + 64 * 1024;
+
+pub fn app_file_payload(
+    content_type: &str,
+    body: &[u8],
+) -> Result<(Payload, Vec<crate::webhook_files::Incoming>)> {
+    use crate::webhook_files::{RESERVED, Read, read};
+    let invalid = || Error::Invalid("expected multipart payload and one to four text files".into());
+    if !content_type
+        .split(';')
+        .next()
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("multipart/form-data"))
+        || body.len() > APP_FILE_BODY_BYTES
+    {
+        return Err(invalid());
+    }
+    let Read::Files(mut fields, mut files) = read(Some(content_type), None, body)? else {
+        return Err(invalid());
+    };
+    let value = fields.remove("payload").ok_or_else(invalid)?;
+    let value: Value =
+        serde_json::from_str(value.as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
+    if !fields.is_empty() || files.is_empty() {
+        return Err(invalid());
+    }
+    let payload = normalize_run_payload(value)?;
+    if RESERVED.iter().any(|key| payload.contains_key(*key)) {
+        return Err(Error::Invalid(
+            "attachment references are assigned by the server".into(),
+        ));
+    }
+    for file in &mut files {
+        let ext = file
+            .filename
+            .rsplit_once('.')
+            .map(|(_, ext)| ext.to_ascii_lowercase());
+        if file.field != "files"
+            || file.bytes.is_empty()
+            || file.bytes.len() > APP_FILE_BYTES
+            || std::str::from_utf8(&file.bytes).is_err()
+            || !matches!(ext.as_deref(), Some("txt" | "md" | "log"))
+        {
+            return Err(Error::Invalid(
+                "attachments must be UTF-8 .txt, .md or .log files of at most 256 KiB".into(),
+            ));
+        }
+        // Never trust a client-supplied MIME to choose an extractor.
+        file.content_type = Some("text/plain".into());
+    }
+    Ok((payload, files))
+}
+
 pub fn normalize_run_payload(value: Value) -> Result<Payload> {
     let mut payload = match value {
         Value::Object(map) => map,
@@ -1068,6 +1124,44 @@ pub fn slug_from_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn form(payload: &str, filename: &str, bytes: &[u8]) -> Vec<u8> {
+        let mut body = format!(
+            "--app\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{payload}\r\n--app\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{filename}\"\r\nContent-Type: application/pdf\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n--app--\r\n");
+        body
+    }
+
+    #[test]
+    fn published_attachments_are_bounded_text_and_cannot_supply_file_ids() {
+        let kind = "multipart/form-data; boundary=app";
+        let (payload, files) =
+            app_file_payload(kind, &form(r#"{"prompt":"read it"}"#, "note.txt", b"hello")).unwrap();
+        assert_eq!(payload["input"], json!("read it"));
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].content_type.as_deref(), Some("text/plain"));
+        assert_eq!(files[0].bytes, b"hello");
+        for (payload, name, bytes) in [
+            (r#"{"file_id":"other"}"#, "note.txt", b"hi".as_slice()),
+            (r#"{"attachments":[]}"#, "note.txt", b"hi".as_slice()),
+            ("{}", "note.pdf", b"hi".as_slice()),
+            ("{}", "note.txt", b"\xff".as_slice()),
+            ("{}", "note.txt", b"".as_slice()),
+        ] {
+            assert!(app_file_payload(kind, &form(payload, name, bytes)).is_err());
+        }
+        assert!(
+            app_file_payload(
+                kind,
+                &form("{}", "note.txt", &vec![b'x'; APP_FILE_BYTES + 1])
+            )
+            .is_err()
+        );
+        assert!(app_file_payload("application/json", b"{}").is_err());
+    }
 
     #[test]
     fn accepts_kebab_slugs_and_rejects_secrets() {

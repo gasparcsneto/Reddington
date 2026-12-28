@@ -1,6 +1,6 @@
 //! Receipts for files stored on behalf of a run that does not hold them yet.
 //!
-//! A file that arrives on a webhook is stored before its run exists, and a
+//! A file that arrives on a webhook or published chat is stored before its run exists, and a
 //! response kept as a file is stored before its step is settled. In between
 //! the server can stop, the caller can hang up, or the step can lose its
 //! lease; the file would then stay in the File Vault with nothing that names
@@ -30,7 +30,8 @@ pub const BATCH: usize = 200;
 /// What stored the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
-    /// A call to a webhook that takes files; the run does not exist yet.
+    /// An inbound run request that takes files; the run does not exist yet.
+    /// The historical on-disk tag is also used for published app calls.
     Webhook,
     /// An HTTP step that keeps its response; the step is not settled yet.
     HttpResponse,
