@@ -49,6 +49,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   const inspector = document.querySelector('.inspector')
   const logsBar = byId('canvas-logs-bar')
   const state = { connectFrom: null, pane: 'parameters' }
+  let inputCatalog = null
 
   function setPanel(panel) {
     if (!layout) return
@@ -103,6 +104,8 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     if (!inspector) return
     inspector.hidden = false
     inspector.dataset.open = 'true'
+    inputCatalog = null
+    byId('node-editor-input-search').value = ''
     refreshEditorPanes()
   }
 
@@ -117,11 +120,97 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       return false
     }
     inspector.dataset.open = 'false'
+    inputCatalog = null
+    byId('node-editor-input-fields')?.replaceChildren()
     return true
   }
 
   function selectedGraphNode() {
     return document.querySelector('.graph-node[data-primary-selected="true"]')
+  }
+
+  function inputContext() {
+    const workflow = getWorkflow?.()
+    const node = getSelected?.()
+    const workspace = getWorkspaceId?.() ?? 'default'
+    return workflow?.id && node?.id ? JSON.stringify([workflow.id, node.id, workspace]) : null
+  }
+
+  function inputCatalogCurrent(view) {
+    return inputCatalog === view && inspector?.dataset.open === 'true' && view.key === inputContext()
+  }
+
+  function renderInputFields() {
+    const host = byId('node-editor-input-fields')
+    const view = inputCatalog
+    if (!host || !view || !inputCatalogCurrent(view)) return
+    const query = (byId('node-editor-input-search')?.value ?? '').trim().toLowerCase()
+    host.replaceChildren()
+    const seen = new Set()
+    for (const item of [...view.shortcuts, ...view.fields]) {
+      if (seen.has(item.token) || ![item.label, item.token].some(text => text.toLowerCase().includes(query))) continue
+      seen.add(item.token)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'expression-pill'
+      button.textContent = `T  ${item.label}`
+      button.title = item.token
+      if (item.real) button.dataset.inputToken = item.token
+      button.addEventListener('click', () => {
+        if (inputCatalogCurrent(view) && button.isConnected) insertExpression(item.token)
+      })
+      host.append(button)
+    }
+    if (view.status || !host.childElementCount) {
+      const empty = document.createElement('p')
+      empty.className = 'explorer-empty'
+      empty.textContent = view.status || 'No matching input fields.'
+      host.append(empty)
+    }
+  }
+
+  async function refreshInputFields(workflow, node) {
+    const key = inputContext()
+    if (!key) {
+      inputCatalog = null
+      byId('node-editor-input-fields')?.replaceChildren()
+      return
+    }
+    if (inputCatalog?.key === key) return
+    const workspace = getWorkspaceId?.() ?? 'default'
+    // Keep the previous context shortcuts reachable while real fields load.
+    const shortcuts = [
+      { label: 'Variables and context', token: '{{vars.}}' },
+      { label: 'input', token: '{{input}}' },
+    ]
+    for (const edge of (workflow?.edges ?? []).filter(edge => edge.to === node.id)) {
+      shortcuts.push({ label: `${edge.from} output`, token: `{{nodes.${edge.from}}}` })
+    }
+    const view = { key, shortcuts, fields: [], status: 'Loading input fields…' }
+    inputCatalog = view
+    renderInputFields()
+    try {
+      const path = `/api/workflows/${encodeURIComponent(workflow.id)}/nodes/${encodeURIComponent(node.id)}/upstream-fields?workspace_id=${encodeURIComponent(workspace)}`
+      const catalog = await request(path, undefined, 'GET')
+      if (!inputCatalogCurrent(view)) return
+      if (catalog.workflow_id !== workflow.id || catalog.node_id !== node.id || catalog.workspace_id !== workspace) {
+        view.status = 'Input field context changed. Reopen the node.'
+      } else {
+        const fields = []
+        for (const upstream of catalog.upstream_nodes ?? []) {
+          fields.push(...(upstream.fields ?? []).filter(field => typeof field.token === 'string' && field.token.startsWith('{{$node.')))
+        }
+        fields.push(...(catalog.trigger ?? []), ...(catalog.input ?? []))
+        view.fields = fields
+          .filter(field => typeof field.token === 'string' && /^\{\{(?:\$node|input|trigger)(?:\.[A-Za-z0-9_-]+)*\}\}$/.test(field.token))
+          .map(field => ({ label: field.token, token: field.token, real: true }))
+        view.status = view.fields.length ? '' : 'Run the workflow or pin upstream data to populate fields.'
+      }
+    } catch {
+      if (!inputCatalogCurrent(view)) return
+      view.status = 'Saved input fields unavailable. Save the node and reopen to refresh.'
+    }
+    if (inputCatalogCurrent(view)) renderInputFields()
   }
 
   async function refreshEditorPanes() {
@@ -131,30 +220,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     const outputHost = byId('node-editor-output-body')
     const title = byId('node-editor-center-title')
     if (title) title.textContent = node?.id ? `${node.id} · ${node.kind}` : 'Node'
-    if (inputHost) {
-      inputHost.replaceChildren()
-      const incoming = (workflow?.edges ?? []).filter(edge => edge.to === node?.id)
-      const pills = []
-      pills.push({ label: 'Variables and context', token: '{{vars.}}' })
-      pills.push({ label: 'input', token: '{{input}}' })
-      for (const edge of incoming) {
-        pills.push({ label: `${edge.from} output`, token: `{{nodes.${edge.from}}}` })
-      }
-      if (!incoming.length) {
-        const empty = document.createElement('p')
-        empty.className = 'explorer-empty'
-        empty.textContent = 'Connect an upstream node to inspect fields.'
-        inputHost.append(empty)
-      }
-      for (const pill of pills) {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'expression-pill'
-        button.textContent = `T  ${pill.label}`
-        button.addEventListener('click', () => insertExpression(pill.token))
-        inputHost.append(button)
-      }
-    }
+    if (inputHost) refreshInputFields(workflow, node)
     if (outputHost) {
       const result = byId('result')?.textContent?.trim()
       if (result && !result.startsWith('Select a run')) {
@@ -409,6 +475,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       })
     }
 
+    byId('node-editor-input-search')?.addEventListener('input', renderInputFields)
     document.querySelector('.node-editor-pane[data-pane="center"]')?.addEventListener('input', () => {
       previewActiveExpression()
     })
