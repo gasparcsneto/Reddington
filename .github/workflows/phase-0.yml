@@ -411,6 +411,7 @@ jobs:
           python3 tests/studio_phase223_variable_api_privacy_smoke.py
           python3 tests/studio_phase224_legacy_variable_exports_smoke.py
           python3 tests/studio_phase225_workflow_export_privacy_smoke.py
+          python3 tests/studio_phase226_chat_export_privacy_smoke.py
           python3 tests/studio_phase197_expression_preview_scope_smoke.py
           python3 tests/studio_phase198_map_preview_scope_smoke.py
           python3 tests/studio_phase199_fit_canvas_overlays_smoke.py

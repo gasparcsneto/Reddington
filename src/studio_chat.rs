@@ -897,8 +897,12 @@ impl SqliteStore {
 
     pub fn export_chat_session(&self, id: &str, format: &str) -> Result<(String, String)> {
         let detail = self.chat_session_detail(id)?;
+        let variables = self.list_workspace_variables(&detail.session.workspace_id)?;
         match format {
             "json" => {
+                let encoded = serde_json::to_value(&detail)
+                    .map_err(|_| Error::Invalid("chat export could not be encoded".into()))?;
+                crate::workspace_vars::assert_known_variable_export_hygiene(&variables, &encoded)?;
                 let body = serde_json::to_string_pretty(&detail)
                     .map_err(|error| Error::Storage(error.to_string()))?;
                 Ok(("application/json; charset=utf-8".into(), body))
@@ -922,6 +926,7 @@ impl SqliteStore {
                         body.push('\n');
                     }
                 }
+                crate::workspace_vars::assert_known_variable_export_text(&variables, &body)?;
                 Ok(("text/markdown; charset=utf-8".into(), body))
             }
             _ => Err(Error::Invalid("format must be markdown or json".into())),
@@ -1141,6 +1146,52 @@ mod tests {
                 .is_err()
         );
         assert!(db.search_linked_chat_titles(i64::MAX, "alpha", 5).is_err());
+    }
+
+    #[test]
+    fn chat_exports_check_only_the_selected_format_and_workspace() {
+        let mut db = SqliteStore::open(":memory:").unwrap();
+        let thread = db
+            .create_chat_session(ChatSessionDraft {
+                title: Some("ordinary thread".into()),
+                system_prompt: Some("buried-value".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO workspace_variables VALUES ('legacy','default','LEGACY_SECRET','buried-value','',1,1)",
+                [],
+            )
+            .unwrap();
+        let error = db.export_chat_session(&thread.id, "json").unwrap_err();
+        assert!(!error.to_string().contains("buried-value"));
+        assert!(db.export_chat_session(&thread.id, "markdown").is_ok());
+        db.connection
+            .execute(
+                "UPDATE chat_sessions SET title='buried-value' WHERE id=?1",
+                [&thread.id],
+            )
+            .unwrap();
+        for format in ["json", "markdown"] {
+            let error = db.export_chat_session(&thread.id, format).unwrap_err();
+            assert!(!error.to_string().contains("buried-value"));
+        }
+        db.create_studio_workspace(
+            serde_json::from_value(json!({"id": "other-space", "name": "Other space"})).unwrap(),
+            1,
+        )
+        .unwrap();
+        let other = db
+            .create_chat_session(ChatSessionDraft {
+                workspace_id: Some("other-space".into()),
+                title: Some("buried-value".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        for format in ["json", "markdown"] {
+            assert!(db.export_chat_session(&other.id, format).is_ok());
+        }
     }
 
     #[test]
