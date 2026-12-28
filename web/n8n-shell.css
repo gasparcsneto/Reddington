@@ -81,14 +81,17 @@ body.n8n-shell #workspace {
 }
 
 .n8n-workspace-caption {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .n8n-breadcrumb #workspace-switcher {
-  flex: 1 1 0;
+  flex: 1 1 4rem;
   width: 0;
-  min-width: 0;
+  min-width: 24px;
   max-width: 11rem;
   border: 0;
   background: transparent;

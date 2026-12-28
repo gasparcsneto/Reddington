@@ -1430,12 +1430,8 @@ mod tests {
 
     #[test]
     fn long_workflow_names_round_trip_without_layout_truncation() {
-        let name = "W".repeat(120);
-        let mut workflow: Workflow = serde_json::from_value(json!({
-            "schema_version": 1, "id": "long-name", "name": name,
-            "nodes": [{"id":"start","kind":"manual"}], "edges": []
-        }))
-        .unwrap();
+        let mut workflow = example();
+        workflow.name = "W".repeat(120);
         workflow.validate().unwrap();
         let stored = serde_json::to_value(&workflow).unwrap();
         assert_eq!(stored["name"].as_str().unwrap(), "W".repeat(120));

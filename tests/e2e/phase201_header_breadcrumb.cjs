@@ -11,9 +11,6 @@ async function main() {
     const updated = 'Renamed ' + 'R'.repeat(112)
     const input = page.locator('#workflow-name')
     await page.waitForFunction(() => document.querySelector('#workspace-switcher')?.value === 'p201-workspace')
-    await page.evaluate(name => {
-      [...document.querySelectorAll('button, li, a')].find(item => item.textContent.trim() === name)?.click()
-    }, name)
     await page.waitForFunction(name => document.querySelector('#workflow-name')?.value === name, name)
     assert.equal(await page.locator('#workspace-switcher option:checked').textContent(), 'Workspace ' + 'L'.repeat(110))
 

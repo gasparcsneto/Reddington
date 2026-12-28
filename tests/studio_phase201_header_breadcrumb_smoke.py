@@ -28,7 +28,7 @@ def main():
             assert view["workflow"]["name"] == "Renamed " + "R" * 112, view
             run = run_to_end(base, workflow["id"], {})
             assert run["state"] == "succeeded" and step(run, "compose")["output"]["reply"] == "Header regression"
-            thread = call(base, "/api/chat/sessions", method="POST", status=201,
+            thread = call(base, "/api/chat/sessions?workspace_id=p201-workspace", method="POST", status=201,
                           payload={"mode": "workflow", "workflow_id": workflow["id"], "title": "Header regression"})
             turn = call(base, f"/api/chat/sessions/{thread['id']}/messages", method="POST",
                         payload={"content": "Run saved workflow"})
