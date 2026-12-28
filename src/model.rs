@@ -1115,6 +1115,41 @@ mod tests {
     }
 
     #[test]
+    fn repeated_static_chain_copies_need_unique_ids_and_can_be_removed() {
+        let mut workflow: Workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "duplicate-chain", "name": "Duplicate chain",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "entry", "kind": "set", "fields": {"entry": true}},
+                {"id": "alpha", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta", "kind": "wait", "wait_ms": 1},
+                {"id": "alpha-copy", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta-copy", "kind": "wait", "wait_ms": 1},
+                {"id": "alpha-copy-2", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta-copy-2", "kind": "wait", "wait_ms": 1}
+            ],
+            "edges": [
+                {"from": "start", "from_port": "main", "to": "entry", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha", "to_port": "main"},
+                {"from": "alpha", "from_port": "main", "to": "beta", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha-copy", "to_port": "main"},
+                {"from": "alpha-copy", "from_port": "main", "to": "beta-copy", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha-copy-2", "to_port": "main"},
+                {"from": "alpha-copy-2", "from_port": "main", "to": "beta-copy-2", "to_port": "main"}
+            ]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut broken = workflow.clone();
+        broken.nodes[6].id = "alpha-copy".into();
+        assert!(broken.validate_manual().is_err());
+        workflow.nodes.truncate(6);
+        workflow.edges.truncate(5);
+        workflow.validate_manual().unwrap();
+    }
+
+    #[test]
     fn rejects_invalid_and_unreachable_edges() {
         let mut workflow = example();
         assert!(workflow.validate().is_ok());

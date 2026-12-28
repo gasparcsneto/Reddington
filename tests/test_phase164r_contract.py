@@ -16,14 +16,17 @@ class Phase164ContractTests(unittest.TestCase):
         self.assertIn("const GROUP_COPY_KINDS = new Set(['set', 'wait'])", source)
         self.assertIn("const MAX_GROUP_COPY = 16", source)
         self.assertIn("const MAX_GROUP_COPY_BYTES = 128 * 1024", source)
-        section = source[source.index("function copyLinearSelection()"):source.index("function pasteLinearSelection()")]
+        section = source[source.index("function captureLinearSelection()"):source.index("function copyLinearSelection()")]
         self.assertIn("entries.length !== 1", section)
         self.assertIn("order.length !== ids.size", section)
         self.assertIn("delete config.pinned_output", section)
         self.assertIn("delete config.pin_enabled", section)
         self.assertNotIn("localStorage", section)
-        self.assertIn("groupClipboard = held", section)
-        paste = source[source.index("function pasteLinearSelection()"):source.index("function addNode(config)")]
+        copy = source[source.index("function copyLinearSelection()"):source.index("function duplicateLinearSelection()")]
+        self.assertIn("const held = captureLinearSelection()", copy)
+        self.assertIn("groupClipboard = held", copy)
+        self.assertNotIn("localStorage", copy)
+        paste = source[source.index("function insertLinearSelection(held, parent, verb)"):source.index("function addNode(config)")]
         limit = int(re.search(r"pub const MAX_NODES: usize = (\d+);", read("src/model.rs")).group(1))
         self.assertIn(f"state.doc.nodes.length + count > {limit}", paste)
         self.assertIn(f"state.doc.edges.length + count >= {limit}", paste)
