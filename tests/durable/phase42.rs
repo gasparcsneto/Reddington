@@ -297,3 +297,56 @@ fn import_maps_providers_records_the_package_and_is_repeatable() {
         "forgetting a package keeps its workflows"
     );
 }
+
+#[test]
+fn same_provider_id_does_not_bypass_package_class_or_enabled_checks() {
+    let (_source, package) = source();
+    for (tier, location, enabled, available) in [
+        ("abliterated", "cloud", true, true),
+        ("standard", "cloud", true, false),
+        ("abliterated", "local", true, false),
+        ("abliterated", "cloud", false, false),
+    ] {
+        let database = Database::new();
+        let mut store = database.open();
+        let base_url = if location == "cloud" {
+            "https://models.example.com/v1"
+        } else {
+            "http://127.0.0.1:9999/v1"
+        };
+        store
+            .create_model_provider(
+                serde_json::from_value(json!({
+                    "id": "team-model", "name": "Same ID", "kind": "openai_compatible",
+                    "classification": tier, "locality": location, "model_id": "target",
+                    "base_url": base_url,
+                    "api_key_env": "TARGET_MODEL_KEY", "enabled": enabled
+                }))
+                .unwrap(),
+                "ana",
+                50,
+            )
+            .unwrap();
+        let report = store.inspect_package(&package, None).unwrap();
+        let need = &report["requirements"]["providers"][0];
+        assert_eq!(need["status"] == "available", available, "{need}");
+        assert_eq!(need["suggested"] == "team-model", available, "{need}");
+        assert_eq!(
+            need["all_local"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("team-model")),
+            enabled
+        );
+        if !available {
+            let request = ImportPackage {
+                package: package.clone(),
+                dry_run: true,
+                ..ImportPackage::default()
+            };
+            let preview = store.import_package(request, "ana", 200).unwrap();
+            assert_eq!(preview["blocking"].as_array().unwrap().len(), 1);
+            assert!(store.list_installed_packages(None).unwrap().is_empty());
+        }
+    }
+}
