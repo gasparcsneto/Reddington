@@ -1,6 +1,7 @@
 import { FIELD_IDS } from './expression-picker.js'
 
 const INPUT_TOKEN_MIME = 'application/x-reddington-input-token'
+const MAX_INPUT_PREVIEW_ROWS = 250
 
 const KIND_ICON = {
   trigger: '▶', manual: '▶', llm: '✦', agent: '☺', crew: '☰', router: '⇄', compare: '⚖',
@@ -52,7 +53,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   const overflow = byId('header-overflow-menu')
   const inspector = document.querySelector('.inspector')
   const logsBar = byId('canvas-logs-bar')
-  const state = { connectFrom: null, pane: 'parameters' }
+  const state = { connectFrom: null, pane: 'parameters', inputPane: 'schema' }
   let inputCatalog = null
   let inputDrag = null
 
@@ -113,6 +114,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     lastField = null
     inputCatalog = null
     byId('node-editor-input-search').value = ''
+    selectInputPane('schema')
     refreshEditorPanes()
   }
 
@@ -149,40 +151,103 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     return inputCatalog === view && inspector?.dataset.open === 'true' && view.key === inputContext()
   }
 
+  function inputReferenceButton(item, view) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'expression-pill'
+    button.textContent = `T  ${item.label}`
+    button.title = item.token
+    if (item.real) {
+      button.dataset.inputToken = item.token
+      button.draggable = true
+      button.addEventListener('dragstart', event => {
+        if (!inputCatalogCurrent(view) || !button.isConnected || !event.dataTransfer) {
+          event.preventDefault()
+          return
+        }
+        clearInputDrag()
+        inputDrag = { view, button, token: item.token, field: lastField, target: null }
+        event.dataTransfer.setData(INPUT_TOKEN_MIME, item.token)
+        event.dataTransfer.effectAllowed = 'copy'
+      })
+      button.addEventListener('dragend', clearInputDrag)
+    }
+    button.addEventListener('click', () => {
+      if (inputCatalogCurrent(view) && button.isConnected) insertExpression(item.token)
+    })
+    return button
+  }
+
+  function matchingInputFields(items, query) {
+    const seen = new Set()
+    return items.filter(item => {
+      if (seen.has(item.token) || ![item.label, item.token].some(text => text.toLowerCase().includes(query))) return false
+      seen.add(item.token)
+      return true
+    })
+  }
+
+  function selectInputPane(pane) {
+    if (!['schema', 'table', 'json'].includes(pane)) return
+    state.inputPane = pane
+    for (const tab of document.querySelectorAll('[data-input-tab]')) {
+      tab.setAttribute('aria-pressed', String(tab.dataset.inputTab === pane))
+    }
+    renderInputFields()
+  }
+
+  function renderInputPreview(host, view, query) {
+    const matches = matchingInputFields(view.fields, query)
+    if (!matches.length) return
+    const rows = matches.slice(0, MAX_INPUT_PREVIEW_ROWS)
+    const note = document.createElement('p')
+    note.className = 'explorer-empty'
+    note.textContent = (state.inputPane === 'table'
+      ? 'Field previews, not full input data.'
+      : 'JSON field catalog, not the original payload.')
+      + (matches.length > rows.length ? ' Showing first ' + rows.length + ' of ' + matches.length + ' matches; narrow your search.' : '')
+    host.append(note)
+    if (state.inputPane === 'json') {
+      const pre = document.createElement('pre')
+      pre.className = 'input-catalog-json'
+      pre.textContent = JSON.stringify(rows.map(item => ({
+        reference: item.token,
+        preview: item.preview || null,
+      })), null, 2)
+      host.append(pre)
+      return
+    }
+    const table = document.createElement('table')
+    table.className = 'input-catalog-table'
+    const headings = table.createTHead().insertRow()
+    for (const label of ['Reference', 'Preview']) {
+      const th = document.createElement('th')
+      th.scope = 'col'
+      th.textContent = label
+      headings.append(th)
+    }
+    const body = table.createTBody()
+    for (const item of rows) {
+      const row = body.insertRow()
+      row.insertCell().append(inputReferenceButton(item, view))
+      row.insertCell().textContent = item.preview || '—'
+    }
+    host.append(table)
+  }
+
   function renderInputFields() {
     const host = byId('node-editor-input-fields')
     const view = inputCatalog
     if (!host || !view || !inputCatalogCurrent(view)) return
     const query = (byId('node-editor-input-search')?.value ?? '').trim().toLowerCase()
+    clearInputDrag()
     host.replaceChildren()
-    const seen = new Set()
-    for (const item of [...view.shortcuts, ...view.fields]) {
-      if (seen.has(item.token) || ![item.label, item.token].some(text => text.toLowerCase().includes(query))) continue
-      seen.add(item.token)
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'expression-pill'
-      button.textContent = `T  ${item.label}`
-      button.title = item.token
-      if (item.real) {
-        button.dataset.inputToken = item.token
-        button.draggable = true
-        button.addEventListener('dragstart', event => {
-          if (!inputCatalogCurrent(view) || !button.isConnected || !event.dataTransfer) {
-            event.preventDefault()
-            return
-          }
-          clearInputDrag()
-          inputDrag = { view, button, token: item.token, field: lastField, target: null }
-          event.dataTransfer.setData(INPUT_TOKEN_MIME, item.token)
-          event.dataTransfer.effectAllowed = 'copy'
-        })
-        button.addEventListener('dragend', clearInputDrag)
+    if (state.inputPane === 'schema') {
+      for (const item of matchingInputFields([...view.shortcuts, ...view.fields], query)) {
+        host.append(inputReferenceButton(item, view))
       }
-      button.addEventListener('click', () => {
-        if (inputCatalogCurrent(view) && button.isConnected) insertExpression(item.token)
-      })
-      host.append(button)
+    } else {
+      renderInputPreview(host, view, query)
     }
     if (view.status || !host.childElementCount) {
       const empty = document.createElement('p')
@@ -226,7 +291,10 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
         fields.push(...(catalog.trigger ?? []), ...(catalog.input ?? []))
         view.fields = fields
           .filter(field => typeof field.token === 'string' && /^\{\{(?:\$node|input|trigger)(?:\.[A-Za-z0-9_-]+)*\}\}$/.test(field.token))
-          .map(field => ({ label: field.token, token: field.token, real: true }))
+          .map(field => ({
+            label: field.token, token: field.token, real: true,
+            preview: typeof field.preview === 'string' ? field.preview.slice(0, 320) : '',
+          }))
         view.status = view.fields.length ? '' : 'Run the workflow or pin upstream data to populate fields.'
       }
     } catch {
@@ -504,11 +572,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       })
     }
     for (const tab of document.querySelectorAll('[data-input-tab]')) {
-      tab.addEventListener('click', () => {
-        for (const other of document.querySelectorAll('[data-input-tab]')) {
-          other.setAttribute('aria-pressed', String(other === tab))
-        }
-      })
+      tab.addEventListener('click', () => selectInputPane(tab.dataset.inputTab))
     }
 
     byId('node-editor-input-search')?.addEventListener('input', renderInputFields)
