@@ -1,3 +1,7 @@
+import { FIELD_IDS } from './expression-picker.js'
+
+const INPUT_TOKEN_MIME = 'application/x-reddington-input-token'
+
 const KIND_ICON = {
   trigger: '▶', manual: '▶', llm: '✦', agent: '☺', crew: '☰', router: '⇄', compare: '⚖',
   http: '↗', web_extract: '◉', media: '▣', notify: '⚑', mcp_pure: '⬡', mcp_tool: '⬡',
@@ -50,6 +54,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   const logsBar = byId('canvas-logs-bar')
   const state = { connectFrom: null, pane: 'parameters' }
   let inputCatalog = null
+  let inputDrag = null
 
   function setPanel(panel) {
     if (!layout) return
@@ -104,6 +109,8 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     if (!inspector) return
     inspector.hidden = false
     inspector.dataset.open = 'true'
+    clearInputDrag()
+    lastField = null
     inputCatalog = null
     byId('node-editor-input-search').value = ''
     refreshEditorPanes()
@@ -120,6 +127,8 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       return false
     }
     inspector.dataset.open = 'false'
+    clearInputDrag()
+    lastField = null
     inputCatalog = null
     byId('node-editor-input-fields')?.replaceChildren()
     return true
@@ -155,7 +164,21 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       button.className = 'expression-pill'
       button.textContent = `T  ${item.label}`
       button.title = item.token
-      if (item.real) button.dataset.inputToken = item.token
+      if (item.real) {
+        button.dataset.inputToken = item.token
+        button.draggable = true
+        button.addEventListener('dragstart', event => {
+          if (!inputCatalogCurrent(view) || !button.isConnected || !event.dataTransfer) {
+            event.preventDefault()
+            return
+          }
+          clearInputDrag()
+          inputDrag = { view, button, token: item.token, field: lastField, target: null }
+          event.dataTransfer.setData(INPUT_TOKEN_MIME, item.token)
+          event.dataTransfer.effectAllowed = 'copy'
+        })
+        button.addEventListener('dragend', clearInputDrag)
+      }
       button.addEventListener('click', () => {
         if (inputCatalogCurrent(view) && button.isConnected) insertExpression(item.token)
       })
@@ -245,8 +268,21 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     return [...(pane?.querySelectorAll('textarea, input[type="text"], input:not([type])') ?? [])].find(shown) ?? null
   }
 
-  function insertExpression(token) {
-    const field = activeField()
+  function clearInputDrag() {
+    inputDrag?.target?.removeAttribute('data-expression-drop')
+    inputDrag = null
+  }
+
+  function inputDropField(event) {
+    const field = event.target
+    if (!inputDrag || !inputCatalogCurrent(inputDrag.view) || !inputDrag.button.isConnected ||
+        !FIELD_IDS.includes(field?.id) || !shown(field) || field.readOnly ||
+        field.selectionStart === null || field.selectionStart === undefined ||
+        !Array.from(event.dataTransfer?.types ?? []).includes(INPUT_TOKEN_MIME)) return null
+    return field
+  }
+
+  function insertExpression(token, field = activeField()) {
     if (!field) return
     const start = field.selectionStart ?? field.value.length
     const end = field.selectionEnd ?? field.value.length
@@ -476,8 +512,47 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     }
 
     byId('node-editor-input-search')?.addEventListener('input', renderInputFields)
-    document.querySelector('.node-editor-pane[data-pane="center"]')?.addEventListener('input', () => {
+    const parameters = document.querySelector('.node-editor-pane[data-pane="center"]')
+    parameters?.addEventListener('input', () => {
       previewActiveExpression()
+    })
+    parameters?.addEventListener('dragover', event => {
+      const field = inputDropField(event)
+      if (!field) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+      if (inputDrag.target !== field) inputDrag.target?.removeAttribute('data-expression-drop')
+      inputDrag.target = field
+      field.setAttribute('data-expression-drop', '')
+    })
+    parameters?.addEventListener('dragleave', event => {
+      if (inputDrag?.target === event.target) {
+        inputDrag.target.removeAttribute('data-expression-drop')
+        inputDrag.target = null
+      }
+    })
+    parameters?.addEventListener('drop', event => {
+      const field = inputDropField(event)
+      if (!field) {
+        clearInputDrag()
+        return
+      }
+      event.preventDefault()
+      const token = event.dataTransfer.getData(INPUT_TOKEN_MIME)
+      if (token !== inputDrag.token) {
+        clearInputDrag()
+        return
+      }
+      const sameField = inputDrag.field === field
+      const start = sameField ? field.selectionStart : field.value.length
+      const end = sameField ? field.selectionEnd : field.value.length
+      clearInputDrag()
+      if (field.maxLength >= 0 && field.value.length - (end - start) + token.length > field.maxLength) {
+        message?.('The mapping token would exceed this field’s maximum length.', true)
+        return
+      }
+      field.setSelectionRange(start, end)
+      insertExpression(token, field)
     })
   }
 
