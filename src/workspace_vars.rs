@@ -67,6 +67,59 @@ pub struct WorkspaceVariable {
     pub updated_at: i64,
 }
 
+/// A response-only view; never use masked text as a variable binding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WorkspaceVariableView {
+    #[serde(flatten)]
+    pub variable: WorkspaceVariable,
+    pub redacted: bool,
+}
+
+fn known_sensitive_values(rows: &[WorkspaceVariable]) -> Vec<&str> {
+    rows.iter()
+        .filter(|row| {
+            !row.value.is_empty()
+                && (looks_like_secret_key(&row.key) || looks_like_secret_value(&row.value))
+        })
+        .map(|row| row.value.as_str())
+        .collect()
+}
+
+fn contains_known_value(text: &str, known: &[&str]) -> bool {
+    known.iter().any(|value| text.contains(*value))
+}
+
+fn public_variable(mut variable: WorkspaceVariable, known: &[&str]) -> WorkspaceVariableView {
+    let key_hidden =
+        looks_like_secret_value(&variable.key) || contains_known_value(&variable.key, known);
+    let value_hidden = looks_like_secret_key(&variable.key)
+        || looks_like_secret_value(&variable.value)
+        || contains_known_value(&variable.value, known)
+        || key_hidden;
+    let description_hidden = value_hidden
+        || looks_like_secret_value(&variable.description)
+        || contains_known_value(&variable.description, known);
+    if key_hidden {
+        variable.key = "***".into();
+    }
+    if value_hidden {
+        variable.value = "***".into();
+    }
+    if description_hidden {
+        variable.description = "***".into();
+    }
+    WorkspaceVariableView {
+        variable,
+        redacted: key_hidden || value_hidden || description_hidden,
+    }
+}
+
+fn safe_variable_identity(variable: &WorkspaceVariable, known: &[&str]) -> bool {
+    [&variable.id, &variable.workspace_id]
+        .into_iter()
+        .all(|id| !contains_secret_material(id) && !contains_known_value(id, known))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct EnvStatusItem {
     pub name: String,
@@ -159,7 +212,9 @@ fn validate_draft(id: &str, key: &str, value: &str, description: &str) -> Result
             "variable value is too large or contains secret material".into(),
         ));
     }
-    if !description.is_empty() && !valid_text(description, MAX_DESCRIPTION, true) {
+    if !description.is_empty()
+        && (!valid_text(description, MAX_DESCRIPTION, true) || looks_like_secret_value(description))
+    {
         return Err(Error::Invalid("invalid variable description".into()));
     }
     reject_secret_binding(key, value)?;
@@ -601,6 +656,50 @@ impl SqliteStore {
             .ok_or(Error::NotFound)
     }
 
+    pub fn public_workspace_variables(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<WorkspaceVariableView>> {
+        let rows = self.list_workspace_variables(workspace_id)?;
+        let known = known_sensitive_values(&rows);
+        Ok(rows
+            .iter()
+            .filter(|row| safe_variable_identity(row, &known))
+            .cloned()
+            .map(|row| public_variable(row, &known))
+            .collect())
+    }
+
+    pub fn public_workspace_variable(
+        &self,
+        id: &str,
+        workspace_id: &str,
+    ) -> Result<WorkspaceVariableView> {
+        let variable = self.workspace_variable(id, workspace_id)?;
+        let rows = self.list_workspace_variables(workspace_id)?;
+        let known = known_sensitive_values(&rows);
+        if !safe_variable_identity(&variable, &known) {
+            return Err(Error::Invalid(
+                "variable identity cannot be displayed".into(),
+            ));
+        }
+        Ok(public_variable(variable, &known))
+    }
+
+    fn reject_known_variable_values(&self, workspace_id: &str, fields: &[&str]) -> Result<()> {
+        let rows = self.list_workspace_variables(workspace_id)?;
+        let known = known_sensitive_values(&rows);
+        if fields
+            .iter()
+            .any(|field| contains_known_value(field, &known) || contains_secret_material(field))
+        {
+            return Err(Error::Invalid(
+                "variable cannot contain known sensitive material".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn variable_map(&self, workspace_id: &str) -> Result<BTreeMap<String, String>> {
         Ok(self
             .list_workspace_variables(workspace_id)?
@@ -671,6 +770,16 @@ impl SqliteStore {
         let workspace_id = resolve_workspace_id(draft.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
         validate_draft(&draft.id, &draft.key, &draft.value, &draft.description)?;
+        self.reject_known_variable_values(
+            &workspace_id,
+            &[
+                &workspace_id,
+                &draft.id,
+                &draft.key,
+                &draft.value,
+                &draft.description,
+            ],
+        )?;
         let count: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM workspace_variables WHERE workspace_id=?1",
             [&workspace_id],
@@ -729,6 +838,16 @@ impl SqliteStore {
         let workspace_id = resolve_workspace_id(update.workspace_id.as_deref())?;
         self.require_workspace(&workspace_id)?;
         validate_draft(id, &update.key, &update.value, &update.description)?;
+        self.reject_known_variable_values(
+            &workspace_id,
+            &[
+                &workspace_id,
+                id,
+                &update.key,
+                &update.value,
+                &update.description,
+            ],
+        )?;
         let current = self.workspace_variable(id, &workspace_id)?;
         let tx = self.write()?;
         let updated = tx.execute(
@@ -775,6 +894,16 @@ impl SqliteStore {
     pub fn delete_workspace_variable(&mut self, id: &str, workspace_id: &str) -> Result<()> {
         let workspace_id = resolve_workspace_id(Some(workspace_id))?;
         let variable = self.workspace_variable(id, &workspace_id)?;
+        let rows = self.list_workspace_variables(&workspace_id)?;
+        let known = known_sensitive_values(&rows);
+        let audit_id = if contains_secret_material(&variable.id)
+            || contains_known_value(&variable.id, &known)
+        {
+            "redacted-variable"
+        } else {
+            &variable.id
+        };
+        let audit_key = public_variable(variable.clone(), &known).variable.key;
         let tx = self.write()?;
         tx.execute(
             "DELETE FROM workspace_variables WHERE id=?1 AND workspace_id=?2",
@@ -785,11 +914,11 @@ impl SqliteStore {
             crate::studio_audit::AuditDraft {
                 workspace_id: &variable.workspace_id,
                 entity_type: "variable",
-                entity_id: &variable.id,
-                entity_name: &variable.key,
+                entity_id: audit_id,
+                entity_name: &audit_key,
                 action: "delete",
                 summary: "Deleted workspace variable",
-                metadata: serde_json::json!({ "key": variable.key }),
+                metadata: serde_json::json!({ "key": audit_key }),
             },
             crate::studio_audit::now_ms(),
         );
@@ -1124,6 +1253,33 @@ mod tests {
         assert!(validate_run_literals(&request).is_ok());
         request.idempotency_key = Some(key);
         assert!(validate_run_literals(&request).is_err());
+    }
+
+    #[test]
+    fn public_variables_mask_legacy_values_without_changing_internal_bindings() {
+        let db = SqliteStore::open(":memory:").unwrap();
+        db.connection
+            .execute_batch(
+                "INSERT INTO workspace_variables VALUES
+                ('old','default','LEGACY_SECRET','buried-value','legacy',1,1),
+                ('copy','default','OTHER','prefix buried-value','copy',1,1),
+                ('safe','default','NORMAL','Alice','ordinary',1,1);",
+            )
+            .unwrap();
+        let rows = db.public_workspace_variables("default").unwrap();
+        assert_eq!(rows.len(), 3);
+        let encoded = serde_json::to_string(&rows).unwrap();
+        assert!(!encoded.contains("buried-value"));
+        let safe = db.public_workspace_variable("safe", "default").unwrap();
+        assert_eq!(safe.variable.value, "Alice");
+        assert!(!safe.redacted);
+        let legacy = db.public_workspace_variable("old", "default").unwrap();
+        assert_eq!(legacy.variable.value, "***");
+        assert!(legacy.redacted);
+        assert_eq!(
+            db.variable_map("default").unwrap()["LEGACY_SECRET"],
+            "buried-value"
+        );
     }
 
     #[test]
