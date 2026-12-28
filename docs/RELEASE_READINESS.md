@@ -406,6 +406,19 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The call is not remembered. A caller that sends it again after a lost
   answer replays the same runs a second time; there is no idempotency key
   for it. The answer of a call that was taken lists each new run.
+- The Studio's button sends one call at a time and never sends it again by
+  itself, and after an unclear answer it says that runs may have been
+  replayed. That is one page's care, not a guarantee: two tabs, two people
+  or a script can still send the same runs twice, and a person who presses
+  the button again after an unclear answer replays what did start.
+- Under MCP supervision, who may make the call and by which way each run
+  is admitted are shown by program tests that switch supervision on without
+  its sandbox: the owner's call admits a supervised run, and an editor, a
+  signed-out owner, no session, another sign-in's owner and a server with
+  no sign-in are refused whole with nothing admitted. No run of this suite
+  carries out a supervised tool step after such a replay: that needs the
+  sandbox (bubblewrap), which neither this container nor the CI has, and
+  stays open.
 - The runs are admitted one after another in one turn at the database, so
   other writers wait for at most 50 admissions. A queue that fills up part
   of the way refuses the rest with `capacity`; those are sent again later.
@@ -1579,3 +1592,5 @@ Phase 159-R: implicit knowledge ingest content is data, not a template. Explicit
 Phase 160-R: the permission-mode smoke now uses a bounded elapsed-time wait rather than 40 tight requests; terminal states and timeout remain failures. This is a test reliability correction, not a change in the permission gate itself.
 
 Phase 161-R: an explicit node reference with a present node map cannot resolve a missing node or field from a same-named incoming data field. Standalone template callers without the map retain their historic fallback.
+
+Phase 162-R: editor expression preview and upstream fields reject an explicit workflow/workspace mismatch and infer the saved workflow's workspace if omitted. Unsaved workflow preview stays available without history. This is context isolation, not per-workspace authorization.

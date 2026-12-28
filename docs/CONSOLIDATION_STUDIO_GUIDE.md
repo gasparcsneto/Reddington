@@ -979,9 +979,11 @@ Each run is replayed on its own, in the order asked, and each list is in that or
 | a body over 16 KiB | 413 |
 | members are set up and the caller is not signed in / is a viewer | 401 / 403 |
 
-With MCP supervision on, the call takes the operator's sign-in, as the replay of one run does.
+With MCP supervision on, the call takes the operator's sign-in, as the replay of one run does. Anyone else is refused whole with 403: no run is admitted, and the plain replay is not taken in its place.
 
-Nothing remembers the call: sent again, it replays the runs again.
+**The call is not idempotent.** Nothing remembers it: sent again, it replays the runs again, and each replay repeats what its steps do outside. After an answer that did not arrive, read the run history (`GET /api/runs/history`) to see which runs started before sending anything again.
+
+The button sends one call at a time (it reads **Replaying…** and is off while one is on its way) and the page never repeats the call by itself. When no clear answer comes back, it reads the list again and says that some of the runs may have been replayed, instead of reporting a failure as if nothing had happened.
 
 In the Studio, **Triggers & Run History** has **Replay failed runs shown (n)** beside **Compare Runs**. It counts the failed runs in the list (state `dead_letter`; a run a person cancelled is not one), asks once, replays the oldest 50 of them and reloads the list. The message says how many were replayed and, for each that was not, why. Narrow the list first (status, workflow, start time) to choose which runs it takes.
 
@@ -3184,3 +3186,7 @@ A Phase 134 CI attempt failed while the run was still progressing: its start ste
 ### Phase 161-R — Explicit node references respect their present node map
 
 When the expression context includes the `$node` map, an explicit `{{$node.id.field}}` reference no longer falls back to a same-named field in the incoming payload when the node or field is absent in the map. This also applies to function heads and resolution previews; a default expression can handle the missing value. Direct input paths and generic paths retain their prior meaning, as do standalone callers without a node map. The graph and linked workflow chat smoke renders a reference to a not-yet-executed node with a same-named input field deliberately present, over two graph runs and a chat turn; verifies the real node reference and the explicit input path separately. Implementation: `src/workspace_vars.rs`; smoke: `tests/studio_phase161_node_scope_alias_smoke.py`. No schema, migration, dependency or UI change.
+
+## Phase 162-R — Expression picker workspace consistency
+
+Expression preview and upstream field discovery use the saved workflow's workspace. A conflicting explicit workspace is refused before reading history or variables. Omitting the workspace infers the saved workflow's actual home. Unsaved workflow previews keep their selected workspace and supplied context, without looking up run history for a missing workflow. Runtime graph and linked chat already use their workflow workspace; the regression checks both still do. Instance-wide role policy is unchanged; this is not per-workspace access control. No schema or dependency change.
