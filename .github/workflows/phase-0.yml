@@ -212,6 +212,7 @@ jobs:
           python3 tests/studio_phase170_openai_idempotency_smoke.py
           python3 tests/studio_phase171_email_copies_smoke.py
           python3 tests/studio_phase172_provider_wait_smoke.py
+          python3 tests/studio_phase173_stream_reader_wait_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

@@ -2928,3 +2928,18 @@ The wait is never shorter than the node's own delay, and it changes how long a r
 While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call"`, and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
 
 What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
+
+## Phase 173: the Studio's own streams wait for their reader only so long
+
+Three streams of the Studio waited for their reader without a limit: the one that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`), and the last event of a chat stream and of an Arena stream. A tab that stays connected and stops reading held the task that writes its stream, and for the canvas its place among the readers of the run's live text, for as long as it stayed. They now wait as the streams of published workflows and webhooks do (Phase 169).
+
+| Stream | While text is written | Its last event |
+| --- | --- | --- |
+| A run's text on the canvas | waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all | `end`, within what is left of that wait; not sent after an event that was not taken |
+| Chat (`/api/chat/sessions/{id}/messages/stream`) | never waits (as before: a reader that does not keep up misses text) | `done` or `error`, within the wait; the reply is stored first |
+| Arena (`/api/arena/run/stream`) | never waits (as before) | `done` or `error`, within the wait; the comparison is stored first |
+
+A reader given up on can still read what was queued for it, and then the connection ends. The run goes on, and a new stream of the same run starts with its text so far. `GET /api/system/health` counts each reader given up on under `protection.counters.streams_stalled`; a reader who hangs up is not one.
+
+Nothing waits while there is room for what is written: a reader who opens a stream and reads it a minute later gets all of it. The wait is spent only while the queue is full, and is not renewed by a reader who takes an event now and then.
+

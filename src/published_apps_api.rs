@@ -559,8 +559,8 @@ const QUEUED_FRAMES: usize = 8;
 /// that writes the stream waits for room only so long, in all: after that
 /// the stream is over for this caller, as it is for one who hung up, and the
 /// run is followed to its end and recorded without them.
-pub(crate) struct Outlet {
-    sender: Option<tokio::sync::mpsc::Sender<Frame>>,
+pub(crate) struct Outlet<T = Frame> {
+    sender: Option<tokio::sync::mpsc::Sender<T>>,
     /// How much longer this stream may wait for its reader, in all.
     patience: Duration,
 }
@@ -569,12 +569,7 @@ impl Outlet {
     /// A stream, and what the body of its response reads. `patience` is how
     /// long the stream waits, in all, for a reader that is not reading.
     pub(crate) fn open(patience: Duration) -> (Self, tokio::sync::mpsc::Receiver<Frame>) {
-        let (sender, receiver) = tokio::sync::mpsc::channel(QUEUED_FRAMES);
-        let outlet = Self {
-            sender: Some(sender),
-            patience,
-        };
-        (outlet, receiver)
+        Self::sized(QUEUED_FRAMES, patience)
     }
 
     /// With the wait the server is set to (`REDDINGTON_STREAM_READER_WAIT_SECS`).
@@ -582,6 +577,36 @@ impl Outlet {
         Self::open(Duration::from_millis(
             ops_guard::limits().stream_reader_wait_ms,
         ))
+    }
+}
+
+impl<T> Outlet<T> {
+    /// A stream of any kind of event, with room for `queued` of them.
+    pub(crate) fn sized(
+        queued: usize,
+        patience: Duration,
+    ) -> (Self, tokio::sync::mpsc::Receiver<T>) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(queued);
+        let outlet = Self {
+            sender: Some(sender),
+            patience,
+        };
+        (outlet, receiver)
+    }
+
+    /// The same, with the wait the server is set to.
+    pub(crate) fn for_reader(queued: usize) -> (Self, tokio::sync::mpsc::Receiver<T>) {
+        Self::sized(
+            queued,
+            Duration::from_millis(ops_guard::limits().stream_reader_wait_ms),
+        )
+    }
+
+    /// Returns when the reader is gone, or was given up on.
+    pub(crate) async fn closed(&self) {
+        if let Some(sender) = self.sender.as_ref() {
+            sender.closed().await;
+        }
     }
 
     /// Whether the caller can still be written to.
@@ -595,7 +620,7 @@ impl Outlet {
     /// gone, or did not read in time. Nothing is written after that, so a
     /// stream never goes on past a hole: what was queued can still be read,
     /// and then it ends without its last event.
-    pub(crate) async fn send(&mut self, frame: Frame) -> bool {
+    pub(crate) async fn send(&mut self, frame: T) -> bool {
         use tokio::sync::mpsc::error::{SendTimeoutError, TrySendError};
         let Some(sender) = self.sender.as_ref() else {
             return false;
