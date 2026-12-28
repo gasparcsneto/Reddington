@@ -2006,7 +2006,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                     let workflow =
                         WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
                             .workflow;
-                    s.prepare_agent_dispatch(&workflow, &node, &input)
+                    s.prepare_agent_dispatch_for_run(run_id, &workflow, &node, &input)
                 })
                 .await
             };
@@ -2894,7 +2894,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                     let workflow =
                         WorkflowStore::revision(s, &view.workflow_id, Some(view.revision))?
                             .workflow;
-                    s.prepare_compare(&workflow, &node, &input)
+                    s.prepare_compare_for_run(run_id, &workflow, &node, &input)
                 })
                 .await
             };
