@@ -700,7 +700,11 @@ mod tests {
         }
         assert!(fs_list(&root, &args(json!({"path": "alias/other"}))).is_err());
         assert!(
-            fs_write(&root, &args(json!({"path": "alias/other/new.txt", "content": "x"}))).is_err()
+            fs_write(
+                &root,
+                &args(json!({"path": "alias/other/new.txt", "content": "x"}))
+            )
+            .is_err()
         );
         assert!(!private.join("other/new.txt").exists());
         assert_eq!(
