@@ -225,7 +225,7 @@ def main():
             assert not [secret for secret in secrets if secret.encode() in blob], "a key reached SQLite"
             assert not [secret for secret in (*keys.values(), late, olga) if secret in auth.read_text()]
             with sqlite3.connect(database) as connection:
-                assert connection.execute("PRAGMA user_version").fetchone()[0] == 72
+                assert connection.execute("PRAGMA user_version").fetchone()[0] == 73
         finally:
             del os.environ["REDDINGTON_AUTH_FILE"]
 
