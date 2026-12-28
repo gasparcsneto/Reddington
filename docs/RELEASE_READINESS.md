@@ -345,9 +345,20 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   reached over https, so the smoke writes the month's spend into the
   ledger and checks that steps are refused; the refusal between two calls
   of one step is covered by Rust tests only.
-- A month is the calendar month in UTC, by the start of the run. There is
-  no other period, no limit per workflow or per person, and no count of
-  executions.
+- A month is the calendar month in UTC, and a spend is counted in the month
+  it was written in (`workspace_month_spend`), whenever its run began. A
+  step's spend is written when its attempt ends: a step in progress over
+  the last midnight of a month is charged whole to the new month, and the
+  calls it makes after midnight are still held to what the old month had
+  left when it was handed out. There is no other period, no limit per
+  workflow or per person, and no count of executions.
+- A store from before the month table is given, at its first opening by
+  this version, what its spend rows hold, each in the month it was last
+  written in. A process of an older version writing to the same database
+  afterwards would charge no month; mixed versions on one database were
+  not tested.
+- The month's sums are kept when runs are deleted, and are never pruned:
+  one row a workspace a month.
 - A run stopped by the limit is a dead letter like any failed run; nothing
   queues it for the next month.
 - It is not a hard financial ceiling, and must not be described as one:
@@ -363,9 +374,13 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - No call of the API found in this review moves a saved workflow to
   another workspace (the store function that does is called at a
   workflow's first revision); the smoke makes the move in the database.
-- The check is one query over the month's spend rows when a model step is
-  handed out in a workspace with an enforced limit. It was not timed on a
-  large ledger.
+- The check reads one row (the workspace's month) when a model step is
+  handed out in a workspace with an enforced limit, and a write of a
+  step's spend reads its earlier figure and adds the difference to that
+  row. Neither was timed.
+- The crossing of a month's end is tested with the clock the tests pass
+  to the queue (31 January to 1 February, a wait for a person, the
+  answer), not by waiting for a real one.
 
 ### Limits of the export, import and audit commands (Phase 161)
 - Workflows only. Variables, credential profiles, data tables, prompts and
@@ -1124,3 +1139,9 @@ Phase 136: new cache writes check the final serialized value including fallback 
 Phase 137: explicit operator-selected fan-out to up to eight existing ACP child threads. Each admission is independently reported; no agent-driven spawning, task decomposition, parent notification or cross-thread context sharing. Only the fake ACP harness is exercised; no real account, no automatic paid service, and existing graph ACP prohibitions remain in place.
 
 Phase 138: file listing bounds enumeration at 1,000 entries and response at 200 accessible entries, excluding paths denied by scope or dedicated UID ownership. File reading enforces the byte bound on the opened file. Concurrent filesystem replacement remains outside this guarantee; truncated listings are partial inventories.
+
+Phase 139: native text writes refuse observed non-regular, hard-linked and special-mode files; append validates the final bounded UTF-8 text including credential-shaped material spanning calls. Concurrent filesystem writers can still race these checks; this is neither a kernel quota nor a complete secret detector.
+
+Phase 140: native SSH compute transfers bound the actual local read and received bytes and refuse observed non-regular, multiply linked or special-mode local files before replacing them. Loopback SSH and a scripted model only; no real GPU or paid provider. Concurrent filesystem replacement and remote filesystem isolation remain outside this guarantee.
+
+Phase 141: shared output redactors remove credential-shaped object keys rather than leaking the key name. The marker avoids ordinary-key collisions. HTTP header redaction and native agent transcript clipping use the same protection; raw historical data and other stores are not retroactively purged.

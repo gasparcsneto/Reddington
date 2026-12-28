@@ -55,7 +55,13 @@ class Phase162ContractTests(unittest.TestCase):
         # Written once: a later write of the same step's spend does not move it.
         self.assertIn("workspace_id=COALESCE(run_model_spend.workspace_id,excluded.workspace_id)", write)
         budget = squash(read("src/studio_budget.rs"))
-        self.assertIn("WHERECOALESCE(s.workspace_id,w.workspace_id,'default')=?1ANDr.created_ms>=?2", budget)
+        # The month's sum is of what was written in that month for that workspace, and asks nothing of when a run began.
+        self.assertIn('"SELECTCOALESCE(SUM(cost_usd),0.0)FROMworkspace_month_spendWHEREworkspace_id=?1ANDmonth_start_ms=?2"', budget)
+        month = budget[budget.index("pub(crate)fnmonth_metered_cost("):budget.index("pub(crate)fnmonth_left(")]
+        self.assertNotIn("created_ms", month)
+        # A write charges the month what it added, to the workspace kept with the spend.
+        self.assertIn("letadded=spend.cost_usd-before;ifadded>0.0{", write)
+        self.assertIn('add_to_month(tx,workspace.as_deref().unwrap_or("default"),now,added)?;', write)
         # Rows from before the column are placed when the store is opened, not left to follow their workflow.
         self.assertIn("UPDATErun_model_spendSETworkspace_id=(SELECTCOALESCE(w.workspace_id,'default')FROMrunsrJOINworkflowswONw.id=r.workflow_idWHEREr.id=run_model_spend.run_id)WHEREworkspace_idISNULL", limits)
 
