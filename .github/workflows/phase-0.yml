@@ -327,6 +327,8 @@ jobs:
           python3 tests/studio_phase22_api_smoke.py
       - name: Attack an agent sandbox from inside, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase53_session_sandbox_smoke.py --require-root
+      - name: Refuse unconfirmed sandbox shell cleanup, as root
+        run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase208_sandbox_cleanup_confirmation_smoke.py
       - name: Check sandbox file ownership through aliases, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase132_sandbox_path_ownership_smoke.py
       - name: Check literal patch ownership in a sandbox, as root

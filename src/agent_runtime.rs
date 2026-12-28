@@ -226,12 +226,13 @@ async fn shell_tool(
     }
     let outcome = agent_tools::shell_run(&session, arguments).await;
     let after = session.clone();
-    let (bytes, over) = tokio::task::spawn_blocking(move || {
-        // Whatever the command left behind dies before the lock is released.
-        sandbox::stop_processes(&after);
-        let measured = sandbox::measure(&after);
+    let (stopped, bytes, over) = tokio::task::spawn_blocking(move || {
+        // Confirm cleanup before reporting a successful tool call. The next
+        // tool will also recheck the UID under the sandbox lock.
+        let stopped = sandbox::stop_processes(&after);
+        let (bytes, over) = sandbox::measure(&after);
         drop(guard);
-        measured
+        (stopped, bytes, over)
     })
     .await
     .map_err(|_| Error::Invalid("sandbox task failed".into()))?;
@@ -240,6 +241,11 @@ async fn shell_tool(
         store.measure_sandbox(&key, bytes, over, clock_ms())
     })
     .await;
+    if !stopped {
+        return Err(Error::Conflict(
+            "sandbox process cleanup could not be confirmed; the command outcome is uncertain".into(),
+        ));
+    }
     outcome
 }
 
