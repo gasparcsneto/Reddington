@@ -1014,3 +1014,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 188-R: existing date expression functions accept exact input-field format, calendar amount, unit and time-zone arguments, using their existing bounds and type checks. No new function, schema, route or dependency.
 
 - Phase 189-R: the existing `pluck` filter accepts one bounded exact field name from the current input, refusing sensitive names and control characters. Existing literal operands and missing-field behavior remain unchanged.
+
+- Phase 190-R: numeric expression argument references now reject sensitive path segments before lookup, consistently with other reference types. Ordinary numeric operands and literals are unchanged.
