@@ -51,6 +51,9 @@ pub struct Limits {
     pub run_max_steps: Option<u64>,
     /// Seconds any one run may take. `None`: no instance ceiling.
     pub run_max_seconds: Option<u64>,
+    /// Calls to webhooks that take files whose bodies the server holds in
+    /// memory at once. One more is told to come back.
+    pub webhook_files_at_once: usize,
 }
 
 impl Default for Limits {
@@ -75,6 +78,7 @@ impl Default for Limits {
             run_max_cost_cents: None,
             run_max_steps: None,
             run_max_seconds: None,
+            webhook_files_at_once: 4,
         }
     }
 }
@@ -102,6 +106,7 @@ pub const VARIABLES: &[(&str, u64, u64)] = &[
     ("REDDINGTON_RUN_MAX_COST_CENTS", 1, 100_000_000),
     ("REDDINGTON_RUN_MAX_STEPS", 1, 100_000),
     ("REDDINGTON_RUN_MAX_SECONDS", 1, 604_800),
+    ("REDDINGTON_WEBHOOK_FILES_AT_ONCE", 1, 64),
 ];
 
 /// Rows of one history table the janitor removes per pass. The rest wait for
@@ -145,6 +150,7 @@ impl Limits {
                 "REDDINGTON_RUN_MAX_COST_CENTS" => limits.run_max_cost_cents = Some(value),
                 "REDDINGTON_RUN_MAX_STEPS" => limits.run_max_steps = Some(value),
                 "REDDINGTON_RUN_MAX_SECONDS" => limits.run_max_seconds = Some(value),
+                "REDDINGTON_WEBHOOK_FILES_AT_ONCE" => limits.webhook_files_at_once = value as usize,
                 _ => unreachable!("every variable is handled"),
             }
         }
@@ -293,6 +299,7 @@ pub fn snapshot() -> Value {
             "stream_bytes": limits.stream_bytes,
             "stream_idle_secs": limits.stream_idle_ms / 1_000,
             "janitor_secs": limits.janitor_interval_ms / 1_000,
+            "webhook_files_at_once": limits.webhook_files_at_once,
         },
         // Days each kind of history is kept; `null` means it is kept for ever.
         "retention": limits.history_policy().days(),
@@ -474,12 +481,13 @@ mod tests {
 
     #[test]
     fn every_variable_and_counter_has_a_name_in_the_snapshot() {
-        assert_eq!(VARIABLES.len(), 19);
+        assert_eq!(VARIABLES.len(), 20);
         assert_eq!(NAMES.len(), COUNTERS);
         count(Counter::JanitorPasses, 2);
         let snapshot = snapshot();
-        // Every variable shows in the snapshot: resource limits, the four keep
-        // times and the keep count, then the run ceilings.
+        // Every variable shows in the snapshot: resource limits (the calls
+        // with files read at once among them), the four keep times and the
+        // keep count, then the run ceilings.
         assert_eq!(
             snapshot["limits"].as_object().unwrap().len()
                 + snapshot["retention"].as_object().unwrap().len()

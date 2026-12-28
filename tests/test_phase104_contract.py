@@ -57,10 +57,10 @@ class Phase104ContractTests(unittest.TestCase):
         main = read("src/main.rs")
         branch = main[main.index("s.prepare_http(&view.workflow_id, &node, &input)"):main.index('eprintln!("worker could not settle an HTTP step");')]
         self.assertIn(".and_then(|http| http.pagination.clone());", branch)
-        self.assertIn("(Ok(request), Some(pagination)) => {", branch)
+        self.assertIn("(Ok((request, _)), Some(pagination)) => {", branch)
         self.assertIn("reddington::http_pagination::items_budget(&claim.input)", branch)
         self.assertIn("reddington::http_pagination::dispatch_paged(&request, &pagination, budget)", branch)
-        self.assertIn("(Ok(request), None) => {", branch)
+        self.assertIn("(Ok((request, workspace)), None) => {", branch)
         self.assertIn("reddington::workflow_http::dispatch_explained(&request).await", branch)
 
     def test_the_helper_hands_on_the_link_header(self):
