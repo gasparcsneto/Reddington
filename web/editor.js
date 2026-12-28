@@ -16,7 +16,7 @@ import { workflowResilience } from './workflow-resilience.js'
 import { workflowTemplates } from './workflow-templates.js'
 import { studioLive } from './studio-live.js'
 import { modelCompare } from './model-compare.js'
-import { canvasErgonomics } from './canvas-ergonomics.js'
+import { canvasErgonomics, fitVisibleGraph } from './canvas-ergonomics.js'
 import { commandPalette, NODE_KINDS } from './command-palette.js'
 import { modelDiscovery } from './model-discovery.js'
 import { studioAnalytics } from './studio-analytics.js'
@@ -863,12 +863,14 @@ function fitGraph() {
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
+  const elements = new Map([...graph.querySelectorAll('.graph-node')].map(element => [element.dataset.node, element]))
   for (const node of state.doc.nodes) {
     const pos = point(node)
     minX = Math.min(minX, pos.x)
     minY = Math.min(minY, pos.y)
-    maxX = Math.max(maxX, pos.x + 190)
-    maxY = Math.max(maxY, pos.y + 130)
+    const element = elements.get(node.id)
+    maxX = Math.max(maxX, pos.x + Math.max(190, element?.offsetWidth ?? 0))
+    maxY = Math.max(maxY, pos.y + Math.max(130, element?.offsetHeight ?? 0))
   }
   for (const group of state.doc.groups ?? []) {
     minX = Math.min(minX, group.x)
@@ -876,15 +878,16 @@ function fitGraph() {
     maxX = Math.max(maxX, group.x + group.width)
     maxY = Math.max(maxY, group.y + group.height)
   }
-  const pad = 72
-  const scale = clamp(
-    Math.min((rect.width - pad * 2) / Math.max(1, maxX - minX), (rect.height - pad * 2) / Math.max(1, maxY - minY), 1),
-    minScale,
-    maxScale,
-  )
-  view.scale = scale
-  view.x = pad - minX * scale
-  view.y = pad - minY * scale
+  const overlays = [...viewport.querySelectorAll('.canvas-controls, .canvas-mini-stack, .canvas-minimap, #run, #profiler-summary-bar')]
+    .filter(element => element.getClientRects().length)
+    .map(element => {
+      const box = element.getBoundingClientRect()
+      return { left: box.left - rect.left, top: box.top - rect.top, right: box.right - rect.left, bottom: box.bottom - rect.top }
+    })
+  const fitted = fitVisibleGraph({ left: minX, top: minY, right: maxX, bottom: maxY },
+    rect.width, rect.height, overlays, minScale, maxScale)
+  if (!fitted) return
+  Object.assign(view, fitted)
   applyView()
 }
 
