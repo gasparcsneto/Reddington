@@ -101,7 +101,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| AI Agent node; Model Selector | Has | `src/agent_runtime.rs`, `src/workflow_router.rs` | Tool loop, structured output, streaming; router with fallback chain; Phase 149 scopes router prompt expressions to their executing run; Phase 156-R scopes agent and compare prompts and prevents reinterpreting input text as a new template (`src/agent_profiles.rs`, `src/workflow_compare.rs`) |
+| AI Agent node; Model Selector | Has | `src/agent_runtime.rs`, `src/workflow_router.rs` | Tool loop, structured output, streaming; router with fallback chain; Phase 149 scopes router prompt expressions to their executing run; Phase 156-R scopes agent and compare prompts and prevents reinterpreting input text as a new template (`src/agent_profiles.rs`, `src/workflow_compare.rs`); Phase 158-R scopes direct LLM templates to their executing run and keeps prompt-path/media data literal (`src/workflow_model.rs`) |
 | Chains and task nodes (Q&A, summarize, extract, classify) | Partial | `src/workflow_model.rs`, `src/workflow_output_schema.rs` | Built from `llm` + `output_schema` + `knowledge`; no dedicated nodes |
 | Chat model providers (21 native) | Partial | `src/model_providers.rs` | llama.cpp, any OpenAI-compatible endpoint, ACP; no native Anthropic, Gemini, Bedrock, Vertex |
 | Vendor action nodes (image, audio, files) | Missing | — | |
