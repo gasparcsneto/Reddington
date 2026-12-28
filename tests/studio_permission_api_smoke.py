@@ -1,9 +1,9 @@
 """Exercise Studio permission-mode, plan, and navigator endpoints."""
 
 import json
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -23,6 +23,21 @@ def call(base, path, *, method="GET", payload=None, status=200):
         if not raw or response.headers.get_content_type() != "application/json":
             return raw
         return json.loads(raw)
+
+
+def wait_for_approval(base, run_id, timeout_s=10):
+    """Wait for the real worker gate; fast HTTP polling is not a time budget."""
+    deadline = time.monotonic() + timeout_s
+    run = None
+    while time.monotonic() < deadline:
+        run = call(base, f"/api/runs/{run_id}")
+        if run["state"] in {"succeeded", "dead_letter", "cancelled", "failed"}:
+            raise AssertionError(run)
+        states = {step["node_id"]: step["state"] for step in run["steps"]}
+        if states.get("ask") == "awaiting_approval":
+            return run
+        time.sleep(0.025)
+    raise AssertionError(run)
 
 
 def workflow(mode):
@@ -100,18 +115,7 @@ def main():
                 status=202,
                 payload={"workflow_id": "studio-modes", "input": {"text": "hello"}},
             )
-            # The worker settles the manual start asynchronously. A fixed number
-            # of immediate HTTP polls can finish before its first lease.
-            run = None
-            deadline = monotonic() + 5
-            while monotonic() < deadline:
-                run = call(base, f"/api/runs/{queued['run_id']}")
-                states = {step["node_id"]: step["state"] for step in run["steps"]}
-                if states.get("ask") == "awaiting_approval":
-                    break
-                sleep(.025)
-            else:
-                raise AssertionError(run)
+            wait_for_approval(base, queued["run_id"])
             gates = call(base, f"/api/runs/{queued['run_id']}/permission-gates")
             assert gates[0]["node_id"] == "ask"
             approved = call(
