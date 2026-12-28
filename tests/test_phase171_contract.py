@@ -98,6 +98,8 @@ class Phase171Contract(unittest.TestCase):
     def test_the_smoke_runs_in_ci_and_the_documents_say_what_changed(self):
         self.assertIn("python3 tests/studio_phase171_email_copies_smoke.py\n", read(".github/workflows/phase-0.yml"))
         self.assertIn("(Phase 171)", read("CHANGELOG.md"))
+        self.assertIn("and no `bcc`", read("CHANGELOG.md"))
+        self.assertIn("is\n  not in the step's output", read("docs/RELEASE_READINESS.md"))
         self.assertIn("## Phase 171: copies and a reply address on an e-mail; n8n's Send Email node", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
         self.assertIn("### Limits of copies on an e-mail and of the converted Send Email node (Phase 171)", read("docs/RELEASE_READINESS.md"))
         [row] = [line for line in read("docs/PARITY_MATRIX.md").splitlines() if line.startswith("| Send Email node |")]
@@ -105,6 +107,22 @@ class Phase171Contract(unittest.TestCase):
         self.assertIn("| Partial |", row)
         self.assertIn("Phase 171: Cc, Bcc and Reply-To", row)
         self.assertNotIn("the converter does not map n8n's node yet", row)
+
+    def test_a_hidden_copy_is_not_in_what_the_node_hands_on(self):
+        notify = read("src/workflow_notify.rs")
+        handed = notify[notify.index("fn handed_on(prepared: &PreparedNotify) -> Value {"):notify.index("pub fn prepare_notify(")]
+        self.assertIn('shown.remove("bcc");', handed)
+        # The output is built from that, and from nothing else of the payload.
+        settle = notify[notify.index("pub fn settle_notify("):notify.index("pub fn execute_notify_claim(")]
+        self.assertIn('output.insert("payload".into(), handed_on(prepared));', settle)
+        self.assertNotIn("prepared.payload", settle)
+        # The record of the delivery keeps the whole of it.
+        record = notify[notify.index("fn insert_notification("):notify.index("pub fn settle_notify(")]
+        self.assertIn("serde_json::to_string(&prepared.payload)", record)
+        smoke = read("tests/studio_phase171_email_copies_smoke.py")
+        for path in ('f"/api/run/{slug}"', '"/v1/chat/completions"', '"/v1/responses"', '"/api/webhooks/p171-hook"', '"subworkflow"'):
+            self.assertIn(path, smoke)
+        self.assertIn('check(holding == WRITTEN | {"notifications"}, holding)', smoke)
 
 
 if __name__ == "__main__":
