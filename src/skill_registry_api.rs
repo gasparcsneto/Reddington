@@ -101,9 +101,7 @@ async fn create(
     let actor = operator(&access, &identity)?;
     draft.validate()?;
     let skill = db(store, move |store| {
-        let skill = store.create_studio_skill(draft, now_ms())?;
-        store.snapshot_skill_version(&skill.id, &actor, None, now_ms())?;
-        Ok(skill)
+        store.create_studio_skill_recorded(draft, &actor, now_ms())
     })
     .await?;
     Ok((StatusCode::CREATED, Json(skill)))
@@ -120,9 +118,7 @@ async fn update(
     update.validate()?;
     Ok(Json(
         db(store, move |store| {
-            let skill = store.update_studio_skill(&id, update, now_ms())?;
-            store.snapshot_skill_version(&id, &actor, None, now_ms())?;
-            Ok(skill)
+            store.update_studio_skill_recorded(&id, update, &actor, now_ms())
         })
         .await?,
     ))
