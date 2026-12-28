@@ -170,7 +170,9 @@ async fn file_tool(
                 sandbox::owned(&session, &target)?;
             }
             let value = match tool.as_str() {
-                "fs_list" => agent_tools::fs_list(root, &arguments)?,
+                "fs_list" => agent_tools::fs_list_scoped(root, &arguments, |entry| {
+                    sandbox::owned(&session, entry).is_ok()
+                })?,
                 "fs_read" => agent_tools::fs_read(root, &arguments)?,
                 "fs_search" => agent_tools::fs_search(root, &arguments)?,
                 "fs_write" | "fs_patch" => {
