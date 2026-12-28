@@ -993,3 +993,7 @@ A partial replay with a known failed node now checks the original run input, sch
 ### Bound OpenAPI YAML block parsing (Phase 182-R)
 
 - Accept literal description markers in supported block scalars, reject direct unquoted YAML anchors and aliases outside them, and cap recursive block parsing at 64 levels. No general YAML conformance, dependency, or schema change.
+
+### Text expression field operands (Phase 183-R)
+
+- `replace`, `split` and `join` accept bounded exact-string `input.path` arguments with sensitive-name and credential-shape checks. Literal arguments, current-run scope and non-recursive interpolation remain unchanged. No schema or dependency change.
