@@ -356,12 +356,13 @@ impl SqliteStore {
     pub fn settle_dlq_replay(&mut self, id: &str, run_id: i64, now: i64) -> Result<ReplayResponse> {
         let view = self.run(run_id)?;
         if view.state == "succeeded" {
-            let entry = self.dlq_entry(id)?;
+            // A successful replay does not undo a later operator dismissal
+            // or deletion. The run result is independent of the entry state.
             self.connection.execute(
                 "UPDATE dlq_entries
-                 SET status='replayed', replayed_run_id=?2, updated_at=?3
-                 WHERE id=?1",
-                params![id, run_id, now.max(entry.created_at)],
+                 SET status='replayed', replayed_run_id=?2, updated_at=MAX(updated_at,?3)
+                 WHERE id=?1 AND status!='dismissed'",
+                params![id, run_id, now],
             )?;
             return Ok(ReplayResponse {
                 ok: true,
