@@ -848,6 +848,40 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 177: a schedule that fires once, a length of time after it is set
+
+`ScheduleSpec::After`, `relative_ms` and `one_shot_due` in `src/workflow_nodes.rs`; the two places a trigger's next run is set in `src/studio_triggers.rs`; `next_due` in `src/workspace_routines.rs`. No workflow schema change and no SQLite change.
+
+Beside `at:2027-01-05T09:00:00Z`, which names the moment, a schedule line may name a length of time:
+
+| Line | Fires |
+| --- | --- |
+| `in:90s` | once, 90 seconds after the line is set |
+| `in:30m` | once, 30 minutes after |
+| `in:2h` | once, 2 hours after |
+| `in:1d` | once, a day after |
+
+One unit (`s`, `m`, `h`, `d`), a whole number, from 1 second to 365 days. It goes where `at:` goes: the schedule of a trigger node and the schedule of a routine.
+
+"Set" is the moment the line comes to stand on a trigger or a routine that is on:
+
+| What happens | The time |
+| --- | --- |
+| the workflow's triggers are registered with the line for the first time; the line is changed to it; a routine is created with it | counts from now |
+| the same line is saved or registered again; the trigger or routine is changed without changing the line | stays as it stands |
+| the trigger or routine is turned off | none while off |
+| it is turned on again | counts from now |
+| it fires | none: `no further run`, also when the same line is saved again |
+| a routine is run by hand before its time | stays as it stands |
+
+So a workflow saved ten times in an hour with `in:30m` still fires thirty minutes after the first registration, and one that has fired is not started again by a save. To run it once more, turn the trigger off and on, or write another length.
+
+The trigger list reads `once, 30m after it was set · next 2027-01-05T09:30:00Z`; the canvas badge reads `ONCE • in 30m`.
+
+A time zone before the line is refused (`TZ=America/Sao_Paulo in:30m`), in the editor and by the server, and a workflow's own `time_zone` is not written before it. A line that is not a length (`in:soon`, `in:1h30m`, `in:0m`, `in:366d`) is refused when the workflow or the routine is saved.
+
+The time itself is the trigger's or routine's next run time in the database; the line stays `in:30m`. A missed time (the server was down) fires when the server is back, as with `at:`.
+
 ## Phase 176: several runs are replayed by one call
 
 `src/runs_replay_api.rs`, `replayFailed` in `web/trigger-runtime.js`. No workflow schema change and no SQLite change.

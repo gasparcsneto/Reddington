@@ -295,6 +295,11 @@ pub enum ScheduleSpec {
     /// One time and no other (`at:2027-01-05T09:00:00Z`), in milliseconds
     /// since 1970 UTC.
     Once(i64),
+    /// One time and no other, a length of time after the line was set
+    /// (`in:30m`), in milliseconds. The line alone does not say when that
+    /// is: the time is kept where the line is kept, from the moment it was
+    /// set there.
+    After(i64),
     Cron(CronSpec),
 }
 
@@ -331,6 +336,16 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
         return Err(Error::Invalid(
             "a time zone applies to a cron line, not to an interval".into(),
         ));
+    }
+    if let Some(rest) = expression.strip_prefix("in:") {
+        if zone.is_some() {
+            return Err(Error::Invalid(
+                "a time zone applies to a cron line or to at:, not to a length of time".into(),
+            ));
+        }
+        return parse_interval(rest.trim())
+            .map(ScheduleSpec::After)
+            .map_err(|_| Error::Invalid(AFTER_FORM.into()));
     }
     if let Some(rest) = expression.strip_prefix("at:") {
         return Ok(ScheduleSpec::Once(parse_once(rest.trim(), zone.as_ref())?));
@@ -381,10 +396,42 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
 /// What `next_fire_ms` says of a one-shot time that is not ahead any more.
 pub const ONCE_PASSED: &str = "the one-shot time has passed";
 
+/// What `in:` takes.
+pub const AFTER_FORM: &str =
+    "in: needs a length of time such as 90s, 30m, 2h or 1d, from 1 second to 365 days";
+
+/// What `next_fire_ms` says of `in:`: when it fires is counted from when the
+/// line was set, which the line does not carry.
+pub const AFTER_HAS_NO_NEXT: &str =
+    "a time counted from when the line was set has no next time of its own";
+
 /// Whether a schedule is one time and no other. A line that does not read
 /// as a schedule is not.
 pub fn fires_once(expression: &str) -> bool {
-    matches!(parse_schedule(expression), Ok(ScheduleSpec::Once(_)))
+    matches!(
+        parse_schedule(expression),
+        Ok(ScheduleSpec::Once(_) | ScheduleSpec::After(_))
+    )
+}
+
+/// The length of `in:30m` in milliseconds; none for any other line.
+pub fn relative_ms(expression: &str) -> Option<i64> {
+    match parse_schedule(expression) {
+        Ok(ScheduleSpec::After(length)) => Some(length),
+        _ => None,
+    }
+}
+
+/// When a one-shot line that has no time ahead of its own is due, where the
+/// line is kept. `kept` is what stands there for this same line while it is
+/// on: its time, or none once it has fired. A line that was not there, or
+/// was off, starts anew: `in:` counts from `now`, and `at:` behind has
+/// nothing ahead.
+pub fn one_shot_due(expression: &str, kept: Option<Option<i64>>, now: i64) -> Option<i64> {
+    match kept {
+        Some(due) => due,
+        None => relative_ms(expression).map(|length| now.saturating_add(length)),
+    }
 }
 
 /// Reads the time of `at:`: a date and a time of day, with an offset
@@ -686,6 +733,7 @@ pub fn next_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
         ScheduleSpec::IntervalMs(interval) => Ok(after_ms.saturating_add(interval)),
         ScheduleSpec::Once(at) if at > after_ms => Ok(at),
         ScheduleSpec::Once(_) => Err(Error::Invalid(ONCE_PASSED.into())),
+        ScheduleSpec::After(_) => Err(Error::Invalid(AFTER_HAS_NO_NEXT.into())),
         ScheduleSpec::Cron(spec) => next_cron_ms(&spec, after_ms),
     }
 }
@@ -818,6 +866,96 @@ mod tests {
         assert_eq!(result["nested"][0]["[redacted-key]_"], "[redacted]");
         assert_eq!(result["nested"][0]["ordinary"]["token"], "[redacted]");
         assert!(!result.to_string().contains(&key));
+    }
+
+    #[test]
+    fn a_length_of_time_fires_once_counted_from_when_it_is_set() {
+        for (line, length) in [
+            ("in:1s", 1_000),
+            ("in:90s", 90_000),
+            ("in:30m", 1_800_000),
+            ("in: 2h", 7_200_000),
+            (" in:1d ", 86_400_000),
+            ("in:365d", 31_536_000_000),
+        ] {
+            assert_eq!(
+                parse_schedule(line).unwrap(),
+                ScheduleSpec::After(length),
+                "{line}"
+            );
+            assert_eq!(relative_ms(line), Some(length), "{line}");
+            assert!(fires_once(line), "{line}");
+            // The line does not say when: nothing is ahead by the line alone.
+            for after in [0, 1_700_000_000_000] {
+                assert_eq!(
+                    next_fire_ms(line, after).unwrap_err().to_string(),
+                    Error::Invalid(AFTER_HAS_NO_NEXT.into()).to_string()
+                );
+                assert_eq!(upcoming_fire_ms(line, after).unwrap(), None);
+            }
+        }
+        for bad in [
+            "in:",
+            "in:soon",
+            "in:30",
+            "in:0m",
+            "in:-5m",
+            "in:1w",
+            "in:366d",
+            "in:1h30m",
+            "in:30m and more",
+            "in:1.5h",
+            "in:m",
+            "in:30 m",
+            "in:99999999999999999999d",
+        ] {
+            assert_eq!(
+                parse_schedule(bad).unwrap_err().to_string(),
+                Error::Invalid(AFTER_FORM.into()).to_string(),
+                "{bad}"
+            );
+            assert_eq!(relative_ms(bad), None, "{bad}");
+            assert!(!fires_once(bad), "{bad}");
+        }
+        for zoned in [
+            "TZ=America/Sao_Paulo in:30m",
+            "CRON_TZ=UTC in:30m",
+            "TZ=-03:00 in:1h",
+        ] {
+            assert_eq!(
+                parse_schedule(zoned).unwrap_err().to_string(),
+                Error::Invalid(
+                    "a time zone applies to a cron line or to at:, not to a length of time".into()
+                )
+                .to_string(),
+                "{zoned}"
+            );
+        }
+        // No other line is a length of time.
+        for other in [
+            "@every 30m",
+            "interval:1800",
+            "at:2031-03-10T12:00:00Z",
+            "0 9 * * *",
+            "in",
+        ] {
+            assert_eq!(relative_ms(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_one_shot_line_is_due_as_it_stands_where_it_is_kept() {
+        // A line that is new where it is kept, or was off: counted from now.
+        assert_eq!(one_shot_due("in:30m", None, 1_000), Some(1_801_000));
+        assert_eq!(one_shot_due("in:1s", None, i64::MAX), Some(i64::MAX));
+        // The same line, kept and on: as it stands, waiting or fired.
+        assert_eq!(one_shot_due("in:30m", Some(Some(77)), 1_000), Some(77));
+        assert_eq!(one_shot_due("in:30m", Some(None), 1_000), None);
+        // A date that is behind has nothing ahead unless it still waits.
+        let behind = "at:2020-01-01T00:00:00Z";
+        assert_eq!(one_shot_due(behind, None, 1_000), None);
+        assert_eq!(one_shot_due(behind, Some(Some(55)), 1_000), Some(55));
+        assert_eq!(one_shot_due(behind, Some(None), 1_000), None);
     }
 
     #[test]

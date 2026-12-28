@@ -341,7 +341,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Cron scheduler | Has | `src/workflow_schedule.rs`, `src/workflow_schedule_supervisor.rs` | |
-| Schedule formats and job features | Partial | `src/studio_triggers.rs`, `src/schedule_zone.rs` | `@every`, `interval:N`, 5-field cron with lists, ranges and names, `@daily`-style shortcuts, time zone (Phase 78), one time and no other with `at:` (Phase 157); no natural language, relative time or jitter |
+| Schedule formats and job features | Partial | `src/studio_triggers.rs`, `src/schedule_zone.rs` | `@every`, `interval:N`, 5-field cron with lists, ranges and names, `@daily`-style shortcuts, time zone (Phase 78), one time and no other with `at:` (Phase 157) or a length of time after the line is set with `in:30m` (Phase 177, `one_shot_due` in `src/workflow_nodes.rs`); no natural language, no jitter, and a length of time is one unit (`in:90m`, not `in:1h30m`) |
 | Scheduling by the agent in natural language | Partial | `src/workflow_generate.rs` | Generator sets a schedule trigger from a prompt; no agent tool |
 | Script-only jobs and event-triggered jobs | Has | `src/studio_triggers.rs` | A workflow without model nodes; webhook triggers |
 | Delivery targets | Partial | `src/profile_routine_delivery.rs`, `src/channel_gateways.rs` | Local inbox and one chat per rule |
