@@ -868,6 +868,8 @@ A link to a file's page on a code host answers with a page, not with the file: u
 | `email_bcc` | none or more | nowhere: only the mail server is told |
 | `email_reply_to` | none or one | `Reply-To` |
 
+A step's output names who the message was from and to, its copies and its reply address under `payload`, and not who got a hidden copy: what a node hands on can be the answer a caller from outside gets (a published workflow, a webhook, a workflow that calls this one). The hidden addresses are in the notification's record, read with `GET /api/notifications` by someone signed in, and in the preview of the node editor's **Test**.
+
 To, Cc and Bcc together name ten addresses at most. An address named twice gets one copy, under the first line that names it: one named in To and in Bcc is not hidden. A line whose `{{...}}` come out empty names nobody. What a run's input puts into a line must be plain addresses, and cannot add a header.
 
 An n8n export with a Send Email node converts to such a node:
