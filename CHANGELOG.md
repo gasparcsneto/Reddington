@@ -930,3 +930,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 164-R: copy/paste of a bounded connected Set/Wait chain in the same workspace, without pins and with new IDs, separate branch and one undo. No schema/database/dependency change.
 
 - Phase 165-R: duplicate a selected bounded Set/Wait chain on a separate branch from its original predecessor, with fresh IDs, no pins, unchanged clipboards, and one undo. No schema or database change.
+
+- Phase 166-R: Shift+mouse-drag on blank canvas selects node centers within a viewport-clipped rectangle, with cancellation and unchanged pan/zoom/group actions. Selection stays out of the workflow document. No schema or database change.
