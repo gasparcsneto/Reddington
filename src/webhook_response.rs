@@ -27,6 +27,9 @@ pub enum ResponseMode {
     Immediately,
     /// When a `respond` step finishes, with what that step wrote.
     RespondNode,
+    /// As server-sent events: the text of the answer while the model writes
+    /// it, then the summary of the run.
+    Stream,
 }
 
 impl ResponseMode {
@@ -35,6 +38,7 @@ impl ResponseMode {
             Self::RunSummary => "run_summary",
             Self::Immediately => "immediately",
             Self::RespondNode => "respond_node",
+            Self::Stream => "stream",
         }
     }
 }
@@ -436,6 +440,7 @@ mod tests {
             (ResponseMode::RunSummary, "run_summary"),
             (ResponseMode::Immediately, "immediately"),
             (ResponseMode::RespondNode, "respond_node"),
+            (ResponseMode::Stream, "stream"),
         ] {
             assert_eq!(serde_json::to_value(mode).unwrap(), json!(name));
             assert_eq!(mode.as_str(), name);

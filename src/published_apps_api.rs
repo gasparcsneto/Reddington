@@ -188,7 +188,15 @@ async fn unpublish_workflow(
 }
 
 async fn wait_for_run(store: Store, run_id: i64) -> Result<reddington::model::RunView, Error> {
-    let deadline = Instant::now() + RUN_TIMEOUT;
+    wait_for(store, run_id, RUN_TIMEOUT).await
+}
+
+async fn wait_for(
+    store: Store,
+    run_id: i64,
+    patience: Duration,
+) -> Result<reddington::model::RunView, Error> {
+    let deadline = Instant::now() + patience;
     loop {
         let view = db(store.clone(), move |store| store.run(run_id))
             .await
@@ -279,7 +287,7 @@ async fn run_spend(store: Store, run_id: i64) -> reddington::run_limits::Spent {
 }
 
 /// Why a run gave no answer: a code and a sentence.
-fn run_failure(run: &reddington::model::RunView) -> (&'static str, String) {
+pub(crate) fn run_failure(run: &reddington::model::RunView) -> (&'static str, String) {
     if terminal_state(&run.state) {
         (
             "run_failed",
@@ -364,19 +372,36 @@ async fn live_answer_node(store: Store, run_id: i64) -> Option<String> {
 /// ends otherwise), and a stream whose sent text is not how the stored answer
 /// begins ends with an error frame instead of a stop.
 /// One server-sent event: its data and, where the form names events, its name.
-struct Frame {
+pub(crate) struct Frame {
     event: Option<&'static str>,
     data: String,
 }
 
-/// The form a live answer is sent in: chat-completion chunks, or the typed
-/// events of a response. What is sent when is the same for both.
+impl Frame {
+    /// An event with a name and a JSON body.
+    pub(crate) fn named_json(event: &'static str, body: Value) -> Self {
+        Self {
+            event: Some(event),
+            data: body.to_string(),
+        }
+    }
+}
+
+/// The form a live answer is sent in. What is sent when is the same for all.
+enum Form {
+    /// `chat.completion.chunk` frames ending in `[DONE]`.
+    Chat,
+    /// The typed events of a response.
+    Response(Box<responses::Events>),
+    /// The workflow's own endpoint: `run`, `text`, then `done` or `error`.
+    Run,
+}
+
 struct Wire {
     app: PublishedApp,
     run_id: i64,
     started: i64,
-    /// Set for a response; chat-completion chunks otherwise.
-    events: Option<responses::Events>,
+    form: Form,
 }
 
 impl Wire {
@@ -397,17 +422,24 @@ impl Wire {
 
     /// What opens the stream, before any text.
     fn open(&mut self) -> Vec<Frame> {
-        match &mut self.events {
-            Some(events) => events.open().into_iter().map(Self::named).collect(),
-            None => vec![self.chunk(json!({"role": "assistant", "content": ""}), None, None)],
+        match &mut self.form {
+            Form::Response(events) => events.open().into_iter().map(Self::named).collect(),
+            Form::Chat => {
+                vec![self.chunk(json!({"role": "assistant", "content": ""}), None, None)]
+            }
+            Form::Run => vec![Frame::named_json(
+                "run",
+                json!({"run_id": self.run_id, "slug": self.app.slug}),
+            )],
         }
     }
 
     /// More text of the answer.
     fn text(&mut self, text: &str) -> Frame {
-        match &mut self.events {
-            Some(events) => Self::named(events.delta(text)),
-            None => self.chunk(json!({"content": text}), None, None),
+        match &mut self.form {
+            Form::Response(events) => Self::named(events.delta(text)),
+            Form::Chat => self.chunk(json!({"content": text}), None, None),
+            Form::Run => Frame::named_json("text", json!({"text": text})),
         }
     }
 
@@ -415,12 +447,13 @@ impl Wire {
     /// written; `sent_live` says whether anything was.
     fn stop(
         &mut self,
+        run: &reddington::model::RunView,
         rest: &str,
         sent_live: bool,
         spent: &reddington::run_limits::Spent,
     ) -> Vec<Frame> {
-        match &mut self.events {
-            Some(events) => {
+        match &mut self.form {
+            Form::Response(events) => {
                 let mut frames = Vec::new();
                 if !rest.is_empty() {
                     frames.push(Self::named(events.delta(rest)));
@@ -428,12 +461,33 @@ impl Wire {
                 frames.extend(events.completed(spent).into_iter().map(Self::named));
                 frames
             }
-            None => {
+            Form::Chat => {
                 let mut frames = Vec::new();
                 if !sent_live || !rest.is_empty() {
                     frames.push(self.chunk(json!({"content": rest}), None, None));
                 }
                 frames.push(self.chunk(json!({}), Some("stop"), Some(openai_usage(spent))));
+                frames
+            }
+            // The text events together are the answer as text; `done` is what
+            // a caller who did not ask for a stream reads.
+            Form::Run => {
+                let mut frames = Vec::new();
+                if !rest.is_empty() {
+                    frames.push(Frame::named_json("text", json!({"text": rest})));
+                }
+                let done = RunAppResponse {
+                    ok: true,
+                    slug: self.app.slug.clone(),
+                    run_id: run.id,
+                    status: run.state.clone(),
+                    output: run_output_value(run),
+                    duration_ms: duration_ms(run, self.started),
+                };
+                frames.push(Frame::named_json(
+                    "done",
+                    serde_json::to_value(done).unwrap_or(Value::Null),
+                ));
                 frames
             }
         }
@@ -442,9 +496,9 @@ impl Wire {
     /// No answer: the error, never a stand-in answer. Sent text cannot be
     /// taken back, and a stop would say it is the answer.
     fn failure(&mut self, code: &str, message: &str) -> Frame {
-        match &mut self.events {
-            Some(events) => Self::named(events.failed(&format!("{message} ({code})"))),
-            None => Frame {
+        match &mut self.form {
+            Form::Response(events) => Self::named(events.failed(&format!("{message} ({code})"))),
+            Form::Chat => Frame {
                 event: None,
                 data: json!({
                     "error": { "message": message, "type": "server_error", "code": code },
@@ -452,16 +506,112 @@ impl Wire {
                 })
                 .to_string(),
             },
+            Form::Run => Frame::named_json(
+                "error",
+                json!({
+                    "error": { "code": code, "message": message },
+                    "run_id": self.run_id,
+                    "slug": self.app.slug,
+                }),
+            ),
         }
     }
 
     /// What closes the stream after its last event, if the form has a marker.
     fn end(&self) -> Option<Frame> {
-        self.events.is_none().then(|| Frame {
+        matches!(self.form, Form::Chat).then(|| Frame {
             event: None,
             data: "[DONE]".into(),
         })
     }
+}
+
+/// Follows an admitted run to its end. When its workflow ends in one model
+/// node, that node's text is handed on, as `frame` shapes it, while it is
+/// written. Returns how the run ended and what of its answer was sent.
+pub(crate) async fn follow_answer(
+    store: Store,
+    run_id: i64,
+    sender: &tokio::sync::mpsc::Sender<Frame>,
+    frame: &mut (dyn FnMut(&str) -> Frame + Send),
+    patience: Duration,
+) -> (Result<reddington::model::RunView, Error>, AnswerStream) {
+    let mut live = AnswerStream::default();
+    let Some(node) = live_answer_node(store.clone(), run_id).await else {
+        return (wait_for(store, run_id, patience).await, live);
+    };
+    let (backlog, mut tokens) = token_streams::subscribe_run(run_id);
+    let mut waiting: Vec<String> = backlog
+        .into_iter()
+        .filter(|(id, _)| *id == node)
+        .filter_map(|(_, text)| live.push(&text))
+        .collect();
+    // While the model writes, the wait does not run out.
+    let mut deadline = Instant::now() + patience;
+    let mut open = true;
+    let mut caller_gone = false;
+    let run = loop {
+        for text in waiting.drain(..) {
+            caller_gone |= sender.send(frame(&text)).await.is_err();
+        }
+        if caller_gone {
+            break None;
+        }
+        tokio::select! {
+            token = tokens.recv(), if open => {
+                open = !matches!(token, Err(RecvError::Closed));
+                if matches!(&token, Ok(RunToken::Delta { node_id, .. }) if *node_id == node) {
+                    deadline = Instant::now() + patience;
+                }
+                waiting.extend(live_text(&mut live, &node, token));
+                continue;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(40)) => {}
+        }
+        match db(store.clone(), move |store| store.run(run_id)).await {
+            Ok(view) if terminal_state(&view.state) || Instant::now() >= deadline => {
+                break Some(Ok(view));
+            }
+            Ok(_) => {}
+            Err(error) => break Some(Err(error.0)),
+        }
+    };
+    if run.is_some() {
+        // Text still on its way, also from a separate worker process.
+        token_streams::settle_relay(store.clone(), run_id).await;
+        while let Ok(token) = tokens.try_recv() {
+            if let Some(text) = live_text(&mut live, &node, Ok(token)) {
+                let _ = sender.send(frame(&text)).await;
+            }
+        }
+    }
+    drop(tokens);
+    token_streams::release_run(run_id);
+    let run = match run {
+        Some(run) => run,
+        // The caller hung up. The run goes on and is counted, as it is for a
+        // caller who hangs up while waiting for the whole answer.
+        None => wait_for(store, run_id, patience).await,
+    };
+    (run, live)
+}
+
+/// The frames a task writes, as the body of a server-sent-event response.
+pub(crate) fn sse_response(receiver: tokio::sync::mpsc::Receiver<Frame>) -> Response {
+    let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|frame| {
+            // The name goes first: the fields are written in the order they are set.
+            let event = match frame.event {
+                Some(name) => SseEvent::default().event(name),
+                None => SseEvent::default(),
+            }
+            .data(frame.data);
+            (Ok::<_, std::convert::Infallible>(event), receiver)
+        })
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 fn completion_stream(store: Store, mut wire: Wire) -> Response {
@@ -473,65 +623,14 @@ fn completion_stream(store: Store, mut wire: Wire) -> Response {
                 return;
             }
         }
-        let mut live = AnswerStream::default();
-        let run = match live_answer_node(store.clone(), run_id).await {
-            None => wait_for_run(store.clone(), run_id).await,
-            Some(node) => {
-                let (backlog, mut tokens) = token_streams::subscribe_run(run_id);
-                let mut waiting: Vec<String> = backlog
-                    .into_iter()
-                    .filter(|(id, _)| *id == node)
-                    .filter_map(|(_, text)| live.push(&text))
-                    .collect();
-                // While the model writes, the wait does not run out.
-                let mut deadline = Instant::now() + RUN_TIMEOUT;
-                let mut open = true;
-                let mut caller_gone = false;
-                let run = loop {
-                    for text in waiting.drain(..) {
-                        caller_gone |= sender.send(wire.text(&text)).await.is_err();
-                    }
-                    if caller_gone {
-                        break None;
-                    }
-                    tokio::select! {
-                        token = tokens.recv(), if open => {
-                            open = !matches!(token, Err(RecvError::Closed));
-                            if matches!(&token, Ok(RunToken::Delta { node_id, .. }) if *node_id == node) {
-                                deadline = Instant::now() + RUN_TIMEOUT;
-                            }
-                            waiting.extend(live_text(&mut live, &node, token));
-                            continue;
-                        }
-                        _ = tokio::time::sleep(Duration::from_millis(40)) => {}
-                    }
-                    match db(store.clone(), move |store| store.run(run_id)).await {
-                        Ok(view) if terminal_state(&view.state) || Instant::now() >= deadline => {
-                            break Some(Ok(view));
-                        }
-                        Ok(_) => {}
-                        Err(error) => break Some(Err(error.0)),
-                    }
-                };
-                if run.is_some() {
-                    // Text still on its way, also from a separate worker process.
-                    token_streams::settle_relay(store.clone(), run_id).await;
-                    while let Ok(token) = tokens.try_recv() {
-                        if let Some(text) = live_text(&mut live, &node, Ok(token)) {
-                            let _ = sender.send(wire.text(&text)).await;
-                        }
-                    }
-                }
-                drop(tokens);
-                token_streams::release_run(run_id);
-                match run {
-                    Some(run) => run,
-                    // The caller hung up. The run goes on and is counted, as it
-                    // is for a caller who hangs up while waiting for the whole answer.
-                    None => wait_for_run(store.clone(), run_id).await,
-                }
-            }
-        };
+        let (run, live) = follow_answer(
+            store.clone(),
+            run_id,
+            &sender,
+            &mut |text| wire.text(text),
+            RUN_TIMEOUT,
+        )
+        .await;
         let counted = {
             let slug = wire.app.slug.clone();
             db(store.clone(), move |store| {
@@ -544,7 +643,7 @@ fn completion_stream(store: Store, mut wire: Wire) -> Response {
                 let spent = run_spend(store, run_id).await;
                 let sent_live = !live.sent().is_empty();
                 match live.finish(&run_output_text(&run)) {
-                    Ok(rest) => wire.stop(&rest, sent_live, &spent),
+                    Ok(rest) => wire.stop(&run, &rest, sent_live, &spent),
                     Err(Changed) => vec![wire.failure(
                         "answer_changed",
                         "the stored answer is not what was sent while it was written; read the run for it",
@@ -566,20 +665,21 @@ fn completion_stream(store: Store, mut wire: Wire) -> Response {
             let _ = sender.send(frame).await;
         }
     });
-    let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
-        receiver.recv().await.map(|frame| {
-            // The name goes first: the fields are written in the order they are set.
-            let event = match frame.event {
-                Some(name) => SseEvent::default().event(name),
-                None => SseEvent::default(),
-            }
-            .data(frame.data);
-            (Ok::<_, std::convert::Infallible>(event), receiver)
+    sse_response(receiver)
+}
+
+/// Whether the caller asked for the answer as server-sent events.
+fn wants_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|kind| {
+            kind.split(';')
+                .next()
+                .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
         })
-    });
-    Sse::new(stream)
-        .keep_alive(KeepAlive::default())
-        .into_response()
 }
 
 async fn run_published(
@@ -617,6 +717,30 @@ async fn run_published(
         Ok(key) => key,
         Err(error) => return crate::ApiError::from(error).into_response(),
     };
+    if wants_event_stream(&headers) {
+        // A run that is not admitted is refused as JSON, as for every form.
+        let (run_id, started, replayed) =
+            match submit_keyed(store.clone(), &app, payload, source, key).await {
+                Ok(admitted) => admitted,
+                Err(error) => return crate::ApiError::from(error).into_response(),
+            };
+        let mut response = completion_stream(
+            store,
+            Wire {
+                app,
+                run_id,
+                started,
+                form: Form::Run,
+            },
+        );
+        if replayed {
+            response.headers_mut().insert(
+                reddington::published_apps::REPLAYED_HEADER,
+                axum::http::HeaderValue::from_static("true"),
+            );
+        }
+        return response;
+    }
     match invoke_app(store, app, payload, source, key).await {
         Ok((updated, run, started, replayed)) => {
             // A run the wait gave up on is still going: say so, with its id,
@@ -688,7 +812,7 @@ async fn chat_completions(
                 app,
                 run_id,
                 started,
-                events: None,
+                form: Form::Chat,
             },
         );
     }
@@ -746,7 +870,7 @@ async fn create_response(
                 app,
                 run_id,
                 started,
-                events: Some(responses::Events::new(shape)),
+                form: Form::Response(Box::new(responses::Events::new(shape))),
             },
         );
     }

@@ -1,5 +1,6 @@
 //! HTTP admission for live webhook/schedule triggers and run history.
 use crate::identity::{self, Access};
+use crate::published_apps_api::{Frame, follow_answer, run_failure, sse_response};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, RawQuery, State};
@@ -7,9 +8,10 @@ use axum::http::{Extensions, HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
+use reddington::answer_stream::Changed;
 use reddington::model::Error;
 use reddington::ports::ExecutionQueue;
-use reddington::published_apps::{duration_ms, terminal_state};
+use reddington::published_apps::{duration_ms, run_output_text, terminal_state};
 use reddington::studio_triggers::{
     PreparedFire, RunHistoryItem, TriggerEvent, TriggerEventDraft, TriggerFireResult, TriggerPatch,
     TriggerRegisterRequest, TriggerRegistration, TriggerSyncRequest, TriggerTestRequest,
@@ -908,6 +910,7 @@ async fn deliver_admitted(
                 },
                 ResponseMode::Immediately => answer_at_once(store, prepared).await,
                 ResponseMode::RespondNode => answer_from_step(store, prepared).await,
+                ResponseMode::Stream => answer_as_stream(store, prepared).await,
             };
             if let Some(trigger_id) = listened {
                 let run_id = response.extensions().get::<RunStarted>().map(|run| run.0);
@@ -953,6 +956,80 @@ async fn answer_at_once(store: Store, prepared: PreparedFire) -> Response {
     });
     follow(store, prepared, run_id, started);
     with_run((StatusCode::ACCEPTED, Json(body)).into_response(), run_id)
+}
+
+/// The answer as server-sent events: `run` when the run is queued, `text`
+/// for each piece of the answer while the model writes it (when the workflow
+/// ends in one model node; all of it at the end otherwise), then `done` with
+/// the summary a webhook answers with by default, or `error`. The text
+/// events together are the answer as text.
+async fn answer_as_stream(store: Store, prepared: PreparedFire) -> Response {
+    let (run_id, started) = match submit_prepared(store.clone(), &prepared).await {
+        Ok(queued) => queued,
+        Err(error) => return error.into_response(),
+    };
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Frame>(8);
+    let registration_id = prepared.registration.id.clone();
+    tokio::spawn(async move {
+        let _ = sender
+            .send(Frame::named_json(
+                "run",
+                json!({"run_id": run_id, "registration_id": registration_id}),
+            ))
+            .await;
+        let (run, live) = follow_answer(
+            store.clone(),
+            run_id,
+            &sender,
+            &mut |text| Frame::named_json("text", json!({"text": text})),
+            RUN_TIMEOUT,
+        )
+        .await;
+        // The trigger's history records how the run ended. A caller who is
+        // still there is answered now; one who hung up is not waited for.
+        let patience = if sender.is_closed() {
+            FOLLOW_TIMEOUT
+        } else {
+            Duration::ZERO
+        };
+        let settled = settle_prepared(store, prepared, run_id, started, true, patience).await;
+        let failed = |code: &str, message: &str| {
+            Frame::named_json(
+                "error",
+                json!({"error": {"code": code, "message": message}, "run_id": run_id}),
+            )
+        };
+        let frames = match (run, settled) {
+            (Ok(run), Ok(result)) if result.ok => match live.finish(&run_output_text(&run)) {
+                Ok(rest) => {
+                    let mut frames = Vec::new();
+                    if !rest.is_empty() {
+                        frames.push(Frame::named_json("text", json!({"text": rest})));
+                    }
+                    frames.push(Frame::named_json(
+                        "done",
+                        serde_json::to_value(result).unwrap_or(Value::Null),
+                    ));
+                    frames
+                }
+                Err(Changed) => vec![failed(
+                    "answer_changed",
+                    "the stored answer is not what was sent while it was written; read the run for it",
+                )],
+            },
+            (Ok(run), Ok(_)) => {
+                let (code, message) = run_failure(&run);
+                vec![failed(code, &message)]
+            }
+            _ => vec![failed("run_unreadable", "the run could not be read")],
+        };
+        for frame in frames {
+            if sender.send(frame).await.is_err() {
+                return;
+            }
+        }
+    });
+    with_run(sse_response(receiver), run_id)
 }
 
 /// The reply of the first `respond` step that has finished, in document order.

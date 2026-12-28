@@ -208,6 +208,7 @@ jobs:
           python3 tests/studio_phase166_signed_time_smoke.py
           python3 tests/studio_phase167_node_settings_smoke.py
           python3 tests/studio_phase168_workflow_time_zone_smoke.py
+          python3 tests/studio_phase169_published_stream_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

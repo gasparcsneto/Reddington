@@ -848,6 +848,45 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 169: a published workflow and a webhook answer while the model writes
+
+Two callers that used to wait for the whole answer can now read it as it is written.
+
+**The workflow's own endpoint.** Send `Accept: text/event-stream` to `POST /api/run/{slug}`:
+
+```
+event: run
+data: {"run_id":41,"slug":"support"}
+
+event: text
+data: {"text":"The quick answer "}
+
+event: text
+data: {"text":"arrives one word at a time."}
+
+event: done
+data: {"ok":true,"slug":"support","run_id":41,"status":"succeeded","output":"The quick answer arrives one word at a time.","duration_ms":1653}
+```
+
+**A webhook.** In the trigger's editor choose **Answer the caller: as a stream, while the model writes the answer** (`"response_mode": "stream"`). The events are the same; `run` carries `run_id` and `registration_id`, and `done` carries the summary a webhook answers with by default.
+
+| Event | When | Data |
+| --- | --- | --- |
+| `run` | the run is queued | its id |
+| `text` | a piece of the answer may be sent | `text` |
+| `done` | the run succeeded | what a caller who waits reads |
+| `error` | the run gave no answer, or its answer is not what was sent | `error.code` (`run_failed`, `run_unfinished`, `answer_changed`, `run_unreadable`), `error.message`, `run_id` |
+
+Rules that hold for both, and for `stream: true` on the OpenAI-compatible endpoints:
+
+- The `text` events together are the answer as text (a structured output as JSON); `done` has it in its own form.
+- Text is sent while it is written only when the workflow ends in one `llm` node that writes `reply`, with no output schema and no branch in the workflow. Otherwise the answer comes in one `text` event when the run ends.
+- Only whole words are sent, redacted as the stored answer is. What was sent is never taken back, so a stream whose sent text is not how the stored answer begins ends with `error` and never with `done`.
+- A request that is not let in is refused as JSON with its usual status, before any event.
+- A caller who hangs up does not stop the run. It is counted, and a webhook's history records it.
+
+The hosted page `/app/{slug}` asks for the stream in chat mode and shows the answer growing; a form app is as before.
+
 ## Phase 168: one time zone for a whole workflow
 
 `src/workflow_zone.rs`, `clock` in `src/workspace_vars.rs`, `upsert_trigger_registration` in `src/studio_triggers.rs`, `transform` in `src/workflow_transform.rs`.

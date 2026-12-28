@@ -95,16 +95,71 @@ function renderMessages() {
   }
 }
 
-async function invoke(payload) {
+// Reads a server-sent-event body, calling `handle(event, data)` for each event.
+async function readEvents(response, handle) {
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+    buffer = buffer.replaceAll('\r\n', '\n')
+    let cut = buffer.indexOf('\n\n')
+    while (cut >= 0) {
+      const block = buffer.slice(0, cut)
+      buffer = buffer.slice(cut + 2)
+      let event = 'message'
+      const data = []
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+      }
+      if (data.length) handle(event, data.join('\n'))
+      cut = buffer.indexOf('\n\n')
+    }
+    if (done) return
+  }
+}
+
+// With `onText`, the answer is asked for as a stream and `onText` is given
+// the text so far each time more of it arrives.
+async function invoke(payload, onText) {
   setStatus('Running published workflow…')
+  const headers = authHeaders()
+  if (onText) headers.Accept = 'text/event-stream'
   const response = await fetch(`/api/run/${encodeURIComponent(slug)}`, {
     method: 'POST',
-    headers: authHeaders(),
+    headers,
     body: JSON.stringify(payload),
   })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    throw new Error(data.message || `Request failed (${response.status})`)
+  let data
+  const streamed = (response.headers.get('content-type') || '').startsWith('text/event-stream')
+  if (onText && response.ok && streamed && response.body) {
+    let text = ''
+    let failure = null
+    await readEvents(response, (event, body) => {
+      let parsed
+      try {
+        parsed = JSON.parse(body)
+      } catch {
+        return
+      }
+      if (event === 'text' && typeof parsed.text === 'string') {
+        text += parsed.text
+        onText(text)
+      } else if (event === 'done') {
+        data = parsed
+      } else if (event === 'error') {
+        failure = parsed.error?.message || 'The run gave no answer'
+      }
+    })
+    if (failure) throw new Error(failure)
+    if (!data) throw new Error('The answer stopped before the run ended')
+  } else {
+    data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error(data.message || `Request failed (${response.status})`)
+    }
   }
   const output = typeof data.output === 'string' ? data.output : JSON.stringify(data.output, null, 2)
   document.getElementById('runner-output').textContent = output
@@ -134,15 +189,26 @@ function setupChat() {
     messages.push({ role: 'user', content: prompt })
     renderMessages()
     document.getElementById('runner-prompt').value = ''
+    // The answer is shown while it is written; what the run stored replaces it at the end.
+    const reply = { role: 'assistant', content: '' }
     try {
       const payload = { prompt, input: prompt, messages }
       if (attachments.length) payload.attachments = attachments.map(item => ({ file_id: item.id }))
-      const { output } = await invoke(payload)
+      const { output } = await invoke(payload, text => {
+        if (!messages.includes(reply)) messages.push(reply)
+        reply.content = text
+        renderMessages()
+      })
       attachments.splice(0, attachments.length)
       renderChips()
-      messages.push({ role: 'assistant', content: output })
+      if (!messages.includes(reply)) messages.push(reply)
+      reply.content = output
       renderMessages()
     } catch (error) {
+      // Text of an answer that did not arrive whole is not kept as one.
+      const at = messages.indexOf(reply)
+      if (at >= 0) messages.splice(at, 1)
+      renderMessages()
       setStatus(error.message, true)
     }
   })

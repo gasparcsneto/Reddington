@@ -169,6 +169,15 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A published workflow and a webhook answer while the model writes (Phase 169)
+- `POST /api/run/{slug}` with `Accept: text/event-stream` answers as server-sent events: `run` when the run is admitted, `text` for each piece of the answer, then `done` (the object a caller without the header reads) or `error`. The `text` events together are the answer as text. Without the header the endpoint answers as before.
+- A webhook trigger takes `response_mode: "stream"` (schema 29, as the other modes): the same events, with `done` carrying the summary a webhook answers with by default. The trigger's history records the run also when the caller hangs up.
+- Text is sent while the model writes it when the workflow ends in one `llm` node, whole words only and redacted as the stored answer is. Any other workflow sends its answer in one piece when the run ends. A stream never says `done` over text the stored answer does not begin with: it ends with `error` (`answer_changed`).
+- A request that is not admitted (unknown slug, wrong key, a full queue, a webhook's wrong secret) is refused as JSON, as before. `Idempotency-Key` works with the stream: a request sent again streams the first run's answer and starts nothing.
+- The hosted page `/app/{slug}` shows a chat answer while it is written.
+- The n8n converter turns `responseMode: "streaming"` into `response_mode: "stream"`.
+- The Studio's trigger editor offers the new mode in **Answer the caller**. No SQLite change.
+
 ### One time zone for a whole workflow (Phase 168)
 - A workflow takes `time_zone`: a zone name such as `America/Sao_Paulo` or a fixed offset such as `-03:00`. Three things follow it, each only where it names no zone of its own: the schedules of the workflow's triggers, `{{$now}}` and `{{$today}}` in any text a step fills in, and the date operations of a `transform` step without `utc_offset`. A workflow without the setting reads the clock in UTC, as before, and is written as before.
 - A schedule takes the zone when the workflow's triggers are registered, and the registered line shows it (`TZ=America/Sao_Paulo 0 9 * * *`). A line that starts with `TZ=` keeps its own zone; `@every` and `interval:` follow no clock and are left alone. A newer revision in another zone moves a registered schedule when the triggers are registered again, as a newer schedule line does.

@@ -34,10 +34,11 @@ class Phase151ContractTests(unittest.TestCase):
         api = read("src/published_apps_api.rs")
         self.assertEqual(api.count("fn completion_stream("), 1)
         self.assertEqual(api.count("token_streams::subscribe_run(run_id)"), 1)
-        self.assertEqual(len(re.findall(r"completion_stream\(\s*store,\s*Wire \{", api)), 2)
+        # Since Phase 169 a third form: the workflow's own endpoint.
+        self.assertEqual(len(re.findall(r"completion_stream\(\s*store,\s*Wire \{", api)), 3)
         wire = api[api.index("impl Wire {"):api.index("fn completion_stream(")]
         # Only chat chunks end with the marker; a response ends with its last event.
-        self.assertIn('self.events.is_none().then(|| Frame {', wire)
+        self.assertIn('matches!(self.form, Form::Chat).then(|| Frame {', wire)
         self.assertIn('data: "[DONE]".into(),', wire)
         # The three ways to end without an answer all go through one place.
         stream = api[api.index("fn completion_stream("):api.index("async fn run_published(")]

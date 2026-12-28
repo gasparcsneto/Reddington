@@ -349,6 +349,26 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of answers sent while they are written (Phase 169)
+- Text is live only for a workflow that ends in one `llm` node. An `agent`,
+  `crew` or `router` node at the end, a node after the model node, an output
+  schema, another output field, or any branch in the workflow: the answer
+  arrives in one piece when the run ends.
+- No step, tool-call or progress events are sent to the caller, only text.
+- With a worker in a separate process the text crosses through the database
+  and arrives in batches, a little later (measured in the smoke, not tuned).
+- A stream ends when the wait ends: 20 seconds without new text and without
+  the run ending give `error` (`run_unfinished`); the run itself goes on.
+- A webhook in stream mode does not read `respond` steps: status, headers
+  and body are those of the stream.
+- The stream is one HTTP/1.1 response of server-sent events. There is no
+  WebSocket form and no resuming a broken stream (`Last-Event-ID` is not
+  read); a caller that lost it reads the run, or sends the request again
+  with its `Idempotency-Key`.
+- Checked against a stand-in model server on this host, with a browser and
+  with Python's HTTP client; not against a real provider, a proxy that
+  buffers responses, or a real n8n export with a streaming webhook.
+
 ### Limits of one time zone for a whole workflow (Phase 168)
 - A step reads the zone of the workflow's newest revision when it runs,
   not the zone of the revision the run started with. A run in flight
