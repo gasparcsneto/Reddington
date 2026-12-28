@@ -110,7 +110,7 @@ def runs(base):
     guarded = chain("p62-guarded", [
         transform("cut", operation="template", output_field="cut", template="{{input.label | upper}} {{input.key | slice: 3}}")])
     save(base, guarded)
-    run = run_to_end(base, "p62-guarded", {"label": "ok", "key": KEY})
+    run = run_to_end(base, "p62-guarded", {"label": "ok", "key": "sk-example"})
     assert run["state"] == "dead_letter", run
     cut = step(run, "cut")
     assert cut["failure"] == "invalid_output: transform output cannot include secret material", cut

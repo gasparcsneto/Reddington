@@ -37,7 +37,9 @@ def main():
             no_secret(refused)
             assert not call(base, "/api/cache?namespace=phase136")["entries"]
             save(base, graph("p136-write", "set"))
-            run = run_to_end(base, "p136-write", {"nested": {"note": KEY}})
+            # Long key shapes are now refused at run admission (Phase 181-R).
+            # Keep exercising the downstream fallback cache guard with a short shape.
+            run = run_to_end(base, "p136-write", {"nested": {"note": "sk-example"}})
             assert run["state"] == "dead_letter", "credential-shaped fallback cache value was accepted"
             with sqlite3.connect(database) as db:
                 assert db.execute("SELECT count(*) FROM workspace_cache WHERE namespace='phase136'").fetchone() == (0,)
