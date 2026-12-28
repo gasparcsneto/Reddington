@@ -988,3 +988,7 @@ A partial replay with a known failed node now checks the original run input, sch
 ### Text expression field operands (Phase 183-R)
 
 - `replace`, `split` and `join` accept bounded exact-string `input.path` arguments with sensitive-name and credential-shape checks. Literal arguments, current-run scope and non-recursive interpolation remain unchanged. No schema or dependency change.
+
+### Signed integer division overflow (Phase 184-R)
+
+- Refuse the signed 64-bit minimum divided by -1 instead of falling back to an approximate floating-point result. Exact representable quotients and ordinary fractional divisions remain supported. No schema or dependency change.
