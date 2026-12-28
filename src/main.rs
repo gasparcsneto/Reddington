@@ -2728,8 +2728,32 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 (Ok(request), None) => {
                     match reddington::workflow_http::dispatch_explained(&request).await {
                         Ok(response) => {
-                            reddington::workflow_http::apply_response(claim.input.clone(), response)
-                                .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))
+                            // A response kept as a file goes into the File
+                            // Vault of the workflow's workspace first.
+                            let kept = match response.saved.clone() {
+                                Some(saved) => {
+                                    let run_id = claim.run_id;
+                                    db(store.clone(), move |s| {
+                                        let view = s.run(run_id)?;
+                                        s.keep_response_file(&view.workflow_id, &request, &saved)
+                                    })
+                                    .await
+                                    .map(Some)
+                                }
+                                None => Ok(None),
+                            };
+                            match kept {
+                                Ok(file) => reddington::workflow_http::apply_kept_response(
+                                    claim.input.clone(),
+                                    response,
+                                    file,
+                                )
+                                .map_err(|error| (Failure::InvalidOutput, Some(error.to_string()))),
+                                Err(error) => Err((
+                                    Failure::InvalidOutput,
+                                    reddington::workflow_http::preparing_reason(&error.0),
+                                )),
+                            }
                         }
                         Err((failure, reason)) => Err((failure, reason.map(str::to_owned))),
                     }

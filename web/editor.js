@@ -2136,6 +2136,9 @@ function fillHttpInspector(node) {
   byId('http-timeout').value = binding.timeout_ms ?? 10000
   byId('http-allow-private').checked = Boolean(binding.allow_private_hosts)
   fillPagination(binding.pagination)
+  byId('http-keep-file').checked = Boolean(binding.response_file)
+  byId('http-keep-name').value = binding.response_file?.filename ?? ''
+  byId('http-response-file').open = Boolean(binding.response_file)
   credentials?.fillInspector('http', binding.credential_profile_id)
 }
 
@@ -2177,6 +2180,13 @@ function storeHttp() {
   if (credential) next.credential_profile_id = credential
   const pagination = readPagination()
   if (pagination) next.pagination = pagination
+  const keepName = byId('http-keep-name').value.trim()
+  if (byId('http-keep-file').checked) {
+    if (pagination) throw new Error('A response kept as a file cannot be asked for page after page. Turn one of the two off.')
+    next.response_file = keepName ? { filename: keepName } : {}
+  } else if (keepName) {
+    throw new Error('A file name is filled in, but "Keep the response as a file" is not ticked. Tick it or clear the name.')
+  }
   if (JSON.stringify(node.http) !== JSON.stringify(next)) ergonomics?.record()
   node.http = next
   bumpSchema(14)

@@ -208,6 +208,25 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of a response kept as a file (Phase 155)
+- Checked against a local server that sends files, not against a real API.
+- A kept file stays in the File Vault after the run: nothing removes it
+  with the run, and the history retention settings do not cover the vault.
+  A workflow that runs on a schedule fills the vault (256 files a
+  workspace) unless files are deleted; the step then fails with the reason.
+- A step whose run is cancelled, or whose worker lost its lease, between
+  storing the file and recording the step leaves the file in the vault
+  with no step that names it. A retried step stores the file again.
+- The response is read whole into the helper's memory and written to a
+  temporary file before it is stored: up to 10 MiB, not a stream, and the
+  bytes are on disk twice for a moment.
+- The File Vault keeps the text it can read from a file (text, CSV, JSON,
+  PDF) in the database, with what reads as a credential blanked out, as it
+  does for an upload. The run itself records no content.
+- The type is what the other side says it is. Nothing checks that a file
+  named `.pdf` is a PDF.
+- cURL's `-o` and `-O` are not imported as a response file.
+
 ### Limits of form bodies in the HTTP node (Phase 154)
 - Checked against a local receiver that reads what arrives, not against a
   real API. Services differ in what they ask of a multipart body (field
