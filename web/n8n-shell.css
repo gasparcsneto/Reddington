@@ -823,3 +823,37 @@ body[data-role="profile"] #canvas-logs-panel {
 .operator-controls summary { cursor: pointer; font-weight: 650; }
 .operator-controls :is(input, select, textarea) { max-width: 100%; min-width: 0; }
 .operator-controls pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.input-catalog-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: .75rem;
+}
+
+.input-catalog-table th,
+.input-catalog-table td {
+  padding: 6px;
+  border-bottom: 1px solid var(--n8n-border);
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.input-catalog-table .expression-pill {
+  display: block;
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.input-catalog-json {
+  margin: 0;
+  padding: 8px;
+  background: var(--n8n-bg);
+  border: 1px solid var(--n8n-border);
+  border-radius: 6px;
+  font-size: .75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
