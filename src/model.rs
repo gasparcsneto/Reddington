@@ -1084,6 +1084,37 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_static_chain_can_be_a_separate_branch() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "copied-chain", "name": "Copied chain",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "entry", "kind": "set", "fields": {"entry": true}},
+                {"id": "alpha", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta", "kind": "wait", "wait_ms": 1},
+                {"id": "alpha-copy", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta-copy", "kind": "wait", "wait_ms": 1}
+            ],
+            "edges": [
+                {"from": "start", "from_port": "main", "to": "entry", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha", "to_port": "main"},
+                {"from": "alpha", "from_port": "main", "to": "beta", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha-copy", "to_port": "main"},
+                {"from": "alpha-copy", "from_port": "main", "to": "beta-copy", "to_port": "main"}
+            ]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut broken = workflow.clone();
+        broken.nodes[4].id = "alpha".into();
+        assert!(broken.validate_manual().is_err());
+        let mut broken = workflow;
+        broken.edges.pop();
+        assert!(broken.validate_manual().is_err());
+    }
+
+    #[test]
     fn rejects_invalid_and_unreachable_edges() {
         let mut workflow = example();
         assert!(workflow.validate().is_ok());

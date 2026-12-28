@@ -3920,8 +3920,10 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault()
     action(duplicateNode)()
   } else if (withCommand && !event.shiftKey && key === 'c' && !String(window.getSelection() ?? '')) {
+    if (state.selection.size > 1) event.preventDefault()
     action(copyNode)()
   } else if (withCommand && !event.shiftKey && key === 'v') {
+    if (groupClipboard) event.preventDefault()
     action(pasteNode)()
   } else if (!withCommand && !event.shiftKey && key === 'd') {
     event.preventDefault()
@@ -4148,8 +4150,8 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Select All Nodes', hint: 'Move all nodes together; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
     { group: 'Actions', title: 'Delete Selected Linear Nodes', hint: 'Remove selected linear chains with confirmation and undo', keywords: ['delete', 'remove', 'selection'], run: action(deleteSelectedLinearNodes) },
     { group: 'Actions', title: 'Duplicate Selected Node', hint: 'A copy on a branch of its own (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
-    { group: 'Actions', title: 'Copy Selected Node', hint: 'Keep the node to paste here or in another workflow (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
-    { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add the copied node after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
+    { group: 'Actions', title: 'Copy Selected Node', hint: 'Copy a node or a connected Set/Wait chain (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
+    { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add a copied node or linear chain after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
     { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
     { group: 'Actions', title: 'Copy Headless CLI Command', hint: 'reddington run --workflow for terminals and CI', keywords: ['cli', 'headless', 'terminal', 'run'], run: () => byId('copy-cli-command')?.click() },
@@ -4309,6 +4311,10 @@ const CANNOT_DEACTIVATE = ['manual', 'trigger', 'condition', 'switch', 'join', '
 // A copy needs one node before it: a root has none, a join has several.
 const CANNOT_COPY = ['manual', 'trigger', 'join', 'mcp_pure']
 const NODE_CLIPBOARD = 'reddington.node-clipboard'
+const GROUP_COPY_KINDS = new Set(['set', 'wait'])
+const MAX_GROUP_COPY = 16
+const MAX_GROUP_COPY_BYTES = 128 * 1024
+let groupClipboard = null
 
 function toggleDeactivated() {
   singleNodeAction()
@@ -4373,17 +4379,20 @@ function duplicateNode() {
 
 // Kept in this browser, so a node can be pasted into another workflow.
 function copyNode() {
+  if (state.selection.size > 1) return copyLinearSelection()
   singleNodeAction()
   const node = selectedNode()
   if (!node) return
   if (CANNOT_COPY.includes(node.kind)) throw new Error('A trigger or a join cannot be copied.')
   storeInspector()
   localStorage.setItem(NODE_CLIPBOARD, JSON.stringify({ schema_version: state.doc.schema_version, node: copyOfNode(node) }))
+  groupClipboard = null
   message(`Copied ${node.id}. Select the node it should follow and paste.`)
 }
 
 function pasteNode() {
   singleNodeAction()
+  if (groupClipboard) return pasteLinearSelection()
   let held = null
   try { held = JSON.parse(localStorage.getItem(NODE_CLIPBOARD) ?? 'null') } catch { held = null }
   if (!held?.node?.kind) throw new Error('Nothing to paste: copy a node first.')
@@ -4392,6 +4401,107 @@ function pasteNode() {
   if (Number.isInteger(held.schema_version)) bumpSchema(held.schema_version)
   addNode(held.node)
   message(`Pasted after ${state.doc.edges.find(edge => edge.to === state.selected)?.from ?? 'the selected node'}.`)
+}
+
+// Only a connected, ordinary, static chain is supported in this first group
+// clipboard. In particular, there is no implicit remapping of node references.
+function copyLinearSelection() {
+  const ids = new Set(state.selection)
+  if (ids.size < 2 || ids.size > MAX_GROUP_COPY || state.doc.schema_version === 2) {
+    throw new Error('Select two to sixteen connected Set fields or Timed wait nodes.')
+  }
+  const chosen = state.doc.nodes.filter(node => ids.has(node.id))
+  if (chosen.length !== ids.size || chosen.some(node => !GROUP_COPY_KINDS.has(node.kind))) {
+    throw new Error('Group copy supports only Set fields and Timed wait nodes.')
+  }
+  const mainEdge = edge => (edge.from_port ?? 'main') === 'main' && (edge.to_port ?? 'main') === 'main'
+  const entries = []
+  const next = new Map()
+  for (const node of chosen) {
+    const ins = state.doc.edges.filter(edge => edge.to === node.id)
+    const outs = state.doc.edges.filter(edge => edge.from === node.id)
+    if (ins.length !== 1 || outs.length > 1 || ![...ins, ...outs].every(mainEdge)) {
+      throw new Error('Group copy needs one ordinary linear chain, not a route or a branch.')
+    }
+    if (!ids.has(ins[0].from)) entries.push(node.id)
+    if (outs.length && ids.has(outs[0].to)) next.set(node.id, outs[0].to)
+  }
+  if (entries.length !== 1) throw new Error('Group copy needs one connected linear chain.')
+  const order = []
+  const visited = new Set()
+  for (let id = entries[0]; id; id = next.get(id)) {
+    if (visited.has(id)) throw new Error('Group copy cannot include a cycle.')
+    visited.add(id)
+    order.push(nodeById(id))
+  }
+  if (order.length !== ids.size) throw new Error('Group copy needs one connected linear chain.')
+  storeInspector()
+  if (order.some(node => node.on_error === 'route_error' || node.repair_on_invalid || node.output_schema || node.agent_id)) {
+    throw new Error('Group copy cannot include error routes, model repair, output schemas or agent bindings.')
+  }
+  const clips = order.map(node => {
+    const config = copyOfNode(node)
+    // Pins are observed data, not static node configuration.
+    delete config.pinned_output
+    delete config.pin_enabled
+    return { id: node.id, config, position: { ...point(node) } }
+  })
+  const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
+  const held = { workspace, schema: state.doc.schema_version, clips }
+  if (new TextEncoder().encode(JSON.stringify(held)).length > MAX_GROUP_COPY_BYTES) {
+    throw new Error('The selected chain exceeds the group clipboard limit of 128 KiB.')
+  }
+  groupClipboard = held
+  message(`Copied ${clips.length} linear nodes without pins. Select one destination node and paste.`)
+}
+
+function pasteLinearSelection() {
+  const held = groupClipboard
+  const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
+  if (held.workspace !== workspace) throw new Error('Copy the group again in this workspace.')
+  if (state.doc.schema_version === 2) throw new Error('This workflow cannot take another node.')
+  const parent = selectedNode()
+  if (!parent || ['condition', 'switch', 'join', 'mcp_pure'].includes(parent.kind) || parent.on_error === 'route_error') {
+    throw new Error('Select one ordinary node with a main output before pasting.')
+  }
+  const count = held.clips.length
+  if (state.doc.nodes.length + count > 100 || state.doc.edges.length + count >= 100) {
+    throw new Error('Pasting this chain would exceed the workflow limit of 100 nodes.')
+  }
+  const xs = held.clips.map(clip => clip.position.x)
+  const ys = held.clips.map(clip => clip.position.y)
+  const minX = Math.min(...xs), maxX = Math.max(...xs)
+  const minY = Math.min(...ys), maxY = Math.max(...ys)
+  if (![minX, maxX, minY, maxY].every(Number.isFinite) || maxX - minX > 1130 || maxY - minY > 722) {
+    throw new Error('The selected chain is too wide or tall to paste while preserving its layout.')
+  }
+  const at = point(parent)
+  const x = clamp(at.x + 24, 8, 1138 - (maxX - minX))
+  const y = clamp(at.y + 130, 8, 730 - (maxY - minY))
+  const used = new Set(state.doc.nodes.map(node => node.id))
+  const copies = held.clips.map(clip => {
+    const stem = `${clip.id}-copy`.slice(0, 56)
+    let id = stem
+    let suffix = 2
+    while (used.has(id)) id = `${stem}-${suffix++}`
+    used.add(id)
+    return { id, ...structuredClone(clip.config), position: {
+      x: Math.round(x + clip.position.x - minX), y: Math.round(y + clip.position.y - minY),
+    } }
+  })
+  storeInspector()
+  ergonomics?.record()
+  bumpSchema(held.schema)
+  state.doc.nodes.push(...copies)
+  let source = parent.id
+  for (const copy of copies) {
+    state.doc.edges.push(edgeFrom(source, copy.id, 'main', 'main'))
+    source = copy.id
+  }
+  selectOnlyId(copies.at(-1).id)
+  markDirty()
+  draw()
+  message(`Pasted ${copies.length} nodes on a new branch. Undo removes the whole group.`)
 }
 
 function addNode(config) {
