@@ -81,6 +81,47 @@ class Phase176Contract(unittest.TestCase):
         self.assertIn("again.disabled = failed === 0", script)
         self.assertIn("byId('replay-failed-runs')?.addEventListener('click', () => runUi(() => replayFailed()))", script)
 
+    def test_the_page_sends_one_call_at_a_time_and_never_again_by_itself(self):
+        script = read("web/trigger-runtime.js")
+        offer = script[script.index("async function replayFailed()"):script.index("async function open()")]
+        # Nothing is asked or sent while a call is on its way.
+        self.assertTrue(offer.startswith("async function replayFailed() {\n    if (replaying) return\n"), offer[:90])
+        self.assertLess(offer.index("if (!window.confirm(asked)) return"), offer.index("replaying = true"))
+        self.assertLess(offer.index("replaying = true\n    renderPanel()"), offer.index("request('/api/runs/replay', { run_ids: runs })"))
+        # Sent once, whatever comes back.
+        self.assertEqual(offer.count("request('/api/runs/replay'"), 1)
+        self.assertEqual(offer.count("replaying = false"), 2)
+        self.assertIn("again.disabled = failed === 0 || replaying", script)
+        self.assertIn("again.textContent = replaying ? 'Replaying…' :", script)
+        # An unclear answer is not read as nothing done: the list is read again and the person is told.
+        caught = offer[offer.index("} catch (error) {"):offer.index("const refused =")]
+        self.assertLess(caught.index("replaying = false"), caught.index("await refresh().catch(() => renderPanel())"))
+        self.assertLess(caught.index("await refresh()"), caught.index("if (REFUSED_WHOLE.includes(error.cause?.error)) throw error"))
+        self.assertIn("some of these runs may have been replayed", caught)
+        self.assertIn("The call was not sent again.", caught)
+        self.assertIn("const REFUSED_WHOLE = ['invalid_input', 'forbidden']", script)
+        self.assertIn("  let replaying = false\n  const state = {", script)
+
+    def test_supervision_is_shown_without_its_sandbox_and_said_so(self):
+        api = read("src/runs_replay_api.rs")
+        tests = api[api.index("#[cfg(test)]"):]
+        for name in ("under_supervision_the_owner_replays_each_run_the_supervised_way",
+                     "under_supervision_nobody_else_replays_and_nothing_is_admitted",
+                     "without_supervision_a_supervised_run_is_refused_alone_and_not_admitted"):
+            self.assertIn(f"async fn {name}()", tests)
+        for who in ('"an editor"', '"an owner who signed out"', '"no session"', '"an owner of another sign-in"',
+                    '"an owner, with no sign-in set up"'):
+            self.assertIn(who, tests)
+        self.assertIn('assert_eq!(runs_held(&store), 2, "{who} had a run admitted");', tests)
+        # The helpers that switch supervision on and sign a member in exist only in tests.
+        self.assertIn("#[cfg(all(test, unix))]\n    pub(crate) fn on_for_tests() -> Config {", read("src/mcp_workflow.rs"))
+        self.assertIn("#[cfg(test)]\npub(crate) mod test_members {", read("src/identity.rs"))
+        limits = read("docs/RELEASE_READINESS.md")
+        self.assertIn("No run of this suite\n  carries out a supervised tool step after such a replay", limits)
+        description = json.loads(read("src/openapi.json"))["paths"]["/api/runs/replay"]["post"]["description"]
+        self.assertIn("The call is not idempotent", description)
+        self.assertIn("refused whole (403) for anyone else", description)
+
     def test_it_is_written_down_and_run_in_ci(self):
         self.assertIn("### Several runs are replayed by one call (Phase 176)", read("CHANGELOG.md"))
         self.assertIn("### Limits of replaying several runs at once (Phase 176)", read("docs/RELEASE_READINESS.md"))

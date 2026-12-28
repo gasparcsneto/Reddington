@@ -183,6 +183,8 @@ Each phase landed as one pull request with its own smoke test in
 - When the Studio has members, the call takes an editor's or the owner's sign-in or API key, like the replay of one run; with MCP supervision on it takes the operator's sign-in, as that replay does.
 - In the Studio, the run history drawer has **Replay failed runs shown**: it replays the failed runs in the list (not the cancelled ones), the oldest 50 at most, after asking once, and says which could not be replayed and why.
 - Nothing remembers a call: sent twice, it replays the runs twice. There is no deleting of runs, and no replay of every run a filter matches beyond those the list shows.
+- The button sends one call at a time: while one is on its way it reads **Replaying…** and takes no second one. The page never sends the call again by itself. When no clear answer comes back (the connection drops, a 5xx, an answer that is not JSON) it does not say "nothing was replayed": it reads the list again and says that some of the runs may have been replayed.
+- Under MCP supervision the call is refused whole for anyone but the signed-in owner, with nothing admitted and no falling back to the plain replay; program tests show it with supervision switched on without a sandbox.
 - The route is in the API description (`replayRuns`). No workflow schema or SQLite change.
 
 ### A wait is ended before its time by a call (Phase 175)
@@ -927,3 +929,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 160-R: fix timing sensitivity in the existing permission-mode smoke and add Python regressions for its polling deadline and terminal failure. No product or schema change.
 
 - Phase 161-R: constrain explicit node references to the present node map, retaining ordinary input paths and legacy standalone templates. No schema/database change.
+
+- Phase 162-R: reject mixed-workspace expression previews and upstream fields; infer the saved workflow's workspace and preserve unsaved previews. No schema/database change.
