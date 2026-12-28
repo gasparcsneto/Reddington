@@ -141,6 +141,21 @@ fn interpolate_knowledge(
     interpolate(template, vars, input)
 }
 
+// Only operator-configured content templates are expressions. Text received
+// from a prior step is data, even if it contains template delimiters.
+fn knowledge_content(
+    binding: &KnowledgeBinding,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+    scoped: &Payload,
+) -> Result<String> {
+    match binding.content_template.as_deref() {
+        Some(template) if template.contains("{{") => interpolate_knowledge(template, vars, scoped),
+        Some(template) => Ok(template.to_owned()),
+        None => Ok(payload_text(input)),
+    }
+}
+
 fn search_output(input: Payload, result: SearchResponse, planned: bool) -> Result<Payload> {
     let mut output = input;
     output.insert("query".into(), Value::String(result.query));
@@ -214,15 +229,7 @@ pub fn planned_knowledge_tx(
                 &vars,
                 &input,
             )?;
-            let template = binding
-                .content_template
-                .clone()
-                .unwrap_or_else(|| payload_text(&input));
-            let content = if template.contains("{{") {
-                interpolate_knowledge(&template, &vars, &input)?
-            } else {
-                template
-            };
+            let content = knowledge_content(binding, &vars, &input, &input)?;
             ingest_preview_output(input, title.trim(), &content, &binding.tags, true)
         }
     }
@@ -269,15 +276,7 @@ impl SqliteStore {
                     &vars,
                     &scoped,
                 )?;
-                let template = binding
-                    .content_template
-                    .clone()
-                    .unwrap_or_else(|| payload_text(&claim.input));
-                let content = if template.contains("{{") {
-                    interpolate_knowledge(&template, &vars, &scoped)?
-                } else {
-                    template
-                };
+                let content = knowledge_content(binding, &vars, &claim.input, &scoped)?;
                 if dry_run {
                     ingest_preview_output(
                         claim.input.clone(),
@@ -358,5 +357,38 @@ pub fn rag_template() -> crate::workflow_resilience::WorkflowTemplate {
         schema_version: 15,
         workflow,
         supporting: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_ingest_content_is_not_a_template() {
+        let mut binding: KnowledgeBinding = serde_json::from_value(json!({
+            "operation": "ingest", "title": "Example"
+        }))
+        .unwrap();
+        let input = Payload::from_iter([
+            ("content".into(), json!("literal {{input.marker}}")),
+            ("marker".into(), json!("hidden")),
+        ]);
+        let vars = BTreeMap::new();
+        assert_eq!(
+            knowledge_content(&binding, &vars, &input, &input).unwrap(),
+            "literal {{input.marker}}"
+        );
+        binding.content_template = Some("configured {{input.marker}} / {{input.content}}".into());
+        assert_eq!(
+            knowledge_content(&binding, &vars, &input, &input).unwrap(),
+            "configured hidden / literal {{input.marker}}"
+        );
+        binding.content_template = None;
+        let fallback = Payload::from_iter([("other".into(), json!("{{input.marker}}"))]);
+        assert_eq!(
+            knowledge_content(&binding, &vars, &fallback, &input).unwrap(),
+            serde_json::to_string(&fallback).unwrap()
+        );
     }
 }
