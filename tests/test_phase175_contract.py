@@ -38,6 +38,29 @@ class Phase175Contract(unittest.TestCase):
         self.assertIn("Err(Error::Conflict(", call)
         self.assertIn("return Err(Error::NotFound);", call)
 
+    def test_the_waits_own_time_comes_before_a_call(self):
+        wait = read("src/workflow_wait.rs")
+        due = wait[wait.index("pub(crate) fn resume_due("):wait.index("pub(crate) fn cancel_pending(")]
+        call = wait[wait.index("pub fn resume_wait("):]
+        # The time takes the wait from `wake_ms` on; the call is taken only before it.
+        self.assertIn("t.wake_ms<=?1", due)
+        refusal = "if now >= wake_ms {\n            return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));\n        }"
+        self.assertIn(refusal, call)
+        # Refused before anything is written: the body is not built, no row is changed.
+        for later in ('"resumed".into(),', "SET state='resumed'", "INSERT INTO events", "finish_step(&tx, run, node, &output, now)?;"):
+            self.assertLess(call.index(refusal), call.index(later))
+        self.assertLess(call.index("FROM workflow_wait_timers t"), call.index(refusal))
+        self.assertIn(
+            "\"this wait's time has come: it carries on by itself, and a call no longer ends it\";",
+            wait[wait.index("const WAIT_TIME_HAS_COME"):][:200],
+        )
+        operation = json.loads(read("src/openapi.json"))["paths"]["/api/runs/{id}/waits/{node_id}/resume"]["post"]
+        self.assertIn("only while the server's clock is before that time (`wake_ms` of the step)", operation["description"])
+        self.assertIn("the wait's time has come", operation["responses"]["409"]["description"])
+        self.assertIn("**The wait's time comes first.**", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
+        self.assertIn("a_call_after_the_waits_time_is_refused_while_no_worker_runs(binary, tmp)", read("tests/studio_phase175_wait_resume_smoke.py"))
+        self.assertIn("fn a_call_at_or_after_the_waits_time_is_refused_and_the_time_ends_it()", read("tests/durable.rs"))
+
     def test_what_the_call_sent_is_kept_without_secrets_and_named_resumed(self):
         call = read("src/workflow_wait.rs")
         call = call[call.index("pub fn resume_wait("):]

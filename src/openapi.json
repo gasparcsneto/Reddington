@@ -567,7 +567,7 @@
           }
         ],
         "summary": "End a wait before its time",
-        "description": "A wait step that is waiting carries on now instead of when its time comes. It hands on what it was given and, beside it, `resumed`: that a call ended the wait, when, and the body of this call. Editor or owner.",
+        "description": "A wait step that is waiting carries on now instead of when its time comes. It hands on what it was given and, beside it, `resumed`: that a call ended the wait, when, and the body of this call. The wait's own time comes first: the call is taken only while the server's clock is before that time (`wake_ms` of the step). From that instant on the answer is 409 and nothing changes, also when no worker has ended the wait yet; the wait then ends by its time, without `resumed`. Editor or owner.",
         "parameters": [
           {
             "name": "id",
@@ -619,7 +619,7 @@
             }
           },
           "409": {
-            "description": "The step is not waiting, or its run is not running: nothing changed. A second call for the same wait ends here.",
+            "description": "The step is not waiting, its run is not running, or the wait's time has come (the server's clock is at or past the step's `wake_ms`): nothing changed, and no body is handed on. A second call for the same wait ends here.",
             "content": {
               "application/json": {
                 "schema": {

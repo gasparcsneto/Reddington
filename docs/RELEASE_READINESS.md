@@ -365,6 +365,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   at most 64 KiB and a key-shaped text in it is blanked first; anything
   else in it is kept as sent. Its headers, query and method are not kept.
 - An input that already has a field called `resumed` has it replaced.
+- A call is taken only before the wait's time, by the server's clock at
+  the moment the call is handled. A call sent in time that is handled at
+  or after that time is refused (409), and its body is not kept anywhere:
+  the caller has to see the answer to know. While no worker is running, a
+  wait whose time has come can be ended by nothing, a call included; it
+  ends when a worker runs again.
 - While a run waits on a person in another branch (`waiting_human`), a
   wait in it is not ended by a call: the answer is 409 until the form is
   answered. The wait's own time does not end it in that state either.

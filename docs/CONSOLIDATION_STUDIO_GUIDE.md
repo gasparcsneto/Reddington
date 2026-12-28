@@ -873,12 +873,15 @@ so a later step reads `{{input.resumed.body.amount}}`, and a `condition` on `["r
 | --- | --- |
 | the step is a wait and is sleeping, in a run that is running | 200, the run; event `step.wait_resumed` |
 | the step is not a wait, is not reached yet, has ended (by its time or by an earlier call), or the run is cancelled, over, or waiting on a person in another branch | 409, nothing changes |
+| the wait's time has come (the server's clock is at or past the step's `wake_ms`), also when no worker has ended the wait yet | 409, nothing changes; the wait ends by its time, without `resumed` |
 | no run with that number | 404 |
 | the body is not JSON, or the step id is not an id | 400, the wait goes on waiting |
 | the body is larger than 64 KiB | 413 |
 | members are set up and the caller is not signed in / is a viewer | 401 / 403 |
 
 Of several calls at the same moment exactly one is taken; the others answer 409. The check and the change are one transaction, the same conditions under which the wait's own time lets it go on, so the step that follows runs once.
+
+**The wait's time comes first.** The worker ends a wait whose time has come the next time it looks (`wake_ms <= now`), which may be late: the worker is busy, or stopped. A call does not use that gap. It is taken while `now < wake_ms` and refused from `wake_ms` on, so at no instant can both the call and the time end the same wait, and a call that arrives after the time cannot put its body into a run whose wait was over by the clock. The run then goes on as any wait that ended by its time: event `step.wait_elapsed`, no `resumed`.
 
 In the Studio, each step under **Sleeping steps** in the run panel has **Resume now**, which makes this call with an empty object.
 
