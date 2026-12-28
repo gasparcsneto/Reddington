@@ -36,7 +36,7 @@ function clickId(id) {
   byId(id)?.click()
 }
 
-export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, views, commit, message, runUpTo } = {}) {
+export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, views, commit, message, runUpTo, closeMapper } = {}) {
   // Runs the selected node and what leads to it, and nothing after it.
   const runSelected = () => {
     const node = getSelected?.()
@@ -113,6 +113,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     if (!inspector) return
     inspector.hidden = false
     inspector.dataset.open = 'true'
+    closeMapper?.()
     clearExpressionPreview()
     clearInputDrag()
     lastField = null
@@ -133,6 +134,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       return false
     }
     inspector.dataset.open = 'false'
+    closeMapper?.()
     clearExpressionPreview()
     clearInputDrag()
     lastField = null
