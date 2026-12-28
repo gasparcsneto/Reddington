@@ -1066,3 +1066,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 214-R: package inspection considers an identically named model provider available only if enabled and matching the required tier and location. Otherwise import requires an explicit enabled-provider mapping; compatible suggestions and explicit overrides are retained. No schema or dependency change.
 
 - Phase 215-R: package validation requires every provider reference found by the existing export/remap walker to have a declared requirement, and rejects missing IDs, duplicate IDs and a non-array provider manifest before inspection or writes. No schema, dependency or service change.
+
+- Phase 216-R: extend package manifest coverage and unique requirement IDs to credentials and MCP connectors, using the same export/remap reference walker as the provider check. Missing or malformed declarations are refused before inspect/import, including dry run. No change to explicit resource mapping, runtime authorization, schema or dependencies.
