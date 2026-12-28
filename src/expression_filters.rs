@@ -721,6 +721,12 @@ pub fn apply_with(
                     Some(number)
                 }
                 Argument::ScalarInput(path) if current.name == "if_equal" => {
+                    if path
+                        .split('.')
+                        .any(crate::workspace_vars::looks_like_secret_key)
+                    {
+                        return None;
+                    }
                     let value = lookup(path)?;
                     (!value.is_array() && !value.is_object()).then_some(value)
                 }
@@ -857,6 +863,10 @@ mod tests {
             })
             .is_none()
         );
+        let (_, sensitive) = split("input.a | if_equal: input.auth.password, 'yes', 'no'")
+            .unwrap()
+            .unwrap();
+        assert!(apply_with(json!(1), &sensitive, |_| Some(json!(1))).is_none());
         assert_eq!(
             run(json!("input.b"), "if_equal: 'input.b', 'yes', 'no'"),
             Some(json!("yes"))
