@@ -31,35 +31,79 @@ pub fn assemble_prompt(
     input: &Payload,
     skill_markdown: Option<&str>,
 ) -> Result<String> {
+    assemble_prompt_with(node, input, skill_markdown, |text| Ok(text.to_owned()))
+}
+
+fn assemble_prompt_with(
+    node: &Node,
+    input: &Payload,
+    skill_markdown: Option<&str>,
+    mut render: impl FnMut(&str) -> Result<String>,
+) -> Result<String> {
     let binding = node
         .model
         .as_ref()
         .ok_or_else(|| Error::Invalid("LLM node is missing a model binding".into()))?;
     let mut parts = Vec::new();
     if let Some(markdown) = skill_markdown.filter(|text| !text.trim().is_empty()) {
-        parts.push(format!("Skill instructions:\n{markdown}"));
+        parts.push((format!("Skill instructions:\n{markdown}"), true));
     }
     if let Some(prompt) = &binding.prompt {
-        parts.push(prompt.clone());
+        parts.push((prompt.clone(), true));
     }
     if let Some(path) = &binding.prompt_path {
         let value = payload_at_path(input, path)
             .ok_or_else(|| Error::Invalid("prompt path is missing from the step input".into()))?;
-        parts.push(match value {
-            Value::String(text) => text.clone(),
-            other => other.to_string(),
-        });
+        parts.push((
+            match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            },
+            false,
+        ));
     }
-    let prompt = parts.join("\n\n");
+    let prompt = parts
+        .iter()
+        .map(|(text, _)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     if prompt.trim().is_empty() || prompt.len() > 8_192 {
         return Err(Error::Invalid(
             "assembled model prompt is empty or too large".into(),
         ));
     }
-    Ok(prompt)
+    let rendered = parts
+        .into_iter()
+        .map(
+            |(text, configured)| {
+                if configured { render(&text) } else { Ok(text) }
+            },
+        )
+        .collect::<Result<Vec<_>>>()?
+        .join("\n\n");
+    Ok(rendered)
 }
 
 pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<DispatchRequest> {
+    prepare_with(store, node, input, None)
+}
+
+/// Prepare a claimed model step without treating received data as a template.
+pub fn prepare_run(
+    store: &SqliteStore,
+    node: &Node,
+    input: &Payload,
+    run_id: i64,
+) -> Result<DispatchRequest> {
+    prepare_with(store, node, input, Some(run_id))
+}
+
+fn prepare_with(
+    store: &SqliteStore,
+    node: &Node,
+    input: &Payload,
+    run_id: Option<i64>,
+) -> Result<DispatchRequest> {
     if node.kind != NodeKind::Llm {
         return Err(Error::Invalid("expected an LLM node".into()));
     }
@@ -69,15 +113,25 @@ pub fn prepare(store: &SqliteStore, node: &Node, input: &Payload) -> Result<Disp
         .ok_or_else(|| Error::Invalid("LLM node is missing a model binding".into()))?;
     binding.validate()?;
     let skill_markdown = published_skill(store, binding.skill_id.as_deref())?;
-    let prompt = assemble_prompt(node, input, skill_markdown.as_deref())?;
-    request_for(
+    let prompt = match run_id {
+        Some(run_id) => assemble_prompt_with(node, input, skill_markdown.as_deref(), |text| {
+            store.interpolate_run_text(run_id, text, input)
+        })?,
+        None => assemble_prompt(node, input, skill_markdown.as_deref())?,
+    };
+    let request = request_for(
         store,
         &binding.provider_id,
         binding.model_id.clone(),
         skill_markdown,
         prompt,
         input,
-    )
+    )?;
+    // The former whole-request interpolation imposed this additional limit.
+    if run_id.is_some() && request.prompt.len() > 16_384 {
+        return Err(Error::Invalid("assembled model prompt is too large".into()));
+    }
+    Ok(request)
 }
 
 /// A request for a prompt a node put together while running: a crew member's
@@ -557,6 +611,19 @@ mod tests {
         assert!(prompt.contains("Summarize."));
         assert!(prompt.contains("hello world"));
         assert!(!prompt.contains("sk-"));
+
+        let input = json!({"text":"{{input.marker}}", "marker":"private"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let prompt = assemble_prompt_with(&node, &input, Some("{{input.marker}}"), |text| {
+            crate::workspace_vars::interpolate(text, &Default::default(), &input)
+        })
+        .unwrap();
+        assert_eq!(
+            prompt,
+            "Skill instructions:\nprivate\n\nSummarize.\n\n{{input.marker}}"
+        );
     }
 
     #[tokio::test]
