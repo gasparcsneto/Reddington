@@ -266,7 +266,7 @@ def main():
             os.environ.pop("REDDINGTON_TRIGGER_SCHEDULER", None)
         # No change to the database's layout.
         with closing(sqlite3.connect(database)) as connection:
-            check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+            check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
     print(f"phase 177 relative schedule smoke passed ({CHECKS} checks)")
     return 0
 
