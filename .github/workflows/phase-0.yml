@@ -366,4 +366,5 @@ jobs:
           python3 tests/studio_phase175_bounded_name_find_smoke.py
           python3 tests/studio_phase176_bounded_content_search_smoke.py
           python3 tests/studio_phase177_chat_origin_smoke.py
+          python3 tests/studio_phase178_message_search_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
