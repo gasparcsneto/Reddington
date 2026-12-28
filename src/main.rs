@@ -1,4 +1,5 @@
 mod access_api;
+mod admin_cli;
 mod agent_profiles_api;
 mod agent_runtime;
 mod channel_gateways_api;
@@ -3689,11 +3690,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     let path = database_path();
     let mut headless = None;
+    let mut admin = None;
     let worker_only = match arguments.as_slice() {
         [] => false,
         [command] if command == "worker" => true,
         [command, rest @ ..] if command == "run" => {
             headless = Some(run_cli::parse(rest).unwrap_or_else(|error| run_cli::abort(&error)));
+            false
+        }
+        [command, rest @ ..] if ["export", "import", "audit"].contains(&command.as_str()) => {
+            admin = Some((
+                command.clone(),
+                admin_cli::parse(command, rest)
+                    .unwrap_or_else(|error| admin_cli::abort(command, &error)),
+            ));
             false
         }
         [command, id, role, flag] if command == "auth-entry" && flag == "--write" => {
@@ -3769,7 +3779,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string(&report)?);
             return Ok(());
         }
-        _ => return Err("usage: reddington [worker|run --workflow FILE_OR_ID|backup PATH|verify-backup PATH|hermes-handshake request|response]".into()),
+        _ => return Err("usage: reddington [worker|run --workflow FILE_OR_ID|export WORKFLOW_ID|import FILE...|audit|backup PATH|verify-backup PATH|hermes-handshake request|response]".into()),
     };
     let address: SocketAddr = std::env::var("REDDINGTON_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:3217".into())
@@ -3802,6 +3812,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // pass for the one whose leases are still to be given up.
     let boot = now_ms() & 0xff_ffff;
     let worker_id = format!("local-{}-{boot:06x}", std::process::id());
+    if let Some((name, command)) = admin {
+        let code = admin_cli::execute(&mut database, command)
+            .unwrap_or_else(|error| admin_cli::fail(&name, &error));
+        std::process::exit(code);
+    }
     if let Some(options) = headless {
         // The instance's ceilings hold for a headless run as they do for the server.
         reddington::ops_guard::configure()?;

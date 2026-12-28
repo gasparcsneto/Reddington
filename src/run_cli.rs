@@ -48,7 +48,7 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, Error> {
+pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>, Error> {
     let file = std::fs::File::open(path)
         .map_err(|error| invalid(format!("cannot read {}: {error}", path.display())))?;
     let mut bytes = Vec::new();

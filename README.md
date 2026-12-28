@@ -69,6 +69,18 @@ cargo run --locked -- run --workflow summarise-docs --attach report.pdf --attach
 
 `--workflow` takes a workflow JSON file (a bare document, a `{"workflow": ...}` publication, or a Studio **Export JSON** bundle) or the id of a stored workflow. A file is published as a new revision only when it differs from the stored one. The final run view is printed as JSON. Exit codes: `0` succeeded, `1` failed / dead-letter / cancelled, `2` timed out and cancelled, `3` paused for human input, `64` invalid invocation. Secrets are never accepted as flags; nodes keep resolving `api_key_env` names from the environment. The toolbar **Copy CLI** button copies the command for the open workflow.
 
+### Workflows as files, and the audit log, from a shell
+
+```sh
+reddington export daily-report > daily-report.json        # one workflow, the Studio's Export JSON bundle
+reddington export --all --out workflows/                   # one file per workflow (add --workspace ID for one workspace)
+reddington import workflows/*.json --workspace lab         # new workflows; an id that is taken gets another
+reddington import workflows/*.json --replace               # next revision of the workflow with that id; unchanged files write nothing
+reddington audit --entity workflow --limit 20 --format csv # the workspace audit log
+```
+
+They open the same SQLite file as the Studio (`REDDINGTON_DB`), with or without a server running. See `docs/CONSOLIDATION_STUDIO_GUIDE.md` ("Phase 161").
+
 | Variable | Purpose |
 |---|---|
 | `REDDINGTON_ADDR` | Bind address. Loopback unless `REDDINGTON_CONTAINER=1`. |
