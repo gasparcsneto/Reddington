@@ -106,7 +106,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Chat model providers (21 native) | Partial | `src/model_providers.rs` | llama.cpp, any OpenAI-compatible endpoint, ACP; no native Anthropic, Gemini, Bedrock, Vertex |
 | Vendor action nodes (image, audio, files) | Missing | — | |
 | Memory sub-nodes (window, Postgres, Redis, others) | Partial | `src/agent_memory.rs`, `src/studio_chat.rs` | SQLite only |
-| Vector stores, embeddings, retrievers, reranker | Partial | `src/workspace_knowledge.rs`, `src/memory_embeddings.rs` | Knowledge base is BM25 text search; one local embedding model serves private profile notes only |
+| Vector stores, embeddings, retrievers, reranker | Partial | `src/workspace_knowledge.rs`, `src/memory_embeddings.rs` | Knowledge base is BM25 text search; one local embedding model serves private profile notes only; Phase 159-R preserves received document content literally unless a content template is explicitly configured (`src/workflow_knowledge.rs`) |
 | Agent tool sub-nodes | Partial | `src/agent_tools.rs` | Native allow-listed tools plus MCP; Phase 96 adds bounded arithmetic `calculator` (`src/agent_calculator.rs`), also for linked workflow chat; Phase 97 imports the enabled Calculator attachment as an allow-listed native agent tool (`src/n8n_convert_ai.rs`); Phase 133 adds bounded literal search within one text file; no workflow-as-tool, general web search or automatic sub-agent delegation |
 | Tool approval and send-and-wait through chat apps | Partial | `src/approvals_inbox.rs` | In-app Approvals Inbox per node; nothing over Slack, Telegram or e-mail |
 | Guardrails node | Partial | `src/workflow_guardrail.rs` | PII, secrets, keywords, custom regex; no jailbreak, NSFW or topical checks |
