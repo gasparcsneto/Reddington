@@ -174,11 +174,13 @@ def stopping(base):
     # A message that would carry a key is replaced before it is stored.
     leaking = transform("stop", operation="stop_error", template="bad credential {{input.credential}}")
     save(base, chain("p60-stop-leak", [leaking]))
-    leaked = run_to_end(base, "p60-stop-leak", {"credential": KEY})
-    # (The run keeps the input it was given; what is checked is the failure text.)
+    # A short secret-shaped fixture reaches the downstream guard; long
+    # provider-key shapes are refused at admission (Phase 181-R).
+    short = "sk-example"
+    leaked = run_to_end(base, "p60-stop-leak", {"credential": short})
     assert leaked["state"] == "dead_letter", leaked
     assert step(leaked, "stop")["failure"] == "invalid_output: transform output cannot include secret material"
-    assert all(KEY not in item["error_message"] for item in call(base, "/api/dlq?status=open")["entries"])
+    assert all(short not in item["error_message"] for item in call(base, "/api/dlq?status=open")["entries"])
     # A key typed into the message is refused when the workflow is saved.
     save(base, chain("p60-stop-key", [transform("stop", operation="stop_error", template=f"key {KEY}")]), status=400)
     return run
