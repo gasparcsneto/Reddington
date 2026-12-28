@@ -276,6 +276,40 @@ fn read_skill(row: &Row<'_>) -> rusqlite::Result<StudioSkill> {
 
 const SELECT: &str = "SELECT id,name,description,prompt_template,tags,preferred_model_class,allowed_tool_ids,enabled,updated_ms FROM studio_skills";
 
+/// Changes skill content on an existing write transaction. A rollback or
+/// recorded edit preserves activation at write time, including other workers.
+pub(crate) fn update_skill_on(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    update: SkillUpdate,
+    preserve_enabled: bool,
+    now: i64,
+) -> Result<StudioSkill> {
+    if !valid_id(id) {
+        return Err(Error::Invalid("invalid skill id".into()));
+    }
+    update.validate()?;
+    let changed = tx.execute(
+        "UPDATE studio_skills SET name=?2,description=?3,prompt_template=?4,tags=?5,preferred_model_class=?6,allowed_tool_ids=?7,enabled=CASE WHEN ?10 THEN enabled ELSE ?8 END,updated_ms=?9 WHERE id=?1",
+        params![
+            id,
+            update.name,
+            update.description,
+            update.prompt_template,
+            encode_list(&update.tags)?,
+            update.preferred_model_class.as_str(),
+            encode_list(&update.allowed_tool_ids)?,
+            i64::from(update.enabled),
+            now,
+            preserve_enabled
+        ],
+    )?;
+    if changed != 1 {
+        return Err(Error::NotFound);
+    }
+    Ok(tx.query_row(&format!("{SELECT} WHERE id=?1"), [id], read_skill)?)
+}
+
 impl SqliteStore {
     pub fn list_studio_skills(&self, query: &SkillQuery) -> Result<Vec<StudioSkill>> {
         let mut statement = self
@@ -416,25 +450,7 @@ impl SqliteStore {
         }
         update.validate()?;
         let tx = self.write()?;
-        let changed = tx.execute(
-            "UPDATE studio_skills SET name=?2,description=?3,prompt_template=?4,tags=?5,preferred_model_class=?6,allowed_tool_ids=?7,enabled=CASE WHEN ?10 THEN enabled ELSE ?8 END,updated_ms=?9 WHERE id=?1",
-            params![
-                id,
-                update.name,
-                update.description,
-                update.prompt_template,
-                encode_list(&update.tags)?,
-                update.preferred_model_class.as_str(),
-                encode_list(&update.allowed_tool_ids)?,
-                i64::from(update.enabled),
-                now,
-                editor_author.is_some()
-            ],
-        )?;
-        if changed != 1 {
-            return Err(Error::NotFound);
-        }
-        let skill = tx.query_row(&format!("{SELECT} WHERE id=?1"), [id], read_skill)?;
+        let skill = update_skill_on(&tx, id, update, editor_author.is_some(), now)?;
         if let Some(author) = editor_author {
             crate::agent_memory::insert_skill_version(&tx, &skill, author, Some("edited"), now)?;
         }
