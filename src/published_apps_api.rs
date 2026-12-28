@@ -2,6 +2,7 @@
 use crate::identity::{self, Access};
 use crate::token_streams::{self, RunToken};
 use crate::{ApiResult, Store, db, now_ms};
+use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -43,6 +44,7 @@ pub fn public_routes() -> Router<Store> {
             "/api/run/{slug}",
             post(run_published).layer(DefaultBodyLimit::max(64 * 1024)),
         )
+        .route("/api/run/{slug}/with-files", post(run_with_files))
         .route(
             "/v1/chat/completions",
             post(chat_completions).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -900,6 +902,138 @@ async fn run_published(
                 (StatusCode::ACCEPTED, body).into_response()
             };
             mark_replayed(response, replayed)
+        }
+        Err(error) => crate::ApiError::from(error).into_response(),
+    }
+}
+
+/// A chat publication with a configured bearer is the only public caller
+/// able to bring new files. Re-check the same publication under the store
+/// lock after buffering, before any file is written.
+async fn run_with_files(
+    State(store): State<Store>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    use reddington::published_apps::{APP_FILE_BODY_BYTES, app_file_payload};
+    use reddington::webhook_files::Room;
+    let app = match db(store.clone(), {
+        let slug = slug.clone();
+        move |store| store.enabled_published_app_by_slug(&slug)
+    })
+    .await
+    {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    let authorization = authorization_header(&headers).map(str::to_owned);
+    if !app.auth_required || authorize_published_app(&app, authorization.as_deref()).is_err() {
+        return unauthorized();
+    }
+    if app.mode != "chat" || headers.contains_key(reddington::published_apps::IDEMPOTENCY_HEADER) {
+        return crate::ApiError::from(Error::Invalid(
+            "attachments require a chat publication and do not support Idempotency-Key".into(),
+        ))
+        .into_response();
+    }
+    let Some(room) = Room::take(ops_guard::limits().webhook_files_at_once) else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, "1")],
+            Json(json!({"error":"busy","message":"Too many calls with files; try again"})),
+        )
+            .into_response();
+    };
+    let bytes =
+        match tokio::time::timeout(RUN_TIMEOUT, axum::body::to_bytes(body, APP_FILE_BODY_BYTES))
+            .await
+        {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
+        };
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let (mut payload, files) = match app_file_payload(content_type, &bytes) {
+        Ok(parsed) => parsed,
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    };
+    drop(bytes);
+    let started = now_ms();
+    let admitted = db(store.clone(), move |store| {
+        let _room = room;
+        let current = store.enabled_published_app_by_slug(&slug)?;
+        if current.id != app.id
+            || current.created_at != app.created_at
+            || current.workflow_id != app.workflow_id
+            || current.workspace_id != app.workspace_id
+            || !current.auth_required
+            || current.auth_env_var != app.auth_env_var
+            || current.mode != "chat"
+        {
+            return Err(Error::Forbidden);
+        }
+        authorize_published_app(&current, authorization.as_deref())?;
+        let _ = store.published_revision(&current)?;
+        // The receipt's historical "webhook" tag means a file held for
+        // incoming run input. This call does not change the trigger source.
+        let (refs, kept) = store.keep_webhook_files(
+            &current.workflow_id,
+            &current.workspace_id,
+            Default::default(),
+            files,
+        )?;
+        if let Value::Object(refs) = refs {
+            payload.extend(refs);
+        }
+        // On a submission error the receipts deliberately remain: the
+        // source write can fail *after* the run was queued. Recovery checks
+        // whether a run actually holds each file before deleting it.
+        let admission = store.submit_published_request(&current, payload, now_ms(), "app", None)?;
+        // If releasing fails, recovery will find the admitted run. Do not
+        // report a failed admission after its effects are already queued.
+        let _ = store.release_file_receipts(&kept.file_ids);
+        Ok((current, admission.run_id))
+    })
+    .await;
+    let (app, run_id) = match admitted {
+        Ok(value) => value,
+        Err(error) => return error.into_response(),
+    };
+    if wants_event_stream(&headers) {
+        return completion_stream(
+            store,
+            Wire {
+                app,
+                run_id,
+                started,
+                form: Form::Run,
+            },
+        );
+    }
+    match finish_app(store, app.slug, run_id).await {
+        Ok((updated, run)) => {
+            let finished = terminal_state(&run.state);
+            let body = Json(RunAppResponse {
+                ok: run.state == "succeeded",
+                slug: updated.slug,
+                run_id: run.id,
+                status: run.state.clone(),
+                output: if finished {
+                    run_output_value(&run)
+                } else {
+                    Value::Null
+                },
+                duration_ms: duration_ms(&run, started),
+            });
+            if finished {
+                body.into_response()
+            } else {
+                (StatusCode::ACCEPTED, body).into_response()
+            }
         }
         Err(error) => crate::ApiError::from(error).into_response(),
     }
