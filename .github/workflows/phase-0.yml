@@ -224,6 +224,7 @@ jobs:
           python3 tests/studio_phase131_session_alias_smoke.py
           python3 tests/studio_phase133_file_search_smoke.py
           python3 tests/studio_phase134_literal_patch_smoke.py
+          python3 tests/studio_phase135_cache_single_pass_smoke.py
           python3 tests/studio_phase57_list_operations_smoke.py
           python3 tests/studio_phase58_plain_words_smoke.py
           python3 tests/studio_phase59_dates_hash_lists_smoke.py

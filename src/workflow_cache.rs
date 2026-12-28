@@ -4,7 +4,7 @@ use crate::model_providers::contains_secret_material;
 use crate::ports::{ExecutionQueue, Failure, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::resolve_workspace_id;
-use crate::workspace_vars::interpolate;
+use crate::workspace_vars::interpolate_with;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -287,40 +287,23 @@ fn interpolate_cache(
     if template.len() > MAX_TEMPLATE {
         return Err(Error::Invalid("cache template exceeds 4 KiB".into()));
     }
-    let mut rewritten = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        rewritten.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        if let Some(end) = after.find("}}") {
-            let raw = after[..end].trim();
-            // A token with functions is left for the template renderer.
-            if let Some(path) = raw.strip_prefix("trigger.").filter(|_| !raw.contains('|')) {
-                let replacement = payload_lookup(input, &format!("trigger.{path}"))
-                    .or_else(|| payload_lookup(input, &format!("webhook.{path}")))
-                    .or_else(|| payload_lookup(input, path))
-                    .or_else(|| {
-                        path.strip_prefix("body.").and_then(|body| {
-                            payload_lookup(input, body).or_else(|| input.get(body))
-                        })
+    // Resolve cache-specific trigger aliases in the same pass as ordinary
+    // tokens; returned data must never be scanned for another expression.
+    interpolate_with(template, vars, input, |raw| {
+        let path = raw.strip_prefix("trigger.").filter(|_| !raw.contains('|'))?;
+        Some(
+            payload_lookup(input, &format!("trigger.{path}"))
+                .or_else(|| payload_lookup(input, &format!("webhook.{path}")))
+                .or_else(|| payload_lookup(input, path))
+                .or_else(|| {
+                    path.strip_prefix("body.").and_then(|body| {
+                        payload_lookup(input, body).or_else(|| input.get(body))
                     })
-                    .map(stringify)
-                    .unwrap_or_default();
-                rewritten.push_str(&replacement);
-            } else {
-                rewritten.push_str("{{");
-                rewritten.push_str(raw);
-                rewritten.push_str("}}");
-            }
-            rest = &after[end + 2..];
-        } else {
-            rewritten.push_str(&rest[start..]);
-            rest = "";
-            break;
-        }
-    }
-    rewritten.push_str(rest);
-    interpolate(&rewritten, vars, input)
+                })
+                .map(stringify)
+                .unwrap_or_default(),
+        )
+    })
 }
 
 fn parse_cached_value(text: &str) -> Value {
@@ -944,5 +927,22 @@ mod tests {
         let vars = BTreeMap::new();
         let rendered = interpolate_cache("{{trigger.body.topic}}", &vars, &input).unwrap();
         assert_eq!(rendered, "billing");
+    }
+
+    #[test]
+    fn cache_trigger_data_is_never_interpreted_as_a_second_template() {
+        let input = Payload::from_iter([
+            ("webhook".into(), json!({"body":{"topic":"{{input.marker}}"}})),
+            ("marker".into(), json!("actual")),
+        ]);
+        let vars = BTreeMap::new();
+        assert_eq!(
+            interpolate_cache("{{trigger.body.topic}}/{{input.marker}}", &vars, &input).unwrap(),
+            "{{input.marker}}/actual"
+        );
+        assert_eq!(
+            interpolate_cache("{{input.marker | upper}}", &vars, &input).unwrap(),
+            "ACTUAL"
+        );
     }
 }
