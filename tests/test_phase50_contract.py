@@ -88,8 +88,9 @@ class Phase50ContractTests(unittest.TestCase):
         table = guard[guard.index("pub const VARIABLES"):]
         table = table[:table.index("];")]
         variables = [line.split('"')[1] for line in table.splitlines() if line.strip().startswith('("REDDINGTON_')]
-        # 16 until Phase 100, which added REDDINGTON_RETAIN_RUN_DAYS.
-        self.assertEqual(len(variables), 20)
+        # 16 until Phase 100, which added REDDINGTON_RETAIN_RUN_DAYS; 20 until
+        # Phase 169, which added REDDINGTON_STREAM_READER_WAIT_SECS.
+        self.assertEqual(len(variables), 21)
         for variable in variables:
             self.assertIn(f"`{variable}`", doc, variable)
             self.assertIn(variable, env, variable)

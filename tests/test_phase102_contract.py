@@ -40,7 +40,7 @@ class Phase102ContractTests(unittest.TestCase):
         ok = stream[stream.index("match live.finish(&run_output_text(&run)) {"):stream.index("Err(Changed) => vec![")]
         changed = stream[stream.index("Err(Changed) => vec!["):stream.index("(Ok(run), Ok(_)) => {")]
         self.assertEqual(stream.count("wire.stop("), 1)
-        self.assertIn("Ok(rest) => wire.stop(&rest, sent_live, &spent),", ok)
+        self.assertIn("Ok(rest) => wire.stop(&run, &rest, sent_live, &spent),", ok)
         self.assertIn('"answer_changed",', changed)
         self.assertIn("wire.failure(", changed)
         wire = route[route.index("impl Wire {"):route.index("fn completion_stream(")]
@@ -69,8 +69,9 @@ class Phase102ContractTests(unittest.TestCase):
 
     def test_a_caller_who_hangs_up_is_still_counted_and_the_listener_is_released(self):
         route = read("src/published_apps_api.rs")
-        stream = route[route.index("fn completion_stream("):route.index("async fn run_published(")]
-        self.assertIn("None => wait_for_run(store.clone(), run_id).await,", stream)
+        # Since Phase 169 the loop that follows a run is `follow_answer`, shared with webhooks.
+        stream = route[route.index("pub(crate) async fn follow_answer("):route.index("async fn run_published(")]
+        self.assertIn("None => wait_for(store, run_id, patience).await,", stream)
         self.assertLess(stream.index("token_streams::release_run(run_id);"), stream.index("store.record_published_invocation(&slug, now_ms())"))
         self.assertLess(stream.index("token_streams::settle_relay(store.clone(), run_id).await;"), stream.index("token_streams::release_run(run_id);"))
 

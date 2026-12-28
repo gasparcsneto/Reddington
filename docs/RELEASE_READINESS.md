@@ -349,6 +349,51 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of answers sent while they are written (Phase 169)
+- Text is live only for a workflow that ends in one `llm` node. An `agent`,
+  `crew` or `router` node at the end, a node after the model node, an output
+  schema, another output field, or any branch in the workflow: the answer
+  arrives in one piece when the run ends.
+- No step, tool-call or progress events are sent to the caller, only text.
+- With a worker in a separate process the text crosses through the database
+  and arrives in batches, a little later (measured in the smoke, not tuned).
+- A stream ends when the wait ends: 20 seconds without new text and without
+  the run ending give `error` (`run_unfinished`); the run itself goes on.
+- A webhook in stream mode does not read `respond` steps: status, headers
+  and body are those of the stream.
+- The stream is one HTTP/1.1 response of server-sent events. There is no
+  WebSocket form and no resuming a broken stream (`Last-Event-ID` is not
+  read); a caller that lost it reads the run, or sends the request again
+  with its `Idempotency-Key`.
+- Checked against a stand-in model server on this host, with a browser and
+  with Python's HTTP client; not against a real provider, a proxy that
+  buffers responses, or a real n8n export with a streaming webhook.
+- A caller who is connected and does not read is given up on after 30
+  seconds of waiting in all (`REDDINGTON_STREAM_READER_WAIT_SECS`). That
+  is checked in the program's own tests with the body of the response
+  held and never read, a short wait and the worker and model played by
+  the test. It was not checked over a socket: how much the operating
+  system takes before the eight-event queue fills depends on the host
+  (measured on the build host, a local connection took 1.7 MB from a
+  writer whose reader had a 1 KB receive buffer and 4.3 MB with the
+  default one, before the writer was made to wait), so a caller who
+  stops reading is noticed that much text later, and most answers are
+  shorter than that. Until
+  then, and for the wait itself, the stream's task and its place among
+  the readers of the run's live text are held; the run, the count of
+  calls and the trigger's history are not.
+- The wait is for the whole stream. A reader on a link so slow that the
+  writer spends more than that waiting for it, over a long answer, is cut
+  off too, and reads the rest from the run.
+- The Studio's own streams were not changed. Chat and Arena never wait
+  for their reader while text is written (a reader that does not keep up
+  misses text) and store the reply or the comparison before their last
+  event. A run's tokens in the canvas (`/api/runs/{id}/tokens/stream`)
+  still waits for its reader without a limit: a signed-in operator's tab
+  that stops reading holds that stream's task, and its place among the
+  readers of the run's live text, until the tab closes or the session is
+  revoked. Nothing is recorded after that wait.
+
 ### Limits of one time zone for a whole workflow (Phase 168)
 - A run reads the zone of the revision it was started with, for all of
   its steps and when it is replayed. The workspace's variables are not

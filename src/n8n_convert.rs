@@ -386,6 +386,7 @@ fn webhook(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
     match text(parameters, "responseMode").unwrap_or("onReceived") {
         "onReceived" => trigger["response_mode"] = json!("immediately"),
         "responseNode" => trigger["response_mode"] = json!("respond_node"),
+        "streaming" => trigger["response_mode"] = json!("stream"),
         "lastNode" => notes.add(
             "n8n answered with the last node's data; here the caller receives a summary of the run. Add a respond step and choose `when a respond step finishes`",
         ),
@@ -2604,6 +2605,14 @@ mod tests {
             mode(json!({"path": "a"})),
             (
                 json!({"trigger_type": "webhook", "path": "a", "method": "GET", "response_mode": "immediately"}),
+                json!(29)
+            )
+        );
+        // n8n's streaming answer is the stream answer here.
+        assert_eq!(
+            mode(json!({"path": "chat", "httpMethod": "POST", "responseMode": "streaming"})),
+            (
+                json!({"trigger_type": "webhook", "path": "chat", "method": "POST", "response_mode": "stream"}),
                 json!(29)
             )
         );

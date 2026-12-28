@@ -1,5 +1,6 @@
 //! HTTP admission for live webhook/schedule triggers and run history.
 use crate::identity::{self, Access};
+use crate::published_apps_api::{Frame, Outlet, follow_answer, run_failure, sse_response};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, RawQuery, State};
@@ -7,9 +8,10 @@ use axum::http::{Extensions, HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
+use reddington::answer_stream::Changed;
 use reddington::model::Error;
 use reddington::ports::ExecutionQueue;
-use reddington::published_apps::{duration_ms, terminal_state};
+use reddington::published_apps::{duration_ms, run_output_text, terminal_state};
 use reddington::studio_triggers::{
     PreparedFire, RunHistoryItem, TriggerEvent, TriggerEventDraft, TriggerFireResult, TriggerPatch,
     TriggerRegisterRequest, TriggerRegistration, TriggerSyncRequest, TriggerTestRequest,
@@ -908,6 +910,7 @@ async fn deliver_admitted(
                 },
                 ResponseMode::Immediately => answer_at_once(store, prepared).await,
                 ResponseMode::RespondNode => answer_from_step(store, prepared).await,
+                ResponseMode::Stream => answer_as_stream(store, prepared).await,
             };
             if let Some(trigger_id) = listened {
                 let run_id = response.extensions().get::<RunStarted>().map(|run| run.0);
@@ -953,6 +956,97 @@ async fn answer_at_once(store: Store, prepared: PreparedFire) -> Response {
     });
     follow(store, prepared, run_id, started);
     with_run((StatusCode::ACCEPTED, Json(body)).into_response(), run_id)
+}
+
+/// The answer as server-sent events: `run` when the run is queued, `text`
+/// for each piece of the answer while the model writes it (when the workflow
+/// ends in one model node; all of it at the end otherwise), then `done` with
+/// the summary a webhook answers with by default, or `error`. The text
+/// events together are the answer as text.
+async fn answer_as_stream(store: Store, prepared: PreparedFire) -> Response {
+    let (run_id, started) = match submit_prepared(store.clone(), &prepared).await {
+        Ok(queued) => queued,
+        Err(error) => return error.into_response(),
+    };
+    let (outlet, receiver) = Outlet::for_caller();
+    tokio::spawn(write_stream(store, prepared, run_id, started, outlet));
+    with_run(sse_response(receiver), run_id)
+}
+
+/// Writes a webhook's answer as events. The trigger's history is recorded
+/// when the run has ended, before the last events are written and whether
+/// or not anyone is still reading: what the caller does with the stream
+/// decides what they are sent, never what is recorded, and never whether
+/// the run goes on.
+async fn write_stream(
+    store: Store,
+    prepared: PreparedFire,
+    run_id: i64,
+    started: i64,
+    mut outlet: Outlet,
+) {
+    let registration_id = prepared.registration.id.clone();
+    outlet
+        .send(Frame::named_json(
+            "run",
+            json!({"run_id": run_id, "registration_id": registration_id}),
+        ))
+        .await;
+    let (run, live) = follow_answer(
+        store.clone(),
+        run_id,
+        &mut outlet,
+        &mut |text| Frame::named_json("text", json!({"text": text})),
+        RUN_TIMEOUT,
+    )
+    .await;
+    // The trigger's history records how the run ended. A caller who is still
+    // reading is answered now; one who hung up, or stopped reading, is not
+    // waited for, and the run is followed for the history's sake.
+    let patience = if outlet.is_open() {
+        Duration::ZERO
+    } else {
+        FOLLOW_TIMEOUT
+    };
+    let settled = settle_prepared(store, prepared, run_id, started, true, patience).await;
+    if !outlet.is_open() {
+        return;
+    }
+    let failed = |code: &str, message: &str| {
+        Frame::named_json(
+            "error",
+            json!({"error": {"code": code, "message": message}, "run_id": run_id}),
+        )
+    };
+    let frames = match (run, settled) {
+        (Ok(run), Ok(result)) if result.ok => match live.finish(&run_output_text(&run)) {
+            Ok(rest) => {
+                let mut frames = Vec::new();
+                if !rest.is_empty() {
+                    frames.push(Frame::named_json("text", json!({"text": rest})));
+                }
+                frames.push(Frame::named_json(
+                    "done",
+                    serde_json::to_value(result).unwrap_or(Value::Null),
+                ));
+                frames
+            }
+            Err(Changed) => vec![failed(
+                "answer_changed",
+                "the stored answer is not what was sent while it was written; read the run for it",
+            )],
+        },
+        (Ok(run), Ok(_)) => {
+            let (code, message) = run_failure(&run);
+            vec![failed(code, &message)]
+        }
+        _ => vec![failed("run_unreadable", "the run could not be read")],
+    };
+    for frame in frames {
+        if !outlet.send(frame).await {
+            return;
+        }
+    }
 }
 
 /// The reply of the first `respond` step that has finished, in document order.
@@ -1278,4 +1372,128 @@ pub fn scheduler_enabled() -> bool {
         std::env::var("REDDINGTON_TRIGGER_SCHEDULER").as_deref(),
         Ok("off") | Ok("0") | Ok("false")
     )
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use crate::published_apps_api::stream_fixture::*;
+    use crate::token_streams;
+    use reddington::ops_guard::{self, Counter};
+    use serde_json::Map;
+
+    /// A webhook that answers as a stream, a call to it that was let in, and its run.
+    async fn called(store: &Store, path: &str, run: i64) -> (String, PreparedFire, i64, i64) {
+        let trigger = json!({
+            "trigger_type": "webhook", "path": path, "method": "POST", "response_mode": "stream",
+        });
+        let workflow = publish(store, path, trigger);
+        skip_to(store, path, run);
+        let prepared = {
+            let mut store = store.lock().unwrap();
+            store
+                .sync_workflow_triggers("default", &workflow, now_ms())
+                .unwrap();
+            let body = Value::Object(prompt());
+            store
+                .prepare_webhook_fire(path, "POST", Map::new(), Map::new(), body)
+                .unwrap()
+        };
+        let Ok((run_id, started)) = submit_prepared(store.clone(), &prepared).await else {
+            panic!("the call was not queued");
+        };
+        assert_eq!(run_id, run);
+        (prepared.registration.id.clone(), prepared, run_id, started)
+    }
+
+    fn history(store: &Store, registration: &str) -> Vec<(String, Option<i64>)> {
+        let store = store.lock().unwrap();
+        let events = store.list_trigger_events(registration, 50).unwrap();
+        events
+            .into_iter()
+            .map(|event| (event.status, event.run_id))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_webhook_caller_who_stays_and_reads_nothing_holds_neither_run_nor_history() {
+        let store = store();
+        let (registration, prepared, run_id, started) = called(&store, "stall-hook", 21).await;
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        // The body of the response, held and never read: a caller who is
+        // connected and takes nothing.
+        let (outlet, body) = Outlet::open(Duration::from_millis(250));
+        let writer = tokio::spawn(write_stream(
+            store.clone(),
+            prepared,
+            run_id,
+            started,
+            outlet,
+        ));
+        // The model writes more than the queue holds.
+        let steps = work(&store, run_id, words(40)).await;
+        tokio::time::timeout(Duration::from_secs(20), writer)
+            .await
+            .expect("a caller who does not read held the stream's task")
+            .unwrap();
+        // The run was not stopped, and nothing in it ran twice.
+        let run = store.lock().unwrap().run(run_id).unwrap();
+        assert_eq!((run.state.as_str(), steps), ("succeeded", 2));
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .claim("by-hand", now_ms())
+                .unwrap()
+                .is_none()
+        );
+        // The history says how the run ended, once.
+        assert_eq!(
+            history(&store, &registration),
+            vec![("succeeded".to_owned(), Some(run_id))]
+        );
+        assert!(ops_guard::counted(Counter::StreamsStalled) > stalled);
+        // Nothing follows the run's live text any more, and it is not kept.
+        assert_eq!(token_streams::run_readers(run_id), None);
+        // What was queued can be read; the stream then ends without `done`.
+        let frames = read_all(body).await;
+        assert_eq!(frames.len(), 8);
+        assert_eq!(frames[0].name(), Some("run"));
+        assert!(frames[1..].iter().all(|frame| frame.name() == Some("text")));
+    }
+
+    #[tokio::test]
+    async fn a_webhook_caller_who_reads_gets_the_whole_answer_and_one_line_of_history() {
+        let store = store();
+        let (registration, prepared, run_id, started) = called(&store, "read-hook", 22).await;
+        let (outlet, body) = Outlet::open(Duration::from_millis(250));
+        let reader = tokio::spawn(read_all(body));
+        let writer = tokio::spawn(write_stream(
+            store.clone(),
+            prepared,
+            run_id,
+            started,
+            outlet,
+        ));
+        assert_eq!(work(&store, run_id, words(40)).await, 2);
+        writer.await.unwrap();
+        let frames = reader.await.unwrap();
+        let text: String = frames
+            .iter()
+            .filter(|frame| frame.name() == Some("text"))
+            .map(|frame| frame.body()["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(text, words(40).concat().trim_end());
+        assert_eq!(frames.first().unwrap().name(), Some("run"));
+        let done = frames.last().unwrap();
+        assert_eq!(
+            (done.name(), &done.body()["ok"]),
+            (Some("done"), &json!(true))
+        );
+        assert_eq!(
+            history(&store, &registration),
+            vec![("succeeded".to_owned(), Some(run_id))]
+        );
+        assert_eq!(token_streams::run_readers(run_id), None);
+    }
 }
