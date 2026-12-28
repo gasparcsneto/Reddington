@@ -1,4 +1,5 @@
 """An MCP stdio fixture with a same-group child that does not honor TERM."""
+import fcntl
 import json
 import os
 import signal
@@ -8,6 +9,8 @@ from pathlib import Path
 
 marker = Path(sys.argv[1])
 mode = sys.argv[2] if len(sys.argv) > 2 else "prompt"
+if mode == "unread":
+    fcntl.fcntl(sys.stdin.fileno(), fcntl.F_SETPIPE_SZ, 4096)
 read_end, write_end = os.pipe()
 child = os.fork()
 if child == 0:
@@ -48,3 +51,5 @@ for line in sys.stdin:
     else:
         continue
     print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+    if mode == "unread" and method == "initialize":
+        time.sleep(60)

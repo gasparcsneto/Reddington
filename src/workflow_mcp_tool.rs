@@ -319,11 +319,23 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn stdio_helper_cleans_group_after_leader_exit() {
+        exercise_stdio_fixture("StdioGroupCleanupTests.test_success_and_timeout_clean_the_group");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stdio_helper_write_obeys_deadline() {
+        exercise_stdio_fixture("StdioGroupCleanupTests.test_unread_pipe_respects_the_helper_deadline");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn exercise_stdio_fixture(case: &str) {
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/test_mcp_stdio_cleanup.py");
         let output = std::process::Command::new("/usr/bin/python3")
             .arg("-I")
             .arg(script)
+            .arg(case)
             .output()
             .expect("run stdio process cleanup fixture");
         assert!(

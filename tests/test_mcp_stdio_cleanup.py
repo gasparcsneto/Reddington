@@ -68,6 +68,28 @@ class StdioGroupCleanupTests(unittest.TestCase):
                 finally:
                     cleanup(marker)
 
+    def test_unread_pipe_respects_the_helper_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "pids"
+            command = shlex.join([sys.executable, "-I", str(FIXTURE), str(marker), "unread"])
+            payload = {"transport": "stdio", "command": command, "method": "tools/call",
+                       "tool": "report", "arguments": {"value": "x" * 30000}, "timeout_ms": 300}
+            try:
+                # The fixture shrinks its input pipe to 4 KiB and never
+                # reads after initialize; this must be our own timeout,
+                # not subprocess.run's outer safety timeout.
+                result = subprocess.run(
+                    [sys.executable, "-I", str(ROOT / "integrations/mcp_call.py")],
+                    input=json.dumps(payload), text=True, capture_output=True, timeout=3,
+                    check=True,
+                )
+                reply = json.loads(result.stdout)
+                self.assertFalse(reply["ok_helper"], reply)
+                self.assertEqual(reply["kind"], "timeout", reply)
+                assert_ended(marker)
+            finally:
+                cleanup(marker)
+
 
 if __name__ == "__main__":
     unittest.main()
