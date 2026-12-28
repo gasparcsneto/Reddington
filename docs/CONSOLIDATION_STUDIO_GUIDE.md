@@ -887,10 +887,10 @@ The zone is read from the system's zone database, as a schedule's `TZ=` is. A na
 | Retry On Fail, Max Tries (2 to 5), Wait Between Tries (0 to 5000 ms) | `retry.max_retries` 0 to 4 (attempts are one more), `retry.backoff_ms` 0 to 5000 |
 | On Error: stop, continue, continue with an error output | `on_error`: `fail`, `continue`, `route_error` (the `error` port) |
 | Notes, Display Note in Flow | `notes`, `notes_in_flow` |
-| Always Output Data | nothing to switch: a step always hands on one payload, and what follows it runs |
-| Execute Once | nothing to switch: a step runs once in a run, on the whole payload |
+| Always Output Data | no equivalent: there is no list of items that can come out empty; a step hands on one payload |
+| Execute Once | no equivalent: there is no list of items to take the first of; a step runs once, on the whole payload |
 
-A note is for people: a run does not read it, and it is not part of any step's input or output. It is stored with the workflow and leaves with its exports, so it is refused when it looks like it holds a credential; name the environment variable instead. The last two rows follow from a step carrying one payload instead of a list of items (see "Item model" in `docs/PARITY_MATRIX.md`): a workflow that relied on Execute Once to take the first of several items takes that item with a `transform` step here, and the converter says so in its report.
+A note is for people: a run does not read it, and it is not part of any step's input or output. It is stored with the workflow and leaves with its exports, so it is refused when it looks like it holds a credential; name the environment variable instead. The last two rows are gaps, not equivalents: a step carries one payload instead of a list of items (see "Item model" in `docs/PARITY_MATRIX.md`), so neither setting can be offered until that exists. A workflow that relied on Execute Once to take the first of several items takes that item with a `transform` step here, and the converter says so in its report. An n8n error output is not converted into an `error` branch either. For these reasons the matrix row for per-node settings is `Partial`.
 
 ## Phase 166: a webhook whose callers sign the time with the body
 
