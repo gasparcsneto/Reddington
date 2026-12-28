@@ -1,6 +1,7 @@
 """Exercise Studio agent profile, plan, and delegation trace endpoints."""
 
 import json
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -131,13 +132,15 @@ def main():
                 status=202,
                 payload={"workflow_id": "studio-agents", "input": {"text": "hello"}},
             )
+            # The worker writes the trace when it reaches the node: asked for until then,
+            # for a time and not for a number of requests a fast machine can use up first.
             traces = []
-            for _ in range(40):
+            deadline = time.monotonic() + 30
+            while not any(trace["node_id"] == "writer" for trace in traces):
+                if time.monotonic() > deadline:
+                    raise AssertionError(traces)
+                time.sleep(0.05)
                 traces = call(base, f"/api/runs/{queued['run_id']}/delegation-traces")
-                if any(trace["node_id"] == "writer" for trace in traces):
-                    break
-            else:
-                raise AssertionError(traces)
             writer_trace = next(trace for trace in traces if trace["node_id"] == "writer")
             assert writer_trace["agent_id"] == "local-writer"
             assert writer_trace["provider_id"] == "llama-local"

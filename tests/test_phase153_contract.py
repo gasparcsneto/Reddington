@@ -41,7 +41,9 @@ class Phase153ContractTests(unittest.TestCase):
         self.assertIn('"not_listening"', admitted)
         # What is shown is what the workflow is handed.
         self.assertIn("let sanitized = sanitize_headers(&header_pairs);", admitted)
-        self.assertIn("test.then(|| (sanitized.clone(), query_map.clone(), body_value.clone()))", admitted)
+        # (Since Phase 156 the body is known only once the files of the call are stored.)
+        self.assertIn("let shown = test.then(|| (sanitized.clone(), query_map.clone()));", admitted)
+        self.assertIn("let shown = shown.zip(prepared.as_ref().ok().map(|(_, body, _)| body.clone()));", admitted)
         # The three routes of the editor's side ask for an operator, like the other trigger routes.
         for handler in ("async fn listen(", "async fn listening(", "async fn stop_listening("):
             body = api[api.index(handler):]
