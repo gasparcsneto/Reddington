@@ -244,6 +244,12 @@ async fn admit_user_message(
             ));
         }
         let session = store.chat_session(&id)?;
+        if session.mode == "workflow" {
+            let workflow_id = session.workflow_id.as_deref().ok_or_else(|| {
+                Error::Invalid("workflow mode requires a linked workflow_id".into())
+            })?;
+            store.require_chat_workflow_workspace(workflow_id, &session.workspace_id)?;
+        }
         if let Some((parent_id, authority)) = child_parent.as_ref() {
             use reddington::access_roles::StudioRole;
             if !authority.active()
@@ -446,7 +452,9 @@ async fn execute_workflow_turn(
     let input = workflow_input_from_message(content, attachments);
     let admission = db(store.clone(), {
         let workflow_id = workflow_id.clone();
+        let workspace_id = session.workspace_id.clone();
         move |store| {
+            store.require_chat_workflow_workspace(&workflow_id, &workspace_id)?;
             store.submit(
                 StartRun {
                     stop_after: None,
@@ -759,7 +767,9 @@ async fn stream_workflow_turn(
         .clone()
         .ok_or_else(|| Error::Invalid("workflow mode requires a linked workflow_id".into()))?;
     let input = workflow_input_from_message(content, attachments);
+    let workspace_id = session.workspace_id.clone();
     let admission = db(store.clone(), move |store| {
+        store.require_chat_workflow_workspace(&workflow_id, &workspace_id)?;
         store.submit(
             StartRun {
                 stop_after: None,

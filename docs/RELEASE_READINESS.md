@@ -1043,3 +1043,5 @@ Phase 141: shared output redactors remove credential-shaped object keys rather t
 Phase 142: explicit confirmed removal of selected ordinary linear chains in the canvas, with undo and port-preserving reconnection. Structural nodes and unsafe branch removals are refused; expression references are not rewritten. Browser tests exercise actual selection, confirmation, undo and save; the resulting graph is executed directly and in linked chat.
 
 Phase 143: explicitly enabled native session title search is restricted to up to 500 recent chats linked to the executing workflow and its workspace. It returns at most 20 metadata matches and never message contents, with literal query semantics. No general cross-session search or ACP graph dispatch.
+
+Phase 144: refuse cross-workspace linked workflow chats at create, update, fork and turn admission, with a second check at submission. Previously stored links are not automatically rewritten. Instance members still have instance-wide roles.
