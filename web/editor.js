@@ -471,6 +471,7 @@ n8nShell({
   getSelected: () => selectedNode(),
   getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
   views,
+  closeMapper: () => mapper?.close(),
   commit: () => storeInspector(),
   message,
   runUpTo: action(async nodeId => {
@@ -1941,6 +1942,7 @@ function leaveDocument() {
 }
 
 function useDocument(doc, revision) {
+  mapper?.close()
   resetRun()
   state.doc = doc
   state.saved = revision ? documentText(doc) : null
