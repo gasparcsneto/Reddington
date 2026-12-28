@@ -122,6 +122,25 @@ fn package_of(body: &Value) -> Result<std::borrow::Cow<'_, Value>, Error> {
     }
 }
 
+// A reviewed package may be bound to the digest returned by inspection.
+// Older programmatic callers can still explicitly import without this fence.
+fn take_inspection_fence(body: &mut Value, package: &Value) -> Result<(), Error> {
+    if let Some(expected) = body
+        .as_object_mut()
+        .and_then(|object| object.remove("expected_sha256"))
+    {
+        let expected = expected
+            .as_str()
+            .ok_or_else(|| Error::Invalid("expected_sha256 must be a string".into()))?;
+        if expected != reddington::studio_packages::digest(package) {
+            return Err(Error::Conflict(
+                "package changed since inspection; inspect it again".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn inspect(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
@@ -155,6 +174,7 @@ async fn import(
     let actor = member(&access, &identity)?;
     let mut body = reddington::integrations_hub::parse_unique_json(raw.get())?;
     let package = package_of(&body)?.into_owned();
+    take_inspection_fence(&mut body, &package)?;
     body["package"] = package;
     let mut request: ImportPackage = serde_json::from_value(body)
         .map_err(|error| Error::Invalid(format!("invalid import request: {error}")))?;
@@ -184,5 +204,24 @@ mod tests {
         let ambiguous = json!({"package": r#"{"name":"one","\u006eame":"two"}"#});
         assert!(package_of(&ambiguous).is_err());
         assert!(package_of(&json!({"package": "[]"})).is_err());
+    }
+
+    #[test]
+    fn inspection_digest_fences_both_preview_and_import_before_mapping() {
+        let package = json!({"name": "first", "contents": {}});
+        let other = json!({"name": "second", "contents": {}});
+        let digest = reddington::studio_packages::digest(&package);
+        for dry_run in [true, false] {
+            let mut request = json!({"expected_sha256": digest, "dry_run": dry_run});
+            assert!(matches!(
+                take_inspection_fence(&mut request, &other),
+                Err(Error::Conflict(_))
+            ));
+            let mut request = json!({"expected_sha256": digest, "dry_run": dry_run});
+            take_inspection_fence(&mut request, &package).unwrap();
+            assert!(request.get("expected_sha256").is_none());
+        }
+        assert!(take_inspection_fence(&mut json!({}), &package).is_ok());
+        assert!(take_inspection_fence(&mut json!({"expected_sha256": null}), &package).is_err());
     }
 }

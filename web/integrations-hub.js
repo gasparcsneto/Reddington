@@ -526,10 +526,25 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
     })
     const source = element('textarea', { rows: '4', spellcheck: 'false', placeholder: 'Paste a .reddington.json package, or choose a file' })
     const file = element('input', { type: 'file', accept: '.json,application/json' })
-    file.onchange = async () => { if (file.files[0]) source.value = await file.files[0].text() }
     const assistant = element('div', { class: 'hub-assistant' })
-    const maps = { provider_map: {}, credential_map: {}, connector_map: {} }
-    const mapper = (need, group, choices) => {
+    let inspected = null
+    let generation = 0
+    const invalidate = () => {
+      generation++
+      inspected = null
+      assistant.replaceChildren()
+    }
+    source.addEventListener('input', invalidate)
+    file.onchange = async () => {
+      invalidate()
+      const ticket = generation
+      if (file.files[0]) {
+        source.value = ''
+        const text = await file.files[0].text()
+        if (ticket === generation) source.value = text
+      }
+    }
+    const mapper = (maps, need, group, choices) => {
       if (need.status === 'available') return row(need.name || need.id, `${need.id} · available here`)
       const select = element('select', { 'aria-label': `Map ${need.id}` }, [
         element('option', { value: '', text: need.status === 'missing' ? 'No match here — leave unmapped' : 'Leave unmapped' }),
@@ -541,30 +556,42 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       const detail = [need.model_tier, need.location, need.kind, need.transport].filter(Boolean).join(' · ')
       return row(`${need.name || need.id} → `, `${need.id}${detail ? ` · ${detail}` : ''} · ${need.status.replace('_', ' ')}`, [select])
     }
-    const run = dryRun => button(dryRun ? 'Preview import' : 'Import', async () => {
-      const packageText = source.value
-      const done = await request(scoped('/api/packages/import'), { package: packageText, ...maps, dry_run: dryRun })
+    const run = (dryRun, reviewed) => button(dryRun ? 'Preview import' : 'Import', async () => {
+      if (inspected !== reviewed || source.value !== reviewed.text || scoped('/api/packages/import') !== reviewed.path) {
+        invalidate()
+        throw new Error('Inspect the current package again.')
+      }
+      const done = await request(reviewed.path, {
+        package: reviewed.text, ...reviewed.maps, dry_run: dryRun, expected_sha256: reviewed.sha256,
+      })
       const count = group => Object.entries(done[group] ?? {}).map(([kind, total]) => `${total} ${kind.replace('_', ' ')}`).join(', ') || 'nothing'
       const notes = [...done.blocking, ...done.warnings]
       message(`${dryRun ? 'Would create' : 'Created'} ${count('created')}; skipped ${count('skipped')}.${notes.length ? ` ${notes.join('; ')}.` : ''}`, notes.length > 0)
-      if (!dryRun) {
+      if (!dryRun && inspected === reviewed) {
         await refresh()
-        await onOpenWorkflow?.(JSON.parse(packageText).contents.workflows[0]?.id)
+        await onOpenWorkflow?.(JSON.parse(reviewed.text).contents.workflows[0]?.id)
       }
     })
     const inspect = button('Inspect package', async () => {
-      for (const group of Object.keys(maps)) maps[group] = {}
-      const report = await request(scoped('/api/packages/inspect'), { package: source.value })
+      invalidate()
+      const ticket = generation
+      const packageText = source.value
+      const path = scoped('/api/packages/import')
+      const report = await request(scoped('/api/packages/inspect'), { package: packageText })
+      if (ticket !== generation || source.value !== packageText || scoped('/api/packages/import') !== path) return
+      const maps = { provider_map: {}, credential_map: {}, connector_map: {} }
+      const reviewed = { text: packageText, path, sha256: report.package.sha256, maps }
       const needs = report.requirements
       const list = element('ul', { class: 'hub-list' }, [
         row(`${report.package.name} v${report.package.version}`, `${report.contents.workflows.length} workflows · ${report.contents.prompt_templates} prompts · ${report.contents.skills} skills · ${report.contents.data_tables} tables · ${report.contents.variables} variables`),
-        ...needs.providers.map(need => mapper(need, 'provider_map', [...new Set([...need.candidates, ...need.all_local])])),
-        ...needs.credentials.map(need => mapper(need, 'credential_map', need.candidates)),
-        ...needs.mcp_connectors.map(need => mapper(need, 'connector_map', need.candidates)),
+        ...needs.providers.map(need => mapper(maps, need, 'provider_map', [...new Set([...need.candidates, ...need.all_local])])),
+        ...needs.credentials.map(need => mapper(maps, need, 'credential_map', need.candidates)),
+        ...needs.mcp_connectors.map(need => mapper(maps, need, 'connector_map', need.candidates)),
         ...needs.env.map(item => row(item.name, item.present ? 'ENV SET' : 'MISSING ENV — set it before running')),
         ...(report.conflicts.workflows.length ? [row('Already here', `${report.conflicts.workflows.join(', ')} — kept as they are unless you overwrite`)] : []),
       ])
-      assistant.replaceChildren(list, run(true), run(false))
+      inspected = reviewed
+      assistant.replaceChildren(list, run(true, reviewed), run(false, reviewed))
     })
     const list = element('ul', { class: 'hub-list' })
     for (const item of installed.packages) {
