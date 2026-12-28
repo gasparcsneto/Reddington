@@ -216,6 +216,7 @@ jobs:
           python3 tests/studio_phase174_form_fields_smoke.py
           python3 tests/studio_phase175_wait_resume_smoke.py
           python3 tests/studio_phase176_replay_runs_smoke.py
+          python3 tests/studio_phase177_relative_schedule_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

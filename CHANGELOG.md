@@ -169,6 +169,13 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A schedule that fires once, a length of time after it is set (Phase 177)
+- A schedule line `in:30m` (also `in:90s`, `in:2h`, `in:1d`; one unit, from 1 second to 365 days) fires once, that long after the line is set, and never again. It is read where `at:` is: on a schedule trigger and on a routine.
+- The time counts from when the line is first set there: when the workflow's triggers are registered with it, when the line is changed to it, or when the trigger or routine is turned on again. Saving the same line again leaves the time where it stands, waiting or fired; a run by hand of a routine leaves it waiting.
+- The trigger's line reads `once, 30m after it was set · next <time>`, and `· no further run` once it has fired. The canvas badge reads `ONCE • in 30m`.
+- No time zone goes before it (a length of time follows no clock), and a workflow's `time_zone` is not written before it. What is not a length is refused when the workflow is saved, with what `in:` takes.
+- No SQLite change: the time is the trigger's or routine's own next run time. No workflow schema change.
+
 ### Several runs are replayed by one call (Phase 176)
 - `POST /api/runs/replay` with `{"run_ids": [12, 15, 19]}` replays each named run as `POST /api/runs/{id}/replay` does: a new run with the same input and the revision the run ran with. From 1 to 50 runs, each named once.
 - Each run is replayed on its own, in the order asked. The answer is 200 with two lists: `replayed` (`run_id`, `new_run_id`, `revision`) and `refused` (`run_id`, `error`, `message`). A run that is not there (`not_found`), is still open or past its keep time (`conflict`), or finds the queue full (`capacity`) is refused with the reason its own replay would give, and does not stop the others.

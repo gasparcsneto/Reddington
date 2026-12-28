@@ -268,8 +268,8 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - On a routine the line is checked when the routine is created and when it
   is run by hand. The routine supervisor firing a one-shot routine at its
   time was not exercised.
-- No relative times (`in 20m`) and no list of times; a second time is a
-  second trigger or a new line.
+- No list of times; a second time is a second trigger or a new line.
+  (A time counted from when the line is set, `in:20m`, came with Phase 177.)
 - Zone rules come from the system's time zone database, as for cron lines.
 
 ### Limits of files on a webhook (Phase 156)
@@ -348,6 +348,25 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The retry timing was checked against a local stand-in that hangs up
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
+
+### Limits of a schedule counted from when it is set (Phase 177)
+- `in:30m` counts from when the line is first set on a trigger or a
+  routine: when the workflow's triggers are registered with it, when the
+  line is changed to it, or when the trigger or routine is turned on again.
+  It does not count from when the workflow was written, and saving the
+  same line again does not move it. To run it once more, turn it off and
+  on, or change the length.
+- The time it stands for is kept with the trigger or routine, not in the
+  line: an exported workflow carries `in:30m`, and where it is imported the
+  thirty minutes count from when it is registered there.
+- A trigger that is deleted and registered anew counts anew, also when the
+  first one had already fired.
+- One unit per line (`in:90m`, not `in:1h30m`), whole numbers, from 1 second
+  to 365 days. No time zone goes before it. No jitter.
+- As with `at:`, the server's scheduler looks once a second, and a time
+  that passed while the server was down fires late.
+- The older schedules of a workflow (`/api/schedules`) and the routines of
+  an agent profile keep their own forms and do not read `in:`.
 
 ### Limits of replaying several runs at once (Phase 176)
 - Each replay is a new run that does what the first did, side effects

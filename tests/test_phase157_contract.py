@@ -50,7 +50,8 @@ class Phase157ContractTests(unittest.TestCase):
         self.assertEqual(squashed.count("matchupcoming_trigger_fire_ms(expr,now)?{Some(next)=>Some(next),"), 2)
         # Saved again with the same line, a time still waiting to fire stays waiting.
         self.assertIn("ANDenabled=1ANDtrigger_type='schedule'ANDschedule_expr=?4", squashed)
-        self.assertIn("Noneifcurrent.enabled&&current.schedule_expr.as_deref()==Some(expr.as_str())=>{current.next_run_at}", squashed)
+        self.assertIn("letsame=current.enabled&&current.schedule_expr.as_deref()==Some(expr.as_str());one_shot_due(expr,same.then_some(current.next_run_at),now)", squashed)
+        self.assertIn("matchkept{Some(due)=>due,", squash(body_of(read("src/workflow_nodes.rs"), "pub fn one_shot_due(")))
         # Fired, it is moved on to nothing, as any schedule without a further time.
         self.assertIn("letnext=next_trigger_fire_ms(&expression,now.max(due_at)).ok();", squashed)
         self.assertIn('format!("{preview}·nofurtherrun")', squashed)

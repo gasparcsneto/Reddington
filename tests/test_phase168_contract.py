@@ -86,7 +86,7 @@ class Phase168ContractTests(unittest.TestCase):
         self.assertIn("letexpr=crate::workflow_zone::scheduled(expr,workflow.time_zone.as_deref());parse_trigger_schedule(&expr)?;", triggers)
         self.assertIn("letzone=crate::workflow_zone::named(&self.stored_workflow_json(id)?);", triggers)
         zone = squash(read("src/workflow_zone.rs"))
-        self.assertIn('letfollows_no_clock=line.starts_with("@every")||line.starts_with("interval:");', zone)
+        self.assertIn('letfollows_no_clock=line.starts_with("@every")||line.starts_with("interval:")||line.starts_with("in:");', zone)
         self.assertIn('letown_zone=line.starts_with("TZ=")||line.starts_with("CRON_TZ=");', zone)
         transform = squash(read("src/workflow_transform.rs"))
         self.assertIn("Some(zone)ifbinding.utc_offset.is_none()&&reads_a_clock(binding.operation)=>{", transform)

@@ -5,7 +5,8 @@ use crate::permission::{PermissionMode, plan_workflow};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::workflow_nodes::{
-    TriggerBinding, TriggerType, upcoming_fire_ms, valid_http_method, valid_webhook_path,
+    TriggerBinding, TriggerType, one_shot_due, relative_ms, upcoming_fire_ms, valid_http_method,
+    valid_webhook_path,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -313,7 +314,7 @@ impl SqliteStore {
         if self.workspace_routine(&draft.id).is_ok() {
             return Err(Error::Conflict("routine already exists".into()));
         }
-        let next_ms = next_due(&draft.trigger, draft.enabled, now)?;
+        let next_ms = next_due(&draft.trigger, draft.enabled, None, now)?;
         let input = serde_json::to_string(&draft.input)
             .map_err(|_| Error::Invalid("invalid routine input".into()))?;
         self.connection.execute(
@@ -366,7 +367,11 @@ impl SqliteStore {
         let workspace_id = self.routine_workspace_id(id)?;
         self.require_routine_workflow_workspace(&draft.workflow_id, &workspace_id)?;
         WorkflowStore::revision(self, &draft.workflow_id, draft.revision)?;
-        let next_ms = next_due(&draft.trigger, current.enabled, now)?;
+        // `in:` counts from when its line was set: the same line saved again
+        // leaves the time as it stands.
+        let same_line = current.enabled && current.trigger.schedule == draft.trigger.schedule;
+        let kept = same_line.then_some(current.next_ms);
+        let next_ms = next_due(&draft.trigger, current.enabled, kept, now)?;
         let input = serde_json::to_string(&draft.input)
             .map_err(|_| Error::Invalid("invalid routine input".into()))?;
         self.connection.execute(
@@ -414,7 +419,9 @@ impl SqliteStore {
         now: i64,
     ) -> Result<RoutineView> {
         let current = self.workspace_routine(id)?;
-        let next_ms = next_due(&current.trigger, enabled, now)?;
+        // Turned on, `in:` counts from now; left on, it stays as it stands.
+        let kept = current.enabled.then_some(current.next_ms);
+        let next_ms = next_due(&current.trigger, enabled, kept, now)?;
         self.connection.execute(
             "UPDATE workspace_routines SET enabled=?2, next_ms=?3, updated_ms=?4 WHERE id=?1",
             params![id, i64::from(enabled), next_ms, now],
@@ -469,7 +476,7 @@ impl SqliteStore {
             // The slot is used up before anything can go wrong with it. A
             // routine in plan mode, or one whose run cannot be queued, would
             // otherwise stay due and be fired again twice a second for ever.
-            let next = next_due(&routine.trigger, routine.enabled, now).unwrap_or(None);
+            let next = next_due(&routine.trigger, routine.enabled, Some(None), now).unwrap_or(None);
             self.connection.execute(
                 "UPDATE workspace_routines SET next_ms=?2 WHERE id=?1",
                 params![id, next],
@@ -554,9 +561,19 @@ impl SqliteStore {
             },
             now,
         )?;
+        // A run by hand leaves an `in:` time waiting; its own fire uses it up.
+        let kept = if source == "schedule" {
+            None
+        } else {
+            routine.next_ms
+        };
         self.connection.execute(
             "UPDATE workspace_routines SET last_run_ms=?2, next_ms=?3, updated_ms=?2 WHERE id=?1",
-            params![id, now, next_due(&routine.trigger, routine.enabled, now)?],
+            params![
+                id,
+                now,
+                next_due(&routine.trigger, routine.enabled, Some(kept), now)?
+            ],
         )?;
         let history = self.record_routine_run(RoutineRunWrite {
             routine_id: id,
@@ -754,7 +771,16 @@ struct RoutineRunWrite<'a> {
     finished_ms: Option<i64>,
 }
 
-fn next_due(trigger: &TriggerBinding, enabled: bool, now: i64) -> Result<Option<i64>> {
+/// When a routine is next due. `kept` matters to `in:` alone, whose time is
+/// counted from when its line was set: it is the time that stands for this
+/// same line while the routine is on (none once it fired), and `None` for a
+/// line that is new or a routine that was off, which count from `now`.
+fn next_due(
+    trigger: &TriggerBinding,
+    enabled: bool,
+    kept: Option<Option<i64>>,
+    now: i64,
+) -> Result<Option<i64>> {
     if !enabled || trigger.trigger_type != TriggerType::Schedule {
         return Ok(None);
     }
@@ -762,8 +788,12 @@ fn next_due(trigger: &TriggerBinding, enabled: bool, now: i64) -> Result<Option<
         .schedule
         .as_deref()
         .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
-    // A one-shot time that is behind leaves the routine with nothing due.
-    upcoming_fire_ms(expression, now)
+    Ok(match upcoming_fire_ms(expression, now)? {
+        Some(next) => Some(next),
+        None if relative_ms(expression).is_some() => one_shot_due(expression, kept, now),
+        // A one-shot time that is behind leaves the routine with nothing due.
+        None => None,
+    })
 }
 
 fn memory_effects(workflow: &Workflow, steps: &[crate::model::StepView]) -> (bool, bool) {
@@ -916,6 +946,157 @@ mod tests {
         assert!(history[0].run_id.is_none());
         assert!(store.claim("test-worker", due).unwrap().is_none());
         assert!(store.plan_workspace_routine("scope-check", due).is_err());
+    }
+
+    #[test]
+    fn a_routine_set_for_a_length_of_time_counts_from_when_its_line_is_set() {
+        const MINUTE: i64 = 60_000;
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let graph: Workflow = serde_json::from_value(json!({
+            "id":"later", "name":"Later", "schema_version":32,
+            "permission_mode":"full_access",
+            "nodes":[{"id":"start", "kind":"trigger", "trigger":{"trigger_type":"manual"}},
+                {"id":"last", "kind":"set", "fields":{"done":true}}],
+            "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+        }))
+        .unwrap();
+        store
+            .publish(crate::model::Publication {
+                workflow: graph,
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        let draft = |line: &str, enabled: bool| -> RoutineDraft {
+            serde_json::from_value(json!({
+                "id":"later","name":"Later","workflow_id":"later",
+                "trigger":{"trigger_type":"schedule","schedule":line},
+                "permission_mode":"full_access","enabled":enabled
+            }))
+            .unwrap()
+        };
+        let update = |line: &str, name: &str| -> RoutineUpdate {
+            serde_json::from_value(json!({
+                "name":name,"workflow_id":"later","permission_mode":"full_access",
+                "trigger":{"trigger_type":"schedule","schedule":line}
+            }))
+            .unwrap()
+        };
+        let due = |store: &SqliteStore| store.workspace_routine("later").unwrap().next_ms;
+
+        // Thirty minutes from when it is created.
+        let routine = store
+            .create_workspace_routine(draft("in:30m", true), 1_000)
+            .unwrap();
+        assert_eq!(routine.next_ms, Some(1_000 + 30 * MINUTE));
+        // The same line saved again, a rename, and "on" while on leave it.
+        for (name, now) in [("Later", 5_000), ("Renamed", 9_000)] {
+            let saved = store
+                .update_workspace_routine("later", update("in:30m", name), now)
+                .unwrap();
+            assert_eq!(saved.next_ms, Some(1_000 + 30 * MINUTE), "{name}");
+        }
+        let on = store
+            .set_workspace_routine_enabled("later", true, 12_000)
+            .unwrap();
+        assert_eq!(on.next_ms, Some(1_000 + 30 * MINUTE));
+        // So does a run by hand, which is not the scheduled one.
+        store
+            .run_workspace_routine("later", "manual", Payload::new(), 20_000)
+            .unwrap();
+        assert_eq!(due(&store), Some(1_000 + 30 * MINUTE));
+        // A new line counts from when it is set.
+        let moved = store
+            .update_workspace_routine("later", update("in:2h", "Renamed"), 60_000)
+            .unwrap();
+        assert_eq!(moved.next_ms, Some(60_000 + 120 * MINUTE));
+        // Off, nothing is due; on again, it counts from then.
+        let off = store
+            .set_workspace_routine_enabled("later", false, 70_000)
+            .unwrap();
+        assert_eq!(off.next_ms, None);
+        // Saved while off, it stays without a time.
+        let saved = store
+            .update_workspace_routine("later", update("in:2h", "Renamed"), 75_000)
+            .unwrap();
+        assert_eq!(saved.next_ms, None);
+        let on = store
+            .set_workspace_routine_enabled("later", true, 80_000)
+            .unwrap();
+        let at = 80_000 + 120 * MINUTE;
+        assert_eq!(on.next_ms, Some(at));
+        // Its own fire uses it up: nothing is due afterwards, also when the
+        // same line is saved again or the routine is run by hand.
+        let fired = store
+            .run_workspace_routine("later", "schedule", Payload::new(), at)
+            .unwrap();
+        assert!(fired.run_id.is_some());
+        assert_eq!(due(&store), None);
+        let saved = store
+            .update_workspace_routine("later", update("in:2h", "Renamed"), at + 1)
+            .unwrap();
+        assert_eq!(saved.next_ms, None);
+        store
+            .run_workspace_routine("later", "manual", Payload::new(), at + 2)
+            .unwrap();
+        assert_eq!(due(&store), None);
+        assert_eq!(
+            store
+                .set_workspace_routine_enabled("later", true, at + 3)
+                .unwrap()
+                .next_ms,
+            None
+        );
+        // Another length is a new line.
+        let again = store
+            .update_workspace_routine("later", update("in:90s", "Renamed"), at + 10)
+            .unwrap();
+        assert_eq!(again.next_ms, Some(at + 10 + 90_000));
+        // Schedules that repeat, and a date, are what they were.
+        let every = store
+            .update_workspace_routine("later", update("@every 1m", "Renamed"), at + 20)
+            .unwrap();
+        assert_eq!(every.next_ms, Some(at + 20 + MINUTE));
+        // This clock is in 1970: one second into it is behind, 2031 is ahead.
+        let behind = store
+            .update_workspace_routine("later", update("at:1970-01-01T00:00:01Z", "Renamed"), at)
+            .unwrap();
+        assert_eq!(behind.next_ms, None);
+        let ahead = store
+            .update_workspace_routine("later", update("at:2031-03-10T12:00:00Z", "Renamed"), at)
+            .unwrap();
+        assert_eq!(ahead.next_ms, Some(1_930_910_400_000));
+        // A fire that cannot start a run still uses the time up: it is not
+        // left due, to be tried again twice a second.
+        store.delete_workspace_routine("later").unwrap();
+        store
+            .create_studio_workspace(
+                serde_json::from_value(json!({"id":"other-space","name":"Other space"})).unwrap(),
+                1,
+            )
+            .unwrap();
+        let blocked = store
+            .create_workspace_routine(draft("in:30m", true), 1_000)
+            .unwrap();
+        let blocked_at = blocked.next_ms.unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE workspace_routines SET workspace_id='other-space' WHERE id='later'",
+                [],
+            )
+            .unwrap();
+        assert!(matches!(
+            store.run_workspace_routine("later", "schedule", Payload::new(), blocked_at),
+            Err(Error::Conflict(_))
+        ));
+        assert_eq!(due(&store), None);
+        // Created off, nothing is due.
+        store.delete_workspace_routine("later").unwrap();
+        let off = store
+            .create_workspace_routine(draft("in:30m", false), 1_000)
+            .unwrap();
+        assert_eq!(off.next_ms, None);
     }
 
     #[test]

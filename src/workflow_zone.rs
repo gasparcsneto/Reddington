@@ -129,11 +129,12 @@ pub fn carry(vars: &mut BTreeMap<String, String>, zone: Option<String>) -> Resul
 }
 
 /// The schedule line a trigger is registered with: the line as written where
-/// it names its own zone or follows no clock (`@every`, `interval:`), and
+/// it names its own zone or follows no clock (`@every`, `interval:`, `in:`), and
 /// the line with the workflow's zone before it otherwise.
 pub fn scheduled<'a>(expression: &'a str, zone: Option<&str>) -> Cow<'a, str> {
     let line = expression.trim();
-    let follows_no_clock = line.starts_with("@every") || line.starts_with("interval:");
+    let follows_no_clock =
+        line.starts_with("@every") || line.starts_with("interval:") || line.starts_with("in:");
     let own_zone = line.starts_with("TZ=") || line.starts_with("CRON_TZ=");
     match zone {
         Some(zone) if !follows_no_clock && !own_zone => Cow::Owned(format!("TZ={zone} {line}")),
@@ -191,7 +192,7 @@ mod tests {
         for own in ["TZ=UTC 0 9 * * *", "CRON_TZ=Europe/Lisbon 0 9 * * *"] {
             assert_eq!(scheduled(own, zone), own);
         }
-        for no_clock in ["@every 15m", "interval:60"] {
+        for no_clock in ["@every 15m", "interval:60", "in:30m"] {
             assert_eq!(scheduled(no_clock, zone), no_clock);
         }
         assert_eq!(scheduled("0 9 * * *", None), "0 9 * * *");
