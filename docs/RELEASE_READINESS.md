@@ -882,3 +882,5 @@ Phase 128: one strict scalar conditional in expressions. No compound or JavaScri
 Phase 129: expression arguments and intermediate values are checked for credential shapes, and preview token labels are masked. Literal credentials elsewhere in stored workflow documents or execution inputs are not addressed by this change.
 
 Phase 130: new direct workflow revisions containing credential-shaped expression tokens are refused before persistence. Other literal strings and historical documents are not retroactively scanned; raw run-input storage is unchanged.
+
+Phase 131: private session directories are refused after canonical path resolution, including symbolic aliases and new writes below them. This does not close races with concurrent filesystem mutation or change the isolation guarantees of shell commands.

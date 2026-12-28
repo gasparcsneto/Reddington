@@ -660,3 +660,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 129: guard expression arguments, object keys and intermediate values against credential-shaped data; mask literal secret-shaped expression tokens in output and preview metadata. No schema/database change.
 
 - Phase 130: refuse credential-shaped expression tokens before persisting a new SQLite workflow revision; existing document reads and schemas unchanged.
+
+- Phase 131: refuse symbolic aliases to private session directories in agent file-tool path resolution; ordinary aliases inside the workspace remain supported. No schema/database change.

@@ -381,6 +381,16 @@ pub fn resolve_path(root: &Path, relative: &str) -> Result<PathBuf> {
     if !canonical.starts_with(root) {
         return Err(outside());
     }
+    // A different name must not bypass the private session directory.
+    // Check both the normal location and its canonical location (if present).
+    let sessions = root.join(crate::sandbox::SESSIONS_DIR);
+    if canonical.starts_with(&sessions)
+        || sessions
+            .canonicalize()
+            .is_ok_and(|private| canonical.starts_with(private))
+    {
+        return Err(outside());
+    }
     Ok(joined)
 }
 
@@ -671,6 +681,39 @@ mod tests {
         }
         let secret = json!({"path": "k.txt", "content": "sk-abcdefghijklmnopqrstuvwxyz123456"});
         assert!(fs_write(&root, &args(secret)).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_tools_refuse_aliases_to_private_sessions() {
+        let root = workspace();
+        let private = root.join(crate::sandbox::SESSIONS_DIR);
+        std::fs::create_dir_all(private.join("other")).unwrap();
+        std::fs::write(private.join("other/note.txt"), "private").unwrap();
+        std::os::unix::fs::symlink(&private, root.join("alias")).unwrap();
+        std::os::unix::fs::symlink(private.join("other/note.txt"), root.join("note")).unwrap();
+        std::os::unix::fs::symlink(root.join("alias"), root.join("alias2")).unwrap();
+        for path in ["alias/other/note.txt", "note", "alias2/other/note.txt"] {
+            assert!(fs_read(&root, &args(json!({"path": path}))).is_err());
+            assert!(fs_write(&root, &args(json!({"path": path, "content": "x"}))).is_err());
+        }
+        assert!(fs_list(&root, &args(json!({"path": "alias/other"}))).is_err());
+        assert!(
+            fs_write(&root, &args(json!({"path": "alias/other/new.txt", "content": "x"}))).is_err()
+        );
+        assert!(!private.join("other/new.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(private.join("other/note.txt")).unwrap(),
+            "private"
+        );
+        // Ordinary in-workspace aliases are still supported.
+        std::fs::write(root.join("public.txt"), "public").unwrap();
+        std::os::unix::fs::symlink(root.join("public.txt"), root.join("public")).unwrap();
+        assert_eq!(
+            fs_read(&root, &args(json!({"path": "public"}))).unwrap()["content"],
+            json!("public")
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
