@@ -1075,3 +1075,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 213-R: editing source or selecting a file invalidates the package inspection and mapping controls; delayed inspection responses cannot restore stale controls. Studio preview/import submits the inspected text and its digest, and the optional expected_sha256 request fence rejects a different package before store admission. No schema or dependency change.
 
 - Phase 214-R: package inspection considers an identically named model provider available only if enabled and matching the required tier and location. Otherwise import requires an explicit enabled-provider mapping; compatible suggestions and explicit overrides are retained. No schema or dependency change.
+
+- Phase 215-R: package validation requires every provider reference found by the existing export/remap walker to have a declared requirement, and rejects missing IDs, duplicate IDs and a non-array provider manifest before inspection or writes. No schema, dependency or service change.
