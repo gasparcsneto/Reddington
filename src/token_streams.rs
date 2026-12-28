@@ -1438,6 +1438,7 @@ mod reader_wait_tests {
 
     #[tokio::test]
     async fn a_reader_who_does_not_read_is_given_up_on_and_holds_the_run_no_longer() {
+        let _turn = fixture::STALLED_TURN.lock().await;
         let store = fixture::store();
         let run = queued_run(&store, "tokens-stalled", 31);
         let stalled = ops_guard::counted(Counter::StreamsStalled);
@@ -1475,6 +1476,7 @@ mod reader_wait_tests {
 
     #[tokio::test]
     async fn a_reader_who_reads_gets_every_word_and_the_end() {
+        let _turn = fixture::STALLED_TURN.lock().await;
         let store = fixture::store();
         let run = queued_run(&store, "tokens-read", 32);
         let (backlog, tokens) = subscribe_run(run);
@@ -1514,6 +1516,7 @@ mod reader_wait_tests {
 
     #[tokio::test]
     async fn a_reader_who_leaves_a_silent_run_is_let_go_at_once() {
+        let _turn = fixture::STALLED_TURN.lock().await;
         let store = fixture::store();
         let run = queued_run(&store, "tokens-left", 34);
         let (backlog, tokens) = subscribe_run(run);
@@ -1547,6 +1550,7 @@ mod reader_wait_tests {
 
     #[tokio::test]
     async fn a_reader_who_stops_reading_at_the_end_gets_no_end_after_a_hole() {
+        let _turn = fixture::STALLED_TURN.lock().await;
         let store = fixture::store();
         let run = queued_run(&store, "tokens-late", 33);
         let (backlog, tokens) = subscribe_run(run);
@@ -1578,6 +1582,7 @@ mod reader_wait_tests {
 
     #[tokio::test]
     async fn the_last_event_of_a_stream_waits_for_its_reader_only_so_long() {
+        let _turn = fixture::STALLED_TURN.lock().await;
         // Room in the queue: handed over at once.
         let (sender, mut body) = mpsc::channel::<u8>(1);
         assert!(send_last_within(&sender, 1, Duration::from_millis(250)).await);
@@ -1600,10 +1605,12 @@ mod reader_wait_tests {
         assert!(send_last_within(&sender, 3, Duration::from_millis(250)).await);
         assert_eq!(body.recv().await, Some(3));
 
-        // A reader who left is not waited for at all.
+        // A reader who left is not waited for at all, and is not counted.
         drop(body);
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
         let begun = std::time::Instant::now();
         assert!(!send_last_within(&sender, 4, Duration::from_secs(30)).await);
         assert!(begun.elapsed() < Duration::from_secs(5));
+        assert_eq!(ops_guard::counted(Counter::StreamsStalled), stalled);
     }
 }
