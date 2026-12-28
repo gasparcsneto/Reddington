@@ -825,6 +825,24 @@ mod tests {
     }
 
     #[test]
+    fn expression_previews_are_request_local() {
+        use serde_json::json;
+        let db = SqliteStore::open(":memory:").unwrap();
+        for (sample, expected) in [("first", "Hello first"), ("next", "Hello next")] {
+            let response = db
+                .preview_expression(&PreviewRequest {
+                    template: "Hello {{input.sample}}".into(),
+                    context: json!({"input": {"sample": sample}}),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(response.rendered, expected);
+            assert_eq!(response.resolved_tokens, vec!["input.sample".to_owned()]);
+            assert!(response.unresolved_tokens.is_empty());
+        }
+    }
+
+    #[test]
     fn whole_node_and_leaf_previews_mask_secret_material() {
         let secret = format!("sk-{}", "aB3d".repeat(8));
         let payload = Payload::from_iter([
