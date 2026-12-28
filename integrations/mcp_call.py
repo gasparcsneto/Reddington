@@ -21,6 +21,7 @@ import urllib.request
 # off the import path.
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from net_guard import send_fixed  # noqa: E402
+from mcp_stdio_guard import MAX_CONFIG  # noqa: E402
 
 PROTOCOL = "2025-06-18"
 MAX_REQUEST = 131_072
@@ -142,27 +143,78 @@ class StdioPeer:
         self.deadline = deadline
         self.closed = False
         self.selector = selectors.DefaultSelector()
-        try:
-            self.process = subprocess.Popen(  # noqa: S603
-                command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                env=env,
-                close_fds=True,
-                start_new_session=True,
-            )
-        except (OSError, ValueError):
-            self.selector.close()
-            raise
+        self.process = None
+        self.control = None
         self.buffer = b""
         try:
+            self._launch(command, env)
             self.selector.register(self.process.stdout, selectors.EVENT_READ)
             os.set_blocking(self.process.stdout.fileno(), False)
             os.set_blocking(self.process.stdin.fileno(), False)
-        except (OSError, ValueError):
+        except (OSError, ValueError, McpError):
             self.close()
             raise
+
+    def _launch(self, command, env):
+        # Only this helper holds the control pipe's writer. Its death (even
+        # SIGKILL) closes that writer, waking the separate group leader.
+        config = json.dumps({"command": command, "env": env}).encode() + b"\n"
+        if len(config) > MAX_CONFIG:
+            raise McpError("MCP stdio peer configuration is too large")
+        control_read, control_write = os.pipe()
+        try:
+            ready_read, ready_write = os.pipe()
+        except OSError:
+            os.close(control_read)
+            os.close(control_write)
+            raise
+        try:
+            guard = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_stdio_guard.py")
+            self.process = subprocess.Popen(  # noqa: S603
+                [sys.executable, "-I", "-X", "utf8", guard, str(control_read), str(ready_write)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env={},
+                close_fds=True,
+                pass_fds=(control_read, ready_write),
+                start_new_session=True,
+            )
+            self.control = control_write
+        except (OSError, ValueError):
+            os.close(control_write)
+            os.close(ready_read)
+            raise
+        finally:
+            os.close(control_read)
+            os.close(ready_write)
+        try:
+            # Send the original env/argv only through the private pipe. The
+            # guard's argv and environment never contain connector values.
+            os.set_blocking(control_write, False)
+            pending = memoryview(config)
+            with selectors.DefaultSelector() as writable:
+                writable.register(control_write, selectors.EVENT_WRITE)
+                while pending:
+                    remaining = self.deadline - time.monotonic()
+                    if remaining <= 0 or not writable.select(remaining):
+                        raise TimeoutError("MCP request timed out")
+                    try:
+                        written = os.write(control_write, pending)
+                    except BlockingIOError:
+                        continue
+                    if written <= 0:
+                        raise OSError("MCP guard did not accept configuration")
+                    pending = pending[written:]
+            with selectors.DefaultSelector() as readiness:
+                readiness.register(ready_read, selectors.EVENT_READ)
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0 or not readiness.select(remaining):
+                    raise TimeoutError("MCP request timed out")
+                if os.read(ready_read, 1) != b"1":
+                    raise OSError("MCP peer could not start")
+        finally:
+            os.close(ready_read)
 
     def send(self, message):
         # A peer need not read its stdin. A blocking BufferedWriter can
@@ -249,7 +301,7 @@ class StdioPeer:
         self.closed = True
         # The group may have children that ignored TERM even when the leader
         # exited promptly. Send the final KILL before reaping the leader.
-        if self.process.returncode is None:
+        if self.process is not None and self.process.returncode is None:
             self._signal_group(signal.SIGTERM)
             if self._wait_without_reaping():
                 self._signal_group(signal.SIGKILL)
@@ -257,12 +309,16 @@ class StdioPeer:
                 self.process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 pass
+        if self.control is not None:
+            os.close(self.control)
+            self.control = None
         self.selector.close()
-        for stream in (self.process.stdin, self.process.stdout):
-            try:
-                stream.close()
-            except OSError:
-                pass
+        if self.process is not None:
+            for stream in (self.process.stdin, self.process.stdout):
+                try:
+                    stream.close()
+                except OSError:
+                    pass
 
 
 def bounded(result):
