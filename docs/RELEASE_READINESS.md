@@ -1053,3 +1053,5 @@ Phase 146: the text-only SKILL.md importer accepts narrow single-quoted and unif
 Phase 147: cache claims now use the executing run's expression scope instead of the preview fallback to other runs. Historical cache rows are not rewritten, and the editor preview remains separate.
 
 Phase 148: runtime HTTP and web_extract preparation no longer reads outputs from the preview's fallback to other runs. Extraction settlement keeps its original prepared request. This is an expression-scope fix, not a new network or credential policy.
+
+Phase 149: router and crew runtime prompt templates use run-local expressions, without the editor preview's historical fallback. Crew trace uses the original prepared task. The separate agent and compare preparation paths still need review.
