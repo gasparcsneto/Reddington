@@ -1016,3 +1016,7 @@ A partial replay with a known failed node now checks the original run input, sch
 ### Scalar fallback and integer size field operands (Phase 185-R)
 
 - `default` accepts a bounded scalar `input.path`; `truncate`, `slice` and `round` accept exact integer `input.path` arguments, retaining the existing range limits. Sensitive path names and credential-shaped values are refused. No schema or dependency change.
+
+### Private profile workspace restored (Phase 186-R)
+
+- Profile sign-in restores the existing goals, Kanban, routines and local-agent panels in a private, scrollable view instead of the hidden node editor. Canvas keyboard shortcuts and the workflow header/rail are inactive in that view. Studio owner/editor/viewer layout and server authorization remain unchanged.
