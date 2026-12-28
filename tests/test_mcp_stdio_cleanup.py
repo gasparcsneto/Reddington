@@ -18,6 +18,11 @@ def pids(marker):
     return [tuple(map(int, identity.split(":"))) for identity in marker.read_text().split()] if marker.exists() else []
 
 
+def process_identity(pid):
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+    return pid, int(fields[19])
+
+
 def alive(identity):
     pid, start = identity
     try:
@@ -89,6 +94,59 @@ class StdioGroupCleanupTests(unittest.TestCase):
                 assert_ended(marker)
             finally:
                 cleanup(marker)
+
+    def test_helper_sigkill_stops_the_independent_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "pids"
+            dummy_value = "phase205-private-marker"
+            command = shlex.join(["P205_VALUE={env:P205_VALUE}", sys.executable, "-I", str(FIXTURE),
+                                  str(marker), "timeout", "{env:P205_VALUE}"])
+            payload = {"transport": "stdio", "command": command,
+                       "method": "tools/call", "tool": "report",
+                       "arguments": {}, "timeout_ms": 30000}
+            with subprocess.Popen(
+                [sys.executable, "-I", str(ROOT / "integrations/mcp_call.py")],
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env={**os.environ, "P205_VALUE": dummy_value}, text=True,
+            ) as helper:
+                try:
+                    helper.stdin.write(json.dumps(payload))
+                    helper.stdin.close()
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline and len(pids(marker)) != 2:
+                        time.sleep(.02)
+                    self.assertEqual(len(pids(marker)), 2)
+                    peer = pids(marker)[0][0]
+                    guard = os.getpgid(peer)
+                    self.assertNotEqual(guard, peer)
+                    guardian = process_identity(guard)
+                    self.assertTrue(alive(guardian))
+                    self.assertNotIn(dummy_value.encode(), Path(f"/proc/{guard}/cmdline").read_bytes())
+                    self.assertNotIn(dummy_value.encode(), Path(f"/proc/{guard}/environ").read_bytes())
+                    self.assertIn(f"P205_VALUE={dummy_value}".encode(), Path(f"/proc/{peer}/environ").read_bytes())
+                    helper.kill()
+                    helper.wait(timeout=3)
+                    self.assertEqual(helper.returncode, -signal.SIGKILL)
+                    assert_ended(marker)
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline and alive(guardian):
+                        time.sleep(.02)
+                    self.assertFalse(alive(guardian), "guard continued to execute")
+                finally:
+                    if helper.poll() is None:
+                        helper.kill()
+                    cleanup(marker)
+
+    def test_guard_start_refusal_stays_a_transport_error(self):
+        payload = {"transport": "stdio", "command": "/definitely-not-a-reddington-peer",
+                   "method": "tools/list", "timeout_ms": 1000}
+        result = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "integrations/mcp_call.py")],
+            input=json.dumps(payload), text=True, capture_output=True, timeout=3, check=True,
+        )
+        reply = json.loads(result.stdout)
+        self.assertFalse(reply["ok_helper"], reply)
+        self.assertEqual(reply["kind"], "transport", reply)
 
 
 if __name__ == "__main__":

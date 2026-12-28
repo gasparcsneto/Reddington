@@ -329,6 +329,12 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    fn stdio_group_guard_survives_helper_sigkill() {
+        exercise_stdio_fixture("StdioGroupCleanupTests.test_helper_sigkill_stops_the_independent_group");
+    }
+
+    #[cfg(target_os = "linux")]
     fn exercise_stdio_fixture(case: &str) {
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/test_mcp_stdio_cleanup.py");
