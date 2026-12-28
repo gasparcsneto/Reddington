@@ -4176,7 +4176,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Deactivate or Activate Selected Node', hint: 'A run skips a deactivated node and hands on what it received (D)', keywords: ['deactivate', 'disable', 'activate', 'enable', 'skip', 'off'], run: action(toggleDeactivated) },
     { group: 'Actions', title: 'Select All Nodes', hint: 'Move all nodes together; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
     { group: 'Actions', title: 'Delete Selected Linear Nodes', hint: 'Remove selected linear chains with confirmation and undo', keywords: ['delete', 'remove', 'selection'], run: action(deleteSelectedLinearNodes) },
-    { group: 'Actions', title: 'Duplicate Selected Node', hint: 'A copy on a branch of its own (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
+    { group: 'Actions', title: 'Duplicate Selected Node', hint: 'Duplicate a node or connected Set/Wait chain on its own branch (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
     { group: 'Actions', title: 'Copy Selected Node', hint: 'Copy a node or a connected Set/Wait chain (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
     { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add a copied node or linear chain after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
@@ -4386,6 +4386,7 @@ function copyOfNode(node) {
 // A second node like the selected one, on a branch of its own from the same
 // node before it: the flow that was there is not changed.
 function duplicateNode() {
+  if (state.selection.size > 1) return duplicateLinearSelection()
   singleNodeAction()
   const node = selectedNode()
   if (!node) return
@@ -4430,9 +4431,9 @@ function pasteNode() {
   message(`Pasted after ${state.doc.edges.find(edge => edge.to === state.selected)?.from ?? 'the selected node'}.`)
 }
 
-// Only a connected, ordinary, static chain is supported in this first group
-// clipboard. In particular, there is no implicit remapping of node references.
-function copyLinearSelection() {
+// Capture only a connected, ordinary, static chain. The copy and duplicate
+// actions share these restrictions; neither remaps node references.
+function captureLinearSelection() {
   const ids = new Set(state.selection)
   if (ids.size < 2 || ids.size > MAX_GROUP_COPY || state.doc.schema_version === 2) {
     throw new Error('Select two to sixteen connected Set fields or Timed wait nodes.')
@@ -4478,16 +4479,31 @@ function copyLinearSelection() {
   if (new TextEncoder().encode(JSON.stringify(held)).length > MAX_GROUP_COPY_BYTES) {
     throw new Error('The selected chain exceeds the group clipboard limit of 128 KiB.')
   }
+  return held
+}
+
+function copyLinearSelection() {
+  const held = captureLinearSelection()
   groupClipboard = held
-  message(`Copied ${clips.length} linear nodes without pins. Select one destination node and paste.`)
+  message(`Copied ${held.clips.length} linear nodes without pins. Select one destination node and paste.`)
+}
+
+function duplicateLinearSelection() {
+  const held = captureLinearSelection()
+  const incoming = state.doc.edges.find(edge => edge.to === held.clips[0].id)
+  if (!incoming) throw new Error('Connect the group before duplicating it.')
+  // No write to either clipboard: a duplicate is an immediate local action.
+  return insertLinearSelection(held, nodeById(incoming.from), 'Duplicated')
 }
 
 function pasteLinearSelection() {
-  const held = groupClipboard
+  return insertLinearSelection(groupClipboard, selectedNode(), 'Pasted')
+}
+
+function insertLinearSelection(held, parent, verb) {
   const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
   if (held.workspace !== workspace) throw new Error('Copy the group again in this workspace.')
   if (state.doc.schema_version === 2) throw new Error('This workflow cannot take another node.')
-  const parent = selectedNode()
   if (!parent || ['condition', 'switch', 'join', 'mcp_pure'].includes(parent.kind) || parent.on_error === 'route_error') {
     throw new Error('Select one ordinary node with a main output before pasting.')
   }
@@ -4528,7 +4544,7 @@ function pasteLinearSelection() {
   selectOnlyId(copies.at(-1).id)
   markDirty()
   draw()
-  message(`Pasted ${copies.length} nodes on a new branch. Undo removes the whole group.`)
+  message(`${verb} ${copies.length} nodes on a new branch. Undo removes the whole group.`)
 }
 
 function addNode(config) {
