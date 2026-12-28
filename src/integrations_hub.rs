@@ -889,13 +889,34 @@ fn split_key(text: &str) -> Option<(&str, &str)> {
     None
 }
 
+const MAX_YAML_BLOCK_DEPTH: usize = 64;
+
+fn yaml_block_depth(depth: usize) -> Result<()> {
+    if depth >= MAX_YAML_BLOCK_DEPTH {
+        return Err(Error::Invalid(
+            "unsupported YAML: block nesting too deep".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn reject_yaml_indirection(text: &str) -> Result<()> {
+    if text.starts_with('&') || text.starts_with('*') {
+        return Err(Error::Invalid(
+            "unsupported YAML: anchors and aliases".into(),
+        ));
+    }
+    Ok(())
+}
+
 struct Yaml<'a> {
     lines: Vec<(usize, &'a str)>,
     at: usize,
 }
 
 impl Yaml<'_> {
-    fn block(&mut self, indent: usize) -> Result<Value> {
+    fn block(&mut self, indent: usize, depth: usize) -> Result<Value> {
+        yaml_block_depth(depth)?;
         let Some(&(found, text)) = self.lines.get(self.at) else {
             return Ok(Value::Null);
         };
@@ -903,27 +924,28 @@ impl Yaml<'_> {
             return Ok(Value::Null);
         }
         if text.starts_with("- ") || text == "-" {
-            self.sequence(found)
+            self.sequence(found, depth)
         } else {
-            self.mapping(found)
+            self.mapping(found, depth)
         }
     }
 
-    fn sequence(&mut self, indent: usize) -> Result<Value> {
+    fn sequence(&mut self, indent: usize, depth: usize) -> Result<Value> {
         let mut items = Vec::new();
         while let Some(&(found, text)) = self.lines.get(self.at) {
             if found != indent || !(text.starts_with("- ") || text == "-") {
                 break;
             }
             let rest = text[1..].trim_start();
+            reject_yaml_indirection(rest)?;
             if rest.is_empty() {
                 self.at += 1;
-                items.push(self.block(indent + 1)?);
+                items.push(self.block(indent + 1, depth + 1)?);
             } else if split_key(rest).is_some() && !rest.starts_with('[') {
                 // `- key: value` starts an inline mapping indented past the dash.
                 let inner = indent + (text.len() - rest.len());
                 self.lines[self.at] = (inner, rest);
-                items.push(self.mapping(inner)?);
+                items.push(self.mapping(inner, depth + 1)?);
             } else {
                 self.at += 1;
                 items.push(yaml_scalar(rest));
@@ -932,14 +954,18 @@ impl Yaml<'_> {
         Ok(Value::Array(items))
     }
 
-    fn mapping(&mut self, indent: usize) -> Result<Value> {
+    fn mapping(&mut self, indent: usize, depth: usize) -> Result<Value> {
+        // Inline sequence mappings can enter here directly, without block().
+        yaml_block_depth(depth)?;
         let mut map = Map::new();
         while let Some(&(found, text)) = self.lines.get(self.at) {
             if found != indent {
                 break;
             }
+            reject_yaml_indirection(text)?;
             let (key, value) = split_key(text)
                 .ok_or_else(|| Error::Invalid("unsupported YAML: expected `key: value`".into()))?;
+            reject_yaml_indirection(value)?;
             self.at += 1;
             let parsed = if value == "|" || value == ">" || value == "|-" || value == ">-" {
                 let mut parts = Vec::new();
@@ -957,7 +983,7 @@ impl Yaml<'_> {
                         if deeper > indent
                             || (deeper == indent && (next.starts_with("- ") || next == "-")) =>
                     {
-                        self.block(deeper)?
+                        self.block(deeper, depth + 1)?
                     }
                     _ => Value::Null,
                 }
@@ -982,16 +1008,8 @@ pub fn parse_yaml(text: &str) -> Result<Value> {
         .filter(|line| !line.trim().is_empty() && line.trim() != "---")
         .map(|line| (line.len() - line.trim_start().len(), line.trim()))
         .collect();
-    if lines
-        .iter()
-        .any(|(_, line)| line.starts_with('&') || line.starts_with('*'))
-    {
-        return Err(Error::Invalid(
-            "unsupported YAML: anchors and aliases".into(),
-        ));
-    }
     let mut parser = Yaml { lines, at: 0 };
-    let value = parser.block(0)?;
+    let value = parser.block(0, 0)?;
     if parser.at != parser.lines.len() {
         return Err(Error::Invalid("unsupported YAML structure".into()));
     }
@@ -2031,12 +2049,39 @@ paths:
             value["paths"]["/pets"]["get"]["parameters"][1]["name"],
             json!("cursor")
         );
-        assert!(
-            parse_yaml("a: &anchor\n  b: 1\nc: *anchor").is_err() || parse_yaml("&x a: 1").is_err()
-        );
+        for unsupported in [
+            "a: &anchor\n  b: 1\nc: *anchor",
+            "&x a: 1",
+            "a: *alias",
+            "items:\n  - &anchor value",
+            "items:\n  - *alias",
+        ] {
+            assert!(parse_yaml(unsupported).is_err(), "{unsupported}");
+        }
         assert_eq!(
             parse_yaml("text: |\n  one\n  two\nn: 3").unwrap(),
             json!({"text": "one\ntwo", "n": 3})
+        );
+    }
+
+    #[test]
+    fn yaml_block_text_keeps_markers_and_nesting_is_bounded() {
+        let value = parse_yaml(
+            "text: |\n  * literal\n  & text\nfold: >\n  * bullet\n  & detail\nquoted: \"*alias\"",
+        )
+        .unwrap();
+        assert_eq!(
+            value,
+            json!({"text": "* literal\n& text", "fold": "* bullet & detail", "quoted": "*alias"})
+        );
+        let nested: String = (0..MAX_YAML_BLOCK_DEPTH + 2)
+            .map(|depth| format!("{}child:\n", "  ".repeat(depth)))
+            .collect();
+        assert!(
+            parse_yaml(&nested)
+                .unwrap_err()
+                .to_string()
+                .contains("nesting")
         );
     }
 
