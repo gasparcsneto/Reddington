@@ -246,10 +246,16 @@ mod tests {
         let members = identity();
         let editor = signed_in(&members, EDITOR);
         let left = signed_in(&members, OWNER);
-        sign_out(&left);
-        // An owner of another sign-in than the one the server holds.
+        // An owner of another sign-in than the one the server holds, and
+        // one whose server has no sign-in set up at all.
         let elsewhere = identity();
         let stranger = signed_in(&elsewhere, OWNER);
+        let alone = identity();
+        let unset = signed_in(&alone, OWNER);
+        // A member's next sign-in ends and clears away their earlier
+        // session. This one is ended with nothing after it, so it is
+        // refused for having ended, not for being gone.
+        sign_out(&left);
         let callers = [
             ("an editor", Some(members.clone()), editor),
             ("an owner who signed out", Some(members.clone()), left),
@@ -259,11 +265,7 @@ mod tests {
                 Some(members.clone()),
                 stranger,
             ),
-            (
-                "an owner, with no sign-in set up",
-                None,
-                signed_in(&members, OWNER),
-            ),
+            ("an owner, with no sign-in set up", None, unset),
         ];
         for (who, identity, access) in callers {
             let told = asked(
