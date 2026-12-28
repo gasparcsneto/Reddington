@@ -2,6 +2,7 @@ import { FIELD_IDS } from './expression-picker.js'
 
 const INPUT_TOKEN_MIME = 'application/x-reddington-input-token'
 const MAX_INPUT_PREVIEW_ROWS = 250
+const MAX_SAMPLE_TABLE_COLUMNS = 12
 const PREVIEW_HINT = 'Result preview appears when a parameter uses {{ ... }}.'
 
 const KIND_ICON = {
@@ -270,15 +271,86 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       info.textContent = (result.source === 'pinned' ? 'Pinned' : 'Recorded (may be from an earlier run)') +
         ' bounded sample — not the raw payload.' + (result.redacted ? ' Sensitive fields masked or omitted.' : '') +
         (result.truncated ? ' Sample truncated.' : '')
-      const pre = document.createElement('pre')
-      pre.className = 'input-catalog-json'
-      pre.dataset.inputSample = 'true'
-      pre.textContent = JSON.stringify(result.sample, null, 2)
-      host.append(info, pre)
+      host.append(info)
+      renderSampleData(host, view, current, result.sample)
       return
     }
     host.append(info)
     if (!current) loadInputSample(view)
+  }
+
+  function renderSampleData(host, view, ticket, sample) {
+    // Only use the typed projection already returned by the sample endpoint;
+    // changing its presentation never fetches a less-redacted payload.
+    const lists = Object.entries(sample ?? {}).filter(([, value]) =>
+      Array.isArray(value) && value.length > 0 && value.every(row => row && typeof row === 'object' && !Array.isArray(row)))
+    let chosen = null
+    if (lists.length) {
+      const label = document.createElement('label')
+      label.textContent = 'Display'
+      const select = document.createElement('select')
+      select.id = 'node-editor-sample-display'
+      select.setAttribute('aria-label', 'Sample display')
+      const options = [['', 'JSON'], ...lists.map(([key], index) => [String(index), 'Table · ' + (key || '(empty key)')])]
+      for (const [value, name] of options) {
+        const option = document.createElement('option')
+        option.value = value
+        option.textContent = name
+        select.append(option)
+      }
+      select.value = ticket.tableIndex ?? ''
+      if (select.value !== '') chosen = lists[Number(select.value)]?.[1] ?? null
+      select.addEventListener('change', () => {
+        if (!inputCatalogCurrent(view) || state.inputPane !== 'sample' || view.sampleState !== ticket) return
+        ticket.tableIndex = select.value
+        renderInputFields()
+      })
+      label.append(select)
+      host.append(label)
+    }
+    if (!chosen) {
+      const pre = document.createElement('pre')
+      pre.className = 'input-catalog-json'
+      pre.dataset.inputSample = 'true'
+      pre.textContent = JSON.stringify(sample, null, 2)
+      host.append(pre)
+      return
+    }
+    const allColumns = [...new Set(chosen.flatMap(row => Object.keys(row)))]
+    const columns = allColumns.slice(0, MAX_SAMPLE_TABLE_COLUMNS)
+    const note = document.createElement('p')
+    note.className = 'explorer-empty'
+    note.textContent = `${chosen.length} sampled records.` + (columns.length < allColumns.length
+      ? ` Showing first ${columns.length} of ${allColumns.length} fields; choose JSON for the rest.` : '')
+    host.append(note)
+    if (!columns.length) return
+    const wrapper = document.createElement('div')
+    wrapper.className = 'input-sample-table-wrap'
+    const table = document.createElement('table')
+    table.className = 'input-catalog-table input-sample-table'
+    table.dataset.inputSampleTable = 'true'
+    const headings = table.createTHead().insertRow()
+    for (const key of columns) {
+      const th = document.createElement('th')
+      th.scope = 'col'
+      th.textContent = key || '(empty key)'
+      headings.append(th)
+    }
+    const body = table.createTBody()
+    for (const row of chosen) {
+      const tr = body.insertRow()
+      for (const key of columns) {
+        const cell = tr.insertCell()
+        if (Object.hasOwn(row, key)) {
+          cell.textContent = JSON.stringify(row[key])
+        } else {
+          cell.textContent = '—'
+          cell.title = 'Field absent'
+        }
+      }
+    }
+    wrapper.append(table)
+    host.append(wrapper)
   }
 
   function renderInputPreview(host, view, query) {
