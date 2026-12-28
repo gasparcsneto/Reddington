@@ -256,21 +256,35 @@ pub fn reject_secret_value(value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Mark the removal of one or more credential-shaped object keys without
+/// overwriting an ordinary key supplied by the caller.
+pub(crate) fn mark_redacted_keys(map: &mut Payload) {
+    let mut marker = "[redacted-key]".to_owned();
+    while map.contains_key(&marker) {
+        marker.push('_');
+    }
+    map.insert(marker, json!("[redacted]"));
+}
+
 pub fn redact_value(value: &Value) -> Value {
     match value {
         Value::String(text) if contains_secret_material(text) => json!("[redacted]"),
         Value::Array(items) => Value::Array(items.iter().map(redact_value).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, item)| {
-                    if contains_secret_material(key) {
-                        (key.clone(), json!("[redacted]"))
-                    } else {
-                        (key.clone(), redact_value(item))
-                    }
-                })
-                .collect(),
-        ),
+        Value::Object(map) => {
+            let mut clean = Payload::new();
+            let mut removed = false;
+            for (key, item) in map {
+                if contains_secret_material(key) {
+                    removed = true;
+                } else {
+                    clean.insert(key.clone(), redact_value(item));
+                }
+            }
+            if removed {
+                mark_redacted_keys(&mut clean);
+            }
+            Value::Object(clean)
+        }
         other => other.clone(),
     }
 }
@@ -786,6 +800,25 @@ pub fn node_is_root(kind: NodeKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redaction_removes_credential_shaped_keys_without_overwriting_clean_keys() {
+        let key = format!("{}{}", "sk-", "p6Q7".repeat(6));
+        let input = json!({"nested": [{(key.clone()): "private", "[redacted-key]": "keep",
+                                      "ordinary": {"token": "a value"}}]});
+        let result = redact_value(&input);
+        let item = &result["nested"][0];
+        assert_eq!(item["[redacted-key]"], "keep");
+        assert_eq!(item["[redacted-key]_"], "[redacted]");
+        assert_eq!(item["ordinary"]["token"], "a value");
+        assert!(!result.to_string().contains(&key));
+        assert!(!result.to_string().contains("private"));
+        let result = crate::workflow_resilience::redact_output(input);
+        assert_eq!(result["nested"][0]["[redacted-key]"], "keep");
+        assert_eq!(result["nested"][0]["[redacted-key]_"], "[redacted]");
+        assert_eq!(result["nested"][0]["ordinary"]["token"], "[redacted]");
+        assert!(!result.to_string().contains(&key));
+    }
 
     #[test]
     fn a_one_shot_time_fires_once() {
