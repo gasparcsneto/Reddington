@@ -349,6 +349,52 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the doctor command (Phase 178)
+- It reads the environment of the process it is run in, not the server's.
+  Run it from the same shell, unit or container, with the same variables;
+  a variable that is set for the server and not where the doctor runs is
+  reported as not set.
+- Six start-up settings are covered: address, members file, workers,
+  sandbox, harnesses, limits. A start can still stop on one it does not
+  read: public hosts, routine profiles, the schedule and webhook settings,
+  the local model, embeddings, delegations, the MCP catalog and preview, and
+  the effects policy.
+- It mends nothing. There is no setup wizard.
+- No call is made to any provider or outside service: a key variable that
+  is set but holds a wrong or expired key is reported as set. The only
+  connection it opens is to the server's own address, to say whether
+  something answers there. ACP and harness providers are not checked
+  beyond the harness settings being read.
+- A database of an older layout is not checked further, because the doctor
+  does not bring it up to date. Reading its layout changes nothing in the
+  database file; SQLite may leave its `-shm` and `-wal` companions beside it.
+- **The doctor is not read-only on a database of this layout.** It opens
+  it as the server does (`SqliteStore::open`): the file is made owner-only,
+  SQLite's write-ahead mode is set and its `-wal` and `-shm` companions may
+  be made, and the write check commits one transaction to the file. That
+  transaction makes a scratch table named `reddington_self_check`, writes
+  one row, reads it and drops the table again: no table and no row is left,
+  but the file is written (its schema counter moves by two), which is what
+  proves that it can be. To look without any write, read the file with
+  another tool; `reddington verify-backup` reads a copy.
+- The write check is one transaction, taken for writing at once: a check
+  that fails or a process that stops half-way leaves nothing, and a second
+  check at the same moment (the command beside the Studio's **Run
+  Self-Check**) waits for the first, up to three seconds, as it waits for
+  the server's own writes. A wait longer than that fails the check with
+  "database is locked", which says the database is busy, not broken.
+- Anything already named `reddington_self_check` in the database (a table,
+  view, index or trigger, in any letter case) is left as it is: the check
+  fails, says so, and tries no write. Before Phase 178's correction it
+  emptied and dropped a table of that name.
+- SQLite's integrity check reads the whole file: on a large database the
+  command, and **Run Self-Check** in the Studio, take as long as that read,
+  and the Studio answers nothing else meanwhile.
+- A damaged database may fail at the open, the read, the write or the
+  integrity check, whichever meets the damage first; the fix is the same.
+- The four new checks appear in `POST /api/system/self-check` for every
+  caller of it: a client that expected exactly five checks sees nine.
+
 ### Limits of a schedule counted from when it is set (Phase 177)
 - `in:30m` counts from when the line is first set on a trigger or a
   routine: when the workflow's triggers are registered with it, when the

@@ -848,6 +848,71 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 178: `reddington doctor` says whether an installation is in order
+
+`src/studio_doctor.rs` (the checks), `src/doctor_cli.rs` (the command), four more checks and the levels in `self_check` of `src/studio_system.rs`, `renderChecks` in `web/system-health.js`. No workflow schema change and no SQLite change.
+
+```sh
+reddington doctor
+```
+
+```
+ok       listen_address       127.0.0.1:3217; nothing answers there now (no server is running)
+ok       members              no sign-in is set up: whoever reaches the address is the operator, and it is reached from this machine only
+ok       worker_settings      the server carries out runs itself, 1 at a time
+ok       sandbox_settings     sandbox settings read
+ok       harness_settings     harness settings read
+ok       session_isolation    this process can keep a session apart at level `namespaces`, which is what the settings ask for or more
+ok       limit_settings       limits read
+ok       database_file        .reddington/workflows.sqlite, layout 72
+ok       database_read        read 12 workflows
+ok       database_write       sqlite write round-trip succeeded
+ok       database_integrity   sqlite found the database file whole
+ok       starter_templates    ...
+ok       node_registry        ...
+ok       helper_scripts       ...
+WARNING  model_providers      1 of 2 enabled providers name a key variable that is not set here: openrouter (OPENROUTER_API_KEY)
+                              fix: set the variable in the environment the server starts with, and start it again
+ok       credential_profiles  3 credential profiles, every variable they name is set
+WARNING  dead_letters         2 failed runs wait in the dead-letter queue
+                              fix: open Explorer > DLQ: replay them or dismiss them
+17 checks: 15 ok, 2 warnings, 0 failed, 0 skipped
+```
+
+`--json` prints `{ok, failed, warnings, skipped, checks: [{name, ok, level, detail, fix, duration_ms}]}`. The exit code is 0 when nothing failed, 1 when something did, 64 for a wrong flag. Run it with the environment variables the server has: it reads its own environment.
+
+| Level | Means | Exit code |
+| --- | --- | --- |
+| `ok` | fine | 0 |
+| `warning` | it works, and the operator will want to know | 0 |
+| `failed` | it does not work: the server does not start, or the database cannot be used | 1 |
+| `skipped` | not looked at, because an earlier check stopped it | as the others |
+
+**What a start refuses.** The server stops at the first wrong setting; the doctor reads each as the server does and reports them all: `REDDINGTON_ADDR` (and whether it is an address of this machine alone, which the server requires outside a container), `REDDINGTON_AUTH_FILE`, `REDDINGTON_WORKER` and `REDDINGTON_WORKERS`, the sandbox variables, the harness file and variables, and the limits (`REDDINGTON_STREAM_*` and the others of `src/ops_guard.rs`). Two things that stop no start are warnings: `REDDINGTON_WORKER=external` (runs wait until a `reddington worker` process is there), and listening on every interface with no members file.
+
+**The database file.**
+
+| The file | Said | Then |
+| --- | --- | --- |
+| is not there | warning; it is not created | the checks on it are skipped |
+| is not a database, or cannot be read | failed | skipped |
+| has a newer layout than this binary reads | failed | skipped |
+| has an older layout | warning: the server brings it up to date when it starts; make a backup first | skipped: it is not opened, so not changed |
+| has this binary's layout | ok | opened, and the self-check is run on it |
+
+**The self-check** is the same list **Run Self-Check** in System Health shows and `POST /api/system/self-check` answers. Phase 178 adds to it: `database_integrity` (SQLite's `quick_check`), `model_providers` (no enabled provider, or an enabled one whose `api_key_env` names a variable that is not set), `credential_profiles` (a profile whose variable is not set) and `dead_letters` (failed runs with status `open`). The last three end in a warning, never in a failure. Each check has a `level`, and a `fix` where there is something to do; in the Studio a warning is drawn as `WARN` with its fix under it.
+
+**The write check, and why the doctor is not read-only.** A database of this binary's layout is opened as the server opens it (`SqliteStore::open`), and `database_write` proves that the file can be written by writing to it: one transaction, taken for writing at once, makes a scratch table named `reddington_self_check`, writes a row, reads it, drops the table and commits. Nothing is left, and the file has been written.
+
+| What happens | Result |
+| --- | --- |
+| the check fails at any step (the disk is full) | the transaction is rolled back; nothing is left |
+| the process is stopped half-way | nothing was committed; nothing is left |
+| two checks at the same moment (the command beside **Run Self-Check**) | the second waits for the first, up to three seconds |
+| something is already named `reddington_self_check` (table, view, index, trigger; any letter case) | failed: it is left as it is, and no write is tried |
+
+Only the names of variables appear, never what they hold; a report that held something shaped like a secret would not be printed.
+
 ## Phase 177: a schedule that fires once, a length of time after it is set
 
 `ScheduleSpec::After`, `relative_ms` and `one_shot_due` in `src/workflow_nodes.rs`; the two places a trigger's next run is set in `src/studio_triggers.rs`; `next_due` in `src/workspace_routines.rs`. No workflow schema change and no SQLite change.

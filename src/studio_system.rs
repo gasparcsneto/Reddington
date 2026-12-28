@@ -124,9 +124,62 @@ pub struct SystemHealth {
 #[derive(Clone, Debug, Serialize)]
 pub struct SelfCheckItem {
     pub name: String,
+    /// Whether the check did not fail. A warning is still `ok`.
     pub ok: bool,
+    pub level: Level,
     pub detail: String,
+    /// What to do about it, where the check has something to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
     pub duration_ms: u64,
+}
+
+/// How a check came out. `Failed` is something that does not work;
+/// `Warning` is something that works but that the operator will want to
+/// know; `Skipped` is a check that could not be made because an earlier one
+/// failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Ok,
+    Warning,
+    Failed,
+    Skipped,
+}
+
+impl SelfCheckItem {
+    pub fn new(name: &str, level: Level, detail: impl Into<String>, fix: Option<&str>) -> Self {
+        Self {
+            name: name.into(),
+            ok: level != Level::Failed,
+            level,
+            detail: detail.into(),
+            fix: fix.map(str::to_owned),
+            duration_ms: 0,
+        }
+    }
+}
+
+/// What a check that did not fail found: `fix` set makes it a warning.
+struct Seen {
+    detail: String,
+    fix: Option<&'static str>,
+}
+
+impl Seen {
+    fn fine(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+            fix: None,
+        }
+    }
+
+    fn warned(detail: impl Into<String>, fix: &'static str) -> Self {
+        Self {
+            detail: detail.into(),
+            fix: Some(fix),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -237,12 +290,17 @@ pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {
     let templates_check = timed("starter_templates", validate_templates);
     let registry_check = timed("node_registry", validate_node_registry);
     let helpers_check = timed("helper_scripts", validate_helpers);
+    let integrity_check = timed("database_integrity", || database_integrity(store));
     let checks = vec![
         database_read_check,
         database_write_check,
+        integrity_check,
         templates_check,
         registry_check,
         helpers_check,
+        judged("model_providers", || model_providers(store)),
+        judged("credential_profiles", || credential_profiles(store)),
+        judged("dead_letters", || dead_letters(store)),
     ];
     let ok = checks.iter().all(|check| check.ok);
     let report = SelfCheckReport { ok, checks };
@@ -251,17 +309,163 @@ pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {
 }
 
 fn timed(name: &str, check: impl FnOnce() -> Result<String>) -> SelfCheckItem {
+    judged(name, || check().map(Seen::fine))
+}
+
+/// A check that may also end in a warning.
+fn judged(name: &str, check: impl FnOnce() -> Result<Seen>) -> SelfCheckItem {
     let started = Instant::now();
-    let (ok, detail) = match check() {
-        Ok(detail) => (true, detail),
-        Err(error) => (false, error.to_string()),
+    let mut item = match check() {
+        Ok(Seen { detail, fix: None }) => SelfCheckItem::new(name, Level::Ok, detail, None),
+        Ok(Seen { detail, fix }) => SelfCheckItem::new(name, Level::Warning, detail, fix),
+        Err(error) => SelfCheckItem::new(name, Level::Failed, error.to_string(), fix_for(name)),
     };
-    SelfCheckItem {
-        name: name.into(),
-        ok,
-        detail,
-        duration_ms: started.elapsed().as_millis() as u64,
+    item.duration_ms = started.elapsed().as_millis() as u64;
+    item
+}
+
+/// What to do when a check fails, by its name.
+fn fix_for(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "database_read" | "database_integrity" => {
+            "restore the database from a backup (reddington verify-backup PATH tells whether one is whole)"
+        }
+        "database_write" => {
+            "if the message names something that stands in the check's way, rename it or take it away; otherwise check that the database file and its folder can be written by this user and that the disk is not full"
+        }
+        "helper_scripts" => {
+            "start Reddington from the folder that holds integrations/, and install python3"
+        }
+        "starter_templates" | "node_registry" => {
+            "this binary is not whole: build it again from an unchanged checkout"
+        }
+        _ => return None,
+    })
+}
+
+/// SQLite's own look at the file: pages, indexes and rows that do not fit.
+fn database_integrity(store: &SqliteStore) -> Result<String> {
+    let found: String = store
+        .connection
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if found != "ok" {
+        return Err(Error::Storage(format!(
+            "the database file is damaged: {found}"
+        )));
     }
+    Ok("sqlite found the database file whole".into())
+}
+
+/// The most names one finding lists.
+const NAMED: usize = 8;
+
+fn listed(names: &[String]) -> String {
+    let shown = names.iter().take(NAMED).cloned().collect::<Vec<_>>();
+    match names.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+fn unset(name: &str) -> bool {
+    std::env::var_os(name).is_none_or(|value| value.is_empty())
+}
+
+/// Whether anything can answer a model step, and whether the keys the
+/// enabled providers name are there. Only the names of variables are read
+/// and shown, never what they hold.
+fn model_providers(store: &SqliteStore) -> Result<Seen> {
+    let providers = store.list_model_providers()?;
+    let enabled: Vec<_> = providers.iter().filter(|item| item.enabled).collect();
+    if enabled.is_empty() {
+        return Ok(Seen::warned(
+            format!(
+                "no model provider is enabled ({} registered): llm, agent and chat steps have nothing to call",
+                providers.len()
+            ),
+            "enable or add a provider in Explorer > Models",
+        ));
+    }
+    let keyless: Vec<String> = enabled
+        .iter()
+        .filter_map(|item| {
+            let variable = item.api_key_env.as_deref()?;
+            unset(variable).then(|| format!("{} ({variable})", item.id))
+        })
+        .collect();
+    if !keyless.is_empty() {
+        return Ok(Seen::warned(
+            format!(
+                "{} of {} enabled providers name a key variable that is not set here: {}",
+                keyless.len(),
+                enabled.len(),
+                listed(&keyless)
+            ),
+            "set the variable in the environment the server starts with, and start it again",
+        ));
+    }
+    Ok(Seen::fine(format!(
+        "{} of {} providers enabled, every key variable they name is set",
+        enabled.len(),
+        providers.len()
+    )))
+}
+
+/// Credential profiles whose variable is not set: the steps that use them
+/// send no credential.
+fn credential_profiles(store: &SqliteStore) -> Result<Seen> {
+    let mut statement = store.connection.prepare(
+        "SELECT id, env_var_name, secondary_env_var_name FROM credential_profiles ORDER BY id",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let total = rows.len();
+    let missing: Vec<String> = rows
+        .into_iter()
+        .flat_map(|(id, first, second)| {
+            [Some(first), second]
+                .into_iter()
+                .flatten()
+                .filter(|variable| !variable.is_empty() && unset(variable))
+                .map(move |variable| format!("{id} ({variable})"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Ok(Seen::warned(
+            format!(
+                "{} variables named by credential profiles are not set here: {}",
+                missing.len(),
+                listed(&missing)
+            ),
+            "set the variable in the environment the server starts with, and start it again",
+        ));
+    }
+    Ok(Seen::fine(format!(
+        "{total} credential profiles, every variable they name is set"
+    )))
+}
+
+/// Runs that failed for good and that nobody has looked at yet.
+fn dead_letters(store: &SqliteStore) -> Result<Seen> {
+    let open = count(
+        store,
+        "SELECT COUNT(*) FROM dlq_entries WHERE status='open'",
+    )?;
+    if open > 0 {
+        return Ok(Seen::warned(
+            format!("{open} failed runs wait in the dead-letter queue"),
+            "open Explorer > DLQ: replay them or dismiss them",
+        ));
+    }
+    Ok(Seen::fine("no failed run waits in the dead-letter queue"))
 }
 
 fn database_read(store: &SqliteStore) -> Result<String> {
@@ -271,23 +475,53 @@ fn database_read(store: &SqliteStore) -> Result<String> {
     Ok(format!("read {count} workflows"))
 }
 
+/// The scratch table of the write check. The name is the check's own: it is
+/// made and taken away inside one transaction, and anything that already
+/// stands under it is left as it is.
+pub const SCRATCH_TABLE: &str = "reddington_self_check";
+
 fn database_write(store: &mut SqliteStore) -> Result<String> {
-    store.connection.execute_batch(
-        // In the database file itself: a temporary table lives elsewhere and
-        // would pass on a full disk or a read-only volume.
-        "CREATE TABLE IF NOT EXISTS main.reddington_self_check (note TEXT NOT NULL);
-         DELETE FROM main.reddington_self_check;
+    write_round_trip(store, || Ok(()))
+}
+
+/// Writes to the database file itself and reads it back: a temporary table
+/// lives elsewhere and would pass on a full disk or a read-only volume.
+///
+/// One transaction, taken for writing at once and committed. A second check
+/// at the same moment (the doctor command beside the Studio) waits for this
+/// one instead of meeting its table. A step that fails, or a process that
+/// stops half-way, leaves nothing: what is not committed is not there. And
+/// the commit is what proves the write, though it leaves no table and no
+/// row behind. `midway` runs between the write and the read.
+fn write_round_trip(
+    store: &mut SqliteStore,
+    midway: impl FnOnce() -> Result<()>,
+) -> Result<String> {
+    let tx = store.write()?;
+    // A table, view, index or trigger of that name, in any letter case, is
+    // not the check's: it is not written to, emptied or dropped.
+    let taken: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM main.sqlite_master WHERE name=?1 COLLATE NOCASE",
+        [SCRATCH_TABLE],
+        |row| row.get(0),
+    )?;
+    if taken != 0 {
+        return Err(Error::Conflict(format!(
+            "the database already holds something named {SCRATCH_TABLE}, which the write check uses for its scratch table; it was left as it is and no write was tried"
+        )));
+    }
+    tx.execute_batch(
+        "CREATE TABLE main.reddington_self_check (note TEXT NOT NULL);
          INSERT INTO main.reddington_self_check(note) VALUES ('ok');",
     )?;
-    let note = store.connection.query_row(
+    midway()?;
+    let note: String = tx.query_row(
         "SELECT note FROM main.reddington_self_check LIMIT 1",
         [],
-        |row| row.get::<_, String>(0),
-    );
-    store
-        .connection
-        .execute_batch("DROP TABLE IF EXISTS main.reddington_self_check;")?;
-    let note = note?;
+        |row| row.get(0),
+    )?;
+    tx.execute_batch("DROP TABLE main.reddington_self_check;")?;
+    tx.commit()?;
     if note != "ok" {
         return Err(Error::Storage("self-check write round-trip failed".into()));
     }
@@ -527,5 +761,222 @@ mod tests {
         assert_eq!(kinds, sorted);
         assert!(kinds.contains(&"data_table".into()));
         assert!(kinds.contains(&"web_extract".into()));
+    }
+
+    /// How often the schema of the database file was changed, as another
+    /// connection to the file sees it.
+    fn schema_changes(path: &std::path::Path) -> i64 {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .query_row("PRAGMA schema_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn named(store: &SqliteStore, name: &str) -> i64 {
+        store
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name=?1 COLLATE NOCASE",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    fn scratch_file(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "reddington-write-check-{name}-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        (folder.clone(), folder.join("studio.sqlite"))
+    }
+
+    #[test]
+    fn the_write_check_is_committed_to_the_file_and_leaves_nothing() {
+        let (folder, path) = scratch_file("committed");
+        let mut store = SqliteStore::open(&path).unwrap();
+        let before = schema_changes(&path);
+        let tables: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            database_write(&mut store).unwrap(),
+            "sqlite write round-trip succeeded"
+        );
+        // Another connection sees the file changed twice (made, taken away):
+        // the write reached the file, it did not stay in this connection.
+        assert_eq!(schema_changes(&path), before + 2);
+        assert_eq!(named(&store, SCRATCH_TABLE), 0);
+        let after: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(after, tables);
+        drop(store);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_write_check_leaves_what_already_bears_its_name_as_it_is() {
+        for made in [
+            "CREATE TABLE reddington_self_check (note TEXT NOT NULL, kept INTEGER);
+             INSERT INTO reddington_self_check VALUES ('mine', 1), ('also mine', 2);",
+            "CREATE TABLE Reddington_Self_Check (other TEXT);
+             INSERT INTO Reddington_Self_Check VALUES ('mine');",
+            "CREATE VIEW reddington_self_check AS SELECT id FROM workflows;",
+            "CREATE INDEX reddington_self_check ON workflows(id);",
+        ] {
+            let (folder, path) = scratch_file("taken");
+            let mut store = SqliteStore::open(&path).unwrap();
+            store.connection.execute_batch(made).unwrap();
+            let kept = |store: &SqliteStore| -> (String, Vec<String>) {
+                let sql = store
+                    .connection
+                    .query_row(
+                        "SELECT type || ' ' || sql FROM sqlite_master WHERE name=?1 COLLATE NOCASE",
+                        [SCRATCH_TABLE],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let rows = if made.contains("INSERT") {
+                    let mut statement = store
+                        .connection
+                        .prepare("SELECT * FROM reddington_self_check ORDER BY 1")
+                        .unwrap();
+                    statement
+                        .query_map([], |row| row.get::<_, String>(0))
+                        .unwrap()
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap()
+                } else {
+                    Vec::new()
+                };
+                (sql, rows)
+            };
+            let before = (kept(&store), schema_changes(&path));
+            for _ in 0..2 {
+                let told = database_write(&mut store).unwrap_err();
+                assert!(matches!(told, Error::Conflict(_)), "{made}: {told}");
+                assert!(
+                    told.to_string()
+                        .contains("already holds something named reddington_self_check"),
+                    "{told}"
+                );
+            }
+            // Its definition and its rows are what they were, and nothing was written.
+            assert_eq!((kept(&store), schema_changes(&path)), before, "{made}");
+            // The whole self-check says so as a failed check with what to do.
+            let report = self_check(&mut store).unwrap();
+            let check = report
+                .checks
+                .iter()
+                .find(|check| check.name == "database_write")
+                .unwrap();
+            assert_eq!(check.level, Level::Failed);
+            assert!(
+                check
+                    .fix
+                    .as_deref()
+                    .unwrap()
+                    .contains("rename it or take it away")
+            );
+            assert_eq!((kept(&store), schema_changes(&path)), before, "{made}");
+            drop(store);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_write_check_that_fails_half_way_leaves_nothing() {
+        let (folder, path) = scratch_file("half-way");
+        let mut store = SqliteStore::open(&path).unwrap();
+        let before = schema_changes(&path);
+        // After the table is made and written to.
+        let told = write_round_trip(&mut store, || {
+            Err(Error::Storage("stopped half-way".into()))
+        })
+        .unwrap_err();
+        assert_eq!(
+            told.to_string(),
+            Error::Storage("stopped half-way".into()).to_string()
+        );
+        assert_eq!(named(&store, SCRATCH_TABLE), 0);
+        assert_eq!(schema_changes(&path), before);
+        // A file that takes no more pages, as on a full disk: the table
+        // cannot be made, the check fails, and nothing is left.
+        store.connection.execute_batch("VACUUM;").unwrap();
+        let pages: i64 = store
+            .connection
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        let limit: i64 = store
+            .connection
+            .query_row(&format!("PRAGMA max_page_count={pages}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(limit, pages);
+        let before = schema_changes(&path);
+        let full = database_write(&mut store).unwrap_err();
+        assert!(full.to_string().contains("full"), "{full}");
+        assert_eq!(named(&store, SCRATCH_TABLE), 0);
+        assert_eq!(schema_changes(&path), before);
+        let report = self_check(&mut store).unwrap();
+        let check = report
+            .checks
+            .iter()
+            .find(|check| check.name == "database_write")
+            .unwrap();
+        assert_eq!(check.level, Level::Failed);
+        assert!(
+            check
+                .fix
+                .as_deref()
+                .unwrap()
+                .contains("the disk is not full")
+        );
+        // With room again, the check passes: the failed ones left nothing in its way.
+        store
+            .connection
+            .query_row("PRAGMA max_page_count=1073741823", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        assert!(database_write(&mut store).is_ok());
+        assert_eq!(named(&store, SCRATCH_TABLE), 0);
+        drop(store);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn two_write_checks_at_once_do_not_meet_each_other_s_table() {
+        let (folder, path) = scratch_file("at-once");
+        drop(SqliteStore::open(&path).unwrap());
+        // As the doctor command beside the Studio: each with its own connection.
+        let checks: Vec<_> = (0..4)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut store = SqliteStore::open(&path).unwrap();
+                    (0..40)
+                        .map(|_| database_write(&mut store).map_err(|error| error.to_string()))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for check in checks {
+            for told in check.join().unwrap() {
+                assert_eq!(told.as_deref(), Ok("sqlite write round-trip succeeded"));
+            }
+        }
+        let store = SqliteStore::open(&path).unwrap();
+        assert_eq!(named(&store, SCRATCH_TABLE), 0);
+        drop(store);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

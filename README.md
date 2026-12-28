@@ -81,6 +81,15 @@ reddington audit --entity workflow --limit 20 --format csv # the workspace audit
 
 They open the same SQLite file as the Studio (`REDDINGTON_DB`), with or without a server running. See `docs/CONSOLIDATION_STUDIO_GUIDE.md` ("Phase 161").
 
+When the server does not start or a step does not work, ask the installation first:
+
+```sh
+reddington doctor          # one line per check: ok, WARNING, FAILED or skipped, with what to do
+reddington doctor --json   # the same as JSON; exit code 1 when a check failed
+```
+
+It needs no server. It reads the settings a start refuses (address, members file, workers, sandbox, harnesses, limits) and reports every wrong one instead of stopping at the first, looks at the database file and its layout, and runs the Studio's self-check on it: reads, writes, SQLite's own integrity check, helper scripts, model providers and credential profiles whose key variable is not set, and failed runs waiting in the dead-letter queue. Run it with the same environment variables as the server. It shows the names of variables, never what they hold. It is not read-only on a database of this binary's layout: it opens it as the server does, and the write check commits one transaction that leaves no table and no row behind. See `docs/CONSOLIDATION_STUDIO_GUIDE.md` ("Phase 178").
+
 | Variable | Purpose |
 |---|---|
 | `REDDINGTON_ADDR` | Bind address. Loopback unless `REDDINGTON_CONTAINER=1`. |
@@ -121,7 +130,7 @@ Then Discover Models, or register `http://ollama:11434/v1` / `http://host.docker
 | `GET /api/dlq` | List dead-letter runs for inspect, replay, or dismiss |
 | `GET /api/chat/sessions` | Persistent Cloudroom chat threads, forks, and node traces |
 | `GET /api/credentials` | Env-only credential profiles with live `env_present` flags |
-| `POST /api/system/self-check` | In-process DB read/write, starter-template validation, node registry check |
+| `POST /api/system/self-check` | In-process DB read/write and integrity, starter-template validation, node registry check, helper scripts, unset key variables of providers and credential profiles, dead letters; each with a `level` and, where there is one, a `fix` |
 | `POST /api/run/{slug}` | Run a published workflow |
 | `POST /v1/chat/completions` | OpenAI-compatible published chat |
 | `POST /v1/responses` | The same in the shape of the OpenAI Responses API |
