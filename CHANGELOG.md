@@ -851,3 +851,7 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 167-R: refuse long credential-shaped `sk-` provider-key literals in any new workflow-revision string or object key, including nested Set fields and direct model prompts. Keep the existing expression fence, allow short examples and ordinary authorization documentation, and do not change raw run admission or historical revisions. No dependency, schema or database change.
 
 - Phase 168-R: individual and group canvas copies retain configuration but discard observed pins. Bound node clipboard configuration to 128 KiB and refuse long provider-key-shaped literals. Normalize accessed legacy single-node clipboard entries before paste; discard an unsafe entry without graph mutation. No schema or database change.
+
+### Phase 169-R — Preserve operator DLQ decisions during replay settlement
+
+Successful replay settlement now conditionally updates only an existing non-dismissed entry. A later operator dismissal (including its timestamp) or deletion remains authoritative, while the successful run itself still returns success. The SQLite update is conditional at write time, including when another process operates on the same database. This is not cancellation, replay deduplication or durable settlement after restart. Unit coverage exercises normal settlement, dismissal and deletion; a real-server smoke gates a replay using a local HTTP stand-in and exercises the concurrent operator actions through the existing APIs. No schema, dependency or migration.
