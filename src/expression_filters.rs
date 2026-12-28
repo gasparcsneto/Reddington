@@ -756,10 +756,7 @@ mod tests {
             run(json!("1"), "if_equal: 1, true, false"),
             Some(json!(false))
         );
-        assert_eq!(
-            run(json!(1), "if_equal: 1, true, false"),
-            Some(json!(true))
-        );
+        assert_eq!(run(json!(1), "if_equal: 1, true, false"), Some(json!(true)));
         assert_eq!(
             run(Value::Null, "if_equal: null, 7, 0 | plus: 3"),
             Some(json!(10))
