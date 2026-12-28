@@ -652,19 +652,24 @@ pub struct WebhookProof<'a> {
     pub secret_header: Option<&'a str>,
     pub authorization: Option<&'a str>,
     pub signed: Option<(Option<&'a str>, &'a [u8])>,
+    /// The header the Slack form carries the signed time in, when the call
+    /// brought one.
+    pub signed_time: Option<&'a str>,
 }
 
 /// Lets the call in or not. With JWT sign-in, also what the token claims.
 pub fn authorize_webhook(
     registration: &TriggerRegistration,
-    auth: WebhookAuth,
+    options: &crate::webhook_options::WebhookOptions,
     proof: WebhookProof<'_>,
     now_ms: i64,
 ) -> Result<Option<Map<String, Value>>> {
+    let auth = options.auth;
     let WebhookProof {
         secret_header,
         authorization,
         signed,
+        signed_time,
     } = proof;
     let Some(name) = registration.auth_env_var.as_deref() else {
         // Basic, JWT and signature sign-in are refused at save without a
@@ -699,9 +704,18 @@ pub fn authorize_webhook(
             })
             .map(Some)
             .ok_or(Error::Forbidden),
+        // Which form the caller must sign in is the trigger's to say, never the call's.
         WebhookAuth::Signature => signed
-            .is_some_and(|(sent, body)| {
-                crate::webhook_options::signature_matches(expected.as_bytes(), sent, body)
+            .is_some_and(|(sent, body)| match options.signature_time {
+                None => crate::webhook_options::signature_matches(expected.as_bytes(), sent, body),
+                Some(form) => crate::webhook_options::timed_signature_matches(
+                    form,
+                    expected.as_bytes(),
+                    sent,
+                    signed_time,
+                    body,
+                    now_ms.div_euclid(1_000),
+                ),
             })
             .then_some(None)
             .ok_or(Error::Forbidden),

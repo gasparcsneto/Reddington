@@ -169,6 +169,14 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A webhook whose callers sign the time with the body (Phase 166)
+- With `auth: signature`, a webhook trigger's `options.signature_time` takes `stripe` or `slack`: the caller signs the time of the call together with the body, and a call whose time is more than five minutes from the server's clock, either way, is refused. A call caught on its way and sent again later is of no use, and its time cannot be changed without the signature failing.
+- `stripe`: `Stripe-Signature: t=<seconds>,v1=<hex>`, signed over `<t>.<body>`. Several `v1` are taken (a secret being replaced is signed with the old and the new), eight at most; other schemes in the header are passed over.
+- `slack`: `X-Slack-Signature: v0=<hex>` with `X-Slack-Request-Timestamp`, signed over `v0:<t>:<body>`.
+- The time is seconds in digits only. Each form has its own headers: `signature_header` is refused beside `signature_time`, as is `signature_time` with another sign-in or with `files`.
+- In the Studio: **What the caller signs** under the signature sign-in, and a copyable example for each form.
+- Unset, the body alone is signed, as in Phase 164. No workflow schema change (schema 30, as the other webhook options).
+
 ### A webhook whose callers sign the body (Phase 164)
 - A webhook trigger's `options.auth` takes `signature`: the caller sends the HMAC-SHA256 of the body, made with the value of the trigger's `secret_env`, as 64 hex digits or base64, with or without `sha256=` before it. The secret itself is not sent. This is how GitHub, Shopify and others sign what they deliver.
 - The signature is read from `X-Hub-Signature-256`, or from the header named in `options.signature_header`.

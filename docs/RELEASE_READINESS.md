@@ -330,12 +330,31 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Whoever may edit workflows may make the server request an address:
   the host policy is what keeps that off the instance's own network.
 
+### Limits of a webhook whose callers sign the time with the body (Phase 166)
+- Two forms only, Stripe's and Slack's. Other timestamped schemes (Svix's
+  `webhook-timestamp` with a base64 key, Twilio's signed address, a key
+  pair as Discord uses) are not covered.
+- The window is 300 seconds either way and cannot be set. Inside it a call
+  sent again is let in again: no delivery id is remembered. The smoke shows
+  this.
+- It depends on the server's clock; nothing checks that clock.
+- No real sender was used. Signatures in the tests are made with Python's
+  `hmac` in the forms the two services document; a delivery from Stripe or
+  Slack was not received, and Slack's address check (the `challenge` it
+  sends when an address is first set) is the workflow's to answer.
+- The acceptance of a time five minutes old and the refusal of one older
+  are checked against a running server with times a minute inside and
+  outside the window; the exact edge is covered by Rust tests with a given
+  clock.
+- Not together with `files`, as for the body-only signature.
+
 ### Limits of a webhook whose callers sign the body (Phase 164)
-- HMAC-SHA256 of the body alone. Senders that sign a time with the body
-  (Stripe, Slack), the address (Twilio) or use SHA-1 or a key pair are not
-  covered.
-- No protection against a call being sent again: no time is signed and no
-  delivery id is remembered. The smoke shows a call let in twice.
+- HMAC-SHA256 of the body alone (for a time signed with the body, see
+  Phase 166). Senders that sign the address (Twilio) or use SHA-1 or a key
+  pair are not covered.
+- No protection against a call being sent again unless the sender signs a
+  time (Phase 166): no delivery id is remembered. The smoke shows a call
+  let in twice.
 - Not together with `files`.
 - The test URL (a call taken while an editor listens) goes through the
   same check in the code, but was not exercised with a signed call.
