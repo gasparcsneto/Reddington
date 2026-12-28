@@ -70,7 +70,7 @@ class Phase170Contract(unittest.TestCase):
         self.assertIn("### Limits of an OpenAI-shaped request sent again (Phase 170)", readiness)
         self.assertNotIn("`/v1/responses`, the MCP endpoints, chat and every other write ignore", readiness)
         matrix = read("docs/PARITY_MATRIX.md")
-        rows = [line for line in matrix.splitlines() if "Phase 170" in line]
+        rows = [line for line in matrix.splitlines() if "Phase 170:" in line or "(Phase 170)" in line]
         self.assertEqual(len(rows), 2)
         # Neither row is complete: other writes still act again.
         for row in rows:
