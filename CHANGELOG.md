@@ -939,3 +939,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 165-R: duplicate a selected bounded Set/Wait chain on a separate branch from its original predecessor, with fresh IDs, no pins, unchanged clipboards, and one undo. No schema or database change.
 
 - Phase 166-R: Shift+mouse-drag on blank canvas selects node centers within a viewport-clipped rectangle, with cancellation and unchanged pan/zoom/group actions. Selection stays out of the workflow document. No schema or database change.
+
+- Phase 166-R gate repair: claim a newly approved rental under the store lock, detach accepted admission from the HTTP caller, and re-read the current rental before the janitor recovers a pending creation. Preserve the distinction between a definite refusal and an unconfirmed create. Regression uses the existing simulated GPU provider; no real rental, schema, dependency or budget change.
