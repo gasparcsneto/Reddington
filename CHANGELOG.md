@@ -790,3 +790,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 143: add opt-in native `session_search` for bounded literal title matches in chats linked to the executing workflow and workspace only. No schema/database change.
 
 - Phase 144: ensure linked workflow chats and their forks have matching workspaces, and refuse historical mismatches at turn admission and workflow submission. No schema/database change.
+
+- Phase 145: guard routine and workflow workspace consistency before creating, updating, planning or executing a routine, including legacy scheduled and webhook dispatch. No schema/database change.

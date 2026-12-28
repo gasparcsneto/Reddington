@@ -1178,3 +1178,5 @@ Phase 142: explicit confirmed removal of selected ordinary linear chains in the 
 Phase 143: explicitly enabled native session title search is restricted to up to 500 recent chats linked to the executing workflow and its workspace. It returns at most 20 metadata matches and never message contents, with literal query semantics. No general cross-session search or ACP graph dispatch.
 
 Phase 144: refuse cross-workspace linked workflow chats at create, update, fork and turn admission, with a second check at submission. Previously stored links are not automatically rewritten. Instance members still have instance-wide roles.
+
+Phase 145: routine workflow links are checked against the routine's workspace on create, update, preview and execution. Historical mismatches block scheduled, manual and webhook dispatch without a run. Unpinned mode republication is unchanged.
