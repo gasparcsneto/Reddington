@@ -970,3 +970,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 189-R: the existing `pluck` filter accepts one bounded exact field name from the current input, refusing sensitive names and control characters. Existing literal operands and missing-field behavior remain unchanged.
 
 - Phase 190-R: numeric expression argument references now reject sensitive path segments before lookup, consistently with other reference types. Ordinary numeric operands and literals are unchanged.
+
+- Phase 191-R: `bool_and`, `bool_or` and `bool_not` compose exact JSON booleans in expression chains; binary operands may reference input fields. The function catalog now has 38 entries. No arbitrary code, new schema or dependency.
