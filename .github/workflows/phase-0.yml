@@ -327,6 +327,8 @@ jobs:
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase138_bounded_file_listing_smoke.py
       - name: Check bounded recursive name search in an agent sandbox, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase175_bounded_name_find_smoke.py
+      - name: Check bounded recursive text search in an agent sandbox, as root
+        run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase176_bounded_content_search_smoke.py
       - name: Run a harness in a chat thread's sandbox and attack from inside, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase56_harness_chat_smoke.py --require-root
       - name: Prepare isolated Git projects for ACP threads, as root
@@ -355,4 +357,5 @@ jobs:
           python3 tests/studio_phase173_durable_dlq_replay_smoke.py
           python3 tests/studio_phase174_dlq_prefix_guard_smoke.py
           python3 tests/studio_phase175_bounded_name_find_smoke.py
+          python3 tests/studio_phase176_bounded_content_search_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
