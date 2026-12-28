@@ -1048,3 +1048,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 205-R: a stdio MCP guardian supervises the same process group through abrupt helper loss (private control pipe EOF). It preserves the authorized peer environment, closes its copies of protocol pipes and does not pass control descriptors to the peer. Linux fixture tests, graph/chat smoke; not cgroup isolation and not a guarantee against guardian loss or group escape.
 
 - Phase 206-R: OpenAPI YAML subset refuses duplicate mapping keys before preview/save instead of silently overwriting values. Generic error without echoing key data; separate mappings and literal description lines unaffected. Rust unit and graph/linked-chat smoke registered; JSON behavior unchanged.
+
+- Phase 207-R: `shell_run` owns stdout/stderr readers with abort-on-drop guards, aborts and joins timed-out collection tasks concurrently, preserving normal bounded-tail behavior. Linux graph/chat pipe regression and Rust cancellation tests; shared-mode background process isolation remains out of scope.
