@@ -1567,6 +1567,7 @@ function renderInspector() {
     byId('trigger-allowed-ips').value = (binding.options?.allowed_ips ?? []).join(', ')
     byId('trigger-allowed-origins').value = (binding.options?.allowed_origins ?? []).join(', ')
     byId('trigger-raw-body').checked = binding.options?.raw_body === true
+    byId('trigger-accept-files').checked = binding.options?.files === true
     fillRoutineSelect()
     triggerNode?.fillInspector(selected)
   }
@@ -2697,6 +2698,11 @@ function storeTrigger() {
     if (listed('trigger-allowed-ips').length) options.allowed_ips = listed('trigger-allowed-ips')
     if (listed('trigger-allowed-origins').length) options.allowed_origins = listed('trigger-allowed-origins')
     if (byId('trigger-raw-body').checked) options.raw_body = true
+    if (byId('trigger-accept-files').checked) {
+      if (options.raw_body) throw new Error('A webhook hands its body on as text or takes files, not both. Untick one.')
+      if (!secret && !options.allowed_ips) throw new Error('A webhook that takes files needs the secret environment variable or allowed addresses.')
+      options.files = true
+    }
     if (Object.keys(options).length) trigger.options = options
   }
   node.trigger = trigger

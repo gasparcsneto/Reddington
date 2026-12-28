@@ -160,6 +160,18 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Files on a webhook (Phase 156)
+- A webhook trigger can take files. With `options.files` it reads a `multipart/form-data` body (the text fields become the body's fields, the file parts become files) and a body of a type that is not JSON, text, XML or a form (the whole body becomes one file, named by `Content-Disposition` when that names it).
+- The files go into the File Vault of the workflow's own workspace. The run is handed `attachments` (for each file: `field`, `file_id`, `filename`, `mime_type`, `size_bytes`, `sha256`, `kind`) and `file_id`, the first file's id, where a `media` node and a multipart part of an HTTP node look for one. Nothing of a file's content is written to the run.
+- Up to 4 files of 10 MiB a call, 12 MiB a call in all, 32 parts, 16 KiB of text in a form. A webhook without the option reads its body as before, up to 64 KiB.
+- A webhook that takes files needs `secret_env` or `allowed_ips`: files are stored, and not from whoever finds the address. A caller who is not let in is answered without their body being read.
+- With files on, `file_id` and `attachments` are the server's to write: a form field of either name is not handed on, so a caller cannot point the workflow at another file of the vault.
+- A call that does not become a run (a method the trigger does not take, a test call nobody listens for, a full queue) leaves no file: what was stored for it is taken back.
+- A field sent more than once is a list. A file name is only ever a file name (`../../x` is `x`).
+- The trigger's editor has a **Take files** box with the other webhook options.
+- Not in this change: files without a secret or an address list (a public upload form), a file larger than 10 MiB, removing the files with the run, files on the chat or channel gateways.
+- No schema or SQLite change, no new dependency. `raw_body` and `files` cannot both be set.
+
 ### A response kept as a file (Phase 155)
 - The HTTP node can keep what it downloads. With `response_file` the response is not read into the step's output (32 KiB of text): it becomes a file of the File Vault, in the workflow's own workspace, and the step hands on `file_id` and `file` (`filename`, `mime_type`, `size_bytes`, `sha256`, `kind`). Up to 10 MiB, the size of a File Vault file.
 - The file's name is `response_file.filename` when given (a template: `report-{{input.id}}.pdf`), else the name the other side gives in `Content-Disposition`, else the end of the address, else `response`. A name is only ever a file name: letters, digits, dots, dashes, underscores and spaces, never a folder. A name of the node's own that is not one fails the step.

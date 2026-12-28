@@ -2712,6 +2712,8 @@
             <input id="trigger-allowed-origins" maxlength="900" spellcheck="false" placeholder="none; or https://app.example, or *">
           </label>
           <label for="trigger-raw-body" class="checkbox-row"><input id="trigger-raw-body" type="checkbox"> Hand the body on as the text sent (not parsed)</label>
+          <label for="trigger-accept-files" class="checkbox-row"><input id="trigger-accept-files" type="checkbox"> Take files (a form with files, or a body that is one file) into the File Vault</label>
+          <span class="field-hint">Files need the secret or an address list. Up to 4 files of 10 MiB a call; the workflow is handed <code>file_id</code> and <code>attachments</code>.</span>
         </div>
       </section>
       <section id="trigger-runtime-fields" hidden>

@@ -208,6 +208,25 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of files on a webhook (Phase 156)
+- Checked with forms built by the test, not with a browser form or a real
+  service that posts files.
+- No anonymous uploads: the option is refused without `secret_env` or
+  `allowed_ips`. A public upload form needs something in front of it.
+- A call's body is held in memory while it is read and split: up to
+  12 MiB a call, for as many calls as arrive together from callers who
+  passed the sign-in.
+- Files stay in the vault after the run; nothing removes them with it. A
+  run that is cancelled or fails keeps its files.
+- If the server stops between storing the files and queueing the run, the
+  files stay in the vault with no run that names them.
+- The parser reads `name` and `filename` as written; `filename*` (names
+  outside ASCII, RFC 5987) is not read, and such a file is named `upload`
+  or by its plain `filename`.
+- An SVG or XML body is read as text, not as a file; send it in a form to
+  keep it as a file.
+- The chat and the channel gateways do not take files this way.
+
 ### Limits of a response kept as a file (Phase 155)
 - Checked against a local server that sends files, not against a real API.
 - A kept file stays in the File Vault after the run: nothing removes it

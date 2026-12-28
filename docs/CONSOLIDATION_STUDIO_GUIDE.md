@@ -825,6 +825,54 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 156: files on a webhook
+
+No schema change and no SQLite change. The body is read in `src/webhook_files.rs`; the option is `files` in `src/webhook_options.rs`.
+
+A webhook reads up to 64 KiB of JSON or text. With **Take files** ticked in the trigger's webhook options it also takes files:
+
+```json
+"trigger": {
+  "trigger_type": "webhook", "path": "inbox/scans", "method": "POST",
+  "secret_env": "SCANS_WEBHOOK_SECRET",
+  "options": { "files": true }
+}
+```
+
+```bash
+curl -sS -X POST http://127.0.0.1:3217/api/webhooks/inbox/scans \
+  -H "X-Reddington-Secret: $SCANS_WEBHOOK_SECRET" \
+  -F title="March invoice" -F scan=@invoice.pdf
+```
+
+The workflow's first step is handed:
+
+```json
+{
+  "title": "March invoice",
+  "file_id": "file-…",
+  "attachments": [
+    { "field": "scan", "file_id": "file-…", "filename": "invoice.pdf", "mime_type": "application/pdf",
+      "size_bytes": 48213, "sha256": "…", "kind": "document" }
+  ],
+  "webhook": { "path": "inbox/scans", "method": "POST", "headers": {}, "query": {}, "body": { "…": "the same" } }
+}
+```
+
+| What arrives | How it is read |
+| --- | --- |
+| `multipart/form-data` | text fields are the body's fields (a field sent twice is a list); file parts are files |
+| a body of another type that is not JSON, text, XML or a form (`application/pdf`, `image/png`, `application/octet-stream`) | one file, field `data`, named by `Content-Disposition: attachment; filename="…"` or `upload` |
+| JSON, text, XML, a urlencoded form, an empty body | as on any webhook |
+
+- **Where the files go.** Into the File Vault of the workflow's workspace, like an upload. A `media` node reads `attachments`; an HTTP node sends one on with `{"name": "file", "file_id": "{{input.file_id}}"}` (Phase 154).
+- **Who may send them.** The trigger needs `secret_env` or `allowed_ips`; saving it without either is refused. A caller without the secret is answered `401` without their body being read.
+- **Limits.** 4 files a call, 10 MiB a file, 12 MiB a call, 32 parts, 16 KiB of text in a form (the run's input is a payload of 64 KiB and holds the body three times: at the top, under `input` and under `webhook`). Past them the call is answered `400 invalid_form` with the reason, or `413` for the body as a whole.
+- **`file_id` and `attachments` are the server's.** A form field of either name is dropped, so the ids a workflow reads there are always of files this call brought.
+- **No run, no file.** If the call is refused after its files were stored (the wrong method, a test call nobody listens for, a full queue, a full vault part of the way), they are deleted again.
+- **Files stay** in the vault after the run, as with a kept response (Phase 155): delete them there. A full vault (256 files) answers `400` with `files: workspace file vault is full`.
+- `raw_body` and `files` cannot both be set: a body handed on as text is not split into files.
+
 ## Phase 155: a response kept as a file
 
 No schema change and no SQLite change. The rule is in `src/workflow_http.rs` (`keep_response_file`); the body is written by `integrations/http_request.py`.

@@ -1,7 +1,7 @@
 //! HTTP admission for live webhook/schedule triggers and run history.
 use crate::identity::{self, Access};
 use crate::{ApiResult, Store, db, now_ms};
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{Extensions, HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -17,6 +17,7 @@ use reddington::studio_triggers::{
     history_filters, outputs_from_run, parse_body, parse_query, query_limit,
     query_workspace_optional, raw_body, sanitize_headers, schedule_payload,
 };
+use reddington::webhook_files::{BODY_LIMIT, PLAIN_BODY_LIMIT, Read as FilesRead};
 use reddington::webhook_listen::{Listeners, Listening, Received};
 use reddington::webhook_options::{WebhookAuth, WebhookOptions};
 use reddington::webhook_response::{Reply, ResponseMode, reply_from};
@@ -377,15 +378,9 @@ async fn deliver(
     method: Method,
     extensions: Extensions,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     let caller = Caller::of(&extensions);
-    // A GET carries no body worth reading.
-    let body = if method == Method::GET {
-        Bytes::new()
-    } else {
-        body
-    };
     deliver_webhook(
         store,
         webhook_path,
@@ -408,14 +403,9 @@ async fn deliver_test(
     method: Method,
     extensions: Extensions,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     let caller = Caller::of(&extensions);
-    let body = if method == Method::GET {
-        Bytes::new()
-    } else {
-        body
-    };
     deliver_webhook(
         store,
         webhook_path,
@@ -552,13 +542,27 @@ async fn deliver_webhook(
     query: Option<String>,
     headers: HeaderMap,
     caller: Caller,
-    body: Bytes,
+    body: Body,
     test: bool,
 ) -> Response {
     let path = webhook_path.trim_matches('/').to_owned();
     let (registration, options, allow) = match admitted(&store, &path, &headers, caller).await {
         Ok(admitted) => admitted,
         Err(refused) => return refused,
+    };
+    let body = match read_body(
+        &method,
+        body,
+        &registration,
+        &options,
+        &headers,
+        caller,
+        test,
+    )
+    .await
+    {
+        Ok(body) => body,
+        Err(refused) => return with_origin(refused, allow),
     };
     let response = deliver_admitted(
         store,
@@ -574,6 +578,77 @@ async fn deliver_webhook(
     )
     .await;
     with_origin(response, allow)
+}
+
+/// Takes back the files of a call that did not become a run.
+async fn discard_files(store: &Store, kept: reddington::webhook_files::Kept) {
+    if kept.file_ids.is_empty() {
+        return;
+    }
+    let _ = db(store.clone(), move |store| {
+        store.discard_webhook_files(&kept);
+        Ok(())
+    })
+    .await;
+}
+
+/// Whether a call would pass the checks that come before its body is read:
+/// the trigger is on (or the call is a test), the address is allowed, and
+/// the caller signed in. `deliver_admitted` makes the same checks again and
+/// answers them.
+fn would_admit(
+    registration: &TriggerRegistration,
+    options: &WebhookOptions,
+    headers: &HeaderMap,
+    caller: Caller,
+    test: bool,
+) -> bool {
+    let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    (registration.enabled || test)
+        && (options.allowed_ips.is_empty()
+            || caller
+                .address
+                .is_some_and(|address| options.allows_address(address)))
+        && authorize_webhook(
+            registration,
+            options.auth,
+            text("x-reddington-secret"),
+            text(header::AUTHORIZATION.as_str()),
+            now_ms(),
+        )
+        .is_ok()
+}
+
+/// Reads the body of a call, up to what the trigger takes. A GET carries no
+/// body worth reading. A webhook that takes files reads a large body, and
+/// only from a caller who would be let in: anyone else is answered without
+/// their body being read.
+async fn read_body(
+    method: &Method,
+    body: Body,
+    registration: &TriggerRegistration,
+    options: &WebhookOptions,
+    headers: &HeaderMap,
+    caller: Caller,
+    test: bool,
+) -> Result<Bytes, Response> {
+    if method == Method::GET {
+        return Ok(Bytes::new());
+    }
+    let limit = if !options.files {
+        PLAIN_BODY_LIMIT
+    } else if would_admit(registration, options, headers, caller, test) {
+        BODY_LIMIT
+    } else {
+        return Ok(Bytes::new());
+    };
+    axum::body::to_bytes(body, limit).await.map_err(|_| {
+        (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Failed to buffer the request body: length limit exceeded",
+        )
+            .into_response()
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -647,42 +722,88 @@ async fn deliver_admitted(
     let method_name = method.as_str().to_owned();
     let sanitized = sanitize_headers(&header_pairs);
     let query_map = parse_query(query.as_deref());
-    let body_value = if options.raw_body {
-        raw_body(&body)
+    // A webhook that takes files reads a form, or a body that is one file.
+    let files = if options.files {
+        let text =
+            |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
+        match reddington::webhook_files::read(
+            text(header::CONTENT_TYPE),
+            text(header::CONTENT_DISPOSITION),
+            &body,
+        ) {
+            Ok(FilesRead::Files(fields, files)) => Some((fields, files)),
+            Ok(FilesRead::Plain) => None,
+            Err(error) => {
+                let _ = record_rejected(store, registration, "body not readable", None).await;
+                return json_error(StatusCode::BAD_REQUEST, "invalid_form", &error.to_string());
+            }
+        }
     } else {
-        parse_body(&body)
+        None
     };
+    let plain = files.is_none().then(|| {
+        if options.raw_body {
+            raw_body(&body)
+        } else {
+            parse_body(&body)
+        }
+    });
+    drop(body);
     // What an editor who listens is shown: what the workflow is handed,
     // so without the headers that carry a credential.
-    let shown = test.then(|| (sanitized.clone(), query_map.clone(), body_value.clone()));
+    let shown = test.then(|| (sanitized.clone(), query_map.clone()));
     let prepared = {
         let path = path.clone();
         let method_name = method_name.clone();
+        let workflow_id = registration.workflow_id.clone();
         db(store.clone(), move |store| {
-            let mut prepared = if test {
+            // The files go into the vault first, so that the run is handed
+            // their ids; they are taken back if the call does not become one.
+            let (body_value, kept) = match (files, plain) {
+                (Some((fields, files)), _) => {
+                    store.keep_webhook_files(&workflow_id, fields, files)?
+                }
+                (None, plain) => (plain.unwrap_or(Value::Null), Default::default()),
+            };
+            let prepared = if test {
                 store.prepare_webhook_test_call(
                     &path,
                     &method_name,
                     sanitized,
                     query_map,
-                    body_value,
-                )?
+                    body_value.clone(),
+                )
             } else {
-                store.prepare_webhook_fire(&path, &method_name, sanitized, query_map, body_value)?
+                store.prepare_webhook_fire(
+                    &path,
+                    &method_name,
+                    sanitized,
+                    query_map,
+                    body_value.clone(),
+                )
             };
-            if let Some(claims) = claims {
-                attach_claims(&mut prepared.input, claims);
+            match prepared {
+                Ok(mut prepared) => {
+                    if let Some(claims) = claims {
+                        attach_claims(&mut prepared.input, claims);
+                    }
+                    Ok((prepared, body_value, kept))
+                }
+                Err(error) => {
+                    store.discard_webhook_files(&kept);
+                    Err(error)
+                }
             }
-            Ok(prepared)
         })
         .await
     };
+    let shown = shown.zip(prepared.as_ref().ok().map(|(_, body, _)| body.clone()));
     match prepared {
-        Ok(mut prepared) => {
+        Ok((mut prepared, _, kept)) => {
             // The one call a listening editor waits for is taken here, after
             // the caller has passed every check a live call passes.
             let listened = match shown {
-                Some((headers, query, body)) => {
+                Some(((headers, query), body)) => {
                     let trigger_id = prepared.registration.id.clone();
                     let now = now_ms();
                     let received = Received {
@@ -695,6 +816,7 @@ async fn deliver_admitted(
                         answered: None,
                     };
                     if !listeners().take(&trigger_id, received, now) {
+                        discard_files(&store, kept).await;
                         return json_error(
                             StatusCode::NOT_FOUND,
                             "not_listening",
@@ -706,6 +828,7 @@ async fn deliver_admitted(
                 }
                 None => None,
             };
+            let files_store = store.clone();
             let response = match prepared.response_mode {
                 ResponseMode::RunSummary => match execute_prepared(store, prepared, true).await {
                     Ok(result) => {
@@ -720,6 +843,10 @@ async fn deliver_admitted(
             if let Some(trigger_id) = listened {
                 let run_id = response.extensions().get::<RunStarted>().map(|run| run.0);
                 listeners().settle(&trigger_id, run_id, response.status().as_u16());
+            }
+            // No run began (the queue was full, say): its files are taken back.
+            if response.extensions().get::<RunStarted>().is_none() {
+                discard_files(&files_store, kept).await;
             }
             response
         }
