@@ -25,13 +25,15 @@ const DEFAULT_LIST: u32 = 40;
 const NOTIFY_TIMEOUT_MS: u64 = 8_000;
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) const SCHEMA: &str = "
+/// The table and its indexes, without the version line: also what
+/// `migrate_email_channel` makes the table again from.
+const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
     run_id INTEGER NOT NULL,
     node_id TEXT NOT NULL,
-    channel TEXT NOT NULL CHECK(channel IN ('in_app','slack','discord','telegram','webhook')),
+    channel TEXT NOT NULL CHECK(channel IN ('in_app','slack','discord','telegram','webhook','email')),
     title TEXT NOT NULL,
     message TEXT NOT NULL,
     severity TEXT NOT NULL CHECK(severity IN ('info','success','warning','error')),
@@ -47,7 +49,6 @@ CREATE INDEX IF NOT EXISTS notifications_workspace
     ON notifications(workspace_id, created_at DESC, id);
 CREATE INDEX IF NOT EXISTS notifications_unread
     ON notifications(workspace_id, read_at, created_at DESC);
-PRAGMA user_version=44;
 ";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +60,8 @@ pub enum NotifyChannel {
     Discord,
     Telegram,
     Webhook,
+    /// One plain-text message through an SMTP server (Phase 158).
+    Email,
 }
 
 impl NotifyChannel {
@@ -69,6 +72,7 @@ impl NotifyChannel {
             Self::Discord => "discord",
             Self::Telegram => "telegram",
             Self::Webhook => "webhook",
+            Self::Email => "email",
         }
     }
 
@@ -79,6 +83,7 @@ impl NotifyChannel {
             Self::Discord => "DISCORD",
             Self::Telegram => "TELEGRAM",
             Self::Webhook => "WEBHOOK",
+            Self::Email => "EMAIL",
         }
     }
 
@@ -150,6 +155,15 @@ pub struct NotifyBinding {
     pub dry_run: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_profile_id: Option<String>,
+    /// Email: the variable that holds `smtps://user:password@host` or `smtp://...`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smtp_url_env: Option<String>,
+    /// Email: the sender, a plain address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_from: Option<String>,
+    /// Email: up to ten addresses, separated by commas; may hold `{{...}}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_to: Option<String>,
 }
 
 impl Default for NotifyBinding {
@@ -164,6 +178,9 @@ impl Default for NotifyBinding {
             chat_id: None,
             dry_run: true,
             credential_profile_id: None,
+            smtp_url_env: None,
+            email_from: None,
+            email_to: None,
         }
     }
 }
@@ -191,6 +208,24 @@ impl NotifyBinding {
             && (!valid_text(chat_id, MAX_CHAT_ID, false) || contains_secret_material(chat_id))
         {
             return Err(Error::Invalid("invalid telegram chat_id".into()));
+        }
+        if let Some(name) = self.smtp_url_env.as_deref() {
+            validate_env_name(name, "smtp_url_env")?;
+        }
+        if let Some(from) = self.email_from.as_deref()
+            && !crate::notify_email::valid_address(from)
+        {
+            return Err(Error::Invalid(
+                "email_from is not a plain address (name@domain)".into(),
+            ));
+        }
+        if let Some(to) = self.email_to.as_deref()
+            && (!valid_text(to, crate::notify_email::MAX_TO_LINE, false)
+                || contains_secret_material(to))
+        {
+            return Err(Error::Invalid(
+                "email_to is empty, too large, or contains secret material".into(),
+            ));
         }
         crate::credential_profiles::validate_optional_profile_id(
             self.credential_profile_id.as_deref(),
@@ -242,6 +277,12 @@ pub struct NotifyTestRequest {
     pub input: Payload,
     #[serde(default)]
     pub credential_profile_id: Option<String>,
+    #[serde(default)]
+    pub smtp_url_env: Option<String>,
+    #[serde(default)]
+    pub email_from: Option<String>,
+    #[serde(default)]
+    pub email_to: Option<String>,
 }
 
 impl NotifyTestRequest {
@@ -256,6 +297,9 @@ impl NotifyTestRequest {
             chat_id: self.chat_id.clone(),
             dry_run: self.dry_run,
             credential_profile_id: self.credential_profile_id.clone(),
+            smtp_url_env: self.smtp_url_env.clone(),
+            email_from: self.email_from.clone(),
+            email_to: self.email_to.clone(),
         }
     }
 }
@@ -312,6 +356,8 @@ pub struct PreparedNotify {
     pub live: bool,
     url: Option<String>,
     pub credential_auth: Option<crate::credential_profiles::CredentialAuthSpec>,
+    /// Who an email is from and to; none on every other channel.
+    pub email: Option<crate::notify_email::Envelope>,
 }
 
 struct NotificationDraft<'a> {
@@ -326,7 +372,44 @@ struct NotificationDraft<'a> {
 }
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(TABLES)?;
+    tx.execute_batch("PRAGMA user_version=44;")?;
+    Ok(())
+}
+
+/// Lets `email` into a notifications table made before Phase 158.
+///
+/// The table's own rule names the channels it takes, and SQLite cannot change
+/// such a rule in place: the table is made again and its rows are copied, in
+/// the transaction that opens the database. It is asked of the table as it
+/// is, not of `user_version`, which stays where it was; a table that already
+/// takes `email` is left alone.
+pub(crate) fn migrate_email_channel(tx: &Transaction<'_>) -> Result<()> {
+    let made: Option<String> = tx
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='notifications'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if made.is_none_or(|sql| sql.contains("'email'")) {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "ALTER TABLE notifications RENAME TO notifications_before_email;
+         DROP INDEX IF EXISTS notifications_workspace;
+         DROP INDEX IF EXISTS notifications_unread;",
+    )?;
+    tx.execute_batch(TABLES)?;
+    tx.execute_batch(
+        "INSERT INTO notifications
+            (id,workspace_id,run_id,node_id,channel,title,message,severity,delivery_mode,status,
+             payload_json,response_status,error_message,read_at,created_at)
+         SELECT id,workspace_id,run_id,node_id,channel,title,message,severity,delivery_mode,status,
+             payload_json,response_status,error_message,read_at,created_at
+         FROM notifications_before_email;
+         DROP TABLE notifications_before_email;",
+    )?;
     Ok(())
 }
 
@@ -399,6 +482,13 @@ pub fn format_payload(
             "severity": severity.as_str(),
             "channel": "webhook",
         }),
+        // The sender and the addresses are added by `prepare_notify`.
+        NotifyChannel::Email => json!({
+            "channel": "email",
+            "subject": crate::notify_email::subject(title),
+            "text": message,
+            "severity": severity.as_str(),
+        }),
     }
 }
 
@@ -435,7 +525,18 @@ pub fn prepare_notify(
         binding.chat_id.as_deref(),
     ));
     let live = binding.channel.external() && !binding.dry_run;
-    let url = if live {
+    let mut payload = payload;
+    let email = if binding.channel == NotifyChannel::Email {
+        let envelope = email_envelope(binding, &redact_text(&title), vars, input, live)?;
+        if let Value::Object(shown) = &mut payload {
+            shown.insert("from".into(), json!(envelope.from));
+            shown.insert("to".into(), json!(envelope.to));
+        }
+        Some(envelope)
+    } else {
+        None
+    };
+    let url = if live && email.is_none() {
         Some(resolve_live_url(binding)?)
     } else {
         None
@@ -448,14 +549,58 @@ pub fn prepare_notify(
         live,
         url,
         credential_auth: None,
+        email,
+    })
+}
+
+/// Who the message is from and to. To send it, the server's variable must be set too.
+fn email_envelope(
+    binding: &NotifyBinding,
+    title: &str,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+    live: bool,
+) -> Result<crate::notify_email::Envelope> {
+    let (Some(from), Some(to)) = (binding.email_from.as_deref(), binding.email_to.as_deref())
+    else {
+        return Err(Error::Invalid(
+            "email notify requires email_from and email_to".into(),
+        ));
+    };
+    let to = crate::notify_email::recipients(&interpolate(to, vars, input)?)?;
+    let url_env = if live {
+        let name = binding
+            .smtp_url_env
+            .as_deref()
+            .ok_or_else(|| Error::Invalid("email live notify requires smtp_url_env".into()))?;
+        let url = env_value(name).ok_or_else(|| {
+            Error::Invalid(format!(
+                "notify smtp_url_env {name} is not set in the environment"
+            ))
+        })?;
+        if !crate::notify_email::url_shape(&url) {
+            return Err(Error::Invalid(
+                "notify SMTP URL from the environment must be smtp:// or smtps://".into(),
+            ));
+        }
+        Some(name.to_owned())
+    } else {
+        None
+    };
+    Ok(crate::notify_email::Envelope {
+        url_env,
+        from: from.to_owned(),
+        to,
+        subject: crate::notify_email::subject(title),
     })
 }
 
 fn resolve_live_url(binding: &NotifyBinding) -> Result<String> {
     match binding.channel {
-        NotifyChannel::InApp => Err(Error::Invalid(
-            "in_app notify does not dispatch HTTP".into(),
-        )),
+        NotifyChannel::InApp | NotifyChannel::Email => Err(Error::Invalid(format!(
+            "{} notify does not dispatch HTTP",
+            binding.channel.as_str()
+        ))),
         NotifyChannel::Telegram => {
             let name = binding.bot_token_env.as_deref().ok_or_else(|| {
                 Error::Invalid("telegram live notify requires bot_token_env".into())
@@ -501,6 +646,10 @@ fn resolve_live_url(binding: &NotifyBinding) -> Result<String> {
 }
 
 pub async fn dispatch_live(prepared: &PreparedNotify) -> std::result::Result<u16, String> {
+    if let Some(envelope) = prepared.email.as_ref() {
+        // The reply code of a mail server that took the message is 250: a success here too.
+        return crate::notify_email::send(envelope, &prepared.message).await;
+    }
     let Some(url) = prepared.url.as_deref() else {
         return Err("notify live dispatch is missing a destination".into());
     };
@@ -645,7 +794,7 @@ impl SqliteStore {
         if let Some(channel) = channel
             && !matches!(
                 channel,
-                "in_app" | "slack" | "discord" | "telegram" | "webhook"
+                "in_app" | "slack" | "discord" | "telegram" | "webhook" | "email"
             )
         {
             return Err(Error::Invalid("invalid notification channel".into()));
@@ -975,6 +1124,10 @@ pub fn notify_env_ready(binding: &NotifyBinding) -> bool {
             .webhook_url_env
             .as_deref()
             .is_some_and(|name| secret_configured(Some(name))),
+        NotifyChannel::Email => binding
+            .smtp_url_env
+            .as_deref()
+            .is_some_and(|name| secret_configured(Some(name))),
         NotifyChannel::InApp => true,
     }
 }
@@ -1024,5 +1177,127 @@ pub fn alert_triage_template() -> crate::workflow_resilience::WorkflowTemplate {
         schema_version: 23,
         workflow,
         supporting: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod email_tests {
+    use super::*;
+
+    fn email(to: &str) -> NotifyBinding {
+        NotifyBinding {
+            channel: NotifyChannel::Email,
+            title: "Order {{input.order}}".into(),
+            message: "Paid.".into(),
+            email_from: Some("shop@example.com".into()),
+            email_to: Some(to.into()),
+            ..NotifyBinding::default()
+        }
+    }
+
+    fn input() -> Payload {
+        serde_json::from_value(json!({"order": 7, "email": "client@example.org"})).unwrap()
+    }
+
+    #[test]
+    fn a_preview_shows_who_it_would_go_to_and_names_no_server() {
+        let prepared = prepare_notify(
+            &email("ops@example.com, {{input.email}}"),
+            &BTreeMap::new(),
+            &input(),
+        )
+        .unwrap();
+        assert!(!prepared.live);
+        let envelope = prepared.email.as_ref().unwrap();
+        assert_eq!(envelope.url_env, None);
+        assert_eq!(envelope.to, ["ops@example.com", "client@example.org"]);
+        assert_eq!(
+            prepared.payload,
+            json!({"channel": "email", "from": "shop@example.com", "severity": "info",
+                   "to": ["ops@example.com", "client@example.org"],
+                   "subject": "Order 7", "text": "Paid."})
+        );
+    }
+
+    #[test]
+    fn sending_needs_both_ends_and_the_servers_variable() {
+        let vars = BTreeMap::new();
+        let mut binding = email("ops@example.com");
+        binding.email_to = None;
+        let missing = prepare_notify(&binding, &vars, &input()).unwrap_err();
+        assert!(missing.to_string().contains("email_from and email_to"));
+        // Live with no variable named, and with one that is not set.
+        let mut binding = email("ops@example.com");
+        binding.dry_run = false;
+        let unnamed = prepare_notify(&binding, &vars, &input()).unwrap_err();
+        assert!(unnamed.to_string().contains("requires smtp_url_env"));
+        binding.smtp_url_env = Some("REDDINGTON_TEST_SMTP_URL_THAT_IS_NOT_SET".into());
+        let unset = prepare_notify(&binding, &vars, &input()).unwrap_err();
+        assert!(unset.to_string().contains("is not set in the environment"));
+        // What a binding may hold.
+        binding.email_from = Some("Shop <shop@example.com>".into());
+        assert!(binding.validate().is_err());
+        let mut binding = email("ops@example.com");
+        binding.smtp_url_env = Some("smtp_url".into());
+        assert!(binding.validate().is_err());
+    }
+
+    #[test]
+    fn an_older_table_is_made_again_with_its_rows_and_its_version() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        // The table as it was made before the email channel.
+        connection
+            .execute_batch(&TABLES.replace(",'email')", ")"))
+            .unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA user_version=72;
+                 INSERT INTO notifications VALUES
+                   ('n1','default',1,'a','slack','T','M','info','live','delivered','{}',200,NULL,NULL,10),
+                   ('n2','default',2,'b','in_app','T2','M2','error','live','failed','{}',NULL,'why',5,20);",
+            )
+            .unwrap();
+        let insert = "INSERT INTO notifications VALUES
+            (?1,'default',3,'c',?2,'T','M','info','live','delivered','{}',250,NULL,NULL,30)";
+        assert!(connection.execute(insert, params!["n3", "email"]).is_err());
+        for _ in 0..2 {
+            let tx = connection.transaction().unwrap();
+            migrate_email_channel(&tx).unwrap();
+            tx.commit().unwrap();
+        }
+        connection.execute(insert, params!["n3", "email"]).unwrap();
+        assert!(connection.execute(insert, params!["n4", "fax"]).is_err());
+        let kept: Vec<(String, String, Option<String>, Option<i64>)> = connection
+            .prepare("SELECT id,channel,error_message,read_at FROM notifications ORDER BY id")
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            kept,
+            [
+                ("n1".to_owned(), "slack".to_owned(), None, None),
+                (
+                    "n2".to_owned(),
+                    "in_app".to_owned(),
+                    Some("why".to_owned()),
+                    Some(5)
+                ),
+                ("n3".to_owned(), "email".to_owned(), None, None),
+            ]
+        );
+        let (version, tables, indexes): (i64, i64, i64) = connection
+            .query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version),
+                        (SELECT COUNT(*) FROM sqlite_master WHERE type='table'),
+                        (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='notifications' AND name LIKE 'notifications_%')",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((version, tables, indexes), (72, 1, 2));
     }
 }

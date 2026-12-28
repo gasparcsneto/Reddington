@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 91 | 19 | 57 | 12 | 3 | 0 |
+| n8n | 92 | 19 | 58 | 12 | 3 | 0 |
 | Cloudroom | 59 | 4 | 33 | 18 | 4 | 0 |
 | Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
-| Total | 240 | 42 | 131 | 57 | 9 | 1 |
+| Total | 241 | 42 | 132 | 57 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -78,7 +78,8 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Data transformation nodes (21) | Partial | `src/workflow_transform.rs` | set, pick, rename, template, filter, merge; Phase 57 (schema 27): sort, limit, dedupe (remove duplicates), summarize (also covers aggregate) and split out, on a list inside the step's one payload (64 KiB), not on a stream of items; Phase 59 (schema 28): date and time (fixed offsets; zone names since Phase 79, calendar month/year differences in named zones since Phase 108), hash and HMAC with SHA-2 (no MD5/SHA-1), base64/hex/URL encodings, uuid; no JWT, HTML, XML, private-key signing |
 | File nodes (convert, extract, disk, compression, image edit, FTP) | Partial | `src/workflow_media.rs`, `src/workspace_files.rs` | Text/table extraction and header-checked raster attachment preparation from vault files (10 MB); inline media test extraction without storing a file (Phase 93); no full image decoder or inference in the media step |
 | HTTP Request | Partial | `src/workflow_http.rs`, `src/curl_import.rs` | 5 methods, JSON or text body; Phase 101: "Import cURL" fills the node from a pasted command and leaves its credentials out by name; Phase 104 (`src/http_pagination.rs`): pagination by page number, offset, cursor, next address or `Link` header, one list of items in the step's output; Phase 154: `body_form` (urlencoded, values encoded after templating) and `body_multipart` (texts and File Vault files of the workflow's workspace, up to 4 files and 10 MiB); Phase 155: `response_file` keeps a download (up to 10 MiB) as a File Vault file and hands on its `file_id`; no batching, OAuth1, no paging by a value in the body |
-| GraphQL, Send Email, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `smtp`, `ldap`; agents have `shell_run` and, since Phase 54, `compute_run` over SSH, but there is no node for any of these |
+| Send Email node | Partial | `src/notify_email.rs`, `integrations/smtp_send.py` | Phase 158: the notify node's `email` channel sends plain text over SMTP (TLS or STARTTLS, account from an environment variable). No HTML, attachments, Cc/Bcc or OAuth2; not checked against a real mail server; the converter does not map n8n's node yet |
+| GraphQL, RSS Read, SSH, Git, LDAP, Execute Command nodes | Missing | — | Searched `ldap`, `graphql`; agents have `shell_run` and, since Phase 54, `compute_run` over SSH, but there is no node for any of these |
 | Code node (JavaScript and Python, per-item mode) | Partial | `src/workflow_code.rs` | Python only, 7 allowed imports, 5 s cap |
 | Webhook and Schedule options | Partial | `src/studio_triggers_api.rs`, `src/workflow_schedule.rs` | Webhook: 5 methods, shared-secret or bearer; Phase 60: answers when the run ends, at once, or from a `respond` step; Phase 76 (`src/webhook_options.rs`): Basic and JWT (HS256) sign-in, allowed addresses, allowed browser origins with preflight, raw text body; Phase 153 (`src/webhook_listen.rs`): a test URL that takes one call while an editor listens, also on a paused trigger, and shows what arrived; Phase 156 (`src/webhook_files.rs`): a form with files or a body that is one file, stored in the File Vault (needs a secret or an address list; 4 files of 10 MiB a call); no JWT signed with a key pair, no anonymous uploads. Schedule: 5-field cron with lists and ranges (Phase 61); Phase 78: month and weekday names, `@hourly` to `@yearly`, and a time zone before a cron line (`TZ=America/Sao_Paulo`, read from the system's zone database, or a fixed offset), following the clock through daylight-time changes; no seconds field |
 | Node versioning | Partial | `src/model.rs` | One `schema_version` (1–26) per workflow, not per node |

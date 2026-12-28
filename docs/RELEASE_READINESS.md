@@ -208,6 +208,34 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of email from a notify node (Phase 158)
+- Checked against mail servers written for the test, over TLS, STARTTLS
+  and in the clear. No real mail server or provider was used; sign-in
+  methods other than PLAIN and LOGIN, and providers that want OAuth2
+  (Gmail and Microsoft 365 for most accounts), were not exercised and
+  OAuth2 is not there.
+- Plain text only. No HTML, attachments, Cc, Bcc, Reply-To or display
+  names; addresses are ASCII.
+- "Delivered" means the mail server took the message. Bounces, spam
+  filtering and whether the sender's domain is allowed to send from that
+  server (SPF, DKIM) are outside what the step sees.
+- The addresses a message went to are kept in the run, in the step's
+  output and in the notifications, in the clear. Where `email_to` comes
+  from a run's input, anyone who can start that run can make the server
+  send its text to up to ten addresses of their choosing.
+- A reason for a step that failed before anything was sent (variable not
+  set, an address that is not one) is not on the run; it is in the
+  editor's test and the health check. That is so on the other channels
+  too.
+- Each message starts a helper process and a new connection; nothing is
+  pooled. A step waits up to 20 s a stage of the conversation and 40 s in
+  all.
+- With `?tls=none` the account, if the URL names one, and the message
+  travel in the clear.
+- The notifications table is made again once when an older database is
+  opened. With very many notifications that first start takes longer; it
+  was timed with none.
+
 ### Limits of a schedule that fires once (Phase 157)
 - The server's own scheduler looks for due triggers once a second: a
   one-shot time fires up to a second after its instant.

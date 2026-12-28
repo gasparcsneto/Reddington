@@ -389,6 +389,7 @@ impl SqliteStore {
         crate::harness_queue_drafts::migrate(&tx)?;
         crate::harness_time::migrate(&tx)?;
         crate::file_receipts::migrate(&tx)?;
+        crate::workflow_notify::migrate_email_channel(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;

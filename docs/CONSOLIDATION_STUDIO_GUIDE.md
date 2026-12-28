@@ -825,6 +825,40 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 158: email from a notify node
+
+No workflow schema change. The channel is in `src/workflow_notify.rs`, the envelope in `src/notify_email.rs`, and the message is handed over by `integrations/smtp_send.py`.
+
+```json
+{ "id": "tell", "kind": "notify", "notify": {
+    "channel": "email",
+    "title": "Order {{input.order}} paid",
+    "message": "Hello {{input.name}},\nyour order is on its way.",
+    "email_from": "shop@example.com",
+    "email_to": "ops@example.com, {{input.email}}",
+    "smtp_url_env": "SMTP_URL",
+    "dry_run": false } }
+```
+
+In the editor: channel **Email (SMTP)**, then the variable's name, **From** and **To**.
+
+The variable holds the server and the account, and is set where the server runs:
+
+| Value of the variable | What it means |
+| --- | --- |
+| `smtps://user:password@smtp.example.com` | TLS from the first byte, port 465 |
+| `smtp://user:password@smtp.example.com` | STARTTLS on port 587; without it nothing is sent |
+| `smtp://user:password@smtp.example.com:2525` | another port |
+| `smtp://relay.internal:25?tls=none` | a relay that takes plain connections, no account |
+
+- **Characters in the account.** `@`, `:`, `/` and spaces in the user or the password are written as in any URL: `%40`, `%3A`, `%2F`, `%20`. An address as the user is `mailer%40example.com`.
+- **TLS.** The server's certificate must verify. For a mail server behind your own authority, set `SSL_CERT_FILE` (or `SSL_CERT_DIR`) in the environment of the Reddington server. `?tls=none` is the only thing that turns TLS off, and only on `smtp://`.
+- **Addresses.** Plain `name@domain`, up to ten, separated by commas or semicolons; the same address twice is sent once. They are read after `{{...}}` were filled in, so a run's input can name a recipient. One address the server refuses and the message goes to nobody.
+- **Dry run.** As on the other channels, `dry_run` is on until it is unticked; the step then shows `payload` (`from`, `to`, `subject`, `text`) and sends nothing. **Test / Preview Payload** does the same from the editor, and sends one message when Dry Run is unticked.
+- **When it fails.** A message that could not be handed over fails the step, and the notification of that run says why, for example `notify email: the mail server refused the sign-in (SMTP 535)`. What is wrong before anything is sent (the variable is not set, an address is not one) fails the step too; the reason is shown by **Test / Preview Payload** and by the health check (`notify_env_missing`), not on the run.
+- **Credential profile.** The node's credential profile is for the HTTP channels; the email channel does not use it.
+- **The message.** Plain text in UTF-8, with `Date`, `Message-ID` and `Auto-Submitted: auto-generated`. The step's output has `response_status: 250` when the server took it. That is the server taking it, not the message arriving in a mailbox.
+
 ## Phase 157: a schedule that fires once
 
 No schema change and no SQLite change. The line is read in `src/workflow_nodes.rs` (`ScheduleSpec::Once`).

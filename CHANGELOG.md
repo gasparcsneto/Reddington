@@ -160,6 +160,18 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Email from a notify node (Phase 158)
+- A notify node has a sixth channel, `email`: one plain-text message through an SMTP server. The title is the subject and the message is the text; `email_from` is the sender and `email_to` up to ten addresses separated by commas, which may hold `{{...}}`.
+- The server and the account come from one environment variable, named in `smtp_url_env`, that holds `smtps://user:password@host` (TLS from the first byte, port 465) or `smtp://user:password@host` (STARTTLS, port 587). Only the variable's name is stored. The value is read by the helper process that sends the message; it is not in a run, a notification, an answer or the database.
+- TLS is not optional by accident: on `smtp://`, a server that offers no STARTTLS gets neither the account nor the message. A relay that takes plain connections is named with `?tls=none` at the end of the URL, by whoever sets the variable. A certificate that does not verify fails the step; `SSL_CERT_FILE` and `SSL_CERT_DIR` of the server's environment are passed to the helper, for a mail server behind a private authority.
+- One refused address and nobody gets the message. The addresses are checked after `{{...}}` were filled in: plain `name@domain`, no display names, at most ten.
+- What a run's input puts into the title cannot add a header or an address: the subject is one line.
+- A dry run (the default) and the editor's **Test / Preview Payload** show sender, addresses, subject and text and send nothing. In plan mode the node is a dry run, as on the other channels.
+- A message that could not be handed over is in the notifications as failed, with a reason in fixed words (`the mail server refused a recipient, so nothing was sent (SMTP 550)`). What the server said is not repeated.
+- SQLite: the notifications table names the channels it takes, so it is made again once, with its rows, when a database from before this change is opened. `user_version` stays 72, and an older binary still reads the database.
+- Not in this change: HTML, attachments, Cc/Bcc/Reply-To, display names, addresses outside ASCII, OAuth2 sign-in to the mail server, the n8n Send Email node in the converter.
+- No workflow schema change, no new dependency: the helper uses Python's own `smtplib`.
+
 ### A schedule that fires once (Phase 157)
 - A schedule can be one time and no other: `at:2027-01-05T09:00:00Z`, with an offset (`at:2027-01-05T09:00-03:00`), or on a zone's clock (`TZ=America/Sao_Paulo at:2027-01-05T09:00`). Without an offset or a zone the time is UTC. It works on a schedule trigger and on a routine.
 - It fires once. Afterwards the trigger stays registered with no next run, and its line reads `once at 2027-01-05T12:00:00Z · no further run`. Saving the workflow again does not arm it again; a new time does.
