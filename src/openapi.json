@@ -437,7 +437,19 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "description": "The same key as `idempotency_key` in the body, for clients that send it as a header. If both are sent they must be equal."
+          }
+        ]
       }
     },
     "/api/runs/{id}": {
@@ -931,7 +943,7 @@
           {}
         ],
         "summary": "Run a published workflow and wait for its output",
-        "description": "Waits up to 20 seconds. `ok` is true only when the run succeeded. The input may be 64 KiB at most as the workflow receives it, and a text is counted twice there: it is given as `prompt` and as `input`.",
+        "description": "Waits up to 20 seconds. `ok` is true only when the run succeeded. The input may be 64 KiB at most as the workflow receives it, and a text is counted twice there: it is given as `prompt` and as `input`. With an `Idempotency-Key` header the request may be sent again: the same key with the same input answers with the run the first request started (and the header `Idempotent-Replayed: true`), and starts nothing. The key is kept as long as that run is.",
         "parameters": [
           {
             "name": "slug",
@@ -942,6 +954,18 @@
               "pattern": "^[a-z0-9-]{1,64}$"
             },
             "description": "The slug of the publication."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[!-~]+$"
+            },
+            "description": "A value the caller makes up for one request, to be sent again unchanged when the request is. Keys of one publication are apart from every other key."
           }
         ],
         "requestBody": {
@@ -960,6 +984,17 @@
                 "schema": {
                   "$ref": "#/components/schemas/PublishedRun"
                 }
+              }
+            },
+            "headers": {
+              "Idempotent-Replayed": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                },
+                "description": "Present when the key named the run of an earlier request and nothing was started."
               }
             }
           },
@@ -981,7 +1016,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The publication is held to tests that no revision passed.",
+            "description": "The publication is held to tests that no revision passed, or the `Idempotency-Key` was used before with another input.",
             "content": {
               "application/json": {
                 "schema": {

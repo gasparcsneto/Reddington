@@ -825,6 +825,31 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 163: a published request that is safe to send again
+
+`src/published_apps.rs` (`submit_published_request`, `published_idempotency_key`), `src/published_apps_api.rs`, and the `submit` handler in `src/main.rs`.
+
+A caller that got no answer cannot know whether the run was started. With a key it can send the request again:
+
+```bash
+KEY=$(uuidgen)
+curl -sS -D - "$BASE/api/run/orders" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $KEY" -d '{"prompt":"order 17"}'      # starts a run
+curl -sS -D - "$BASE/api/run/orders" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $KEY" -d '{"prompt":"order 17"}'      # the same run; Idempotent-Replayed: true
+```
+
+| Sent again with | Answer |
+| --- | --- |
+| the same key and input | the run of the first request (waited for if it is still going), `Idempotent-Replayed: true` |
+| the same key, another input | 409, nothing started |
+| another key, or none | a new run |
+| a key that is empty, longer than 255, or not visible ASCII | 400, nothing started |
+
+The key belongs to the publication: it is stored as a hash of the slug and the key, never as sent. It is known for as long as its run is kept (`run_keep`, the retention of run content): after that the same key is refused or starts a new run. The publication's own bearer key is asked for every time, also for a request sent again. Each request counts in the publication's invocations, whether it started a run or not.
+
+`POST /api/runs` reads the same header as its `idempotency_key` field (64 characters of letters, digits, `-` and `_`, kept as sent).
+
 ## Phase 162: a monthly limit that stops model calls
 
 `src/studio_budget.rs` (`month_left`, `month_metered_cost`), `src/run_limits.rs` (`LimitKind::MonthBudget`), and the step claim in `src/sqlite.rs`.

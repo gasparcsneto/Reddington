@@ -160,6 +160,13 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A published request that is safe to send again (Phase 163)
+- `POST /api/run/{slug}` reads an `Idempotency-Key` header (1 to 255 visible ASCII characters). The same key with the same input answers with the run the first request started, with the header `Idempotent-Replayed: true`, and starts nothing; with another input it is refused (409). Two requests at once with one key are one run. Without the header nothing changes: each request is a run.
+- The caller's key is not stored: the run keeps a hash of the publication's slug and the key, so keys of a publication are apart from the run API's keys and from other publications'.
+- A request sent again is the run it was, on the revision it ran, also after a publication held to its tests has moved to a newer revision.
+- `POST /api/runs` takes its existing `idempotency_key` as an `Idempotency-Key` header too; if both are sent they must be equal (400 otherwise).
+- The OpenAPI document names the header on both operations, and the Studio's copyable `curl` for a publication sends one.
+
 ### A monthly limit that stops model calls (Phase 162)
 - A workspace budget gains `enforce` (off by default; **Stop model calls at the limit** in Analytics → Costs & Budget). With it on and a limit above zero, a step that calls models (`llm`, `agent`, `crew`, `router`, `compare`, `loop`) is not handed out once the month's metered spend of the workspace's runs has reached the limit: the step fails with `run_limit_month_budget`, the run ends as a dead letter, and no model is called. Steps that call no model still run.
 - Inside a step, a further model call is refused once the step's own calls have spent what the month had left when it started.

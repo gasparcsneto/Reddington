@@ -22,7 +22,7 @@ function curlExamples(origin, slug, authEnv) {
   const auth = authEnv ? ` \\\n  -H "Authorization: Bearer $${authEnv}"` : ''
   return {
     mcp: mcpClientEntry(origin, slug, authEnv),
-    run: `curl -sS ${origin}/api/run/${slug} \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"prompt":"Hello from Reddington"}'`,
+    run: `curl -sS ${origin}/api/run/${slug} \\\n  -H "Content-Type: application/json"${auth} \\\n  -H "Idempotency-Key: $(uuidgen)" \\\n  -d '{"prompt":"Hello from Reddington"}'`,
     responses: `curl -sS ${origin}/v1/responses \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"model":"reddington/${slug}","input":"Hello from Reddington"}'`,
     chat: `curl -sS ${origin}/v1/chat/completions \\\n  -H "Content-Type: application/json"${auth} \\\n  -d '{"model":"reddington/${slug}","messages":[{"role":"user","content":"Hello from Reddington"}]}'`,
   }

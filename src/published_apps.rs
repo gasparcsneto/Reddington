@@ -552,21 +552,90 @@ impl SqliteStore {
         now: i64,
         source: &str,
     ) -> Result<crate::model::Admission> {
+        self.submit_published_request(app, input, now, source, None)
+    }
+
+    /// Admits a run for a published endpoint. With the caller's
+    /// `Idempotency-Key`, a request sent again is the run it started the
+    /// first time: nothing is started, and `reused` says so.
+    pub fn submit_published_request(
+        &mut self,
+        app: &PublishedApp,
+        input: Payload,
+        now: i64,
+        source: &str,
+        key: Option<&str>,
+    ) -> Result<crate::model::Admission> {
         validate_payload(&input)?;
-        let revision = self.published_revision(app)?;
+        let stored = key
+            .map(|key| published_idempotency_key(&app.slug, key))
+            .transpose()?;
+        // A request sent again names the run it started, on the revision
+        // that run has: what the endpoint serves by now, and whether its
+        // tests still pass, is a matter for new requests.
+        let earlier = match &stored {
+            Some(stored) => self
+                .connection
+                .query_row(
+                    "SELECT revision FROM runs WHERE workflow_id=?1 AND idempotency_key=?2",
+                    params![app.workflow_id, stored],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        let revision = match earlier {
+            Some(revision) => Some(revision),
+            None => self.published_revision(app)?,
+        };
         let admission = self.submit(
             crate::model::StartRun {
                 stop_after: None,
                 workflow_id: app.workflow_id.clone(),
                 input,
-                idempotency_key: None,
+                idempotency_key: stored,
                 revision,
             },
             now,
         )?;
-        self.set_run_trigger_source(admission.run_id, source)?;
+        if !admission.reused {
+            self.set_run_trigger_source(admission.run_id, source)?;
+        }
         Ok(admission)
     }
+}
+
+/// The header a caller of a published endpoint may send so that a request
+/// can be sent again without starting a second run.
+pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
+/// The header that marks an answer as the run of an earlier request.
+pub const REPLAYED_HEADER: &str = "idempotent-replayed";
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 255;
+
+/// The key a published request is stored under: one space per endpoint, so
+/// that two publications of a workflow, or a caller of the run API, cannot
+/// name each other's runs, and never the caller's own text, which may be
+/// anything a client library generates.
+pub fn published_idempotency_key(slug: &str, key: &str) -> Result<String> {
+    if key.is_empty()
+        || key.len() > MAX_IDEMPOTENCY_KEY_BYTES
+        || !key.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return Err(Error::Invalid(
+            "Idempotency-Key must be 1 to 255 visible ASCII characters without spaces".into(),
+        ));
+    }
+    let mut hash = Sha256::new();
+    hash.update(slug.as_bytes());
+    hash.update([0]);
+    hash.update(key.as_bytes());
+    let digest = hash.finalize();
+    let mut stored = String::with_capacity(44);
+    stored.push_str("pub-");
+    for byte in &digest[..20] {
+        stored.push_str(&format!("{byte:02x}"));
+    }
+    Ok(stored)
 }
 
 /// Refuses to enable a published app held to its tests while no revision has passed them.
@@ -1024,5 +1093,63 @@ mod tests {
             preferred_text(&payload(json!({"prompt": "asked", "result": "computed"}))),
             Some("computed".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod idempotency_tests {
+    use super::*;
+
+    #[test]
+    fn a_callers_key_is_stored_as_something_else_per_endpoint() {
+        let stored = published_idempotency_key("orders", "req-1").unwrap();
+        assert!(stored.starts_with("pub-") && stored.len() == 44 && valid_id(&stored));
+        assert!(!stored.contains("req-1"));
+        // The same request names the same run; another endpoint or key does not.
+        assert_eq!(
+            stored,
+            published_idempotency_key("orders", "req-1").unwrap()
+        );
+        assert_ne!(
+            stored,
+            published_idempotency_key("orders", "req-2").unwrap()
+        );
+        assert_ne!(
+            stored,
+            published_idempotency_key("refunds", "req-1").unwrap()
+        );
+        // Where one ends and the other begins is part of it.
+        assert_ne!(
+            published_idempotency_key("ab", "c").unwrap(),
+            published_idempotency_key("a", "bc").unwrap()
+        );
+        // A stored key sent back as a caller's key names something else again.
+        assert_ne!(
+            stored,
+            published_idempotency_key("orders", &stored).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_key_is_visible_ascii_of_a_bounded_length() {
+        for key in ["a", "req:2026/12/28#1~a.b", &"k".repeat(255)] {
+            assert!(published_idempotency_key("orders", key).is_ok(), "{key}");
+        }
+        for key in [
+            "",
+            "with space",
+            "tab\there",
+            "line\nbreak",
+            "caf\u{e9}",
+            &"k".repeat(256),
+        ] {
+            assert!(
+                matches!(
+                    published_idempotency_key("orders", key),
+                    Err(Error::Invalid(_))
+                ),
+                "{key:?}"
+            );
+        }
     }
 }

@@ -69,11 +69,17 @@ class Phase52ContractTests(unittest.TestCase):
 
     def test_a_gated_app_never_runs_an_untested_revision(self):
         apps = source("published_apps.rs")
-        for entry in ("pub fn submit_published_run(", "pub fn submit_published_run_from("):
+        # Since Phase 163 the second entry is the keyed submit, which the older name hands on to.
+        for entry in ("pub fn submit_published_run(", "pub fn submit_published_request("):
             body = apps[apps.index(entry):]
             body = body[:body.index("\n    }\n")]
             self.assertLess(body.index("self.published_revision(app)?"), body.index("self.submit("))
             self.assertNotIn("revision: None", body)
+        handed = apps[apps.index("pub fn submit_published_run_from("):]
+        self.assertIn("self.submit_published_request(app, input, now, source, None)", handed[:handed.index("\n    }\n")])
+        # The one case in which the gate is not asked: the request names a run that already exists, and gets that run.
+        keyed = apps[apps.index("pub fn submit_published_request("):apps.index("pub const IDEMPOTENCY_HEADER")]
+        self.assertIn("let revision = match earlier {\n            Some(revision) => Some(revision),\n            None => self.published_revision(app)?,\n        };", keyed)
         gate = source("release_gate.rs")
         tested = gate[gate.index("fn tested_revision("):gate.index("pub(crate) fn status(")]
         for condition in ("revision IS NOT NULL", "failed=0", "total>0", "created_at>=?3"):
