@@ -406,12 +406,26 @@ pub fn apply_cache(
     workflow_id: Option<&str>,
     plan: bool,
 ) -> Result<Payload> {
-    binding.validate()?;
     let vars = workflow_id
         .map(|id| store.vars_for_workflow(id).unwrap_or_default())
         .unwrap_or_default();
     let scoped_owned = workflow_id.map(|id| store.scoped_input_for_workflow(id, input));
     let scoped = scoped_owned.as_ref().unwrap_or(input);
+    apply_cache_scoped(store, binding, input, workspace_id, scoped, &vars, plan)
+}
+
+// The runtime supplies the actual run's scope; the editor-only wrapper above
+// may supply a preview scope. Only the original input is forwarded downstream.
+fn apply_cache_scoped(
+    store: &mut SqliteStore,
+    binding: &CacheBinding,
+    input: &Payload,
+    workspace_id: &str,
+    scoped: &Payload,
+    vars: &BTreeMap<String, String>,
+    plan: bool,
+) -> Result<Payload> {
+    binding.validate()?;
     if plan {
         let mut extra = Payload::new();
         extra.insert("planned".into(), Value::Bool(true));
@@ -423,11 +437,11 @@ pub fn apply_cache(
     }
     match binding.mode {
         CacheMode::Get | CacheMode::GetOrPass => {
-            store.cache_get(workspace_id, binding, input, scoped, &vars)
+            store.cache_get(workspace_id, binding, input, scoped, vars)
         }
-        CacheMode::Set => store.cache_set(workspace_id, binding, input, scoped, &vars),
+        CacheMode::Set => store.cache_set(workspace_id, binding, input, scoped, vars),
         CacheMode::Invalidate => {
-            store.cache_invalidate(workspace_id, binding, input, scoped, &vars)
+            store.cache_invalidate(workspace_id, binding, input, scoped, vars)
         }
     }
 }
@@ -861,12 +875,15 @@ impl SqliteStore {
         let workspace_id = self
             .workflow_workspace_id(&view.workflow_id)
             .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
-        match apply_cache(
+        let vars = self.vars_for_workflow(&view.workflow_id).unwrap_or_default();
+        let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
+        match apply_cache_scoped(
             self,
             &binding,
             &claim.input,
             &workspace_id,
-            Some(&view.workflow_id),
+            &scoped,
+            &vars,
             dry_run,
         ) {
             Ok(output) => self.finish(claim, &output, now),
@@ -939,6 +956,52 @@ pub fn cached_smart_pipeline_template() -> crate::workflow_resilience::WorkflowT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn execution_cache_does_not_read_a_future_nodes_previous_output() {
+        let mut db = SqliteStore::open(":memory:").unwrap();
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":24, "id":"cache-scope", "name":"Cache scope",
+            "permission_mode":"full_access",
+            "nodes":[
+                {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"}},
+                {"id":"cache","kind":"cache","cache":{
+                    "mode":"set","namespace":"scope-test","key_template":"before={{later.marker}}",
+                    "value_template":"seen={{later.marker}}","ttl_seconds":3600}},
+                {"id":"later","kind":"set","fields":{"marker":"previous-run-only"}}
+            ],
+            "edges":[
+                {"from":"start","from_port":"main","to":"cache","to_port":"main"},
+                {"from":"cache","from_port":"main","to":"later","to_port":"main"}
+            ]
+        })).unwrap();
+        db.publish(crate::model::Publication {
+            workflow, expected_revision: None, version_note: None,
+        }).unwrap();
+        for start in [10, 100] {
+            let run = db.submit(crate::model::StartRun {
+                workflow_id: "cache-scope".into(), input: Payload::new(), idempotency_key: None,
+                revision: None, stop_after: None,
+            }, start).unwrap();
+            for now in start + 1..start + 20 {
+                let Some(claim) = db.claim("scope-worker", now).unwrap() else { break; };
+                if claim.node.id == "cache" {
+                    db.execute_cache_claim(&claim, now).unwrap();
+                } else {
+                    let mut output = claim.input.clone();
+                    if claim.node.id == "later" {
+                        output.insert("marker".into(), json!("previous-run-only"));
+                    }
+                    db.finish(&claim, &output, now).unwrap();
+                }
+            }
+            let view = db.run(run.run_id).unwrap();
+            assert_eq!(view.state, "succeeded");
+            let cache = view.steps.iter().find(|step| step.node_id == "cache").unwrap();
+            let output = cache.output.as_ref().unwrap();
+            assert_eq!(output["cache_key"], "before={{later.marker}}");
+        }
+    }
 
     #[test]
     fn cache_binding_defaults_and_rejects_secrets() {
