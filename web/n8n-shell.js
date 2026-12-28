@@ -196,12 +196,89 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   }
 
   function selectInputPane(pane) {
-    if (!['schema', 'table', 'json'].includes(pane)) return
+    if (!['schema', 'table', 'json', 'sample'].includes(pane)) return
+    if (state.inputPane !== pane && inputCatalog) inputCatalog.sampleState = null
     state.inputPane = pane
+    byId('node-editor-input-search-label')?.toggleAttribute('hidden', pane === 'sample')
     for (const tab of document.querySelectorAll('[data-input-tab]')) {
       tab.setAttribute('aria-pressed', String(tab.dataset.inputTab === pane))
     }
     renderInputFields()
+  }
+
+  // Samples are opt-in and scoped to one source. In-flight work cannot
+  // repopulate another node, workspace, source selection or catalog tab.
+  async function loadInputSample(view) {
+    const source = view.sampleSource ?? ''
+    const [workflowId, nodeId, workspace] = JSON.parse(view.key)
+    const ticket = { source, loading: true }
+    view.sampleState = ticket
+    renderInputFields()
+    try {
+      const query = new URLSearchParams({ workspace_id: workspace })
+      if (source) query.set('source_node', source)
+      const path = `/api/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(nodeId)}/upstream-sample?${query}`
+      const result = await request(path, undefined, 'GET')
+      if (!inputCatalogCurrent(view) || state.inputPane !== 'sample' || view.sampleState !== ticket) return
+      if (result.workflow_id !== workflowId || result.node_id !== nodeId || result.workspace_id !== workspace ||
+          result.source_node !== (source || null)) {
+        ticket.error = 'Sample context changed. Reopen the source.'
+      } else {
+        ticket.result = result
+      }
+    } catch {
+      if (!inputCatalogCurrent(view) || state.inputPane !== 'sample' || view.sampleState !== ticket) return
+      ticket.error = 'Recorded sample unavailable.'
+    }
+    ticket.loading = false
+    renderInputFields()
+  }
+
+  function renderInputSample(host, view) {
+    if (!view.sampleSources) return
+    const label = document.createElement('label')
+    label.textContent = 'Recorded source'
+    const select = document.createElement('select')
+    select.id = 'node-editor-sample-source'
+    select.setAttribute('aria-label', 'Recorded source')
+    for (const [id, name] of [['', 'Trigger input'], ...view.sampleSources.map(id => [id, id + ' output'])]) {
+      const option = document.createElement('option')
+      option.value = id
+      option.textContent = name
+      select.append(option)
+    }
+    select.value = view.sampleSource ?? ''
+    select.addEventListener('change', () => {
+      if (!inputCatalogCurrent(view) || state.inputPane !== 'sample') return
+      view.sampleSource = select.value
+      view.sampleState = null
+      loadInputSample(view)
+    })
+    label.append(select)
+    host.append(label)
+    const info = document.createElement('p')
+    info.className = 'explorer-empty'
+    const current = view.sampleState
+    const result = current?.result
+    if (current?.loading || !current) {
+      info.textContent = 'Loading recorded sample…'
+    } else if (current.error) {
+      info.textContent = current.error
+    } else if (!result || result.source === 'none') {
+      info.textContent = 'No recorded data for this source.'
+    } else {
+      info.textContent = (result.source === 'pinned' ? 'Pinned' : 'Recorded (may be from an earlier run)') +
+        ' bounded sample — not the raw payload.' + (result.redacted ? ' Sensitive fields masked or omitted.' : '') +
+        (result.truncated ? ' Sample truncated.' : '')
+      const pre = document.createElement('pre')
+      pre.className = 'input-catalog-json'
+      pre.dataset.inputSample = 'true'
+      pre.textContent = JSON.stringify(result.sample, null, 2)
+      host.append(info, pre)
+      return
+    }
+    host.append(info)
+    if (!current) loadInputSample(view)
   }
 
   function renderInputPreview(host, view, query) {
@@ -254,6 +331,8 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       for (const item of matchingInputFields([...view.shortcuts, ...view.fields], query)) {
         host.append(inputReferenceButton(item, view))
       }
+    } else if (state.inputPane === 'sample') {
+      renderInputSample(host, view)
     } else {
       renderInputPreview(host, view, query)
     }
@@ -293,6 +372,8 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
         view.status = 'Input field context changed. Reopen the node.'
       } else {
         const fields = []
+        view.sampleSources = (catalog.upstream_nodes ?? []).map(node => node.id)
+          .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id))
         for (const upstream of catalog.upstream_nodes ?? []) {
           fields.push(...(upstream.fields ?? []).filter(field => typeof field.token === 'string' && field.token.startsWith('{{$node.')))
         }
