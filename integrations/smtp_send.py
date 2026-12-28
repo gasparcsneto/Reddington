@@ -8,10 +8,16 @@ plain connections is named with `?tls=none`; nothing else turns TLS off.
 The answer on stdout is one JSON object: `{"ok_helper": true, "status": 250}`
 or `{"ok_helper": true, "error": "<kind>"}`. It never holds the URL, the
 account or what the server said.
+
+A message is refused, sent, or neither is known. From the moment its text is
+written to the server until the server answers, the server may have taken
+it: a connection that is lost or goes quiet then is `delivery_unknown`, not
+a refusal, and whoever called must not send the message again on its own.
 """
 import datetime
 import json
 import os
+import re
 import smtplib
 import ssl
 import sys
@@ -26,6 +32,10 @@ class Refused(Exception):
         super().__init__(kind)
         self.kind = kind
         self.code = code
+
+
+# What a caller may give as the message's id: `<local@domain>`, nothing that ends a header line.
+MESSAGE_ID = re.compile(r"<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,160}@[A-Za-z0-9.-]{1,255}>")
 
 
 def server_of(raw):
@@ -63,7 +73,12 @@ def message_of(request):
         message["To"] = ", ".join(request["to"])
         message["Subject"] = request["subject"]
         message["Date"] = format_datetime(datetime.datetime.now(datetime.timezone.utc))
-        message["Message-ID"] = make_msgid(domain=request["from"].rsplit("@", 1)[1])
+        # The same id on every attempt of one step, when the caller names one:
+        # a server or a reader can then tell a second copy from a new message.
+        given = request.get("message_id")
+        if given is not None and (not isinstance(given, str) or not MESSAGE_ID.fullmatch(given)):
+            raise Refused("bad_message")
+        message["Message-ID"] = given or make_msgid(domain=request["from"].rsplit("@", 1)[1])
         # Mail a program wrote: an out-of-office answer should not come back.
         message["Auto-Submitted"] = "auto-generated"
         message.set_content(request["text"])
@@ -75,6 +90,24 @@ def message_of(request):
 def expect(reply, wanted, kind):
     if reply[0] not in wanted:
         raise Refused(kind, reply[0])
+
+
+def hand_over(link, body):
+    """Writes the message after the server said to go on, and reads its verdict."""
+    expect(link.docmd("DATA"), (354,), "rejected")
+    # Lines that start with a dot are doubled, and a dot alone ends the message.
+    text = re.sub(rb"(?m)^\.", b"..", body)
+    if not text.endswith(b"\r\n"):
+        text += b"\r\n"
+    try:
+        link.send(text + b".\r\n")
+        reply = link.getreply()
+    except (smtplib.SMTPException, OSError):
+        # The text was on its way, or all of it was there, and no verdict
+        # came back: the server may have taken the message.
+        raise Refused("delivery_unknown") from None
+    # A verdict is a verdict: anything but 250 is a refusal, and nothing was delivered.
+    expect(reply, (250,), "rejected")
 
 
 def send(request):
@@ -110,7 +143,7 @@ def send(request):
         for address in request["to"]:
             # One refused address and nobody gets the message: no half-delivered mail.
             expect(link.rcpt(address), (250, 251), "recipient_refused")
-        expect(link.data(body), (250,), "rejected")
+        hand_over(link, body)
     except smtplib.SMTPAuthenticationError as error:
         raise Refused("auth_failed", error.smtp_code) from None
     except smtplib.SMTPNotSupportedError:

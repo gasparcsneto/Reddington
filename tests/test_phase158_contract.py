@@ -57,7 +57,68 @@ class Phase158ContractTests(unittest.TestCase):
     def test_one_refused_address_and_nothing_is_sent(self):
         helper = read("integrations/smtp_send.py")
         self.assertLess(helper.index('expect(link.rcpt(address), (250, 251), "recipient_refused")'),
-                        helper.index('expect(link.data(body), (250,), "rejected")'))
+                        helper.index("        hand_over(link, body)"))
+
+    def test_a_message_that_was_written_is_never_called_refused_without_a_verdict(self):
+        helper = read("integrations/smtp_send.py")
+        hand_over = helper[helper.index("def hand_over(link, body):"):helper.index("def send(request):")]
+        # Asking to send is refused or not; from the text on, no answer is "not known".
+        self.assertLess(hand_over.index('expect(link.docmd("DATA"), (354,), "rejected")'), hand_over.index("link.send("))
+        written = hand_over[hand_over.index("    try:"):hand_over.index("    # A verdict is a verdict")]
+        self.assertIn("link.send(text + b\".\\r\\n\")", written)
+        self.assertIn("reply = link.getreply()", written)
+        self.assertIn("except (smtplib.SMTPException, OSError):", written)
+        self.assertIn('raise Refused("delivery_unknown") from None', written)
+        self.assertNotIn('"rejected"', written)
+        send = squash(read("src/notify_email.rs"))
+        # Once the helper has the request, only its own answer makes a refusal.
+        after = send[send.index("drop(stdin);"):send.index("#[cfg(test)]")]
+        self.assertNotIn("not_sent()", after)
+        self.assertIn('ifkind=="delivery_unknown"{Delivery::Unknown(why)}else{Delivery::Refused(why)}', after)
+        self.assertIn("Some(code@200..=299)=>Delivery::Sent(codeasu16),_=>unknown(),", after)
+
+    def test_a_step_reads_its_receipt_before_it_sends(self):
+        main = squash(read("src/main.rs"))
+        step = main[main.index("asyncfnsettle_email_step("):main.index("asyncfnrepair_schema_reply(")]
+        self.assertLess(step.index("s.begin_email_delivery("), step.index("deliver(&envelope,&prepared.message,Some(&id))"))
+        self.assertIn("Before::Send=>Some(deliver(&envelope,&prepared.message,Some(&id)).await),"
+                      "Before::SentEarlier|Before::Unconfirmed(_)=>None,", step)
+        # How the attempt ended is written before the step is settled, and an
+        # uncertain one stops the step: no retry of the node sends it again.
+        for outcome, then in (("Sent", "s.finish_sent_notify("), ("Refused", "s.fail_notify_claim("),
+                              ("Unknown", "s.stop_notify_claim(")):
+            self.assertIn(f"s.settle_email_delivery(&claim,Outcome::{outcome},now)?;{then}", step)
+        self.assertIn("(Before::Unconfirmed(earlier),_)=>s.stop_notify_claim(", step)
+        notify = squash(read("src/workflow_notify.rs"))
+        stop = notify[notify.index("pubfnstop_notify_claim("):notify.index("pubfnsettle_notify_test(")]
+        self.assertIn("self.fail_with_reason(claim,Failure::Stopped,&error,now)", stop)
+        # Every live email step goes this way; the editor's test has nothing to send again.
+        self.assertIn("Ok(Ok(prepared))ifprepared.email.is_some()=>{ifsettle_email_step(&store,claim,prepared).await.is_err()", main)
+
+    def test_the_receipt_is_fenced_and_kept_in_sqlite(self):
+        receipts = read("src/notify_receipts.rs")
+        self.assertIn("CREATE TABLE IF NOT EXISTS notify_email_receipts (", receipts)
+        self.assertIn("state TEXT NOT NULL CHECK(state IN ('started','sent','refused','unknown')),", receipts)
+        self.assertIn("PRIMARY KEY (run_id, node_id)", receipts)
+        begin = squash(receipts[receipts.index("pub fn begin_email_delivery("):receipts.index("pub fn settle_email_delivery(")])
+        # The workspace is read, and the lease checked, before anything is written.
+        self.assertLess(begin.index("self.workspace_for_workflow(workflow_id)?;"), begin.index("crate::sqlite::valid_lease(&tx,claim,now)?;"))
+        self.assertLess(begin.index("crate::sqlite::valid_lease(&tx,claim,now)?;"), begin.index("INSERTINTOnotify_email_receipts"))
+        settle = receipts[receipts.index("pub fn settle_email_delivery("):receipts.index("pub fn email_receipt(")]
+        self.assertIn("WHERE run_id=?1 AND node_id=?2 AND attempt=?3 AND {open}", settle)
+        self.assertIn("crate::notify_receipts::migrate(&tx)?;", read("src/sqlite.rs"))
+        self.assertIn("s.tend_email_receipts(now_ms())", read("src/token_streams.rs"))
+        self.assertIn('protection["email_deliveries"] = serde_json::json!({', read("src/studio_system.rs"))
+        # The version of the database does not change.
+        self.assertNotIn("user_version", receipts)
+
+    def test_the_message_id_is_the_steps_and_cannot_end_a_header(self):
+        helper = read("integrations/smtp_send.py")
+        self.assertIn("if given is not None and (not isinstance(given, str) or not MESSAGE_ID.fullmatch(given)):", helper)
+        self.assertIn('message["Message-ID"] = given or make_msgid(', helper)
+        send = squash(read("src/notify_email.rs"))
+        self.assertIn('format!("<reddington.{run_id}.{step}.{short}@{domain}>")', send)
+        self.assertIn(".filter(|c|c.is_ascii_alphanumeric()||matches!(c,'-'|'_'))", send)
 
     def test_what_the_server_said_is_not_repeated(self):
         helper = read("integrations/smtp_send.py")

@@ -1018,6 +1018,53 @@ impl SqliteStore {
         self.fail(claim, Failure::InvalidOutput, now)
     }
 
+    /// Finishes a step whose live notification was taken (`code`).
+    pub fn finish_sent_notify(
+        &mut self,
+        claim: &crate::model::Claim,
+        prepared: &PreparedNotify,
+        code: u16,
+        now: i64,
+    ) -> Result<()> {
+        let view = ExecutionQueue::run(self, claim.run_id)?;
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
+        let output = self.settle_notify(
+            &workspace_id,
+            claim.run_id,
+            &claim.node.id,
+            prepared,
+            Some(code),
+            None,
+            &claim.input,
+        )?;
+        self.finish(claim, &output, now)
+    }
+
+    /// Stops a step for good, with the reason on the run and in the
+    /// notifications: no retry of the node sends its notification again.
+    /// For a delivery that may have happened.
+    pub fn stop_notify_claim(
+        &mut self,
+        claim: &crate::model::Claim,
+        prepared: &PreparedNotify,
+        error: String,
+        now: i64,
+    ) -> Result<()> {
+        let view = ExecutionQueue::run(self, claim.run_id)?;
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
+        let _ = self.insert_notification(NotificationDraft {
+            workspace_id: &workspace_id,
+            run_id: claim.run_id,
+            node_id: &claim.node.id,
+            prepared,
+            status: "failed",
+            delivery_mode: "live",
+            response_status: None,
+            error_message: Some(&error),
+        });
+        self.fail_with_reason(claim, Failure::Stopped, &error, now)
+    }
+
     pub fn settle_notify_test(
         &mut self,
         workspace_id: &str,

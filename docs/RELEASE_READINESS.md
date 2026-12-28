@@ -227,6 +227,27 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   set, an address that is not one) is not on the run; it is in the
   editor's test and the health check. That is so on the other channels
   too.
+- An uncertain delivery is not resolved by the program. Nothing asks the
+  mail server afterwards whether it took the message (SMTP has no such
+  question), and there is no screen or API to mark one as delivered or
+  not: a person looks for the `Message-ID` in the mail server's log and,
+  if the message did not go, replays the run. The count under
+  `protection.email_deliveries.unconfirmed` falls only when the run's
+  history is removed.
+- The stable `Message-ID` lets a mail server or a reader that removes
+  duplicates do so. Whether a given server does was not checked, and
+  nothing here relies on it: a second copy is prevented by not sending.
+- A message whose text was only partly written when the connection broke
+  is also reported as "may have been delivered", though a server that
+  follows the protocol delivers nothing without the final line. The
+  program cannot tell how much arrived.
+- On the other channels (Slack, Discord, Telegram, webhook) a call whose
+  answer is lost is still an ordinary failure, and a node with retries
+  posts again.
+- The relays of the test take the message and then lose the answer, hold
+  it, or refuse; a server stopped by `kill -9` and a cancelled run were
+  exercised. A worker in another process (`REDDINGTON_WORKER=external`)
+  goes through the same code and was not exercised for this.
 - Each message starts a helper process and a new connection; nothing is
   pooled. A step waits up to 20 s a stage of the conversation and 40 s in
   all.

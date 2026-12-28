@@ -2533,6 +2533,12 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         tokio::time::sleep(Duration::from_millis(250)).await;
                     }
                 }
+                Ok(Ok(prepared)) if prepared.email.is_some() => {
+                    if settle_email_step(&store, claim, prepared).await.is_err() {
+                        eprintln!("worker could not settle an email notify step");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                }
                 Ok(Ok(prepared)) => {
                     let dispatched = reddington::workflow_notify::dispatch_live(&prepared).await;
                     let finished = db(store.clone(), move |s| {
@@ -3023,6 +3029,71 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
+}
+
+/// A live `email` notify step. A step can be run more than once (the node's
+/// retries, a worker that stopped), and a message that may be with the mail
+/// server must not leave again because of that: the step reads its receipt
+/// before it sends, and writes how the attempt ended before it settles.
+async fn settle_email_step(
+    store: &Store,
+    claim: model::Claim,
+    prepared: reddington::workflow_notify::PreparedNotify,
+) -> ApiResult<()> {
+    use reddington::notify_email::{Delivery, deliver, message_id};
+    use reddington::notify_receipts::{Before, Outcome};
+    let Some(envelope) = prepared.email.clone() else {
+        return Ok(());
+    };
+    let id = message_id(claim.run_id, &claim.node.id, &envelope, &prepared.message);
+    let before = {
+        let (claim, id) = (claim.clone(), id.clone());
+        db(store.clone(), move |s| {
+            let view = s.run(claim.run_id)?;
+            match s.begin_email_delivery(&claim, &view.workflow_id, &id, now_ms()) {
+                // No longer this worker's step: whoever has it now decides.
+                Err(model::Error::StaleLease) => Ok(None),
+                before => before.map(Some),
+            }
+        })
+        .await?
+    };
+    let Some(before) = before else {
+        return Ok(());
+    };
+    let delivery = match before {
+        Before::Send => Some(deliver(&envelope, &prepared.message, Some(&id)).await),
+        Before::SentEarlier | Before::Unconfirmed(_) => None,
+    };
+    db(store.clone(), move |s| {
+        let now = now_ms();
+        match (before, delivery) {
+            (Before::SentEarlier, _) => s.finish_sent_notify(&claim, &prepared, 250, now),
+            (Before::Unconfirmed(earlier), _) => s.stop_notify_claim(
+                &claim,
+                &prepared,
+                format!(
+                    "notify email: an earlier attempt wrote the message to the mail server and no verdict is known: it may have been delivered and is not sent again (Message-ID {earlier})"
+                ),
+                now,
+            ),
+            (Before::Send, Some(Delivery::Sent(code))) => {
+                s.settle_email_delivery(&claim, Outcome::Sent, now)?;
+                s.finish_sent_notify(&claim, &prepared, code, now)
+            }
+            (Before::Send, Some(Delivery::Refused(why))) => {
+                s.settle_email_delivery(&claim, Outcome::Refused, now)?;
+                s.fail_notify_claim(&claim, Some(&prepared), why, now)
+            }
+            (Before::Send, Some(Delivery::Unknown(why))) => {
+                s.settle_email_delivery(&claim, Outcome::Unknown, now)?;
+                s.stop_notify_claim(&claim, &prepared, format!("{why} (Message-ID {id})"), now)
+            }
+            // Not reached: a step that was told to send has a delivery.
+            (Before::Send, None) => Ok(()),
+        }
+    })
+    .await
 }
 
 async fn repair_schema_reply(store: Store, node: &model::Node, reply: String) -> String {

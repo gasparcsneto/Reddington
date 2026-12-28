@@ -125,6 +125,7 @@ fn reason(kind: &str, code: Option<u64>) -> String {
         "sender_refused" => "the mail server refused the sender",
         "recipient_refused" => "the mail server refused a recipient, so nothing was sent",
         "rejected" => "the mail server refused the message",
+        "delivery_unknown" => UNKNOWN,
         _ => "the message could not be handed to the mail server",
     };
     match code {
@@ -133,17 +134,75 @@ fn reason(kind: &str, code: Option<u64>) -> String {
     }
 }
 
+const UNKNOWN: &str = "the message was written to the mail server and no verdict came back: it may have been delivered and is not sent again";
+
+/// What became of a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The server took it: its reply code (250).
+    Sent(u16),
+    /// Nothing was delivered, and why. Sending again is a new try.
+    Refused(String),
+    /// The message was on its way and no verdict came back. It may have
+    /// been delivered: nothing sends it again on its own.
+    Unknown(String),
+}
+
+/// The id every attempt of one step gives its message: the run, the step,
+/// and a digest of who it is to and what it says. A mail server or a reader
+/// that sees it twice can tell a second copy from a new message, and a
+/// person looking for a message in a mail server's log has what to look for.
+pub fn message_id(run_id: i64, node_id: &str, envelope: &Envelope, text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for part in [
+        envelope.from.as_str(),
+        &envelope.to.join(","),
+        &envelope.subject,
+        text,
+    ] {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part.as_bytes());
+    }
+    let digest = digest.finalize();
+    let short: String = digest
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let step: String = node_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect();
+    let domain = envelope
+        .from
+        .rsplit_once('@')
+        .map_or("localhost", |(_, domain)| domain);
+    format!("<reddington.{run_id}.{step}.{short}@{domain}>")
+}
+
 /// Hands the message to the server. `Ok` holds the server's reply code (250).
+/// A delivery that is not known to have happened is an error here too, with
+/// its own words: for a caller with nothing to send again (the editor's test).
 pub async fn send(envelope: &Envelope, text: &str) -> std::result::Result<u16, String> {
+    match deliver(envelope, text, None).await {
+        Delivery::Sent(code) => Ok(code),
+        Delivery::Refused(why) | Delivery::Unknown(why) => Err(why),
+    }
+}
+
+/// Hands the message to the server and says what became of it.
+pub async fn deliver(envelope: &Envelope, text: &str, message_id: Option<&str>) -> Delivery {
     let Some(url_env) = envelope.url_env.as_deref() else {
-        return Err("notify email dispatch is missing its server".into());
+        return Delivery::Refused("notify email dispatch is missing its server".into());
     };
     let Some(url) = std::env::var_os(url_env) else {
-        return Err(format!(
+        return Delivery::Refused(format!(
             "notify smtp_url_env {url_env} is not set in the environment"
         ));
     };
-    let request = json!({
+    let mut request = json!({
         "url_env": url_env,
         "from": envelope.from,
         "to": envelope.to,
@@ -151,7 +210,17 @@ pub async fn send(envelope: &Envelope, text: &str) -> std::result::Result<u16, S
         "text": text,
         "timeout_ms": TIMEOUT_MS,
     });
-    let encoded = serde_json::to_vec(&request).map_err(|_| reason("", None))?;
+    if let Some(id) = message_id {
+        request["message_id"] = json!(id);
+    }
+    // Until the helper has the request, nothing can have been sent.
+    let not_sent = || Delivery::Refused(reason("", None));
+    // Once it has, only its own answer says what happened: without one the
+    // message may be with the mail server.
+    let unknown = || Delivery::Unknown(reason("delivery_unknown", None));
+    let Ok(encoded) = serde_json::to_vec(&request) else {
+        return not_sent();
+    };
     let mut command = Command::new("/usr/bin/python3");
     command
         .args(["-I", "-u"])
@@ -169,37 +238,55 @@ pub async fn send(envelope: &Envelope, text: &str) -> std::result::Result<u16, S
             command.env(name, value);
         }
     }
-    let mut child = command.spawn().map_err(|_| reason("", None))?;
-    let mut stdin = child.stdin.take().ok_or_else(|| reason("", None))?;
-    stdin
-        .write_all(&encoded)
-        .await
-        .map_err(|_| reason("", None))?;
+    let Ok(mut child) = command.spawn() else {
+        return not_sent();
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        return not_sent();
+    };
+    if stdin.write_all(&encoded).await.is_err() {
+        // The helper reads all of its request before it does anything: a
+        // request that did not reach it whole is one it cannot read.
+        return not_sent();
+    }
     drop(stdin);
-    let mut stdout = child.stdout.take().ok_or_else(|| reason("", None))?;
+    let Some(mut stdout) = child.stdout.take() else {
+        return unknown();
+    };
     let mut output = Vec::new();
     // The helper's own limit is per step of the conversation; this one is for all of it.
     let wait = Duration::from_millis(TIMEOUT_MS.saturating_mul(2));
-    timeout(wait, async {
+    let answered = timeout(wait, async {
         (&mut stdout)
             .take(MAX_REPLY_BYTES as u64)
             .read_to_end(&mut output)
             .await
-            .map_err(|_| reason("", None))?;
-        child.wait().await.map_err(|_| reason("", None))
+            .ok()?;
+        child.wait().await.ok()
     })
-    .await
-    .map_err(|_| reason("timeout", None))??;
-    let reply: Value = serde_json::from_slice(&output).map_err(|_| reason("", None))?;
+    .await;
+    // No answer in time, or a helper that ended without one: where in the
+    // conversation it was is not known.
+    if !matches!(answered, Ok(Some(_))) {
+        return unknown();
+    }
+    let Ok(reply) = serde_json::from_slice::<Value>(&output) else {
+        return unknown();
+    };
     if reply.get("ok_helper") != Some(&Value::Bool(true)) {
-        return Err(reason("", None));
+        return unknown();
     }
     if let Some(kind) = reply.get("error").and_then(Value::as_str) {
-        return Err(reason(kind, reply.get("smtp_code").and_then(Value::as_u64)));
+        let why = reason(kind, reply.get("smtp_code").and_then(Value::as_u64));
+        return if kind == "delivery_unknown" {
+            Delivery::Unknown(why)
+        } else {
+            Delivery::Refused(why)
+        };
     }
     match reply.get("status").and_then(Value::as_u64) {
-        Some(code @ 200..=299) => Ok(code as u16),
-        _ => Err(reason("", None)),
+        Some(code @ 200..=299) => Delivery::Sent(code as u16),
+        _ => unknown(),
     }
 }
 

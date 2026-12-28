@@ -553,6 +553,25 @@ A webhook call's files and a kept HTTP response are stored before the run or ste
 
 `GET /api/system/health` → `protection.held_files` shows `waiting_for_a_run` (receipts) and `webhook_calls_in_memory`.
 
+### An email that may have been delivered (Phase 158)
+
+Review of the `email` channel found that a connection lost after the message's text was written was reported as an ordinary failure, so a node with retries, or a step leased again after a stop, sent the message a second time although the mail server may have taken the first.
+
+| Risk | Before | Now |
+| --- | --- | --- |
+| Answer lost after the text was written | `rejected`, retried by the node | `delivery_unknown`: the step stops (`Failure::Stopped`), no retry sends |
+| The helper does not answer in time, or ends without an answer | `timeout`, retried | Not known: the same |
+| The server stops with a message on its way | The step is leased again and sends | The receipt says `started`; the step stops and names the earlier `Message-ID` |
+| The server took the message and the step was not finished | Sent again | The receipt says `sent`; the step is finished without sending |
+| A cancelled run's attempt never says how it ended | Nothing recorded | The janitor marks the receipt `unknown` |
+| A notification filed in `default` when the workflow's workspace cannot be read | `unwrap_or_else(DEFAULT_WORKSPACE)` in `execute_notify_claim` and `fail_notify_claim` | `workspace_for_workflow(..)?` there and before the receipt is written: nothing is sent and nothing is filed |
+
+The receipt (`src/notify_receipts.rs`) is written in the transaction that checks the step's lease, before the helper starts. The verdict is written without a lease, by the attempt the receipt is of only. `protection.email_deliveries` in the health report counts `in_flight` and `unconfirmed`.
+
+Checked by Rust tests (a step that starts again, a refusal then a success, a lease that passed, a workspace that cannot be read, an attempt nobody runs, the id of a message) and by `tests/studio_phase158_email_uncertain_smoke.py` through the real server: a relay that takes the message and loses the answer on a node with three retries (one message), a refusal after the text (retried, same id), "later" twice then taken, a run cancelled and a server killed while the relay holds its answer, and a workflow whose row is removed while its run waits (no message, no notification in any workspace, for `email` and `in_app`).
+
+Left open: nothing asks the mail server afterwards, and there is no action to mark an uncertain delivery as settled; the other channels still post again when an answer is lost.
+
 Checked by Rust tests (workspace that cannot be read, workflow in another workspace, lease lost or run cancelled, step that cannot be finished after the file was stored, recovery before and after the grace time, a file its run did take) and by `tests/studio_phase156_held_files_smoke.py` against a real server (a body sent in two halves with the webhook changed in between, three calls against a limit of two, a response held back while the workflow is moved or the run cancelled, and the rows a stopped server leaves, settled at the next start). No measurement of memory or throughput was made for this change; none is claimed.
 
 Left open: bytes written before their row (see `docs/RELEASE_READINESS.md`), a second process writing between the check and the queueing, and the other nodes' fallback to the `default` workspace (closed in Phase 159: `SqliteStore::workspace_for_workflow` is the one lookup, and it returns the error for a saved workflow whose row cannot be read; `tests/studio_phase159_workspace_or_none_smoke.py`).

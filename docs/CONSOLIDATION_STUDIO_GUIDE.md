@@ -850,6 +850,18 @@ No workflow schema change. The channel is in `src/workflow_notify.rs`, the envel
 
 In the editor: channel **Email (SMTP)**, then the variable's name, **From** and **To**.
 
+A message is refused, sent, or its outcome is not known:
+
+| What happened | The step | Sent again by a retry of the node? |
+| --- | --- | --- |
+| The server answered 250 after the text | succeeds | — |
+| The server refused (sign-in, sender, an address, or the text itself) | fails with the reason | yes, as the same message (same `Message-ID`) |
+| The text was written and no answer came (connection lost, no answer in time, the Reddington server stopped) | stops with `it may have been delivered and is not sent again (Message-ID <…>)` | no |
+| The step is run again after an attempt that never said how it ended | stops, naming the earlier attempt's `Message-ID` | no |
+| The step is run again after the server took the message but the step was not finished | succeeds without sending | no |
+
+The receipt behind this is one row a step in `notify_email_receipts` (`src/notify_receipts.rs`). To settle an uncertain delivery, look for the `Message-ID` in the mail server's log; if the message did not go, replay the run, which sends a new message.
+
 The variable holds the server and the account, and is set where the server runs:
 
 | Value of the variable | What it means |
