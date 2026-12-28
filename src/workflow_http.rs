@@ -1397,15 +1397,6 @@ mod tests {
     use crate::file_receipts::testing::{Home, bytes_on_disk, files, leased, publish, store};
     use serde_json::json;
 
-    fn binding() -> HttpBinding {
-        serde_json::from_value(json!({
-            "method": "GET",
-            "url": "{{vars.API_BASE}}/status",
-            "allow_private_hosts": true
-        }))
-        .unwrap()
-    }
-
     #[test]
     fn network_preparation_uses_run_scope_not_preview_history() {
         use crate::ports::WorkflowStore;
