@@ -173,16 +173,21 @@ async fn file_tool(
                 "fs_list" => agent_tools::fs_list(root, &arguments)?,
                 "fs_read" => agent_tools::fs_read(root, &arguments)?,
                 "fs_search" => agent_tools::fs_search(root, &arguments)?,
-                _ => {
+                "fs_write" | "fs_patch" => {
                     if sandboxed && sandbox::measure(&session).1 {
                         return Err(Error::Invalid(OVER_ALLOWANCE.into()));
                     }
-                    let written = agent_tools::fs_write(root, &arguments)?;
+                    let written = if tool == "fs_patch" {
+                        agent_tools::fs_patch(root, &arguments)?
+                    } else {
+                        agent_tools::fs_write(root, &arguments)?
+                    };
                     if let Some(relative) = written.get("path").and_then(Value::as_str) {
                         sandbox::hand_over(&session, &agent_tools::resolve_path(root, relative)?)?;
                     }
                     written
                 }
+                _ => return Err(Error::Invalid("unknown file tool".into())),
             };
             Ok((value, sandboxed.then(|| sandbox::measure(&session))))
         })
@@ -501,7 +506,7 @@ async fn execute(
         "todo_list" if arguments.is_empty() => Ok(todo.read()),
         "todo_list" => Err(Error::Invalid("todo_list does not accept arguments".into())),
         "todo_write" => todo.replace(arguments),
-        "fs_list" | "fs_read" | "fs_search" | "fs_write" => {
+        "fs_list" | "fs_read" | "fs_search" | "fs_write" | "fs_patch" => {
             file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
         "shell_run" => shell_tool(store, context, arguments).await,

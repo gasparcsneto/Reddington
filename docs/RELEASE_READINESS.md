@@ -960,3 +960,5 @@ Phase 131: private session directories are refused after canonical path resoluti
 Phase 132: sandbox file access validates ownership of lexical and resolved ancestors and refuses multiply linked regular file targets even through aliases, including writes into missing descendants of foreign-owned directories. Dedicated UID is required for these ownership checks. Concurrent replacement between checking and opening remains a separate known limitation.
 
 Phase 133: allow-listed read-only literal search returns line numbers in one bounded UTF-8 file. It runs through the existing file-tool scope and permission gates; recursive search, excerpts, regular expressions and LSP diagnostics remain unsupported.
+
+Phase 134: one unambiguous literal file patch is available through the native agent write-tool gate. Replacement uses an exclusive temporary file in the destination directory, but the observed-content check and rename are not an atomic compare-and-swap. ACLs/extended attributes and arbitrary unified diffs are not supported.

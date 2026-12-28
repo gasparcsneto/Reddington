@@ -223,6 +223,7 @@ jobs:
           python3 tests/studio_phase130_expression_revision_fence_smoke.py
           python3 tests/studio_phase131_session_alias_smoke.py
           python3 tests/studio_phase133_file_search_smoke.py
+          python3 tests/studio_phase134_literal_patch_smoke.py
           python3 tests/studio_phase57_list_operations_smoke.py
           python3 tests/studio_phase58_plain_words_smoke.py
           python3 tests/studio_phase59_dates_hash_lists_smoke.py
@@ -284,6 +285,8 @@ jobs:
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase53_session_sandbox_smoke.py --require-root
       - name: Check sandbox file ownership through aliases, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase132_sandbox_path_ownership_smoke.py
+      - name: Check literal patch ownership in a sandbox, as root
+        run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase134_literal_patch_smoke.py
       - name: Run a harness in a chat thread's sandbox and attack from inside, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase56_harness_chat_smoke.py --require-root
       - name: Prepare isolated Git projects for ACP threads, as root
