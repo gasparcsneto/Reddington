@@ -898,7 +898,8 @@ fn dlq_successful_replay_respects_a_later_operator_decision() {
         let failed_run = db.submit(admission(None), 100).unwrap().run_id;
         let claim = db.claim("first", 100).unwrap().unwrap();
         db.fail(&claim, Failure::Stopped, 101).unwrap();
-        let id = db.capture_run_failure(failed_run, 102).unwrap().unwrap();
+        let id = format!("dlq-{failed_run}");
+        assert_eq!(db.get_dlq(&id, 102).unwrap().status, "open");
         let (_, replay) = db.replay_dlq(&id, ReplayRequest::default(), 103).unwrap();
         match decision {
             "dismissed" => {
