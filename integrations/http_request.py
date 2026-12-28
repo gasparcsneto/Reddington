@@ -350,6 +350,13 @@ def main():
         if "json" in str(content_type or "").lower() or payload.lstrip()[:1] in (b"{", b"["):
             return fail("HTTP response exceeds the size limit")
         body = payload[:max_response].decode("utf-8", "ignore")
+    elif request.get("document_text") is True:
+        # The spec importer must see the original JSON object keys before
+        # json.loads could silently overwrite a duplicate.
+        try:
+            body = payload.decode("utf-8")
+        except UnicodeDecodeError:
+            return fail("invalid document encoding")
     else:
         body = decode_body(payload, content_type)
     answer = {
