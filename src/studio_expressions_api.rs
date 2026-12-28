@@ -5,7 +5,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reddington::model::Error;
-use reddington::studio_expressions::{PreviewRequest, PreviewResponse, UpstreamFields};
+use reddington::studio_expressions::{PreviewRequest, PreviewResponse, UpstreamFields, UpstreamSample};
 
 pub fn routes() -> Router<Store> {
     Router::new()
@@ -14,6 +14,10 @@ pub fn routes() -> Router<Store> {
         .route(
             "/api/workflows/{workflow_id}/nodes/{node_id}/upstream-fields",
             get(upstream_fields),
+        )
+        .route(
+            "/api/workflows/{workflow_id}/nodes/{node_id}/upstream-sample",
+            get(upstream_sample),
         )
 }
 
@@ -81,6 +85,29 @@ async fn upstream_fields(
     Ok(Json(
         db(store, move |store| {
             store.upstream_fields(&workflow_id, &node_id, workspace_id.as_deref())
+        })
+        .await?,
+    ))
+}
+
+async fn upstream_sample(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((workflow_id, node_id)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<UpstreamSample>> {
+    operator(&access, &identity)?;
+    let workspace_id = query_value(query.as_deref(), "workspace_id");
+    let source_node = query_value(query.as_deref(), "source_node");
+    Ok(Json(
+        db(store, move |store| {
+            store.upstream_sample(
+                &workflow_id,
+                &node_id,
+                workspace_id.as_deref(),
+                source_node.as_deref(),
+            )
         })
         .await?,
     ))

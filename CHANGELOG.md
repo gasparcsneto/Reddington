@@ -1074,3 +1074,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 218-R: enforce the 10,000-row limit in all merge_lists modes, including append, and bound the serialized joined array during construction to the existing 64 KiB payload limit. Valid merges preserve order, matching and collision handling; the final payload still has its existing check. No schema or dependency change.
 
 - Phase 219-R: omit credential-shaped object keys from passive upstream, trigger and input reference catalogs, and mask aggregate previews containing such keys, before rendering Schema, Table or JSON. Uses the existing opaque-value heuristic; benign long identifiers can be omitted. No schema or dependency change.
+
+- Phase 220-R: optional Sample input-pane tab retrieves a structured, redacted JSON projection of one saved upstream output or latest trigger input. Safe types remain; masked names/values, depth, node, array, string and encoded-byte limits constrain the sample. Existing field catalog unchanged; no schema, dependency or service change.

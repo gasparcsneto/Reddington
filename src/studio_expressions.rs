@@ -13,6 +13,10 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 const MASK: &str = "***";
+const SAMPLE_BYTES: usize = 16 * 1024;
+const SAMPLE_NODES: usize = 128;
+const SAMPLE_DEPTH: usize = 6;
+const SAMPLE_ITEMS: usize = 16;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct PreviewRequest {
@@ -67,6 +71,20 @@ pub struct UpstreamFields {
     pub workspace_variables: Vec<VariableToken>,
     pub trigger: Vec<FieldToken>,
     pub input: Vec<FieldToken>,
+}
+
+/// An opt-in, bounded projection of one recorded input source. Not the raw
+/// payload, and never part of the passive field-catalog response.
+#[derive(Clone, Debug, Serialize)]
+pub struct UpstreamSample {
+    pub workflow_id: String,
+    pub node_id: String,
+    pub workspace_id: String,
+    pub source_node: Option<String>,
+    pub source: String,
+    pub sample: Option<Value>,
+    pub redacted: bool,
+    pub truncated: bool,
 }
 
 impl SqliteStore {
@@ -237,26 +255,7 @@ impl SqliteStore {
         node_id: &str,
         workspace_id: Option<&str>,
     ) -> Result<UpstreamFields> {
-        if !valid_id(workflow_id) || !valid_id(node_id) {
-            return Err(Error::Invalid("invalid workflow or node id".into()));
-        }
-        let workflow = WorkflowStore::revision(self, workflow_id, None)?.workflow;
-        if workflow.node(node_id).is_none() {
-            return Err(Error::NotFound);
-        }
-        let workspace_id = {
-            let linked = self.workspace_for_workflow(workflow_id)?;
-            if let Some(requested) = workspace_id {
-                let requested = resolve_workspace_id(Some(requested))?;
-                if requested != linked {
-                    return Err(Error::Invalid(
-                        "workflow belongs to another workspace".into(),
-                    ));
-                }
-            }
-            linked
-        };
-        self.require_workspace(&workspace_id)?;
+        let (workflow, workspace_id) = self.upstream_context(workflow_id, node_id, workspace_id)?;
         let run_id = self.latest_run_id_for_workflow(workflow_id)?;
         let run = run_id.and_then(|id| self.run(id).ok());
         let input = run
@@ -303,6 +302,81 @@ impl SqliteStore {
             workspace_variables,
             trigger: flatten_prefixed(trigger_source, "trigger"),
             input: flatten_prefixed(trigger_source, "input"),
+        })
+    }
+
+    fn upstream_context(
+        &self,
+        workflow_id: &str,
+        node_id: &str,
+        workspace_id: Option<&str>,
+    ) -> Result<(Workflow, String)> {
+        if !valid_id(workflow_id) || !valid_id(node_id) {
+            return Err(Error::Invalid("invalid workflow or node id".into()));
+        }
+        let workflow = WorkflowStore::revision(self, workflow_id, None)?.workflow;
+        if workflow.node(node_id).is_none() {
+            return Err(Error::NotFound);
+        }
+        let workspace_id = {
+            let linked = self.workspace_for_workflow(workflow_id)?;
+            if let Some(requested) = workspace_id {
+                let requested = resolve_workspace_id(Some(requested))?;
+                if requested != linked {
+                    return Err(Error::Invalid(
+                        "workflow belongs to another workspace".into(),
+                    ));
+                }
+            }
+            linked
+        };
+        self.require_workspace(&workspace_id)?;
+        Ok((workflow, workspace_id))
+    }
+
+    pub fn upstream_sample(
+        &self,
+        workflow_id: &str,
+        node_id: &str,
+        workspace_id: Option<&str>,
+        source_node: Option<&str>,
+    ) -> Result<UpstreamSample> {
+        let (workflow, workspace_id) = self.upstream_context(workflow_id, node_id, workspace_id)?;
+        if let Some(source) = source_node
+            && (!valid_id(source)
+                || source == node_id
+                || !upstream_node_ids(&workflow, node_id)
+                    .iter()
+                    .any(|id| id == source))
+        {
+            return Err(Error::NotFound);
+        }
+        let run = self
+            .latest_run_id_for_workflow(workflow_id)?
+            .and_then(|id| self.run(id).ok());
+        let (source, payload) = match source_node {
+            Some(source) => node_payload(self, &workflow, run.as_ref(), source),
+            None => match run.filter(|view| view.expired_ms.is_none()) {
+                Some(view) => ("run".into(), view.input),
+                None => ("none".into(), Payload::new()),
+            },
+        };
+        let vars = self.variable_map(&workspace_id)?;
+        let mut budget = SampleBudget::new();
+        let sample = if source == "none" {
+            None
+        } else {
+            budget.project(&Value::Object(payload), &vars, 0)
+        };
+        Ok(UpstreamSample {
+            workflow_id: workflow_id.to_owned(),
+            node_id: node_id.to_owned(),
+            workspace_id,
+            source_node: source_node.map(str::to_owned),
+            source,
+            sample,
+            redacted: budget.redacted,
+            truncated: budget.truncated,
         })
     }
 
@@ -561,6 +635,126 @@ fn has_sensitive_catalog_field(value: &Value) -> bool {
     }
 }
 
+struct SampleBudget {
+    bytes: usize,
+    nodes: usize,
+    redacted: bool,
+    truncated: bool,
+}
+
+impl SampleBudget {
+    fn new() -> Self {
+        Self {
+            bytes: SAMPLE_BYTES,
+            nodes: SAMPLE_NODES,
+            redacted: false,
+            truncated: false,
+        }
+    }
+
+    fn charge(&mut self, bytes: usize) -> bool {
+        if bytes > self.bytes {
+            self.truncated = true;
+            return false;
+        }
+        self.bytes -= bytes;
+        true
+    }
+
+    fn take_node(&mut self) -> bool {
+        if self.nodes == 0 {
+            self.truncated = true;
+            return false;
+        }
+        self.nodes -= 1;
+        true
+    }
+
+    fn scalar(&mut self, value: Value) -> Option<Value> {
+        let bytes = serde_json::to_vec(&value).map_or(usize::MAX, |encoded| encoded.len());
+        self.charge(bytes).then_some(value)
+    }
+
+    fn project(
+        &mut self,
+        value: &Value,
+        vars: &BTreeMap<String, String>,
+        depth: usize,
+    ) -> Option<Value> {
+        if !self.take_node() {
+            return None;
+        }
+        match value {
+            Value::Object(fields) => {
+                if !self.charge(2) {
+                    return None;
+                }
+                let mut projected = Map::new();
+                if depth >= SAMPLE_DEPTH {
+                    self.truncated |= !fields.is_empty();
+                    return Some(Value::Object(projected));
+                }
+                for (key, child) in fields {
+                    if looks_like_secret_value(key) || mask_preview_text(key, vars) != *key {
+                        self.redacted = true;
+                        continue;
+                    }
+                    if key.len() > 128 {
+                        self.truncated = true;
+                        continue;
+                    }
+                    let key_bytes = serde_json::to_vec(key).map_or(usize::MAX, |v| v.len());
+                    // Reserve a colon and comma (including for the first field).
+                    if !self.charge(key_bytes.saturating_add(2)) {
+                        break;
+                    }
+                    let value = if sensitive_catalog_name(key) {
+                        self.redacted = true;
+                        if !self.take_node() {
+                            break;
+                        }
+                        self.scalar(Value::String(MASK.into()))
+                    } else {
+                        self.project(child, vars, depth + 1)
+                    };
+                    let Some(value) = value else { break };
+                    projected.insert(key.clone(), value);
+                }
+                Some(Value::Object(projected))
+            }
+            Value::Array(items) => {
+                if !self.charge(2) {
+                    return None;
+                }
+                let mut projected = Vec::new();
+                if depth >= SAMPLE_DEPTH {
+                    self.truncated |= !items.is_empty();
+                    return Some(Value::Array(projected));
+                }
+                self.truncated |= items.len() > SAMPLE_ITEMS;
+                for item in items.iter().take(SAMPLE_ITEMS) {
+                    if !self.charge(1) {
+                        break;
+                    }
+                    let Some(value) = self.project(item, vars, depth + 1) else {
+                        break;
+                    };
+                    projected.push(value);
+                }
+                Some(Value::Array(projected))
+            }
+            Value::String(text) => {
+                let masked = mask_preview_text(text, vars);
+                self.redacted |= masked != *text;
+                let clipped = clip_preview(&masked);
+                self.truncated |= clipped.len() < masked.len();
+                self.scalar(Value::String(clipped))
+            }
+            _ => self.scalar(value.clone()),
+        }
+    }
+}
+
 fn preview_field(path: &str, value: &Value) -> String {
     if path.split('.').any(sensitive_catalog_name) {
         MASK.into()
@@ -620,6 +814,42 @@ fn mask_preview_text(rendered: &str, vars: &BTreeMap<String, String>) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn structured_sample_preserves_safe_types_and_bounds_projection() {
+        use serde_json::json;
+        let opaque = format!("opaque{}", "aB3d".repeat(8));
+        let vars = BTreeMap::from([("LEGACY_SECRET".into(), "buried-value".into())]);
+        let value = json!({
+            "safe": {"count": 3, "ok": true, "missing": null, "names": ["Ana", "Bo"]},
+            "password": {"inner": "private"},
+            "opaque": opaque.clone(),
+            (opaque.clone()): "hidden-data",
+            "embedded": "prefix buried-value suffix",
+            "items": (0..40).collect::<Vec<_>>(),
+            "long": "x".repeat(1000)
+        });
+        let mut budget = SampleBudget::new();
+        let projected = budget.project(&value, &vars, 0).unwrap();
+        assert_eq!(projected["safe"], value["safe"]);
+        assert_eq!(projected["password"], MASK);
+        assert_eq!(projected["opaque"], MASK);
+        assert_eq!(projected["embedded"], "prefix *** suffix");
+        assert!(projected.get(&opaque).is_none());
+        assert_eq!(
+            projected["items"].as_array().unwrap().len(),
+            SAMPLE_ITEMS
+        );
+        assert_eq!(projected["long"].as_str().unwrap().len(), 160);
+        assert!(budget.redacted && budget.truncated);
+        let encoded = serde_json::to_vec(&projected).unwrap();
+        assert!(encoded.len() <= SAMPLE_BYTES);
+        let mut budget = SampleBudget::new();
+        let heavy = json!(vec![vec!["🌿".repeat(160); 16]; 16]);
+        let limited = budget.project(&heavy, &BTreeMap::new(), 0).unwrap();
+        assert!(budget.truncated);
+        assert!(serde_json::to_vec(&limited).unwrap().len() <= SAMPLE_BYTES);
+    }
 
     #[test]
     fn preview_and_upstream_use_only_the_linked_workspace() {
