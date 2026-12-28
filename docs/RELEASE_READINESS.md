@@ -315,6 +315,22 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Limits of a webhook whose callers sign the body (Phase 164)
+- HMAC-SHA256 of the body alone. Senders that sign a time with the body
+  (Stripe, Slack), the address (Twilio) or use SHA-1 or a key pair are not
+  covered.
+- No protection against a call being sent again: no time is signed and no
+  delivery id is remembered. The smoke shows a call let in twice.
+- Not together with `files`.
+- The test URL (a call taken while an editor listens) goes through the
+  same check in the code, but was not exercised with a signed call.
+- No real sender was used. The signatures in the tests are made with
+  Python's `hmac` and with a published test vector (RFC 4231), in the forms
+  GitHub and Shopify document; a delivery from either service was not
+  received.
+- The body is read, up to the size a webhook takes, before the caller is
+  known, as for the other sign-ins of a webhook without files.
+
 ### Limits of a published request sent again (Phase 163)
 - Only `POST /api/run/{slug}` and `POST /api/runs`. `/v1/chat/completions`,
   `/v1/responses`, the MCP endpoints, chat and every other write ignore the

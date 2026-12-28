@@ -160,6 +160,14 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A webhook whose callers sign the body (Phase 164)
+- A webhook trigger's `options.auth` takes `signature`: the caller sends the HMAC-SHA256 of the body, made with the value of the trigger's `secret_env`, as 64 hex digits or base64, with or without `sha256=` before it. The secret itself is not sent. This is how GitHub, Shopify and others sign what they deliver.
+- The signature is read from `X-Hub-Signature-256`, or from the header named in `options.signature_header`.
+- The signature header is not handed to the workflow and is not kept in the trigger's history.
+- Refused at save: `signature` without `secret_env`, a `signature_header` that is not a plain header name or that carries another credential, `signature_header` with another sign-in, and `signature` together with `files`.
+- In the Studio: **Signature of the body** under "Callers sign in with", a field for the header, and a copyable example that signs with `openssl`.
+- No workflow schema change (the option belongs to schema 30, as the other webhook options). The other sign-ins are unchanged.
+
 ### A published request that is safe to send again (Phase 163)
 - `POST /api/run/{slug}` reads an `Idempotency-Key` header (1 to 255 visible ASCII characters). The same key with the same input answers with the run the first request started, with the header `Idempotent-Replayed: true`, and starts nothing; with another input it is refused (409). Two requests at once with one key are one run. Without the header nothing changes: each request is a run.
 - The caller's key is not stored: the run keeps a hash of the publication's slug and the key, so keys of a publication are apart from the run API's keys and from other publications'.

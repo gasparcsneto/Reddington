@@ -1564,6 +1564,8 @@ function renderInspector() {
     byId('trigger-response-label').hidden = binding.trigger_type !== 'webhook'
     byId('trigger-webhook-options').hidden = binding.trigger_type !== 'webhook'
     byId('trigger-auth').value = binding.options?.auth ?? ''
+    byId('trigger-signature-header').value = binding.options?.signature_header ?? ''
+    byId('trigger-signature-header-label').hidden = binding.options?.auth !== 'signature'
     byId('trigger-allowed-ips').value = (binding.options?.allowed_ips ?? []).join(', ')
     byId('trigger-allowed-origins').value = (binding.options?.allowed_origins ?? []).join(', ')
     byId('trigger-raw-body').checked = binding.options?.raw_body === true
@@ -2695,14 +2697,18 @@ function storeTrigger() {
     const options = {}
     const auth = byId('trigger-auth').value
     if (auth) {
-      if (!secret) throw new Error('Basic and JWT sign-in need the secret environment variable.')
+      if (!secret) throw new Error('Basic, JWT and signature sign-in need the secret environment variable.')
       options.auth = auth
     }
+    // The header is named only for the sign-in that reads it; left empty, the usual one is read.
+    const signatureHeader = byId('trigger-signature-header').value.trim()
+    if (auth === 'signature' && signatureHeader) options.signature_header = signatureHeader
     if (listed('trigger-allowed-ips').length) options.allowed_ips = listed('trigger-allowed-ips')
     if (listed('trigger-allowed-origins').length) options.allowed_origins = listed('trigger-allowed-origins')
     if (byId('trigger-raw-body').checked) options.raw_body = true
     if (byId('trigger-accept-files').checked) {
       if (options.raw_body) throw new Error('A webhook hands its body on as text or takes files, not both. Untick one.')
+      if (auth === 'signature') throw new Error('A webhook that takes files cannot sign callers in by a body signature. Pick another sign-in or untick files.')
       if (!secret && !options.allowed_ips) throw new Error('A webhook that takes files needs the secret environment variable or allowed addresses.')
       options.files = true
     }
@@ -4669,7 +4675,7 @@ for (const id of ['code-timeout', 'code-script']) {
     draw()
   }))
 }
-for (const id of ['trigger-type', 'trigger-schedule', 'trigger-timezone', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode', 'trigger-auth', 'trigger-allowed-ips', 'trigger-allowed-origins', 'trigger-raw-body']) {
+for (const id of ['trigger-type', 'trigger-schedule', 'trigger-timezone', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode', 'trigger-auth', 'trigger-signature-header', 'trigger-allowed-ips', 'trigger-allowed-origins', 'trigger-raw-body']) {
   byId(id)?.addEventListener('change', action(() => {
     storeTrigger()
     triggerNode?.fillInspector(selectedNode())

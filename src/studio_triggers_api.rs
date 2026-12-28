@@ -13,9 +13,9 @@ use reddington::published_apps::{duration_ms, terminal_state};
 use reddington::studio_triggers::{
     PreparedFire, RunHistoryItem, TriggerEvent, TriggerEventDraft, TriggerFireResult, TriggerPatch,
     TriggerRegisterRequest, TriggerRegistration, TriggerSyncRequest, TriggerTestRequest,
-    TriggerTickRequest, TriggerTickResult, WEBHOOK_CHANGED, attach_claims, authorize_webhook,
-    fire_status, history_filters, outputs_from_run, parse_body, parse_query, query_limit,
-    query_workspace_optional, raw_body, sanitize_headers, schedule_payload,
+    TriggerTickRequest, TriggerTickResult, WEBHOOK_CHANGED, WebhookProof, attach_claims,
+    authorize_webhook, fire_status, history_filters, outputs_from_run, parse_body, parse_query,
+    query_limit, query_workspace_optional, raw_body, sanitize_headers, schedule_payload,
 };
 use reddington::webhook_files::{
     BODY_LIMIT, PLAIN_BODY_LIMIT, Read as FilesRead, Room, without_reserved,
@@ -633,8 +633,12 @@ fn would_admit(
         && authorize_webhook(
             registration,
             options.auth,
-            text("x-reddington-secret"),
-            text(header::AUTHORIZATION.as_str()),
+            WebhookProof {
+                secret_header: text("x-reddington-secret"),
+                authorization: text(header::AUTHORIZATION.as_str()),
+                // The body is not read yet: a signature cannot be checked.
+                signed: None,
+            },
             now_ms(),
         )
         .is_ok()
@@ -721,28 +725,42 @@ async fn deliver_admitted(
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
-    let claims =
-        match authorize_webhook(&registration, options.auth, secret, authorization, now_ms()) {
-            Ok(claims) => claims,
-            Err(_) => {
-                let _ = record_rejected(store, registration, "unauthorized", None).await;
-                let mut refused = json_error(
-                    StatusCode::UNAUTHORIZED,
-                    "unauthorized",
-                    "Valid webhook secret required",
+    let signature_header = options.signature_header();
+    let proof = WebhookProof {
+        secret_header: secret,
+        authorization,
+        signed: Some((
+            headers
+                .get(signature_header.as_str())
+                .and_then(|value| value.to_str().ok()),
+            &body,
+        )),
+    };
+    let claims = match authorize_webhook(&registration, options.auth, proof, now_ms()) {
+        Ok(claims) => claims,
+        Err(_) => {
+            let _ = record_rejected(store, registration, "unauthorized", None).await;
+            let mut refused = json_error(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "Valid webhook secret required",
+            );
+            if options.auth == WebhookAuth::Basic {
+                // What makes a browser or an HTTP client ask for the pair.
+                refused.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    header::HeaderValue::from_static("Basic realm=\"webhook\""),
                 );
-                if options.auth == WebhookAuth::Basic {
-                    // What makes a browser or an HTTP client ask for the pair.
-                    refused.headers_mut().insert(
-                        header::WWW_AUTHENTICATE,
-                        header::HeaderValue::from_static("Basic realm=\"webhook\""),
-                    );
-                }
-                return refused;
             }
-        };
+            return refused;
+        }
+    };
     let header_pairs = headers
         .iter()
+        // The signature did its work; it is not handed on or kept.
+        .filter(|(name, _)| {
+            options.auth != WebhookAuth::Signature || name.as_str() != signature_header
+        })
         .filter_map(|(name, value)| {
             value
                 .to_str()

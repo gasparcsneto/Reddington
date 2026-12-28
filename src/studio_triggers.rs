@@ -644,17 +644,32 @@ pub fn schedule_payload(expression: &str, now: i64, extra: Option<Value>) -> Res
     Ok(input)
 }
 
+/// What a call brought to sign in with. `signed` is the signature header
+/// and the body it signs; before the body is read there is none, and a
+/// trigger that signs callers in by signature lets nobody in.
+#[derive(Clone, Copy, Default)]
+pub struct WebhookProof<'a> {
+    pub secret_header: Option<&'a str>,
+    pub authorization: Option<&'a str>,
+    pub signed: Option<(Option<&'a str>, &'a [u8])>,
+}
+
 /// Lets the call in or not. With JWT sign-in, also what the token claims.
 pub fn authorize_webhook(
     registration: &TriggerRegistration,
     auth: WebhookAuth,
-    secret_header: Option<&str>,
-    authorization: Option<&str>,
+    proof: WebhookProof<'_>,
     now_ms: i64,
 ) -> Result<Option<Map<String, Value>>> {
+    let WebhookProof {
+        secret_header,
+        authorization,
+        signed,
+    } = proof;
     let Some(name) = registration.auth_env_var.as_deref() else {
-        // Basic and JWT sign-in are refused at save without a variable; a
-        // registration that still names none lets nobody in under them.
+        // Basic, JWT and signature sign-in are refused at save without a
+        // variable; a registration that still names none lets nobody in
+        // under them.
         return match auth {
             WebhookAuth::Secret => Ok(None),
             _ => Err(Error::Forbidden),
@@ -683,6 +698,12 @@ pub fn authorize_webhook(
                 crate::webhook_options::jwt_claims(expected.as_bytes(), token, now_ms / 1_000)
             })
             .map(Some)
+            .ok_or(Error::Forbidden),
+        WebhookAuth::Signature => signed
+            .is_some_and(|(sent, body)| {
+                crate::webhook_options::signature_matches(expected.as_bytes(), sent, body)
+            })
+            .then_some(None)
             .ok_or(Error::Forbidden),
     }
 }

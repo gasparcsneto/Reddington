@@ -30,9 +30,19 @@ export function listenLine(shown, now = Date.now()) {
   return ''
 }
 
-function curlSnippet(path, method, authEnv, auth) {
+function curlSnippet(path, method, authEnv, auth, signatureHeader) {
   const url = webhookUrl(path)
   const verb = method || 'POST'
+  if (authEnv && auth === 'signature') {
+    // The caller signs the bytes it sends; the secret itself is not sent.
+    const header = signatureHeader || 'X-Hub-Signature-256'
+    const body = verb === 'GET' ? '' : '{"prompt":"triage this inbound event"}'
+    const sign = `SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$${authEnv}" | sed 's/^.* //')`
+    const send = verb === 'GET'
+      ? `curl -X GET "${url}" \\\n  -H "${header}: sha256=$SIG"`
+      : `curl -X ${verb} "${url}" \\\n  -H "Content-Type: application/json" \\\n  -H "${header}: sha256=$SIG" \\\n  -d "$BODY"`
+    return `BODY='${body}'\n${sign}\n${send}`
+  }
   // How the caller signs in follows the trigger: the secret itself, a
   // user:password pair, or a token the caller signs with the secret.
   const secret = !authEnv ? ''
@@ -142,7 +152,7 @@ export function triggerRuntime({
     const method = binding.method ?? 'POST'
     const auth = binding.secret_env ?? ''
     if (byId('trigger-webhook-url')) byId('trigger-webhook-url').value = path ? webhookUrl(path) : ''
-    if (byId('trigger-curl-snippet')) byId('trigger-curl-snippet').value = path ? curlSnippet(path, method, auth, binding.options?.auth) : ''
+    if (byId('trigger-curl-snippet')) byId('trigger-curl-snippet').value = path ? curlSnippet(path, method, auth, binding.options?.auth, binding.options?.signature_header) : ''
     if (byId('trigger-next-run')) {
       byId('trigger-next-run').textContent = registration?.next_run_preview
         || (binding.schedule ? `Next run after register · ${binding.schedule}` : 'Register a schedule to preview the next run.')

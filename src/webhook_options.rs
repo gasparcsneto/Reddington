@@ -2,8 +2,9 @@
 //! how they sign in, which addresses may call, which pages may call it from
 //! a browser, and whether the body is handed on as it was sent.
 //!
-//! No option holds a credential. Basic and JWT sign-in read theirs from the
-//! environment variable the trigger already names in `secret_env`.
+//! No option holds a credential. Basic, JWT and signature sign-in read
+//! theirs from the environment variable the trigger already names in
+//! `secret_env`.
 
 use crate::model::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,13 @@ const MAX_TOKEN_BYTES: usize = 8_192;
 /// How far ahead of this server's clock a token's "not before" may be.
 const CLOCK_LEEWAY_S: i64 = 60;
 
-/// How a caller proves it may fire the webhook. All three read the value of
+/// The header a signed call carries its signature in unless the trigger
+/// names another: the one GitHub and services that follow it send.
+pub const DEFAULT_SIGNATURE_HEADER: &str = "x-hub-signature-256";
+const MAX_SIGNATURE_HEADER_CHARS: usize = 64;
+const MAX_SIGNATURE_CHARS: usize = 200;
+
+/// How a caller proves it may fire the webhook. All four read the value of
 /// the trigger's `secret_env`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +39,10 @@ pub enum WebhookAuth {
     Basic,
     /// `Authorization: Bearer` with a token signed (HS256) with the value.
     Jwt,
+    /// The body signed with the value (HMAC-SHA256), sent in a header as
+    /// hex or base64, with or without `sha256=` before it. The value itself
+    /// never travels.
+    Signature,
 }
 
 impl WebhookAuth {
@@ -45,6 +56,10 @@ impl WebhookAuth {
 pub struct WebhookOptions {
     #[serde(default, skip_serializing_if = "WebhookAuth::is_default")]
     pub auth: WebhookAuth,
+    /// With `auth: signature`, the header the signature comes in. Unset:
+    /// `X-Hub-Signature-256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_header: Option<String>,
     /// Addresses or networks (`203.0.113.7`, `10.0.0.0/8`, `2001:db8::/32`)
     /// the call may come from. Empty: any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -67,7 +82,29 @@ impl WebhookOptions {
     pub fn validate(&self, has_secret: bool) -> Result<()> {
         if self.auth != WebhookAuth::Secret && !has_secret {
             return Err(Error::Invalid(
-                "basic and jwt webhook sign-in require secret_env".into(),
+                "basic, jwt and signature webhook sign-in require secret_env".into(),
+            ));
+        }
+        match (&self.signature_header, self.auth) {
+            (None, _) => {}
+            (Some(name), WebhookAuth::Signature) => {
+                if !valid_signature_header(name) {
+                    return Err(Error::Invalid(format!(
+                        "signature_header is a header name of letters, digits and hyphens that carries no other credential, not {name:?}"
+                    )));
+                }
+            }
+            (Some(_), _) => {
+                return Err(Error::Invalid(
+                    "signature_header goes with auth: signature".into(),
+                ));
+            }
+        }
+        if self.auth == WebhookAuth::Signature && self.files {
+            // A call that brings files has its body read only once the
+            // caller is known, and a signature is known only from the body.
+            return Err(Error::Invalid(
+                "a webhook that takes files cannot sign callers in by a body signature".into(),
             ));
         }
         if self.files {
@@ -110,6 +147,14 @@ impl WebhookOptions {
             }
         }
         Ok(())
+    }
+
+    /// The header a signed call's signature is read from, in lower case.
+    pub fn signature_header(&self) -> String {
+        self.signature_header
+            .as_deref()
+            .unwrap_or(DEFAULT_SIGNATURE_HEADER)
+            .to_ascii_lowercase()
     }
 
     /// Whether a call from this address is let in.
@@ -202,6 +247,60 @@ fn plain(address: IpAddr) -> IpAddr {
             .unwrap_or(IpAddr::V6(v6)),
         v4 => v4,
     }
+}
+
+/// A header that may carry a signature: a plain name, and not one of those
+/// that carry a credential or are written by the connection itself.
+fn valid_signature_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !name.is_empty()
+        && name.len() <= MAX_SIGNATURE_HEADER_CHARS
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !matches!(
+            lower.as_str(),
+            "authorization"
+                | "proxy-authorization"
+                | "cookie"
+                | "x-reddington-secret"
+                | "x-api-key"
+                | "host"
+                | "origin"
+                | "content-type"
+                | "content-length"
+                | "user-agent"
+        )
+}
+
+/// Whether `sent` is the HMAC-SHA256 of `body` under `key`: 64 hex digits
+/// or base64, with or without `sha256=` before it.
+pub fn signature_matches(key: &[u8], sent: Option<&str>, body: &[u8]) -> bool {
+    let Some(sent) = sent.map(str::trim) else {
+        return false;
+    };
+    if key.is_empty() || sent.is_empty() || sent.len() > MAX_SIGNATURE_CHARS {
+        return false;
+    }
+    let sent = match sent.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("sha256=") => &sent[7..],
+        _ => sent,
+    };
+    let Some(sent) = unhex(sent).or_else(|| crate::transform_codec::base64_any(sent)) else {
+        return false;
+    };
+    let expected = crate::channel_gateways::hmac_sha256(key, body);
+    bool::from(expected.as_slice().ct_eq(&sent))
+}
+
+/// The bytes of exactly 64 hex digits.
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..32)
+        .map(|index| u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok())
+        .collect()
 }
 
 /// Whether `Authorization: Basic …` carries the `user:password` in `expected`.
@@ -452,6 +551,117 @@ mod tests {
         assert!(jwt_claims(b"", &good, 1_000).is_none());
         assert!(
             jwt_claims(key, "a.b", 1_000).is_none() && jwt_claims(key, "a.b.c.d", 1_000).is_none()
+        );
+    }
+
+    /// RFC 4231, test case 2: a signature this code did not make.
+    const KEY: &[u8] = b"Jefe";
+    const BODY: &[u8] = b"what do ya want for nothing?";
+    const HEX: &str = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+    const BASE64: &str = "W9zBRr9gdU5qBCQmCJV1x1oAPwidJzmDnexYuWTsOEM=";
+
+    #[test]
+    fn a_body_signature_is_read_as_hex_or_base64_with_or_without_its_prefix() {
+        for sent in [
+            HEX.to_owned(),
+            format!("sha256={HEX}"),
+            format!("SHA256={}", HEX.to_ascii_uppercase()),
+            format!("  sha256={HEX}  "),
+            BASE64.to_owned(),
+            format!("sha256={BASE64}"),
+        ] {
+            assert!(signature_matches(KEY, Some(&sent), BODY), "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_body_signature_of_anything_else_is_refused() {
+        // Another body, another key, no key, no header, an empty one.
+        assert!(!signature_matches(
+            KEY,
+            Some(HEX),
+            b"what do ya want for nothing"
+        ));
+        assert!(!signature_matches(KEY, Some(HEX), b""));
+        assert!(!signature_matches(b"jefe", Some(HEX), BODY));
+        assert!(!signature_matches(b"", Some(HEX), BODY));
+        assert!(!signature_matches(KEY, None, BODY));
+        assert!(!signature_matches(KEY, Some(""), BODY));
+        assert!(!signature_matches(KEY, Some("sha256="), BODY));
+        // One digit off, cut short, another digest's name, the key itself, far too long.
+        let off = format!("{}4", &HEX[..63]);
+        assert!(!signature_matches(KEY, Some(&off), BODY));
+        assert!(!signature_matches(KEY, Some(&HEX[..62]), BODY));
+        assert!(!signature_matches(KEY, Some(&format!("sha1={HEX}")), BODY));
+        assert!(!signature_matches(KEY, Some("Jefe"), BODY));
+        assert!(!signature_matches(KEY, Some(&HEX.repeat(4)), BODY));
+        // The signature of an empty body is one too, and only of that.
+        let empty = crate::channel_gateways::hmac_sha256(KEY, b"");
+        let empty: String = empty.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert!(signature_matches(KEY, Some(&empty), b""));
+        assert!(!signature_matches(KEY, Some(&empty), BODY));
+        // An empty key signs nothing: not even with the signature it would make.
+        let keyless = crate::channel_gateways::hmac_sha256(b"", BODY);
+        let keyless: String = keyless.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert!(!signature_matches(b"", Some(&keyless), BODY));
+    }
+
+    #[test]
+    fn signature_sign_in_needs_a_secret_and_a_plain_header_and_takes_no_files() {
+        let signed = |header: Option<&str>| WebhookOptions {
+            auth: WebhookAuth::Signature,
+            signature_header: header.map(str::to_owned),
+            ..Default::default()
+        };
+        assert!(signed(None).validate(true).is_ok());
+        assert_eq!(signed(None).signature_header(), "x-hub-signature-256");
+        assert!(signed(None).validate(false).is_err());
+        for name in ["X-Shopify-Hmac-Sha256", "Typeform-Signature", "x-signature"] {
+            assert!(signed(Some(name)).validate(true).is_ok(), "{name}");
+        }
+        assert_eq!(
+            signed(Some("X-Shopify-Hmac-Sha256")).signature_header(),
+            "x-shopify-hmac-sha256"
+        );
+        for name in [
+            "",
+            "Authorization",
+            "cookie",
+            "X-Reddington-Secret",
+            "Content-Type",
+            "with space",
+            "new\nline",
+            "x_underscore",
+            &"x".repeat(65),
+        ] {
+            assert!(signed(Some(name)).validate(true).is_err(), "{name:?}");
+        }
+        // The header is named only where it is used.
+        let stray = WebhookOptions {
+            signature_header: Some("X-Signature".into()),
+            ..Default::default()
+        };
+        assert!(stray.validate(true).is_err());
+        let with_files = WebhookOptions {
+            files: true,
+            ..signed(None)
+        };
+        assert!(
+            with_files
+                .validate(true)
+                .unwrap_err()
+                .to_string()
+                .contains("files")
+        );
+        // Written as `signature`, and left out when it is the default.
+        let text = serde_json::to_string(&signed(Some("X-Signature"))).unwrap();
+        assert_eq!(
+            text,
+            r#"{"auth":"signature","signature_header":"X-Signature"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&WebhookOptions::default()).unwrap(),
+            "{}"
         );
     }
 }
