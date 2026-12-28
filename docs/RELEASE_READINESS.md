@@ -122,7 +122,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 ### Recorded in Phase 71 and not fixed
 - Phase 173-R supersedes the earlier process-only DLQ replay watcher: new linked replays reconcile on worker completion or the next DLQ read across restart. Earlier unlinked attempts may still stay open.
-- A stdio MCP server can outlive its helper when the helper is killed outright. Phase 203-R separately fixes the reproduced normal-close leak: a same-group descendant that ignores TERM used to survive a promptly exiting leader. KILL is now sent before reaping the leader; a child that escapes its group or a helper killed with SIGKILL remains outside this guarantee.
+- Phase 203-R fixes a normal-close leak of TERM-resistant same-group MCP descendants. Phase 205-R additionally supervises the group through helper SIGKILL using a dedicated guardian with a private control pipe. A process that escapes its group or kills the guardian remains outside this guarantee.
 
 ### Limits of converted n8n AI nodes (Phase 84)
 - An AI Agent becomes an `llm` node, which calls the model once and calls no
@@ -1654,3 +1654,6 @@ Phase 203-R — MCP stdio group cleanup. Reproduced on Linux, using the exact pr
 
 
 Phase 204-R — Stdio MCP sends no longer use a blocking buffered write. A local fixture shrank its input pipe to 4 KiB, answered initialize then stopped reading; the prior helper did not return by a three-second safety timeout despite a 300 ms request deadline, leaving both peer processes executing until test cleanup. Nonblocking partial writes now wait for room under the original deadline, report `timeout` and execute normal group cleanup. The local regression checks the helper directly; a real-server graph/chat regression is registered. This does not guarantee cleanup if the helper is killed outright or a descendant leaves the group. No dependency, schema or external service.
+
+
+Phase 205-R — Reproduced direct helper SIGKILL leaving both fixture processes executing even after the write deadline work. A dedicated guardian is now the process-group leader; the helper is the sole writer of a private bounded control pipe. On EOF or peer exit, the guardian KILLs its group while its PID reserves the group ID. Original peer argv/environment are passed by a private 2 MiB configuration pipe, not guard argv/env; control and readiness descriptors are not inherited by the peer. Four Linux Python tests cover normal teardown, timeout, blocked write, abrupt helper loss and missing executable (including the authorized environment); a real-server graph/chat smoke is registered. This is not a sandbox or cgroup; no guarantee if the guardian itself is killed or a descendant leaves its group. No dependency, service, schema or Hermes gate change.
