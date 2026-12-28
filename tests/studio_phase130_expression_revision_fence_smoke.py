@@ -15,6 +15,11 @@ def workflow(name, template):
                                  template=template)])
 
 
+def bad_workflow(name, template):
+    # A set field is otherwise valid, so this exercises the revision-wide fence.
+    return chain(name, [{"id": "answer", "kind": "set", "fields": {"reply": template}}])
+
+
 def send(base, document, expected_revision=None, status=201):
     return call(base, "/api/workflows", method="POST", status=status,
                 payload={"workflow": document, "expected_revision": expected_revision})
@@ -24,7 +29,7 @@ def main():
     with TemporaryDirectory() as folder:
         database = Path(folder) / "p130.sqlite"
         with launch(test_binary(), database) as base:
-            bad = workflow("p130-refused", "{{input.absent | default: '" + KEY + "'}}")
+            bad = bad_workflow("p130-refused", "{{input.absent | default: '" + KEY + "'}}")
             refused = send(base, bad, status=400)
             assert KEY[3:] not in json.dumps(refused), "credential echoed in refusal"
             assert "credential-shaped literal" in json.dumps(refused), refused
@@ -33,9 +38,10 @@ def main():
 
             good = workflow("p130-clean", "{{input.absent | default: 'task-1'}}")
             send(base, good)
-            later = workflow("p130-clean", "{{input.absent | default: '" + KEY + "' | slice: 3}}")
+            later = bad_workflow("p130-clean", "{{input.absent | default: '" + KEY + "' | slice: 3}}")
             refused = send(base, later, expected_revision=1, status=400)
             assert KEY[3:] not in json.dumps(refused)
+            assert "credential-shaped literal" in json.dumps(refused), refused
             with sqlite3.connect(database) as connection:
                 rows = connection.execute("SELECT revision, document FROM revisions WHERE workflow_id='p130-clean'").fetchall()
                 assert [row[0] for row in rows] == [1], rows
