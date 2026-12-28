@@ -369,4 +369,5 @@ jobs:
           python3 tests/studio_phase181_run_key_fence_smoke.py
           python3 tests/studio_phase182_yaml_block_smoke.py
           python3 tests/studio_phase183_text_field_operands_smoke.py
+          python3 tests/studio_phase184_expression_division_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
