@@ -878,3 +878,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 161-R: constrain explicit node references to the present node map, retaining ordinary input paths and legacy standalone templates. No schema/database change.
 
 - Phase 162-R: reject mixed-workspace expression previews and upstream fields; infer the saved workflow's workspace and preserve unsaved previews. No schema/database change.
+
+- Phase 163-R: allow scalar input field operands in `if_equal`, with strict equality, all-branch credential checks, sensitive path refusal and literal returned data. No schema/database change.
