@@ -812,3 +812,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 160-R: fix timing sensitivity in the existing permission-mode smoke and add Python regressions for its polling deadline and terminal failure. No product or schema change.
 
 - Phase 161-R: constrain explicit node references to the present node map, retaining ordinary input paths and legacy standalone templates. No schema/database change.
+
+- Phase 162-R: reject mixed-workspace expression previews and upstream fields; infer the saved workflow's workspace and preserve unsaved previews. No schema/database change.
