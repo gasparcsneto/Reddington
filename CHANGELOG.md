@@ -726,3 +726,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 144: ensure linked workflow chats and their forks have matching workspaces, and refuse historical mismatches at turn admission and workflow submission. No schema/database change.
 
 - Phase 145: guard routine and workflow workspace consistency before creating, updating, planning or executing a routine, including legacy scheduled and webhook dispatch. No schema/database change.
+
+- Phase 146: allow single-quoted and restricted literal/folded SKILL.md description scalars while preserving preview, disabled import and tool isolation. No schema/database change.

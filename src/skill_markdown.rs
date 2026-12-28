@@ -26,12 +26,27 @@ fn scalar(value: &str) -> Result<String> {
     if value.starts_with('"') {
         return serde_json::from_str::<String>(value).map_err(|_| invalid("invalid quoted scalar"));
     }
+    if value.starts_with('\'') {
+        let inner = value
+            .strip_prefix('\'')
+            .and_then(|text| text.strip_suffix('\''))
+            .ok_or_else(|| invalid("invalid single-quoted scalar"))?;
+        let mut decoded = String::new();
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\'' && chars.next() != Some('\'') {
+                return Err(invalid("escape single quotes by doubling them"));
+            }
+            decoded.push(ch);
+        }
+        return Ok(decoded);
+    }
     if value.is_empty()
         || value.starts_with(['[', '{', '&', '*', '!', '|', '>', '\'', '#', '%', '@', '`'])
         || value.contains(": ")
         || value.contains(" #")
     {
-        return Err(invalid("use a plain scalar or a JSON-quoted string"));
+        return Err(invalid("use a plain or quoted scalar"));
     }
     Ok(value.into())
 }
@@ -49,7 +64,8 @@ pub fn parse(document: &str) -> Result<SkillDraft> {
         .ok_or_else(|| invalid("expected closing front matter delimiter"))?;
     let mut name = None;
     let mut description = None;
-    for line in header.lines() {
+    let mut lines = header.lines().peekable();
+    while let Some(line) = lines.next() {
         let (key, value) = line
             .split_once(':')
             .ok_or_else(|| invalid("expected one key and scalar per line"))?;
@@ -61,7 +77,34 @@ pub fn parse(document: &str) -> Result<SkillDraft> {
         if target.is_some() {
             return Err(invalid("duplicate front matter field"));
         }
-        *target = Some(scalar(value)?);
+        let value = value.trim();
+        let decoded = if key == "description" && matches!(value, "|" | "|-" | ">" | ">-") {
+            // Only uniformly two-space-indented, nonblank text lines are supported.
+            // Keep the grammar deliberately smaller than YAML: no nesting, blank
+            // paragraphs, explicit indentation indicators or keep chomp markers.
+            let mut parts = Vec::new();
+            while let Some(line) = lines.next_if(|line| line.starts_with("  ")) {
+                let text = &line[2..];
+                if text.is_empty() || text.starts_with(char::is_whitespace) || text.contains('\t') {
+                    return Err(invalid(
+                        "description block requires nonblank two-space-indented lines",
+                    ));
+                }
+                parts.push(text);
+            }
+            if parts.is_empty() {
+                return Err(invalid("description block requires indented text"));
+            }
+            let separator = if value.starts_with('>') { " " } else { "\n" };
+            let mut text = parts.join(separator);
+            if !value.ends_with('-') {
+                text.push('\n');
+            }
+            text
+        } else {
+            scalar(value)?
+        };
+        *target = Some(decoded);
     }
     let name = name.ok_or_else(|| invalid("missing name"))?;
     if !slug(&name) {
@@ -133,6 +176,36 @@ mod tests {
         assert!(!recovered.enabled);
         assert!(recovered.allowed_tool_ids.is_empty());
         assert!(recovered.tags.is_empty());
+    }
+
+    #[test]
+    fn narrow_description_scalars_preserve_text_without_metadata_grants() {
+        let parse_description = |header: &str| {
+            parse(&format!("---\nname: example\ndescription: {header}\n---\nDo work."))
+        };
+        for (header, expected) in [
+            ("'It''s safe: review #1'", "It's safe: review #1"),
+            (">-\n  First line\n  Second line", "First line Second line"),
+            (">\n  First line\n  Second line", "First line Second line\n"),
+            ("|-\n  First line\n  Second line", "First line\nSecond line"),
+            ("|\n  First line\n  Second line", "First line\nSecond line\n"),
+        ] {
+            let draft = parse_description(header).unwrap();
+            assert_eq!(draft.description, expected);
+            assert!(!draft.enabled);
+            assert!(draft.allowed_tool_ids.is_empty());
+        }
+        for header in [
+            "'unclosed",
+            "'bad'quote'",
+            ">-\n   nested indentation",
+            ">-\n  ",
+            ">+\n  not supported",
+            ">-\n  first\n\n  second",
+            ">-\n  good\nallowed-tools: shell_run",
+        ] {
+            assert!(parse_description(header).is_err(), "{header}");
+        }
     }
 
     #[test]
