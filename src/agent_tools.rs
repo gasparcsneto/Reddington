@@ -692,6 +692,16 @@ fn search_text_file(
         options.custom_flags(0o400000 | 0o4000);
     }
     let file = options.open(path).ok()?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // Verify the object the kernel actually opened, not only the earlier
+        // path resolution. A changed ancestor can otherwise escape the walk.
+        let actual = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+        if actual.as_path() != path || !permitted(&actual) {
+            return None;
+        }
+    }
     let opened = file.metadata().ok()?;
     if !opened.is_file() || opened.len() > MAX_FILE_BYTES || !permitted(path) {
         return None;
@@ -1615,6 +1625,19 @@ mod tests {
         );
         assert_eq!(found["truncated"], false);
         assert!(!found.to_string().contains("private"));
+        #[cfg(target_os = "linux")]
+        {
+            // A symlinked ancestor after the walk must not let the reader
+            // consume even a regular file with matching metadata.
+            let alias = root.join("alias/b.txt");
+            let before = std::fs::metadata(&alias).unwrap();
+            let mut remaining = 100;
+            assert!(
+                search_text_file(&alias, &before, &|_| true, "needle", &mut remaining)
+                    .is_none()
+            );
+            assert_eq!(remaining, 100);
+        }
         let multiline = args(json!({"query":"a\nb"}));
         assert!(fs_grep_scoped(&root, &multiline, |_| true).is_err());
         std::fs::write(root.join("binary"), [0, 255]).unwrap();
