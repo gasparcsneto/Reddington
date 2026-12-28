@@ -25,6 +25,17 @@ const MAX_HEADER_NAME: usize = 64;
 const MAX_HEADER_VALUE: usize = 1_024;
 const MAX_QUERY: usize = 32;
 const MAX_BODY: usize = 32_768;
+/// Fields of a form sent urlencoded.
+const MAX_FORM_FIELDS: usize = 32;
+/// Parts of a multipart form, and how many of them may be files.
+pub(crate) const MAX_PARTS: usize = 16;
+const MAX_PART_FILES: usize = 4;
+const MAX_PART_NAME: usize = 128;
+const MAX_PART_FILENAME: usize = 180;
+const MAX_PART_TYPE: usize = 100;
+/// What the files of one request may weigh together: one File Vault file at
+/// its largest.
+pub const MAX_PARTS_BYTES: u64 = crate::workspace_files::MAX_FILE_BYTES as u64;
 /// What the helper may answer: the 32 KiB it reads, with room for a body whose
 /// characters are escaped, and the headers.
 const MAX_REPLY_BYTES: usize = 262_144;
@@ -68,6 +79,98 @@ fn default_timeout() -> u64 {
     DEFAULT_TIMEOUT_MS
 }
 
+/// One part of a multipart form: a text, or a file of the File Vault.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormPart {
+    pub name: String,
+    /// The text of the part. A template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The id of a file in the workflow's workspace. A template, so the id
+    /// can come from the step's input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    /// The name the file is sent under, when not its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    /// The type the file is sent as, when not its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+}
+
+/// A name or file name that is written between quotes in a part's header:
+/// no quote, backslash or line break may be in it.
+fn header_safe(text: &str, limit: usize) -> bool {
+    valid_text(text, limit, false) && !text.contains(['"', '\\'])
+}
+
+fn media_type(text: &str) -> bool {
+    let token = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&byte))
+    };
+    text.len() <= MAX_PART_TYPE
+        && text
+            .split_once('/')
+            .is_some_and(|(kind, sub)| token(kind) && token(sub))
+}
+
+impl FormPart {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if !header_safe(&self.name, MAX_PART_NAME) || contains_secret_material(&self.name) {
+            return Err(Error::Invalid(
+                "a multipart part needs a name without quotes or line breaks".into(),
+            ));
+        }
+        match (&self.value, &self.file_id) {
+            (Some(value), None) => {
+                if value.len() > MAX_BODY || contains_secret_material(value) {
+                    return Err(Error::Invalid(
+                        "a multipart value is too large or contains secret material".into(),
+                    ));
+                }
+                if self.filename.is_some() || self.content_type.is_some() {
+                    return Err(Error::Invalid(
+                        "filename and content_type belong to a part with a file_id".into(),
+                    ));
+                }
+            }
+            (None, Some(file_id)) => {
+                if !valid_text(file_id, 256, false) || contains_secret_material(file_id) {
+                    return Err(Error::Invalid(
+                        "a multipart file_id is empty or too long".into(),
+                    ));
+                }
+                if let Some(filename) = &self.filename
+                    && (!header_safe(filename, MAX_PART_FILENAME)
+                        || filename.contains('/')
+                        || contains_secret_material(filename))
+                {
+                    return Err(Error::Invalid(
+                        "a multipart filename must be a plain file name".into(),
+                    ));
+                }
+                if let Some(content_type) = &self.content_type
+                    && !media_type(content_type)
+                {
+                    return Err(Error::Invalid(
+                        "a multipart content_type must look like image/png".into(),
+                    ));
+                }
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "a multipart part has a value or a file_id, one of them".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpBinding {
@@ -82,6 +185,13 @@ pub struct HttpBinding {
     pub body_json: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_text: Option<String>,
+    /// A form sent as `application/x-www-form-urlencoded`: each value is a
+    /// template, encoded after it is filled in.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub body_form: BTreeMap<String, String>,
+    /// A form sent as `multipart/form-data`: texts and File Vault files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body_multipart: Vec<FormPart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_env_var: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,12 +205,36 @@ pub struct HttpBinding {
     pub pagination: Option<crate::http_pagination::Pagination>,
 }
 
+/// One part of a multipart form, ready to be sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreparedPart {
+    pub name: String,
+    /// The text of a text part.
+    pub value: Option<String>,
+    /// The file of a file part.
+    pub file: Option<PartFile>,
+}
+
+/// The file of a part. `path` and `size_bytes` are set once the file was
+/// found in the workflow's workspace (`SqliteStore::prepare_http`); a plan
+/// only names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartFile {
+    pub file_id: String,
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+    pub path: Option<PathBuf>,
+    pub size_bytes: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct PreparedHttp {
     pub method: HttpMethod,
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub body: Option<String>,
+    /// The parts of a multipart form, in place of `body`.
+    pub parts: Vec<PreparedPart>,
     pub auth_env_var: Option<String>,
     pub credential_auth: Option<crate::credential_profiles::CredentialAuthSpec>,
     pub timeout_ms: u64,
@@ -130,11 +264,19 @@ impl HttpBinding {
                     .into(),
             ));
         }
-        if self.body_json.is_some() && self.body_text.is_some() {
+        let bodies = [
+            self.body_json.is_some(),
+            self.body_text.is_some(),
+            !self.body_form.is_empty(),
+            !self.body_multipart.is_empty(),
+        ];
+        if bodies.iter().filter(|given| **given).count() > 1 {
             return Err(Error::Invalid(
-                "HTTP nodes accept body_json or body_text, not both".into(),
+                "HTTP nodes accept one body: body_json, body_text, body_form or body_multipart"
+                    .into(),
             ));
         }
+        self.validate_forms()?;
         if !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&self.timeout_ms) {
             return Err(Error::Invalid(
                 "timeout_ms must be an integer from 100 to 30000".into(),
@@ -180,6 +322,78 @@ impl HttpBinding {
         )?;
         if let Some(pagination) = &self.pagination {
             pagination.validate(self.method)?;
+        }
+        Ok(())
+    }
+}
+
+impl HttpBinding {
+    fn sends_form(&self) -> bool {
+        !self.body_form.is_empty() || !self.body_multipart.is_empty()
+    }
+
+    fn validate_forms(&self) -> Result<()> {
+        if !self.sends_form() {
+            return Ok(());
+        }
+        // The form writes its own Content-Type (for multipart, with the
+        // boundary of the body that is built when the request is sent).
+        if self
+            .headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("content-type"))
+        {
+            return Err(Error::Invalid(
+                "a form body sets its own Content-Type; remove the header".into(),
+            ));
+        }
+        if self.body_form.len() > MAX_FORM_FIELDS {
+            return Err(Error::Invalid(format!(
+                "body_form takes up to {MAX_FORM_FIELDS} fields"
+            )));
+        }
+        let mut size = 0;
+        for (name, value) in &self.body_form {
+            if !valid_text(name, MAX_PART_NAME, false)
+                || contains_secret_material(name)
+                || contains_secret_material(value)
+            {
+                return Err(Error::Invalid(
+                    "a body_form field needs a name, and no secret material".into(),
+                ));
+            }
+            size += name.len() + value.len();
+        }
+        if size > MAX_BODY {
+            return Err(Error::Invalid("HTTP body_form is too large".into()));
+        }
+        if self.body_multipart.len() > MAX_PARTS {
+            return Err(Error::Invalid(format!(
+                "body_multipart takes up to {MAX_PARTS} parts"
+            )));
+        }
+        let mut text = 0;
+        let mut files = 0;
+        for part in &self.body_multipart {
+            part.validate()?;
+            text += part.value.as_ref().map_or(0, String::len);
+            files += usize::from(part.file_id.is_some());
+        }
+        if text > MAX_BODY {
+            return Err(Error::Invalid(
+                "the text of body_multipart is too large".into(),
+            ));
+        }
+        if files > MAX_PART_FILES {
+            return Err(Error::Invalid(format!(
+                "body_multipart takes up to {MAX_PART_FILES} files"
+            )));
+        }
+        // A page after page request would send the files again each time.
+        if !self.body_multipart.is_empty() && self.pagination.is_some() {
+            return Err(Error::Invalid(
+                "body_multipart cannot be sent page after page".into(),
+            ));
         }
         Ok(())
     }
@@ -353,9 +567,55 @@ pub fn resolve_request(
         )
     } else if let Some(text) = &binding.body_text {
         Some(interpolate(text, vars, input)?)
+    } else if !binding.body_form.is_empty() {
+        // Each value is encoded after it is filled in, so what a field of
+        // the input holds cannot add or end a form field.
+        let mut fields = Vec::with_capacity(binding.body_form.len());
+        for (name, value) in &binding.body_form {
+            let value = interpolate(value, vars, input)?;
+            fields.push(format!("{}={}", urlencoding(name), urlencoding(&value)));
+        }
+        headers.insert(
+            "Content-Type".into(),
+            "application/x-www-form-urlencoded".into(),
+        );
+        Some(fields.join("&"))
     } else {
         None
     };
+    let mut parts = Vec::with_capacity(binding.body_multipart.len());
+    let mut text = 0;
+    for part in &binding.body_multipart {
+        let value = match &part.value {
+            Some(value) => Some(interpolate(value, vars, input)?),
+            None => None,
+        };
+        text += value.as_ref().map_or(0, String::len);
+        let file = match &part.file_id {
+            Some(file_id) => Some(PartFile {
+                file_id: interpolate(file_id, vars, input)?.trim().to_owned(),
+                filename: part.filename.clone(),
+                content_type: part.content_type.clone(),
+                path: None,
+                size_bytes: 0,
+            }),
+            None => None,
+        };
+        parts.push(PreparedPart {
+            name: part.name.clone(),
+            value,
+            file,
+        });
+    }
+    if text > MAX_BODY
+        || parts
+            .iter()
+            .any(|part| part.value.as_deref().is_some_and(contains_secret_material))
+    {
+        return Err(Error::Invalid(
+            "resolved HTTP multipart text is too large or contains secret material".into(),
+        ));
+    }
     if let Some(body) = &body
         && (body.len() > MAX_BODY || contains_secret_material(body))
     {
@@ -368,6 +628,7 @@ pub fn resolve_request(
         url,
         headers,
         body,
+        parts,
         auth_env_var: binding.auth_env_var.clone(),
         credential_auth: None,
         timeout_ms: binding.timeout_ms,
@@ -390,6 +651,21 @@ pub fn preview_output(node: &Node, prepared: &PreparedHttp, mut input: Payload) 
         input.insert("auth_env_var".into(), json!(name));
     }
     input.insert("headers_subset".into(), redact_headers(&prepared.headers));
+    if !prepared.parts.is_empty() {
+        // What would be sent, by name: no text and no file content.
+        let parts: Vec<Value> = prepared
+            .parts
+            .iter()
+            .map(|part| match &part.file {
+                Some(file) => json!({ "name": part.name, "file_id": file.file_id }),
+                None => json!({
+                    "name": part.name,
+                    "text_bytes": part.value.as_ref().map_or(0, String::len),
+                }),
+            })
+            .collect();
+        input.insert("multipart".into(), Value::Array(parts));
+    }
     if let Some(pagination) = node.http.as_ref().and_then(|http| http.pagination.as_ref()) {
         input.insert("pagination".into(), pagination.summary());
     }
@@ -493,13 +769,38 @@ impl From<Failure> for Sent {
     }
 }
 
+/// The parts as the helper reads them: a text, or the path of a file that
+/// was found in the workflow's workspace. A file part that was only named
+/// (a plan) is not sent.
+fn helper_parts(parts: &[PreparedPart]) -> Option<Vec<Value>> {
+    parts
+        .iter()
+        .map(|part| match (&part.value, &part.file) {
+            (Some(value), None) => Some(json!({ "name": part.name, "value": value })),
+            (None, Some(file)) => Some(json!({
+                "name": part.name,
+                "path": file.path.as_ref()?,
+                "filename": file.filename.as_deref()?,
+                "content_type": file.content_type.as_deref()?,
+            })),
+            _ => None,
+        })
+        .collect()
+}
+
 async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent> {
     let started = Instant::now();
+    let multipart = if prepared.parts.is_empty() {
+        None
+    } else {
+        Some(helper_parts(&prepared.parts).ok_or(Failure::InvalidOutput)?)
+    };
     let payload = json!({
         "method": prepared.method.as_str(),
         "url": prepared.url,
         "headers": prepared.headers,
         "body": prepared.body,
+        "multipart": multipart,
         "auth_env_var": prepared.auth_env_var,
         "credential_auth": prepared.credential_auth,
         "timeout_ms": prepared.timeout_ms,
@@ -622,7 +923,72 @@ impl SqliteStore {
             prepared.credential_auth =
                 Some(self.credential_auth_for_workflow(workflow_id, profile_id)?);
         }
+        self.find_part_files(workflow_id, &mut prepared.parts)?;
         Ok(prepared)
+    }
+
+    /// Finds the files of a multipart form in the File Vault of the
+    /// workflow's own workspace. A file of another workspace is not found.
+    fn find_part_files(&self, workflow_id: &str, parts: &mut [PreparedPart]) -> Result<()> {
+        if parts.iter().all(|part| part.file.is_none()) {
+            return Ok(());
+        }
+        let workspace_id = self
+            .workflow_workspace_id(workflow_id)
+            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let mut total = 0;
+        for part in parts {
+            let Some(file) = part.file.as_mut() else {
+                continue;
+            };
+            let (stored, path) = self
+                .workspace_file_path(&file.file_id, Some(&workspace_id))
+                .map_err(|_| {
+                    Error::Invalid(format!(
+                        "{PART_ERROR}: part {:?} names no file of this workspace's File Vault",
+                        part.name
+                    ))
+                })?;
+            file.size_bytes = u64::try_from(stored.size_bytes).unwrap_or(0);
+            total += file.size_bytes;
+            if file.filename.is_none() {
+                // A stored name is letters, digits, dots, dashes, underscores
+                // and spaces; anything else is not written into a header.
+                file.filename = Some(if header_safe(&stored.filename, MAX_PART_FILENAME) {
+                    stored.filename
+                } else {
+                    "file".into()
+                });
+            }
+            if file.content_type.is_none() {
+                file.content_type = Some(if media_type(&stored.mime_type) {
+                    stored.mime_type
+                } else {
+                    "application/octet-stream".into()
+                });
+            }
+            file.path = Some(path);
+        }
+        if total > MAX_PARTS_BYTES {
+            return Err(Error::Invalid(format!(
+                "{PART_ERROR}: the files weigh more than {} MiB together",
+                MAX_PARTS_BYTES / (1024 * 1024)
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// How the reason of a failed step starts when a file of a multipart form
+/// could not be sent. The worker hands these reasons on to the run.
+pub const PART_ERROR: &str = "body_multipart";
+
+/// The reason to show for an error of preparing an HTTP step, when it is
+/// one about the files of a form. Other errors keep the bare failure.
+pub fn preparing_reason(error: &Error) -> Option<String> {
+    match error {
+        Error::Invalid(message) if message.starts_with(PART_ERROR) => Some(message.clone()),
+        _ => None,
     }
 }
 
@@ -663,6 +1029,195 @@ mod tests {
             "allow_private_hosts": true
         }))
         .unwrap()
+    }
+
+    /// Built here: no key-shaped literal lives in the repository.
+    fn key_shaped() -> String {
+        format!("sk-{}", "p6Q7".repeat(6))
+    }
+
+    fn with_body(body: Value) -> Result<HttpBinding> {
+        let mut config = json!({"method": "POST", "url": "https://api.example.com/upload"});
+        config
+            .as_object_mut()
+            .unwrap()
+            .extend(body.as_object().unwrap().clone());
+        let binding: HttpBinding =
+            serde_json::from_value(config).map_err(|error| Error::Invalid(error.to_string()))?;
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    #[test]
+    fn a_form_is_encoded_after_its_values_are_filled_in() {
+        let binding = with_body(json!({"body_form": {
+            "name": "{{input.name}}", "grant type": "client_credentials", "empty": ""
+        }}))
+        .unwrap();
+        let mut input = Payload::new();
+        // What a field of the input holds cannot add or end a form field.
+        input.insert("name".into(), json!("Ada & Bob=1\nx"));
+        let prepared = resolve_request(&binding, &BTreeMap::new(), &input).unwrap();
+        assert_eq!(
+            prepared.body.as_deref(),
+            Some("empty=&grant%20type=client_credentials&name=Ada%20%26%20Bob%3D1%0Ax")
+        );
+        assert_eq!(
+            prepared.headers.get("Content-Type").map(String::as_str),
+            Some("application/x-www-form-urlencoded")
+        );
+        assert!(prepared.parts.is_empty());
+        // Saved and read back, the fields are as they were.
+        let saved = serde_json::to_value(&binding).unwrap();
+        assert_eq!(saved["body_form"]["grant type"], "client_credentials");
+        assert_eq!(saved.get("body_multipart"), None);
+    }
+
+    #[test]
+    fn one_body_and_only_forms_that_can_be_sent() {
+        for body in [
+            json!({"body_json": {"a": 1}, "body_form": {"a": "1"}}),
+            json!({"body_text": "a", "body_multipart": [{"name": "a", "value": "1"}]}),
+            json!({"body_form": {"a": "1"}, "body_multipart": [{"name": "a", "value": "1"}]}),
+        ] {
+            let refused = with_body(body).unwrap_err().to_string();
+            assert!(refused.contains("one body"), "{refused}");
+        }
+        for (body, part) in [
+            (
+                json!({"body_form": {"a": "1"}, "headers": {"content-type": "text/plain"}}),
+                "own Content-Type",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "value": "1"}], "headers": {"Content-Type": "multipart/form-data"}}),
+                "own Content-Type",
+            ),
+            (json!({"body_form": {"": "1"}}), "needs a name"),
+            (
+                json!({"body_form": {"note": key_shaped()}}),
+                "secret material",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a\"b", "value": "1"}]}),
+                "without quotes",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a\r\nX-Injected: 1", "value": "1"}]}),
+                "without quotes",
+            ),
+            (json!({"body_multipart": [{"name": "a"}]}), "one of them"),
+            (
+                json!({"body_multipart": [{"name": "a", "value": "1", "file_id": "wf_1"}]}),
+                "one of them",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "value": "1", "filename": "a.txt"}]}),
+                "belong to a part with a file_id",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "file_id": "wf_1", "filename": "../a.txt"}]}),
+                "plain file name",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "file_id": "wf_1", "filename": "a\".txt"}]}),
+                "plain file name",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "file_id": "wf_1", "content_type": "image/png\r\nX: 1"}]}),
+                "image/png",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "file_id": "wf_1", "content_type": "png"}]}),
+                "image/png",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "file_id": ""}]}),
+                "file_id is empty",
+            ),
+            (
+                json!({"body_multipart": [{"name": "a", "file_id": "wf_1"}], "pagination": {"mode": "page_number", "param": "page"}}),
+                "page after page",
+            ),
+        ] {
+            let refused = with_body(body.clone()).unwrap_err().to_string();
+            assert!(refused.contains(part), "{body}: {refused}");
+        }
+        let files: Vec<Value> = (0..5)
+            .map(|n| json!({"name": format!("f{n}"), "file_id": "wf_1"}))
+            .collect();
+        let refused = with_body(json!({"body_multipart": files}))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("up to 4 files"), "{refused}");
+        let parts: Vec<Value> = (0..17)
+            .map(|n| json!({"name": format!("p{n}"), "value": "v"}))
+            .collect();
+        let refused = with_body(json!({"body_multipart": parts}))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("up to 16 parts"), "{refused}");
+        let fields: Map<String, Value> = (0..33).map(|n| (format!("f{n}"), json!("v"))).collect();
+        let refused = with_body(json!({"body_form": fields}))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("up to 32 fields"), "{refused}");
+        // An unknown field of a part is refused, not ignored.
+        assert!(
+            with_body(
+                json!({"body_multipart": [{"name": "a", "value": "1", "path": "/etc/passwd"}]})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn multipart_parts_are_resolved_and_a_plan_names_them_only() {
+        let binding = with_body(json!({"body_multipart": [
+            {"name": "purpose", "value": "for {{input.who}}"},
+            {"name": "file", "file_id": " {{input.file_id}} ", "filename": "report.pdf", "content_type": "application/pdf"},
+        ]}))
+        .unwrap();
+        let mut input = Payload::new();
+        input.insert("who".into(), json!("Ada"));
+        input.insert("file_id".into(), json!("wf_abc"));
+        let prepared = resolve_request(&binding, &BTreeMap::new(), &input).unwrap();
+        assert_eq!(prepared.body, None);
+        assert_eq!(prepared.headers.get("Content-Type"), None);
+        assert_eq!(prepared.parts[0].value.as_deref(), Some("for Ada"));
+        let file = prepared.parts[1].file.as_ref().unwrap();
+        assert_eq!(file.file_id, "wf_abc");
+        assert_eq!(file.path, None);
+        // Not yet found in a workspace: nothing is handed to the helper.
+        assert_eq!(helper_parts(&prepared.parts), None);
+        assert_eq!(
+            helper_parts(&prepared.parts[..1]),
+            Some(vec![json!({"name": "purpose", "value": "for Ada"})])
+        );
+        let node: Node = serde_json::from_value(json!({
+            "id": "send", "kind": "http", "http": serde_json::to_value(&binding).unwrap()
+        }))
+        .unwrap();
+        let plan = preview_output(&node, &prepared, Payload::new()).unwrap();
+        assert_eq!(
+            plan["multipart"],
+            json!([{"name": "purpose", "text_bytes": 7}, {"name": "file", "file_id": "wf_abc"}])
+        );
+        // A text that resolves to a credential is refused when it is resolved.
+        let mut secret = Payload::new();
+        secret.insert("who".into(), json!(key_shaped()));
+        secret.insert("file_id".into(), json!("wf_abc"));
+        assert!(resolve_request(&binding, &BTreeMap::new(), &secret).is_err());
+        assert_eq!(
+            preparing_reason(&Error::Invalid(format!(
+                "{PART_ERROR}: part \"file\" names no file"
+            ))),
+            Some("body_multipart: part \"file\" names no file".into())
+        );
+        assert_eq!(
+            preparing_reason(&Error::Invalid("HTTP url is empty".into())),
+            None
+        );
+        assert_eq!(preparing_reason(&Error::NotFound), None);
     }
 
     #[test]

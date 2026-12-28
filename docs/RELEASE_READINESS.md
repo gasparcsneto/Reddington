@@ -208,6 +208,24 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   library and no real provider was used.
 - `/api/run/{slug}` and the app page `/app/{slug}` do not stream.
 
+### Limits of form bodies in the HTTP node (Phase 154)
+- Checked against a local receiver that reads what arrives, not against a
+  real API. Services differ in what they ask of a multipart body (field
+  order, a `filename*` for names outside ASCII): stored file names are
+  ASCII, so only the plain `filename="…"` form is written.
+- A file is read whole into the helper's memory before it is sent: up to
+  10 MiB of files per request, not a stream. The upload has the node's
+  `timeout_ms`, 30 s at most.
+- A part cannot carry headers of its own, and a multipart body cannot be
+  sent page after page.
+- `body_form` fields are sent in the order of their names, not the order
+  they were written in: a service that signs the body in written order
+  needs `body_text`.
+- The editor takes the two forms as JSON text, like the node's headers; it
+  has no row-by-row form builder and no file picker.
+- Import cURL does not bring a file part (`-F name=@file`), nor a part
+  with a type of its own (`;type=`).
+
 ### Limits of the webhook test call (Phase 153)
 - Listening is in the memory of one server process. A restart forgets it,
   and several servers behind one address do not share it: the test call

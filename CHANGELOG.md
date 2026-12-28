@@ -156,6 +156,17 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Form bodies in the HTTP node (Phase 154)
+- The HTTP node sends two more kinds of body. `body_form` is a form sent as `application/x-www-form-urlencoded`: each value is a template and is encoded after it is filled in, so what a field of the input holds cannot add a field or end one. `body_multipart` is a form sent as `multipart/form-data`: a list of parts, each a text (`value`, a template) or a file of the File Vault (`file_id`, a template too, so the id can come from the step's input).
+- A file part sends the file's own name and type, or `filename` and `content_type` when given. Up to 16 parts, 4 of them files, 10 MiB of files together.
+- A file is looked for in the workflow's own workspace only. An id of another workspace, of a file that was removed, or that is no id fails the step before anything is sent, with the reason (`body_multipart: part "file" names no file of this workspace's File Vault`).
+- A node has one body: `body_json`, `body_text`, `body_form` or `body_multipart`; two are refused when the workflow is saved. A form writes its own `Content-Type`, so a header of that name beside it is refused, as are part names and file names with quotes or line breaks.
+- **Import cURL** now keeps the text parts of `-F` and `--form-string` as `body_multipart`. A file of the computer the command ran on (`-F file=@report.pdf`) is still left out, and named: add the part with the id of a File Vault file.
+- The node's editor has a **Form body** block, closed until used. A form filled in beside another body is refused when the workflow is saved, with the names of the fields that are filled in, so no body is dropped without a word.
+- Nothing of a file is written to the run: the step's output is what the other side answered, as for any HTTP step. A plan (dry run) names the parts, not their text or content.
+- Not in this change: paging with a multipart body (refused), a part with headers of its own, streaming a file larger than the File Vault takes (10 MiB).
+- No schema or SQLite change, no new dependency. A workflow without these fields is read, saved and sent as before.
+
 ### Listening for a test call on a webhook (Phase 153)
 - A webhook trigger has a test URL, `/api/webhook-tests/{path}`, beside its live one. **Listen for a test call** in the trigger's editor opens it for one call, for two minutes; the call that arrives runs the workflow and is shown in the editor (method, headers, query, body), with the run it started. Its body becomes the test payload, so **Test Fire** sends it again.
 - It is taken while the trigger is paused too, which is when a workflow is still being built. The live URL of a paused trigger still answers `409`.

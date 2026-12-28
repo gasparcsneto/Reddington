@@ -825,6 +825,45 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 154: form bodies in the HTTP node
+
+No schema change and no SQLite change. The rule is in `src/workflow_http.rs`; the body is built by `integrations/http_request.py`.
+
+An HTTP node has one body. Besides JSON and text there are now two forms, in the **Form body** block of the node's parameters:
+
+```json
+"http": {
+  "method": "POST", "url": "https://auth.example.com/token",
+  "body_form": { "grant_type": "client_credentials", "scope": "{{input.scope}}" }
+}
+```
+
+```json
+"http": {
+  "method": "POST", "url": "https://api.example.com/v1/files",
+  "credential_profile_id": "example-api",
+  "body_multipart": [
+    { "name": "purpose", "value": "{{input.purpose}}" },
+    { "name": "file", "file_id": "{{input.file_id}}" },
+    { "name": "cover", "file_id": "file-1798413104225-1", "filename": "cover.png", "content_type": "image/png" }
+  ]
+}
+```
+
+| Field | Sent as | Limits |
+| --- | --- | --- |
+| `body_form` | `application/x-www-form-urlencoded`; every value encoded after its template is filled in | 32 fields, 32 KiB |
+| `body_multipart` | `multipart/form-data`; a part is a text (`value`) or a File Vault file (`file_id`) | 16 parts, 4 files, 32 KiB of text, 10 MiB of files together |
+
+- **Where a file id comes from.** The File Vault shows it (**Copy file_id**); the attachments of a run carry it (`attachments[].file_id` in the input); a `media` step hands `file_id` on. The id is a template, so `{{input.file_id}}` works.
+- **Its own workspace only.** The file is looked for in the workspace of the workflow. Another workspace's file, a removed file or a text that is no id fails the step before a request is made: `invalid_output: body_multipart: part "file" names no file of this workspace's File Vault`.
+- **Name and type.** A file is sent under its stored name and type; `filename` and `content_type` replace them for that part. Names with quotes, slashes or line breaks are refused when the workflow is saved.
+- **One body.** `body_json`, `body_text`, `body_form`, `body_multipart`: two of them are refused when saved; the editor names the fields that are filled in. A form writes its own `Content-Type`; remove a header of that name.
+- **Credentials** work as with any body (`credential_profile_id` or `auth_env_var`). A text that turns out to hold a credential when its template is filled in is not sent.
+- **The output** is that of any HTTP step. Nothing of a file is written to the run, and a plan names the parts only.
+- **Import cURL** keeps the text parts of `-F`; a `-F file=@…` is named as left out, because the file is on the computer the command ran on.
+- A multipart body cannot be paged (Phase 104), and the node's `timeout_ms` (30 s at most) is the time the upload has.
+
 ## Phase 153: listening for a test call on a webhook
 
 A webhook trigger has two addresses: the live one, `/api/webhooks/{path}`, and a test one, `/api/webhook-tests/{path}`. The test one is closed until you ask for a call.

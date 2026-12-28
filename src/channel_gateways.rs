@@ -464,6 +464,7 @@ pub fn outbound(
         url,
         headers: Default::default(),
         body: Some(body.to_string()),
+        parts: Vec::new(),
         auth_env_var: None,
         credential_auth: auth,
         timeout_ms: 15_000,
