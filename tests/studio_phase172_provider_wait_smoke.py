@@ -2,9 +2,17 @@
 
 A provider that answers 429 or 503 and names a wait (`Retry-After` as seconds
 or as a date, or `retry-after-ms`) is not asked again before that time: the
-step's retry waits for it, in whole seconds rounded up, five minutes at most,
-and never less than the node's own delay. Without such a line the retry keeps
-its own short delay. The run's events say when each retry is due.
+step's retry waits for it, in whole seconds rounded up, and never less than
+the node's own delay. Five minutes is the longest a step waits: a provider
+that asks for more, or for more than the run's own time has left, is not
+called again by that step at all, and the step's failure says so. Without
+such a line the retry keeps its own short delay. The step's failure says what
+was asked and what was scheduled; the run's events say when each retry is due.
+
+Five minutes cannot be waited out here: that a step asked to wait 300 s is
+handed to no worker one millisecond early is shown with a clock of its own in
+`tests/durable.rs`. Here the stand-in provider counts its calls: one that
+asked for 301 s, 900 s, an hour or longer is called once and never again.
 """
 import email.utils
 import http.client
@@ -55,10 +63,17 @@ SCRIPT = {
     "P172-NONSENSE": (1, 429, lambda: {"Retry-After": "soon"}),
     "P172-PAST": (1, 429, lambda: {"Retry-After": email.utils.formatdate(time.time() - 60, usegmt=True)}),
     "P172-OWN": (1, 429, lambda: {"Retry-After": "1"}),
-    "P172-LONG": (FOREVER, 429, lambda: {"Retry-After": "3600"}),
+    "P172-FIVE": (FOREVER, 429, lambda: {"Retry-After": "300"}),
+    "P172-OVER": (FOREVER, 429, lambda: {"Retry-After": "301"}),
+    "P172-QUARTER": (FOREVER, 503, lambda: {"Retry-After": "900"}),
+    "P172-HOUR": (FOREVER, 429, lambda: {"retry-after-ms": "3600000"}),
+    "P172-HUGE": (FOREVER, 429, lambda: {"Retry-After": "9" * 30}),
+    "P172-TOMORROW": (FOREVER, 429, lambda: {"Retry-After": email.utils.formatdate(time.time() + 86_400, usegmt=True)}),
     "P172-ALWAYS": (FOREVER, 429, lambda: {"Retry-After": "1"}),
     "P172-ONCE": (FOREVER, 429, lambda: {"Retry-After": "1"}),
     "P172-CEILING": (FOREVER, 429, lambda: {"Retry-After": "30"}),
+    "P172-FITS": (1, 429, lambda: {"Retry-After": "2"}),
+    "P172-MENDED": (FOREVER, 429, lambda: {"Retry-After": "900"}),
     "P172-ROUTED": (FOREVER, 429, lambda: {"Retry-After": "30"}),
 }
 
@@ -105,6 +120,11 @@ class Throttling(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+
+ASKED = "transient: the provider asked for {} s before another call"
+TOO_LONG = ", longer than the 300 s a step waits; not tried again"
+PAST_THE_RUN = ", and the run's time ends before that; not tried again"
 
 
 def calls(tag):
@@ -205,7 +225,7 @@ def the_wait_asked_is_kept(base):
     # While it waits, the step says why, and the run's events say until when.
     held = waiting(base, run_id)
     check(held["state"] in {"running", "queued"}, held["state"])
-    check(step(held, "ask")["failure"] == "transient: the provider asked for 2 s before another call", held["steps"])
+    check(step(held, "ask")["failure"] == ASKED.format(2) + "; scheduled 2 s after this one", held["steps"])
     check(step(held, "ask")["state"] == "ready" and step(held, "ask")["attempt"] == 1, held["steps"])
     check(retries(base, run_id) == [2000], retries(base, run_id))
     check(len(calls("P172-TWO")) == 1, calls("P172-TWO"))
@@ -248,22 +268,90 @@ def a_refusal_that_names_no_wait_keeps_the_short_delay(base):
 
 
 def the_nodes_own_delay_is_not_shortened(base):
+    # One second asked, three given by the node: the failure says both.
     slow = ask(retry={"max_retries": 1, "backoff_ms": 3000})
-    succeeds_after(base, "P172-OWN", due_ms=3000, at_least=3.0, at_most=5.5, node=slow)
-
-
-def a_long_wait_is_five_minutes_and_the_run_can_be_cancelled(base):
-    workflow_id = "p172-long"
-    save(base, chain(workflow_id, [ask()]))
-    run_id = start(base, workflow_id, "P172-LONG")
+    workflow_id = "p172-own"
+    save(base, chain(workflow_id, [slow]))
+    run_id = start(base, workflow_id, "P172-OWN")
     held = waiting(base, run_id)
-    check(step(held, "ask")["failure"] == "transient: the provider asked for 3600 s before another call", held["steps"])
+    check(step(held, "ask")["failure"] == ASKED.format(1) + "; scheduled 3 s after this one", held["steps"])
+    run = ended(base, run_id, within=20)
+    check(run["state"] == "succeeded" and step(run, "ask")["attempt"] == 2, run)
+    check(retries(base, run_id) == [3000], retries(base, run_id))
+    check(len(calls("P172-OWN")) == 2 and 3.0 <= gaps("P172-OWN")[0] <= 5.5, gaps("P172-OWN"))
+
+
+def five_minutes_are_waited_for_whole(base):
+    workflow_id = "p172-five"
+    save(base, chain(workflow_id, [ask()]))
+    run_id = start(base, workflow_id, "P172-FIVE")
+    held = waiting(base, run_id)
+    check(step(held, "ask")["failure"] == ASKED.format(300) + "; scheduled 300 s after this one", held["steps"])
+    check(step(held, "ask")["state"] == "ready" and held["state"] in {"running", "queued"}, held)
     check(retries(base, run_id) == [300_000], retries(base, run_id))
+    # Not called again while it waits; the wait can be given up by cancelling the run.
+    time.sleep(1.5)
+    check(len(calls("P172-FIVE")) == 1, calls("P172-FIVE"))
     cancelled = call(base, f"/api/runs/{run_id}/cancel", method="POST", payload={})
     check(cancelled["state"] == "cancelled", cancelled)
     time.sleep(0.6)
-    check(len(calls("P172-LONG")) == 1, calls("P172-LONG"))
+    check(len(calls("P172-FIVE")) == 1, calls("P172-FIVE"))
     check(call(base, f"/api/runs/{run_id}")["state"] == "cancelled")
+
+
+def ends_at_once(base, tag, said, limits=None, within=4.0):
+    """A step that is not tried again: its run has ended, with one call made and no retry scheduled."""
+    workflow_id = tag.lower()
+    after = {"id": "after", "kind": "set", "fields": {"after": True}}
+    save(base, chain(workflow_id, [ask(), after], limits) if limits else chain(workflow_id, [ask(), after]))
+    began = time.monotonic()
+    run_id = start(base, workflow_id, tag)
+    run = ended(base, run_id, within=within + 8)
+    took = time.monotonic() - began
+    check(run["state"] == "dead_letter" and took <= within, (tag, run["state"], took))
+    check(step(run, "ask")["state"] == "dead_letter" and step(run, "ask")["attempt"] == 1, run["steps"])
+    check(step(run, "ask")["failure"] == said, (tag, step(run, "ask")["failure"]))
+    check(retries(base, run_id) == [], retries(base, run_id))
+    check(len(calls(tag)) == 1, calls(tag))
+    nothing_private(base, run_id)
+    return run_id
+
+
+def a_wait_longer_than_five_minutes_is_not_cut_short(base):
+    # 301 s, 900 s, an hour, a day, and a number no clock holds: each is called once.
+    ended_runs = {
+        "P172-OVER": ends_at_once(base, "P172-OVER", ASKED.format(301) + TOO_LONG),
+        "P172-QUARTER": ends_at_once(base, "P172-QUARTER", ASKED.format(900) + TOO_LONG),
+        "P172-HOUR": ends_at_once(base, "P172-HOUR", ASKED.format(3600) + TOO_LONG),
+        "P172-HUGE": ends_at_once(base, "P172-HUGE", ASKED.format(4294967295) + TOO_LONG),
+    }
+    workflow_id = "p172-tomorrow"
+    save(base, chain(workflow_id, [ask()]))
+    run_id = start(base, workflow_id, "P172-TOMORROW")
+    run = ended(base, run_id, within=10)
+    told = step(run, "ask")["failure"]
+    check(run["state"] == "dead_letter" and told.endswith(TOO_LONG), (run["state"], told))
+    check(86_390 <= int(told.split(" asked for ")[1].split(" s ")[0]) <= 86_400, told)
+    ended_runs["P172-TOMORROW"] = run_id
+    # Each is kept where a person can start it again: the dead-letter queue.
+    open_entries = {entry["run_id"]: entry for entry in call(base, "/api/dlq?status=open")["entries"]}
+    for tag, run_id in ended_runs.items():
+        check(run_id in open_entries and open_entries[run_id]["failed_node_id"] == "ask", (tag, run_id))
+    # Long after the short delay a plain refusal gets, and after the five
+    # minutes would have been due had time been counted a hundred times fast.
+    time.sleep(3.2)
+    for tag in ended_runs:
+        check(len(calls(tag)) == 1, (tag, calls(tag)))
+    # A node that carries on after its failure does so at once, with the reason.
+    workflow_id = "p172-mended"
+    mended = ask(on_error="continue")
+    after = {"id": "after", "kind": "set", "fields": {"after": True}}
+    save(base, chain(workflow_id, [mended, after]))
+    run_id = start(base, workflow_id, "P172-MENDED")
+    run = ended(base, run_id, within=10)
+    check(run["state"] == "succeeded" and step(run, "after")["state"] == "succeeded", run)
+    check(len(calls("P172-MENDED")) == 1 and retries(base, run_id) == [], (calls("P172-MENDED"), retries(base, run_id)))
+    check((ASKED.format(900) + TOO_LONG) in json.dumps(run), run)
 
 
 def a_provider_that_never_lets_up(base):
@@ -274,7 +362,8 @@ def a_provider_that_never_lets_up(base):
     run = ended(base, run_id, within=25)
     check(run["state"] == "dead_letter", run)
     check(step(run, "ask")["attempt"] == 3 and step(run, "ask")["state"] == "dead_letter", run["steps"])
-    check(step(run, "ask")["failure"] == "transient: the provider asked for 1 s before another call", run["steps"])
+    # The last attempt has no next one: only what was asked is said.
+    check(step(run, "ask")["failure"] == ASKED.format(1), run["steps"])
     check(len(calls("P172-ALWAYS")) == 3, calls("P172-ALWAYS"))
     check(all(1.0 <= gap <= 3.5 for gap in gaps("P172-ALWAYS")), gaps("P172-ALWAYS"))
     check(retries(base, run_id) == [1000, 1000], retries(base, run_id))
@@ -288,19 +377,23 @@ def a_provider_that_never_lets_up(base):
     check(len(calls("P172-ONCE")) == 1 and retries(base, run_id) == [], (calls("P172-ONCE"), retries(base, run_id)))
 
 
-def the_runs_time_ceiling_still_ends_it(base):
-    # Thirty seconds asked, two allowed to the run: the run is over at its ceiling.
-    workflow_id = "p172-ceiling"
-    after = {"id": "after", "kind": "set", "fields": {"after": True}}
-    save(base, chain(workflow_id, [ask(), after], {"max_seconds": 2}))
-    began = time.monotonic()
-    run_id = start(base, workflow_id, "P172-CEILING")
-    run = ended(base, run_id, within=12)
-    took = time.monotonic() - began
-    check(run["state"] == "dead_letter" and 1.5 <= took <= 8.0, (run["state"], took))
-    check(step(run, "ask")["failure"] == "run_limit_time", run["steps"])
-    check(call(base, f"/api/runs/{run_id}/limits")["stopped_by"] == "time")
+def a_wait_that_passes_the_runs_time_is_not_begun(base):
+    # Thirty seconds asked, two allowed to the run: over at once, and said why,
+    # not held until the ceiling for a call that would never be made.
+    run_id = ends_at_once(base, "P172-CEILING", ASKED.format(30) + PAST_THE_RUN, {"max_seconds": 2}, within=1.5)
+    # No ceiling stopped it: the step failed, with its reason.
+    check(call(base, f"/api/runs/{run_id}/limits").get("stopped_by") is None, call(base, f"/api/runs/{run_id}/limits"))
+    time.sleep(2.5)
     check(len(calls("P172-CEILING")) == 1, calls("P172-CEILING"))
+    check(call(base, f"/api/runs/{run_id}")["state"] == "dead_letter")
+    # Two seconds asked, thirty allowed: the wait fits, and is kept.
+    workflow_id = "p172-fits"
+    save(base, chain(workflow_id, [ask()], {"max_seconds": 30}))
+    run_id = start(base, workflow_id, "P172-FITS")
+    run = ended(base, run_id, within=20)
+    check(run["state"] == "succeeded" and step(run, "ask")["attempt"] == 2, run)
+    check(retries(base, run_id) == [2000], retries(base, run_id))
+    check(len(calls("P172-FITS")) == 2 and 2.0 <= gaps("P172-FITS")[0] <= 4.5, gaps("P172-FITS"))
 
 
 def a_router_does_not_wait_for_a_provider_that_asks_to(base, peer_url):
@@ -345,9 +438,10 @@ def main():
                 other_ways_of_asking(base)
                 a_refusal_that_names_no_wait_keeps_the_short_delay(base)
                 the_nodes_own_delay_is_not_shortened(base)
-                a_long_wait_is_five_minutes_and_the_run_can_be_cancelled(base)
+                five_minutes_are_waited_for_whole(base)
+                a_wait_longer_than_five_minutes_is_not_cut_short(base)
                 a_provider_that_never_lets_up(base)
-                the_runs_time_ceiling_still_ends_it(base)
+                a_wait_that_passes_the_runs_time_is_not_begun(base)
                 a_router_does_not_wait_for_a_provider_that_asks_to(base, peer_url)
     finally:
         peer.shutdown()

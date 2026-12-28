@@ -404,7 +404,10 @@ fn a_step_a_provider_asked_to_wait_for_is_not_tried_again_before_then() {
     db.fail(&first, Failure::Throttled(7), 10).unwrap();
     assert_eq!(
         failure(&db, &node).as_deref(),
-        Some("transient: the provider asked for 7 s before another call")
+        Some(
+            "transient: the provider asked for 7 s before another call; \
+             scheduled 7 s after this one"
+        )
     );
     assert_eq!(retries(&db), [(10, Some(7_010))]);
     assert!(db.claim("w1", 7_009).unwrap().is_none());
@@ -414,8 +417,15 @@ fn a_step_a_provider_asked_to_wait_for_is_not_tried_again_before_then() {
         (node.as_str(), 2)
     );
 
-    // A day asked: five minutes is the longest a step waits for a provider.
-    db.fail(&second, Failure::Throttled(86_400), 8_000).unwrap();
+    // Five minutes asked: waited for whole, the longest a step waits.
+    db.fail(&second, Failure::Throttled(300), 8_000).unwrap();
+    assert_eq!(
+        failure(&db, &node).as_deref(),
+        Some(
+            "transient: the provider asked for 300 s before another call; \
+             scheduled 300 s after this one"
+        )
+    );
     assert_eq!(retries(&db)[1], (8_000, Some(308_000)));
     assert!(db.claim("w1", 307_999).unwrap().is_none());
     let third = db.claim("w1", 308_000).unwrap().unwrap();
@@ -425,7 +435,216 @@ fn a_step_a_provider_asked_to_wait_for_is_not_tried_again_before_then() {
     db.fail(&third, Failure::Throttled(1), 308_500).unwrap();
     assert_eq!(retries(&db).len(), 2);
     assert!(db.claim("w1", 999_999).unwrap().is_none());
-    assert_eq!(db.run(run.run_id).unwrap().state, "dead_letter");
+    let view = db.run(run.run_id).unwrap();
+    assert_eq!(view.state, "dead_letter");
+    let step = view.steps.iter().find(|step| step.node_id == node).unwrap();
+    assert_eq!(
+        step.failure.as_deref(),
+        Some("transient: the provider asked for 1 s before another call")
+    );
+}
+
+/// What a run's first step is left as after its first attempt failed.
+struct Refused {
+    run: String,
+    step: String,
+    failure: Option<String>,
+    /// For each retry scheduled: when, and when the step is due again.
+    retries: Vec<(i64, Option<i64>)>,
+    /// Whether a worker is handed the step again, up to a day on.
+    again: bool,
+}
+
+/// A run whose first step failed with `cause` at 10 ms.
+fn after_one_refusal(limits: Option<serde_json::Value>, cause: Failure) -> Refused {
+    after_one_refusal_at(limits, cause, 10, None)
+}
+
+/// The same, for a first attempt that failed at `at` ms, with `reason` if any.
+fn after_one_refusal_at(
+    limits: Option<serde_json::Value>,
+    cause: Failure,
+    at: i64,
+    reason: Option<&str>,
+) -> Refused {
+    let path = Database::new();
+    let mut db = path.open();
+    let mut document = json!({
+        "schema_version":1,"id":"demo","name":"Counter",
+        "nodes":[{"id":"start","kind":"manual"},{"id":"set","kind":"set","fields":{"value":7}}],
+        "edges":[{"from":"start","to":"set"}]
+    });
+    if let Some(limits) = limits {
+        document["limits"] = limits;
+    }
+    db.publish(Publication {
+        workflow: serde_json::from_value(document).unwrap(),
+        expected_revision: None,
+        version_note: None,
+    })
+    .unwrap();
+    let run = db.submit(admission(None), 0).unwrap();
+    // Taken up ten milliseconds before it fails, so its lease still holds.
+    let first = db.claim("w1", at - 10).unwrap().unwrap();
+    let node = first.node.id.clone();
+    match reason {
+        Some(reason) => db.fail_with_reason(&first, cause, reason, at).unwrap(),
+        None => db.fail(&first, cause, at).unwrap(),
+    }
+    let view = db.run(run.run_id).unwrap();
+    let step = view.steps.iter().find(|step| step.node_id == node).unwrap();
+    let retries = db
+        .events(run.run_id, 0, 30)
+        .unwrap()
+        .iter()
+        .filter(|event| event.kind == "step.retry_scheduled")
+        .map(|event| (event.time_ms, event.wake_ms))
+        .collect();
+    let again = [1, 299_999, 300_000, 301_000, 900_000, 86_400_000]
+        .into_iter()
+        .any(|after| db.claim("w1", at + after).unwrap().is_some());
+    Refused {
+        run: view.state.clone(),
+        step: step.state.clone(),
+        failure: step.failure.clone(),
+        retries,
+        again,
+    }
+}
+
+#[test]
+fn a_provider_that_asks_for_longer_than_a_step_waits_is_not_called_again_early() {
+    // 300 s: the step waits, and is due exactly then.
+    let five = after_one_refusal(None, Failure::Throttled(300));
+    assert_eq!(
+        (five.run.as_str(), five.step.as_str()),
+        ("running", "ready")
+    );
+    assert_eq!(
+        five.failure.as_deref(),
+        Some(
+            "transient: the provider asked for 300 s before another call; \
+             scheduled 300 s after this one"
+        )
+    );
+    assert_eq!(five.retries, [(10, Some(300_010))]);
+    assert!(five.again);
+
+    // 301 s, 900 s, a day: never five minutes instead. The step has failed,
+    // no retry was scheduled, and no worker is ever handed it again.
+    for asked in [301, 900, 86_400] {
+        let over = after_one_refusal(None, Failure::Throttled(asked));
+        assert_eq!(
+            (over.run.as_str(), over.step.as_str()),
+            ("dead_letter", "dead_letter"),
+            "{asked}"
+        );
+        assert_eq!(
+            over.failure,
+            Some(format!(
+                "transient: the provider asked for {asked} s before another call, \
+                 longer than the 300 s a step waits; not tried again"
+            ))
+        );
+        assert_eq!(over.retries, []);
+        assert!(!over.again, "{asked}");
+    }
+}
+
+#[test]
+fn a_wait_that_passes_the_runs_time_is_not_begun() {
+    // A minute for the run, 59 s asked 10 ms in: it fits, and is kept.
+    let minute = || Some(json!({"max_seconds": 60}));
+    let fits = after_one_refusal(minute(), Failure::Throttled(59));
+    assert_eq!(
+        (fits.run.as_str(), fits.step.as_str()),
+        ("running", "ready")
+    );
+    assert_eq!(fits.retries, [(10, Some(59_010))]);
+
+    // 60 s asked: the run's time would be over first. Not tried again, and
+    // not held until the ceiling either.
+    for asked in [60, 120] {
+        let past = after_one_refusal(minute(), Failure::Throttled(asked));
+        assert_eq!(
+            (past.run.as_str(), past.step.as_str()),
+            ("dead_letter", "dead_letter"),
+            "{asked}"
+        );
+        assert_eq!(
+            past.failure,
+            Some(format!(
+                "transient: the provider asked for {asked} s before another call, \
+                 and the run's time ends before that; not tried again"
+            ))
+        );
+        assert_eq!(past.retries, []);
+        assert!(!past.again, "{asked}");
+    }
+
+    // Longer than a step waits and than the run has: the first is said.
+    let both = after_one_refusal(minute(), Failure::Throttled(900));
+    assert!(
+        both.failure
+            .unwrap()
+            .contains("longer than the 300 s a step waits")
+    );
+
+    // What the run has left is counted from its start, not from the failure:
+    // half a minute in, 29 s still fit and 30 s do not.
+    let half = |asked| after_one_refusal_at(minute(), Failure::Throttled(asked), 30_000, None);
+    let fits = half(29);
+    assert_eq!(fits.run, "running");
+    assert_eq!(fits.retries, [(30_000, Some(59_000))]);
+    let past = half(30);
+    assert_eq!(past.run, "dead_letter");
+    assert!(
+        past.failure
+            .unwrap()
+            .ends_with("and the run's time ends before that; not tried again")
+    );
+    assert_eq!(past.retries, []);
+    assert!(!past.again);
+
+    // A failure that names no wait is tried again as it was before.
+    let plain = after_one_refusal(minute(), Failure::Transient);
+    assert_eq!(
+        (plain.run.as_str(), plain.step.as_str()),
+        ("running", "ready")
+    );
+    assert_eq!(plain.failure.as_deref(), Some("transient"));
+    assert_eq!(plain.retries, [(10, Some(110))]);
+}
+
+#[test]
+fn a_reason_is_said_after_what_was_asked_and_what_was_done() {
+    let said = |cause, reason| after_one_refusal_at(None, cause, 10, Some(reason)).failure;
+    assert_eq!(
+        said(Failure::Throttled(7), "provider returned HTTP 429").as_deref(),
+        Some(
+            "transient: the provider asked for 7 s before another call; \
+             scheduled 7 s after this one: provider returned HTTP 429"
+        )
+    );
+    assert_eq!(
+        said(Failure::Throttled(900), "provider returned HTTP 429").as_deref(),
+        Some(
+            "transient: the provider asked for 900 s before another call, \
+             longer than the 300 s a step waits; not tried again: provider returned HTTP 429"
+        )
+    );
+    assert_eq!(
+        said(Failure::Transient, "provider returned HTTP 500").as_deref(),
+        Some("transient: provider returned HTTP 500")
+    );
+    // No reason: nothing after what was done.
+    assert_eq!(
+        said(Failure::Throttled(7), "").as_deref(),
+        Some(
+            "transient: the provider asked for 7 s before another call; \
+             scheduled 7 s after this one"
+        )
+    );
 }
 
 #[test]

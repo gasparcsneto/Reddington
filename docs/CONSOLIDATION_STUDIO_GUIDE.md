@@ -848,6 +848,79 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 174: a form asks for a number, a date and an e-mail address
+
+`FieldType` and `typed_value` in `src/workflow_human_input.rs`; `form_fields`, `form_page` and `form_trigger` in `src/n8n_convert.rs`; `web/human-input-studio.js` and `web/app-runner.js`. No workflow schema change: a document that uses the new types is refused by an older runtime as an unknown field type.
+
+A `human_input` field's `field_type` is one of:
+
+| `field_type` | What is asked | What the node hands on in `values` |
+| --- | --- | --- |
+| `text`, `textarea` | a line or several of text | the text |
+| `select` | one of `options` | the option |
+| `boolean` | a tick | `true` or `false` |
+| `number` | a number: `12`, `-0.5`, `1e3`, sent as a number or as text | the number; `null` when optional and left empty |
+| `date` | a day that exists, written `YYYY-MM-DD` | the day as text; an empty text when optional and left empty |
+| `email` | one address, `name@domain` | the address; an empty text when optional and left empty |
+
+The server checks the answer when it is sent to `POST /api/human-tasks/{id}/respond`, whoever sends it, and answers 400 with the field's key: `field amount must be a number`, `field due must be a date written YYYY-MM-DD`, `field contact must be an e-mail address`, `missing required field amount`. A refused answer leaves the form open. A `default_value` that is not of the field's type is refused when the workflow is saved. There is no password type: the answer to a form is kept in the run.
+
+In the node editor the three types are in the **Type** list of a field. The response form in the Studio uses the browser's number, date and address fields for them.
+
+### n8n's forms
+
+| In the n8n export | Becomes |
+| --- | --- |
+| Wait node with **Resume: On Form Submitted** | a `human_input` node with the same questions |
+| Form node, **Next Form Page** | a `human_input` node with the same questions |
+| Form node, **Form Ending** | a placeholder that passes its input on, listed in the report, as before |
+| Form Trigger | a manual trigger; the report gives an input schema to publish the workflow with as a form app |
+
+Text, textarea, number, date, e-mail, dropdown and radio fields are carried; a dropdown that took several choices takes one. A password, a file, a hidden field, custom HTML and checkboxes are left out, and the report says how many. Each answer is under `values` by a key made from the field's label (`Deliver on` becomes `deliver_on`; a second `Plan` becomes `plan_2`), and the report lists the keys. The converted form is answered in the Studio, not on a public page.
+
+### The published form
+
+The page at `/app/{slug}` of a workflow published in `form` mode draws one field for each entry of the app's input schema. As a list, `{"fields": [{"name": "quantity", "label": "Quantity", "type": "number", "required": true}, {"name": "size", "type": "select", "options": ["S", "M"], "required": false}]}`: `type` is `text` (the default), `number`, `boolean`, `date`, `email` or `select`. As a JSON Schema, `{"properties": {"day": {"type": "string", "format": "date"}, "size": {"enum": ["S", "M"]}}, "required": ["day"]}`: `format` `date` or `email` and `enum` choose the field, and `required` lists what must be filled. These are checked by the browser; the server does not check a published form's answers against the schema.
+
+## Phase 173: the Studio's own streams wait for their reader only so long
+
+Three streams of the Studio waited for their reader without a limit: the one that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`), and the last event of a chat stream and of an Arena stream. A tab that stays connected and stops reading held the task that writes its stream, and for the canvas its place among the readers of the run's live text, for as long as it stayed. They now wait as the streams of published workflows and webhooks do (Phase 169).
+
+| Stream | While text is written | Its last event |
+| --- | --- | --- |
+| A run's text on the canvas | waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all | `end`, within what is left of that wait; not sent after an event that was not taken |
+| Chat (`/api/chat/sessions/{id}/messages/stream`) | never waits (as before: a reader that does not keep up misses text) | `done` or `error`, within the wait; the reply is stored first |
+| Arena (`/api/arena/run/stream`) | never waits (as before) | `done` or `error`, within the wait; the comparison is stored first |
+
+A reader given up on can still read what was queued for it, and then the connection ends. The run goes on, and a new stream of the same run starts with its text so far. `GET /api/system/health` counts each reader given up on under `protection.counters.streams_stalled`; a reader who hangs up is not one.
+
+Nothing waits while there is room for what is written: a reader who opens a stream and reads it a minute later gets all of it. The wait is spent only while the queue is full, and is not renewed by a reader who takes an event now and then.
+
+## Phase 172: a step waits as long as its model provider asked
+
+`asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_plan` and `planned_label` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
+
+A provider that is over its limit says so with status 429 (or 503) and usually says how long to wait. The step that made the call is retried as any failed step is, and now not before that time:
+
+| The provider's answer | The step is tried again |
+| --- | --- |
+| 429 or 503 with `Retry-After: 20` | 20 s after the failure |
+| 429 or 503 with `retry-after-ms: 1500` (it wins over `Retry-After` beside it) | 2 s after: whole seconds, rounded up |
+| 429 or 503 with `Retry-After:` a date | at that date |
+| a wait of five minutes (300 s) | 300 s after: the longest a step waits |
+| a wait longer than five minutes (301 s, 900 s, a day) | never: the step fails at once and says so |
+| a wait that would not end before the run's `limits.max_seconds` | never: the step fails at once and says so |
+| 429 or 503 with no such line, or one that cannot be read, or a date already past | after the node's own delay (100 ms, then 200 ms, or `retry.backoff_ms`) |
+| any other status, whatever it says about waiting | after the node's own delay |
+
+The wait is never shorter than the node's own delay and never shorter than what the provider asked: it is kept whole, or the step is not tried again. It adds no attempt: a node with `"retry": {"max_retries": 0}` is not retried, and the third attempt of a node without `retry` is the last.
+
+A step that is not tried again has failed as any step does after its last attempt: it takes its `on_error` path if the node has one, and otherwise the run ends in the dead-letter queue, from where a person can start it again once the provider's time has passed. Nothing starts it again by itself. Its failure reads `transient: the provider asked for 900 s before another call, longer than the 300 s a step waits; not tried again`, or `transient: the provider asked for 30 s before another call, and the run's time ends before that; not tried again`. A wait of more than 4294967295 s is shown as that number.
+
+While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call; scheduled 20 s after this one"` (what was received, then what was scheduled: the two differ when the node's own delay is the longer), and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
+
+What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
+
 ## Phase 171: copies and a reply address on an e-mail; n8n's Send Email node
 
 `src/notify_email.rs` (`addresses`, `everyone`, `reply_address`), `src/workflow_notify.rs` (`email_envelope`), `integrations/smtp_send.py`, and `send_email` in `src/n8n_convert.rs`. No workflow schema change.
@@ -2922,37 +2995,10 @@ Actual table claims use only node outputs from their own run when rendering reco
 
 The claimed LLM node renders only the configured prompt and published skill instructions, using the executing run's expression scope. Received prompt-path text and appended multimodal data are not interpreted as new templates; configured expression results are likewise not rescanned. The raw 8 KiB and final 16 KiB runtime prompt ceilings remain. Non-claim preparation retains its existing behavior. The graph and linked workflow chat smoke captures requests against a local stand-in model and checks that a future node's previous output and template-like data never enter the prompt by secondary expansion. Implementation: `src/workflow_model.rs`, `src/main.rs`; smoke: `tests/studio_phase158_llm_run_scope_smoke.py`. No schema, migration, dependency or UI change.
 
-## Phase 172: a step waits as long as its model provider asked
+### Phase 159-R — Knowledge ingest preserves received text as data
 
-`asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_wait_ms` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
+The knowledge ingest node no longer interprets template delimiters in the content received from earlier steps when `content_template` is absent. This applies to the actual write and to a node in plan mode. Explicitly configured content templates retain their existing one-pass interpolation and content redaction/chunking is unchanged. The graph and linked workflow chat smoke checks two writes and a no-write preview per run, and retrieves the actual stored documents. Implementation: `src/workflow_knowledge.rs`; smoke: `tests/studio_phase159_knowledge_literal_content_smoke.py`. No schema, migration, dependency or UI change.
 
-A provider that is over its limit says so with status 429 (or 503) and usually says how long to wait. The step that made the call is retried as any failed step is, and now not before that time:
+### Phase 160-R — Permission smoke waits for the worker gate by elapsed time
 
-| The provider's answer | The step is tried again |
-| --- | --- |
-| 429 or 503 with `Retry-After: 20` | 20 s after the failure |
-| 429 or 503 with `retry-after-ms: 1500` (it wins over `Retry-After` beside it) | 2 s after: whole seconds, rounded up |
-| 429 or 503 with `Retry-After:` a date | at that date |
-| a wait longer than five minutes | five minutes after |
-| 429 or 503 with no such line, or one that cannot be read, or a date already past | after the node's own delay (100 ms, then 200 ms, or `retry.backoff_ms`) |
-| any other status, whatever it says about waiting | after the node's own delay |
-
-The wait is never shorter than the node's own delay, and it changes how long a retry waits, not whether there is one: a node with `"retry": {"max_retries": 0}` is not retried, and the third attempt of a node without `retry` is the last. A run with `limits.max_seconds` ends at its ceiling while a step waits, as it does during any wait.
-
-While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call"`, and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
-
-What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
-
-## Phase 173: the Studio's own streams wait for their reader only so long
-
-Three streams of the Studio waited for their reader without a limit: the one that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`), and the last event of a chat stream and of an Arena stream. A tab that stays connected and stops reading held the task that writes its stream, and for the canvas its place among the readers of the run's live text, for as long as it stayed. They now wait as the streams of published workflows and webhooks do (Phase 169).
-
-| Stream | While text is written | Its last event |
-| --- | --- | --- |
-| A run's text on the canvas | waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all | `end`, within what is left of that wait; not sent after an event that was not taken |
-| Chat (`/api/chat/sessions/{id}/messages/stream`) | never waits (as before: a reader that does not keep up misses text) | `done` or `error`, within the wait; the reply is stored first |
-| Arena (`/api/arena/run/stream`) | never waits (as before) | `done` or `error`, within the wait; the comparison is stored first |
-
-A reader given up on can still read what was queued for it, and then the connection ends. The run goes on, and a new stream of the same run starts with its text so far. `GET /api/system/health` counts each reader given up on under `protection.counters.streams_stalled`; a reader who hangs up is not one.
-
-Nothing waits while there is room for what is written: a reader who opens a stream and reads it a minute later gets all of it. The wait is spent only while the queue is full, and is not renewed by a reader who takes an event now and then.
+A Phase 134 CI attempt failed while the run was still progressing: its start step was leased and the model step was waiting. The existing permission smoke made 40 HTTP requests with no delay, which was not a stable bound on worker scheduling. The test now waits against a monotonic 10-second polling deadline, sleeping 25 ms between checks, still requires the actual `awaiting_approval` state, and fails immediately for terminal runs. Unit tests simulate a gate appearing after more than 40 polls, a terminal run and an elapsed deadline. The existing real-server smoke remains in Phase 0. No production code, workflow behavior or parity status changes.

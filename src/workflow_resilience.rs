@@ -277,30 +277,83 @@ pub fn retry_backoff_ms(node: &Node, attempt: u32) -> i64 {
         .unwrap_or_else(|| 100 * 2_i64.pow(attempt.saturating_sub(1)))
 }
 
-/// The longest a retry waits because a provider asked it to.
+/// The longest a retry waits because a provider asked it to. A provider
+/// that asks for longer is not called again by this step.
 pub const MAX_PROVIDER_WAIT_MS: i64 = 300_000;
 
-/// How long before a failed step is tried again: the node's own wait, or
-/// what the provider asked for when that is longer, five minutes at most.
-/// A provider cannot shorten the wait a node was given.
-pub fn retry_wait_ms(node: &Node, attempt: u32, cause: crate::ports::Failure) -> i64 {
-    let own = retry_backoff_ms(node, attempt);
-    match cause {
-        crate::ports::Failure::Throttled(seconds) => {
-            own.max((i64::from(seconds) * 1_000).min(MAX_PROVIDER_WAIT_MS))
-        }
-        _ => own,
-    }
+/// What becomes of a failed step that has attempts left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryPlan {
+    /// Tried again this many milliseconds on.
+    After(i64),
+    /// The provider asked for longer than a step waits: not tried again.
+    AskedTooLong,
+    /// The wait ends when the run's time has: not tried again.
+    PastRunTime,
 }
 
-/// What a step's failure says for `cause`, before any reason.
+/// What a failed step with attempts left does next. It waits the node's own
+/// delay, or what the provider asked for when that is longer: a provider
+/// cannot shorten the wait a node was given, and its wait is never cut
+/// short. A step that cannot wait that long is not tried again: the provider
+/// asked for more than `MAX_PROVIDER_WAIT_MS`, or the run has `left_ms`
+/// before its time ceiling and the wait does not end before it.
+pub fn retry_plan(
+    node: &Node,
+    attempt: u32,
+    cause: crate::ports::Failure,
+    left_ms: Option<i64>,
+) -> RetryPlan {
+    let own = retry_backoff_ms(node, attempt);
+    let asked = match cause {
+        crate::ports::Failure::Throttled(seconds) if seconds > 0 => i64::from(seconds) * 1_000,
+        _ => return RetryPlan::After(own),
+    };
+    if asked > MAX_PROVIDER_WAIT_MS {
+        return RetryPlan::AskedTooLong;
+    }
+    let wait = own.max(asked);
+    if left_ms.is_some_and(|left| wait >= left) {
+        return RetryPlan::PastRunTime;
+    }
+    RetryPlan::After(wait)
+}
+
+/// What a step's failure says for `cause`, before any reason: the code, and
+/// the wait a provider asked for, as it was received.
 pub fn failure_label(cause: crate::ports::Failure) -> String {
     match cause {
-        crate::ports::Failure::Throttled(seconds) => format!(
+        crate::ports::Failure::Throttled(seconds) if seconds > 0 => format!(
             "{}: the provider asked for {seconds} s before another call",
             cause.code()
         ),
         _ => cause.code().to_owned(),
+    }
+}
+
+/// `failure_label`, and beside the wait a provider asked for, what was done
+/// about it: the wait the step was given, or why it is not tried again.
+/// `plan` is `None` for a step that had no attempt left.
+pub fn planned_label(cause: crate::ports::Failure, plan: Option<RetryPlan>) -> String {
+    let label = failure_label(cause);
+    if !matches!(cause, crate::ports::Failure::Throttled(seconds) if seconds > 0) {
+        return label;
+    }
+    match plan {
+        Some(RetryPlan::After(wait)) => {
+            format!(
+                "{label}; scheduled {} s after this one",
+                (wait + 999) / 1_000
+            )
+        }
+        Some(RetryPlan::AskedTooLong) => format!(
+            "{label}, longer than the {} s a step waits; not tried again",
+            MAX_PROVIDER_WAIT_MS / 1_000
+        ),
+        Some(RetryPlan::PastRunTime) => {
+            format!("{label}, and the run's time ends before that; not tried again")
+        }
+        None => label,
     }
 }
 
@@ -1232,32 +1285,160 @@ mod provider_wait_tests {
     #[test]
     fn a_step_waits_what_the_provider_asked_or_its_own_delay_whichever_is_longer() {
         let plain = node(None);
+        let wait = |node: &Node, attempt, cause| retry_plan(node, attempt, cause, None);
         // The node's own delays: 100 ms, then 200 ms.
-        assert_eq!(retry_wait_ms(&plain, 1, Failure::Transient), 100);
-        assert_eq!(retry_wait_ms(&plain, 2, Failure::Transient), 200);
-        assert_eq!(retry_wait_ms(&plain, 1, Failure::InvalidOutput), 100);
-        assert_eq!(retry_wait_ms(&plain, 1, Failure::Throttled(9)), 9_000);
-        assert_eq!(retry_wait_ms(&plain, 2, Failure::Throttled(1)), 1_000);
+        assert_eq!(wait(&plain, 1, Failure::Transient), RetryPlan::After(100));
+        assert_eq!(wait(&plain, 2, Failure::Transient), RetryPlan::After(200));
+        assert_eq!(
+            wait(&plain, 1, Failure::InvalidOutput),
+            RetryPlan::After(100)
+        );
+        assert_eq!(
+            wait(&plain, 1, Failure::Throttled(9)),
+            RetryPlan::After(9_000)
+        );
+        assert_eq!(
+            wait(&plain, 2, Failure::Throttled(1)),
+            RetryPlan::After(1_000)
+        );
         // Nothing asked: the node's own delay, not none.
-        assert_eq!(retry_wait_ms(&plain, 2, Failure::Throttled(0)), 200);
+        assert_eq!(
+            wait(&plain, 2, Failure::Throttled(0)),
+            RetryPlan::After(200)
+        );
 
         // A provider cannot shorten the delay a node was given.
         let slow = node(Some(json!({"max_retries": 2, "backoff_ms": 5_000})));
-        assert_eq!(retry_wait_ms(&slow, 1, Failure::Throttled(2)), 5_000);
-        assert_eq!(retry_wait_ms(&slow, 1, Failure::Throttled(5)), 5_000);
-        assert_eq!(retry_wait_ms(&slow, 1, Failure::Throttled(6)), 6_000);
+        assert_eq!(
+            wait(&slow, 1, Failure::Throttled(2)),
+            RetryPlan::After(5_000)
+        );
+        assert_eq!(
+            wait(&slow, 1, Failure::Throttled(5)),
+            RetryPlan::After(5_000)
+        );
+        assert_eq!(
+            wait(&slow, 1, Failure::Throttled(6)),
+            RetryPlan::After(6_000)
+        );
     }
 
     #[test]
-    fn no_provider_makes_a_step_wait_longer_than_five_minutes() {
+    fn a_wait_asked_is_kept_whole_or_the_step_is_not_tried_again() {
         let plain = node(None);
         assert_eq!(MAX_PROVIDER_WAIT_MS, 300_000);
-        assert_eq!(retry_wait_ms(&plain, 1, Failure::Throttled(300)), 300_000);
-        assert_eq!(retry_wait_ms(&plain, 1, Failure::Throttled(301)), 300_000);
+        // Five minutes is waited for, to the millisecond.
         assert_eq!(
-            retry_wait_ms(&plain, 1, Failure::Throttled(u32::MAX)),
-            300_000
+            retry_plan(&plain, 1, Failure::Throttled(299), None),
+            RetryPlan::After(299_000)
         );
+        assert_eq!(
+            retry_plan(&plain, 1, Failure::Throttled(300), None),
+            RetryPlan::After(300_000)
+        );
+        // One second more is never cut down to five minutes: no retry at all.
+        for asked in [301, 900, 3_600, 86_400, u32::MAX] {
+            assert_eq!(
+                retry_plan(&plain, 1, Failure::Throttled(asked), None),
+                RetryPlan::AskedTooLong,
+                "{asked}"
+            );
+            // Whatever the run has left, and whatever the node's own delay.
+            assert_eq!(
+                retry_plan(&plain, 2, Failure::Throttled(asked), Some(1)),
+                RetryPlan::AskedTooLong
+            );
+        }
+        let slow = node(Some(json!({"max_retries": 2, "backoff_ms": 5_000})));
+        assert_eq!(
+            retry_plan(&slow, 1, Failure::Throttled(301), None),
+            RetryPlan::AskedTooLong
+        );
+    }
+
+    #[test]
+    fn a_wait_that_does_not_end_before_the_runs_time_is_not_begun() {
+        let plain = node(None);
+        let asked = Failure::Throttled(30);
+        // The run would be over at the very millisecond the step is due.
+        assert_eq!(
+            retry_plan(&plain, 1, asked, Some(30_001)),
+            RetryPlan::After(30_000)
+        );
+        assert_eq!(
+            retry_plan(&plain, 1, asked, Some(30_000)),
+            RetryPlan::PastRunTime
+        );
+        assert_eq!(
+            retry_plan(&plain, 1, asked, Some(2_000)),
+            RetryPlan::PastRunTime
+        );
+        // A run already past its time has nothing left.
+        assert_eq!(
+            retry_plan(&plain, 1, asked, Some(0)),
+            RetryPlan::PastRunTime
+        );
+        assert_eq!(
+            retry_plan(&plain, 1, asked, Some(-5)),
+            RetryPlan::PastRunTime
+        );
+        // The node's own longer delay is the wait that has to fit.
+        let slow = node(Some(json!({"max_retries": 2, "backoff_ms": 5_000})));
+        assert_eq!(
+            retry_plan(&slow, 1, Failure::Throttled(2), Some(4_000)),
+            RetryPlan::PastRunTime
+        );
+        assert_eq!(
+            retry_plan(&slow, 1, Failure::Throttled(2), Some(5_001)),
+            RetryPlan::After(5_000)
+        );
+        // A failure that names no wait is tried again as before: the run's
+        // time ends it, not this.
+        assert_eq!(
+            retry_plan(&plain, 1, Failure::Transient, Some(1)),
+            RetryPlan::After(100)
+        );
+        assert_eq!(
+            retry_plan(&plain, 1, Failure::Throttled(0), Some(1)),
+            RetryPlan::After(100)
+        );
+    }
+
+    #[test]
+    fn the_failure_says_what_was_asked_and_what_was_done_about_it() {
+        let asked = "transient: the provider asked for 7 s before another call";
+        let cause = Failure::Throttled(7);
+        assert_eq!(failure_label(cause), asked);
+        // Received and scheduled, side by side.
+        assert_eq!(
+            planned_label(cause, Some(RetryPlan::After(7_000))),
+            format!("{asked}; scheduled 7 s after this one")
+        );
+        assert_eq!(
+            planned_label(cause, Some(RetryPlan::After(12_500))),
+            format!("{asked}; scheduled 13 s after this one")
+        );
+        assert_eq!(
+            planned_label(Failure::Throttled(900), Some(RetryPlan::AskedTooLong)),
+            "transient: the provider asked for 900 s before another call, \
+             longer than the 300 s a step waits; not tried again"
+        );
+        assert_eq!(
+            planned_label(cause, Some(RetryPlan::PastRunTime)),
+            format!("{asked}, and the run's time ends before that; not tried again")
+        );
+        // No attempt left: only what was asked.
+        assert_eq!(planned_label(cause, None), asked);
+        // Nothing asked: nothing said about a wait.
+        assert_eq!(failure_label(Failure::Throttled(0)), "transient");
+        for plan in [None, Some(RetryPlan::After(100))] {
+            assert_eq!(planned_label(Failure::Transient, plan), "transient");
+            assert_eq!(planned_label(Failure::Throttled(0), plan), "transient");
+            assert_eq!(
+                planned_label(Failure::InvalidOutput, plan),
+                "invalid_output"
+            );
+        }
     }
 
     #[test]

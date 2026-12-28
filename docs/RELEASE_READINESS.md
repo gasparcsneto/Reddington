@@ -435,6 +435,18 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Five minutes at most, in whole seconds rounded up, and it does not add
   attempts: a provider that asks three times for five minutes ends the
   step after ten minutes of waiting. The limit is not a setting.
+- A provider that asks for more than five minutes, or for longer than
+  the run's `limits.max_seconds` leaves, is not waited for and not called
+  again: the step fails at once. Nothing starts it again when the
+  provider's time has passed; a person can, from the dead-letter queue,
+  and a schedule or an `on_error` path can be built for it. A wait is
+  not carried over to a later run or to another step.
+- The time a run has left is counted from `limits.max_seconds` and the
+  instance's ceiling only. A run with no time ceiling waits up to the
+  five minutes, three or more times over.
+- That a step asked to wait 300 s is given to no worker before then is
+  shown with a clock under test (`tests/durable.rs`), not by waiting
+  five minutes against the stand-in provider.
 - A step that waits holds no worker, but its run counts as open, and as
   running against `limits.max_seconds`.
 - The time shown as **Next try** in the run's event list is written when
@@ -1458,3 +1470,7 @@ Phase 156-R: graph agent and compare runtime templates use only their executing 
 Phase 157-R: actual data-table claims render record templates and filters using the executing run rather than historical node outputs. Editor test routes preserve their previous behavior; existing table rows are unchanged.
 
 Phase 158-R: claimed direct LLM nodes render configured prompts in the executing run only. Prompt-path and multimodal text stays literal instead of being interpolated as instructions. No rewrite of existing documents.
+
+Phase 159-R: implicit knowledge ingest content is data, not a template. Explicit configuration continues to render once; existing documents are unchanged. Plan-mode previews use the same distinction.
+
+Phase 160-R: the permission-mode smoke now uses a bounded elapsed-time wait rather than 40 tight requests; terminal states and timeout remain failures. This is a test reliability correction, not a change in the permission gate itself.

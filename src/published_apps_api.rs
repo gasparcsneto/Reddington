@@ -1066,6 +1066,12 @@ pub(crate) mod stream_fixture {
     use reddington::sqlite::SqliteStore;
     use std::sync::{Arc, Mutex};
 
+    /// The readers given up on are counted once for the whole program, and
+    /// its tests run side by side. A test that makes a stream give up on
+    /// its reader, or that says a reader was not counted, holds this for as
+    /// long as it runs, so that the count it reads is its own.
+    pub(crate) static STALLED_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     impl Frame {
         pub(crate) fn name(&self) -> Option<&'static str> {
             self.event
@@ -1218,6 +1224,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_reader_that_takes_nothing_is_waited_for_once_and_then_never_again() {
+        let _turn = STALLED_TURN.lock().await;
         let stalled = ops_guard::counted(Counter::StreamsStalled);
         let (mut outlet, body) = Outlet::open(Duration::from_millis(200));
         let begun = Instant::now();
@@ -1247,6 +1254,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn the_wait_for_a_slow_reader_is_spent_not_renewed() {
+        let _turn = STALLED_TURN.lock().await;
         let (mut outlet, mut body) = Outlet::open(Duration::from_millis(1_000));
         for _ in 0..QUEUED_FRAMES {
             assert!(send(&mut outlet).await);
@@ -1274,6 +1282,8 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_caller_who_hung_up_is_not_waited_for() {
+        let _turn = STALLED_TURN.lock().await;
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
         let (mut outlet, body) = Outlet::open(Duration::from_secs(60));
         assert!(outlet.is_open());
         drop(body);
@@ -1281,6 +1291,34 @@ mod stream_tests {
         let begun = Instant::now();
         assert!(!send(&mut outlet).await);
         assert!(begun.elapsed() < Duration::from_millis(100));
+        // Leaving is not being given up on: nothing is counted.
+        assert_eq!(ops_guard::counted(Counter::StreamsStalled), stalled);
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_hangs_up_while_waited_for_is_let_go_and_not_counted() {
+        let _turn = STALLED_TURN.lock().await;
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        // A wait far longer than this test: what ends it is the leaving.
+        let (mut outlet, body) = Outlet::open(Duration::from_secs(600));
+        for _ in 0..QUEUED_FRAMES {
+            assert!(send(&mut outlet).await);
+        }
+        // The queue is full: the next event waits for the reader.
+        let waiting = tokio::spawn(async move {
+            let begun = Instant::now();
+            (outlet.send(frame()).await, begun.elapsed())
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished());
+        drop(body);
+        let (taken, waited) = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the writer was let go when its reader left")
+            .unwrap();
+        assert!(!taken);
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
+        assert_eq!(ops_guard::counted(Counter::StreamsStalled), stalled);
     }
 
     fn app(store: &Store, slug: &str) -> PublishedApp {
@@ -1329,6 +1367,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_published_call_is_counted_while_its_caller_stays_and_reads_nothing() {
+        let _turn = STALLED_TURN.lock().await;
         let store = store();
         let app = app(&store, "stall-app");
         skip_to(&store, "stall-app", 11);
@@ -1368,6 +1407,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_published_caller_who_reads_gets_the_whole_answer_and_is_counted_once() {
+        let _turn = STALLED_TURN.lock().await;
         let store = store();
         let app = app(&store, "read-app");
         skip_to(&store, "read-app", 12);
