@@ -748,3 +748,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 135: resolve cache-specific trigger aliases in one interpolation pass, preventing trigger data from being parsed as an expression. No schema/database change.
 
 - Phase 136: reject credential-shaped cache fallback values and lookup keys; refuse contaminated cache hits and mask matching historical cache responses without silently deleting rows. No schema/database change.
+
+- Phase 137: allow an editor to explicitly send one prompt to selected existing ACP children, with independently admitted background turns and per-child receipts. Preserve each child's permission mode and budget. No schema/database change.

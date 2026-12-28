@@ -424,15 +424,50 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         try {
           const result = await request(`/api/chat/sessions/${session.id}/harness/children`, undefined, 'GET')
           list.replaceChildren()
+          const selected = new Set()
+          const send = document.createElement('button')
+          send.type = 'button'
+          send.textContent = 'Send to selected children'
+          send.disabled = true
+          send.onclick = async () => {
+            const content = window.prompt('Prompt for the selected children')
+            if (!content?.trim() || !selected.size) return
+            if (!window.confirm(`Start ${selected.size} separate background turns using their configured providers?`)) return
+            send.disabled = true
+            try {
+              const receipt = await request(`/api/chat/sessions/${session.id}/harness/children/send`, {
+                child_ids: [...selected], content
+              }, 'POST')
+              const started = (receipt.children ?? []).filter(item => item.state === 'started').length
+              const refused = (receipt.children ?? []).length - started
+              message(`Started ${started}; not admitted ${refused}. Open each child for its result.`, !!refused)
+              await refresh()
+            } catch (error) {
+              message(error.message, true)
+            } finally {
+              send.disabled = !selected.size
+            }
+          }
           for (const item of result.children ?? []) {
             const target = document.createElement('button')
             target.type = 'button'
             const status = item.running ? 'running' : (item.last_turn_state ?? 'not started')
             target.textContent = `${item.title} · ${status}`
             target.onclick = () => selectThread(item.id).catch(error => message(error.message, true))
-            list.append(target)
+            const label = document.createElement('label')
+            const choice = document.createElement('input')
+            choice.type = 'checkbox'
+            choice.disabled = item.running
+            choice.onchange = () => {
+              if (choice.checked) selected.add(item.id)
+              else selected.delete(item.id)
+              send.disabled = !selected.size
+            }
+            label.append(choice, document.createTextNode(`Select ${item.title}`))
+            list.append(target, label)
           }
           if (!list.childElementCount) list.textContent = 'No child threads'
+          else list.append(send)
           list.hidden = false
           children.setAttribute('aria-expanded', 'true')
         } catch (error) {
