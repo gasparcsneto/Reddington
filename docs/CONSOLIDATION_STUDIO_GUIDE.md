@@ -3106,3 +3106,7 @@ The deterministic `divided_by` expression now refuses the signed 64-bit minimum 
 ### Phase 186-R — Restore private profile panels after the Studio redesign
 
 The redesign hid the old inspector even when a profile principal signed in. Profile login now places the existing goals, Kanban, routines and local-agent panels into a private, scrollable section with the signed-in profile name. The workflow header, rail, canvas and global workflow keyboard shortcuts do not operate in that role; sign-out remains available. Owner/editor/viewer Studio layout is unchanged. Existing profile APIs and the live scope checks are unchanged. A Rust scope regression and browser smoke at desktop/mobile widths exercise login, access to the existing panels, a goal mutation, profile switching and workflow-control exclusion. This does not implement agent-driven goals or a new authorization scheme.
+
+### Phase 187-R — Authenticated owner legacy panels
+
+The existing Skills and Tools / MCP tabs in Explorer display the legacy saved-revision skill administration, enabled effect approval, and configured pinned MCP catalog and pure fixture panels for an authenticated Studio owner. Editor and viewer logins skip the old owner-only schedule, webhook, MCP and skill administration initialization. The server's route authorization and fixture limits are unchanged; no new top-level control. With sign-in off, the authenticated legacy controls remain unavailable. A real-browser smoke uses local pinned fixtures and tests owner versus editor/viewer/profile scope.
