@@ -383,11 +383,12 @@ pub fn resolve_token(raw: &str, vars: &BTreeMap<String, String>, input: &Payload
 }
 
 fn lookup_node_token<'a>(input: &'a Payload, path: &str) -> Option<&'a Value> {
-    if let Some(nodes) = input.get("$node").and_then(Value::as_object)
-        && let Some(value) = lookup_object_path(nodes, path)
-    {
-        return Some(value);
+    if let Some(nodes) = input.get("$node").and_then(Value::as_object) {
+        // Once a real node scope is present, an absent node/field cannot
+        // be supplied by a same-named field in the incoming payload.
+        return lookup_object_path(nodes, path);
     }
+    // Standalone callers without a node scope retain their historical lookup.
     payload_lookup(input, path)
 }
 
@@ -821,6 +822,41 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mapped, "Hello mapper / Hello mapper / ");
+    }
+
+    #[test]
+    fn scoped_node_tokens_do_not_fall_back_to_payload_fields() {
+        let mut input = json!({
+            "prior": {"marker": "payload"},
+            "later": {"marker": "spoof"},
+            "$node": {"prior": {"marker": "actual"}}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let vars = BTreeMap::new();
+        assert_eq!(
+            interpolate("{{$node.prior.marker}}", &vars, &input).unwrap(),
+            "actual"
+        );
+        assert_eq!(
+            interpolate("{{$node.later.marker}}", &vars, &input).unwrap(),
+            "{{$node.later.marker}}"
+        );
+        assert_eq!(
+            interpolate("{{$node.later.marker | default: 'absent'}}", &vars, &input).unwrap(),
+            "absent"
+        );
+        assert!(!token_is_resolved("$node.later.marker", &vars, &input));
+        assert_eq!(
+            interpolate("{{input.later.marker}}", &vars, &input).unwrap(),
+            "spoof"
+        );
+        input.remove("$node");
+        assert_eq!(
+            interpolate("{{$node.later.marker}}", &vars, &input).unwrap(),
+            "spoof"
+        );
     }
 
     #[test]
