@@ -253,9 +253,9 @@ async fn admit_user_message(
         if let Some((parent_id, authority)) = child_parent.as_ref() {
             use reddington::access_roles::StudioRole;
             if !authority.active()
-                || !authority
+                || authority
                     .studio_role()
-                    .is_some_and(|role| role >= StudioRole::Editor)
+                    .is_none_or(|role| role < StudioRole::Editor)
             {
                 return Err(Error::Forbidden);
             }
@@ -889,9 +889,9 @@ pub(crate) async fn launch_child(
 ) -> ApiResult<String> {
     use reddington::access_roles::StudioRole;
     if !access.active()
-        || !access
+        || access
             .studio_role()
-            .is_some_and(|role| role >= StudioRole::Editor)
+            .is_none_or(|role| role < StudioRole::Editor)
     {
         return Err(Error::Forbidden.into());
     }

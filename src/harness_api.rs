@@ -806,9 +806,9 @@ async fn send_children(
     use reddington::access_roles::StudioRole;
     operator(&access, &identity)?;
     if !access.active()
-        || !access
+        || access
             .studio_role()
-            .is_some_and(|role| role >= StudioRole::Editor)
+            .is_none_or(|role| role < StudioRole::Editor)
     {
         return Err(Error::Forbidden.into());
     }
