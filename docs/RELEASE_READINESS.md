@@ -1101,3 +1101,7 @@ Phase 134: one unambiguous literal file patch is available through the native ag
 Phase 135: cache template trigger aliases resolve in the common single-pass renderer; trigger data is not re-evaluated as an expression. The existing `get` and `get_or_pass` miss behavior remains compatible and equivalent. Historical cache rows are unchanged.
 
 Phase 136: new cache writes check the final serialized value including fallback input; cache reads refuse credential-shaped values and resolved keys, and list/delete responses mask matching historical values, keys and key hashes. Stored historical rows are not automatically removed; the operator can delete them. Other stores and raw run inputs remain out of scope.
+
+Phase 137: explicit operator-selected fan-out to up to eight existing ACP child threads. Each admission is independently reported; no agent-driven spawning, task decomposition, parent notification or cross-thread context sharing. Only the fake ACP harness is exercised; no real account, no automatic paid service, and existing graph ACP prohibitions remain in place.
+
+Phase 138: file listing bounds enumeration at 1,000 entries and response at 200 accessible entries, excluding paths denied by scope or dedicated UID ownership. File reading enforces the byte bound on the opened file. Concurrent filesystem replacement remains outside this guarantee; truncated listings are partial inventories.

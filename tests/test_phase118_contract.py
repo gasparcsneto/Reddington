@@ -16,7 +16,7 @@ class Phase118Contract(unittest.TestCase):
         chat = (ROOT / "src/studio_chat_api.rs").read_text()
         self.assertIn("queue::pending(&id)", chat)
         self.assertIn("queue::validate(&id, claim", chat)
-        self.assertIn("admit_user_message(store.clone(), &id, draft, true, Some(claim))", chat)
+        self.assertRegex(chat, r"admit_user_message\(\s*store\.clone\(\),\s*&id,\s*draft,\s*true,\s*Some\(claim\),\s*None\s*,?\s*\)")
         self.assertIn("drop(start_admitted(store, id, admitted, access))", chat)
         harness = (ROOT / "src/harness_api.rs").read_text()
         self.assertIn("running(key) || queue::pending(key)", harness)

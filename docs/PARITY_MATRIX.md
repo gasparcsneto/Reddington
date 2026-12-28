@@ -186,7 +186,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Interrupt a turn | Has | `src/token_streams.rs` | Stream cancel and run cancel stop the model call |
 | Idle sleep, wake and crash recovery of agent processes | Partial | `src/queue_workers.rs` | Steps of dead workers are reclaimed; no long-lived agent process to resume |
 | Compact, rewind, fork | Partial | `src/studio_chat.rs`, `src/harness_compaction.rs`, `src/harness_api.rs` | Fork from a message; Phase 122: reviewed thread summary, optionally drafted by an explicitly selected local model, anchors earlier messages and starts a fresh ACP session while keeping full transcript and sandbox; no native in-place compaction, automatic compaction or rewind |
-| Child threads started by an agent, parent notified | Partial | `src/studio_chat.rs`, `src/harness_api.rs`, `web/cloudroom-chat.js`, `src/workflow_crew.rs` | People can create bounded independent ACP child threads and inspect their status on demand; no agent spawn or parent notification |
+| Child threads started by an agent, parent notified | Partial | `src/studio_chat.rs`, `src/harness_api.rs`, `web/cloudroom-chat.js`, `src/workflow_crew.rs` | People can create bounded independent ACP children, inspect their status on demand, and explicitly send one prompt to 1–8 selected children with independent admission receipts (Phase 137); no agent spawn or parent notification |
 | Side chat on a copy of the conversation | Has | `src/side_chat.rs` | |
 | Attachments (files to 100 MiB, chunked) | Partial | `src/workspace_files.rs` | 10 MB per file, single upload |
 | Model, reasoning effort and speed tier per session | Partial | `src/studio_chat.rs` | Provider and model per thread; no effort or tier (searched `reasoning`) |
@@ -238,7 +238,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | sites and the hosting skill (published static sites) | Missing | — | |
 | storage skill (private files to 5 GB) | Partial | `src/workspace_files.rs` | Local File Vault, 10 MB per file |
 | snippets | Partial | `src/prompt_library.rs` | Prompt templates with variables; no inline expansion |
-| swarm | Partial | `src/workflow_crew.rs` | Fixed crew members; no dynamic split of a task |
+| swarm | Partial | `src/workflow_crew.rs`, `src/harness_api.rs`, `web/cloudroom-chat.js` | Fixed crew members; explicit operator dispatch to existing independent ACP children (Phase 137); no automatic task split or coordination |
 | tasks | Partial | `src/profile_kanban.rs` | Per-profile board with cards and dependencies, moved by hand; no delegation |
 | workflows (durable multi-agent workflows) | Has | `src/workflow_nodes.rs`, `src/sqlite.rs` | As a visual graph, not JavaScript |
 | streamer-mode, time-in-cloudroom, wallpaper | Not planned | — | Cosmetic |
@@ -290,7 +290,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | --- | --- | --- | --- |
 | Toolsets and presets | Partial | `src/agent_tools.rs` | `allowed_tools` per node or profile; no named sets |
 | Terminal, background processes, remote backends | Partial | `src/agent_tools.rs` | `shell_run`: foreground, local, 1–60 s, off by default |
-| File tools and LSP diagnostics | Partial | `src/agent_tools.rs` | list, read, write; Phase 131 rejects resolved symbolic aliases into the private session directory; Phase 132 checks ownership and multiply linked files along lexical and resolved sandbox paths (`src/sandbox.rs`); Phase 133 adds `fs_search` for one bounded text file (line numbers only); Phase 134 adds `fs_patch` for one exact literal replacement with a unique occurrence; no unified diff, recursive search or diagnostics |
+| File tools and LSP diagnostics | Partial | `src/agent_tools.rs` | list, read, write; Phase 131 rejects resolved symbolic aliases into the private session directory; Phase 132 checks ownership and multiply linked files along lexical and resolved sandbox paths (`src/sandbox.rs`); Phase 133 adds `fs_search` for one bounded text file (line numbers only); Phase 134 adds `fs_patch` for one exact literal replacement with a unique occurrence; Phase 138 bounds and scopes listing and reading; no unified diff, recursive search or diagnostics |
 | Web extract | Has | `src/workflow_web_extract.rs` | Also the agent tool `web_fetch`; Phase 90 removes hidden inline HTML and pinned model replies from both research templates |
 | Web search and its backends, `x_search`, browser tools, credential vault, computer use | Missing | — | Searched `web_search`, `browser`, `computer_use` |
 | Vision and video analysis | Partial | `src/workflow_media.rs` | Images with recognized MIME-matching raster headers reach multimodal model paths; no full decoder, no real provider capability check, no agent tool, no video |
@@ -367,7 +367,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Command approval and per-tool rules | Partial | `src/permission.rs`, `src/approvals_inbox.rs` | Approval per node; tools inside an agent loop are not approved one by one |
 | Approval scope and hardline blocklist | Missing | — | Searched `rm -rf`, `allowlist` |
 | YOLO mode | Has | `src/permission.rs` | `full_access` |
-| File-write safety, secrets kept from child processes, redaction, SSRF guard | Has | `src/agent_tools.rs`, `src/workflow_mcp_tool.rs`, `src/workflow_http.rs`, `integrations/net_guard.py` | The SSRF guard covers the `http` and `web_extract` tools. An MCP server over HTTP is reached at the address its owner configured, private or not. No website blocklist |
+| File-write safety, secrets kept from child processes, redaction, SSRF guard | Has | `src/agent_tools.rs`, `src/workflow_mcp_tool.rs`, `src/workflow_http.rs`, `integrations/net_guard.py` | The SSRF guard covers the `http` and `web_extract` tools. An MCP server over HTTP is reached at the address its owner configured, private or not. Phase 138 bounds directory inspection and hides inaccessible entries; file reads enforce their actual byte bound. No website blocklist |
 | Docker hardening and egress proxy | Missing | — | `Dockerfile` sets no user, capability or resource limits |
 | Content and supply-chain scanning | Missing | — | |
 | Managed scope | Partial | `src/ops_guard.rs` | Instance ceilings a workflow cannot raise; nothing else is pinned |
@@ -411,8 +411,8 @@ Sizes: S = days, M = one phase, L = several phases.
 3. Webhook and schedule options (n8n, Hermes) — done. One-shot times `at:` on triggers and routines (Phase 157), files on a webhook, as a form or as the body, into the File Vault (Phase 156), a test URL that listens for one call (Phase 153), response modes (Phase 60), cron lists and ranges (Phase 61), Basic/JWT, CORS preflight, IP list and raw body (Phase 76), schedule time zone, names and shortcuts (Phase 78)
 4. Editor ergonomics: selection of several nodes, run up to a node, tags and folders, convert to sub-workflow (n8n) — M. Done: deactivate, duplicate, copy/paste of one node (Phase 77), run up to node (Phase 82), multi-select and group movement (Phase 94)
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M. Phase 111: incomplete tool loops fail honestly, bounded follow-up and no automatic re-execution after a loop stop. Phase 112: bounded attempt-local todo list/write. ACP threads: reviewed context compaction (Phase 122), queued prompt configuration fencing (Phase 123), inert crash recovery drafts (Phase 124), cumulative protocol time reservations (Phase 125). Remaining: native context steering, token/cost limits, real harness qualification.
-6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M. Phase 127: people can create empty independent ACP children and read status on demand; agent-driven creation, automatic parent notification and dynamic dispatch are not implemented.
-7. Agent tools: patch and search files, background processes, clarify, cron, session search, command blocklist (Hermes, Cloudroom) — M
+6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M. Phases 127 and 137: people can create independent ACP children, read status and explicitly dispatch one prompt to selected children; agent-driven creation, automatic parent notification and dynamic task decomposition are not implemented.
+7. Agent tools: file search and exact literal patch (Phases 133–134), bounded and scoped listing/read (Phase 138); remaining background processes, clarify, cron, session search, command blocklist (Hermes, Cloudroom) — M
 8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phase 110: portable two-field SKILL.md import/export; left: richer metadata, resource files, bundled skills and curator
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M. Done: published workflows as tools at `/mcp` and `/mcp/{slug}` (Phase 150). Left: agents as tools, a stream with progress, OAuth for clients
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M
