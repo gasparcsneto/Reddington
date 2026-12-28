@@ -233,6 +233,7 @@ jobs:
           python3 tests/studio_phase128_conditional_expressions_smoke.py
           python3 tests/studio_phase129_expression_secret_fence_smoke.py
           python3 tests/studio_phase130_expression_revision_fence_smoke.py
+          python3 tests/studio_phase167_provider_key_revision_fence_smoke.py
           python3 tests/studio_phase131_session_alias_smoke.py
           python3 tests/studio_phase133_file_search_smoke.py
           python3 tests/studio_phase134_literal_patch_smoke.py
