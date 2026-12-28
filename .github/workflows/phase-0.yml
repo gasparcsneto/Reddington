@@ -343,6 +343,8 @@ jobs:
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase176_bounded_content_search_smoke.py
       - name: Run a harness in a chat thread's sandbox and attack from inside, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase56_harness_chat_smoke.py --require-root
+      - name: Refuse unconfirmed ACP chat cleanup, as root
+        run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase209_harness_cleanup_confirmation_smoke.py
       - name: Prepare isolated Git projects for ACP threads, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase113_git_threads_smoke.py
       - name: Validate isolated workflow cancellation
