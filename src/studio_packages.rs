@@ -312,7 +312,9 @@ fn validate_provider_requirements(package: &Value) -> Result<()> {
             .iter()
             .any(|id| !declared.contains(id.as_str()))
         {
-            return Err(invalid("workflow provider reference missing from requirements"));
+            return Err(invalid(
+                "workflow provider reference missing from requirements",
+            ));
         }
     }
     Ok(())
