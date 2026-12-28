@@ -83,6 +83,14 @@ def active_suite(base, tokens, operator, document):
     assert not any(event["kind"] == "step.mcp_reserved"
                    for event in call(base, f"/api/runs/{replay}/events", token=operator))
 
+    # Several runs at once take the same supervised way as one: the operator's sign-in replays.
+    many = call(base, "/api/runs/replay", token=operator, method="POST", payload={"run_ids": [replay, 987654]})
+    assert [item["run_id"] for item in many["replayed"]] == [replay], many
+    assert [(item["run_id"], item["error"]) for item in many["refused"]] == [(987654, "not_found")], many
+    again = many["replayed"][0]["new_run_id"]
+    proposal_route(base, operator, again)  # it stops at the same approval checkpoint
+    call(base, f"/api/runs/{again}/cancel", token=operator, method="POST", payload={})
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

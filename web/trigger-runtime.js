@@ -92,6 +92,8 @@ export function triggerRuntime({
   onCompareToggle,
 }) {
   const PAGE = 40
+  // The most runs one call replays; the server refuses more.
+  const REPLAY_AT_ONCE = 50
   const state = {
     triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null,
     // The other filters of the run history, and whether older runs than those shown may exist.
@@ -401,6 +403,31 @@ export function triggerRuntime({
     }
     const older = byId('history-older')
     if (older) older.hidden = !state.older
+    const again = byId('replay-failed-runs')
+    if (again) {
+      const failed = failedShown().length
+      again.disabled = failed === 0
+      again.textContent = failed ? `Replay failed runs shown (${failed})` : 'Replay failed runs shown'
+    }
+  }
+
+  // The runs in the list that failed (not the ones a person cancelled), oldest first.
+  function failedShown() {
+    return state.history.filter(item => item.state === 'dead_letter').map(item => item.run_id).sort((a, b) => a - b)
+  }
+
+  // Replays each failed run in the list as its own new run, and says which could not be.
+  async function replayFailed() {
+    const runs = failedShown().slice(0, REPLAY_AT_ONCE)
+    if (!runs.length) return
+    const more = failedShown().length - runs.length
+    const asked = `Replay ${runs.length} failed run${runs.length === 1 ? '' : 's'}${more > 0 ? ` (the oldest; ${more} more are left)` : ''}? `
+      + 'Each starts a new run with the same input and revision, and its steps can have side effects again.'
+    if (!window.confirm(asked)) return
+    const result = await request('/api/runs/replay', { run_ids: runs })
+    const refused = result.refused.map(item => `#${item.run_id}: ${item.message}`)
+    await refresh()
+    message?.(`${result.replayed.length} replayed${refused.length ? `; ${refused.length} not replayed — ${refused.join('; ')}` : ''}.`, refused.length > 0 && result.replayed.length === 0)
   }
 
   async function open() {
@@ -487,6 +514,7 @@ export function triggerRuntime({
       runUi(() => refresh())
     })
     byId('history-older')?.addEventListener('click', () => runUi(() => loadOlder()))
+    byId('replay-failed-runs')?.addEventListener('click', () => runUi(() => replayFailed()))
   }
 
   bind()

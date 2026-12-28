@@ -640,6 +640,129 @@
         }
       }
     },
+    "/api/runs/replay": {
+      "post": {
+        "operationId": "replayRuns",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "Replay several runs",
+        "description": "Replays each named run as `replayRun` does, on its own: a new run with the same input and revision. A run that cannot be replayed is listed under `refused` with its reason and does not stop the others. Editor or owner.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "run_ids"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "run_ids": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "From 1 to 50 run numbers, each once."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What happened to each run, in the order asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "replayed",
+                    "refused"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "replayed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "run_id",
+                          "new_run_id",
+                          "revision"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "run_id": {
+                            "type": "integer",
+                            "description": "The run that was replayed."
+                          },
+                          "new_run_id": {
+                            "type": "integer",
+                            "description": "The run that was queued."
+                          },
+                          "revision": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "refused": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "run_id",
+                          "error",
+                          "message"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "run_id": {
+                            "type": "integer"
+                          },
+                          "error": {
+                            "type": "string",
+                            "description": "As the error of `replayRun`: `not_found`, `conflict`, `capacity`, `forbidden`."
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No run, more than 50, a run named twice, or not run numbers. Nothing was replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/runs/{id}/replay": {
       "post": {
         "operationId": "replayRun",

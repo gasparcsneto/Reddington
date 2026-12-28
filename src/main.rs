@@ -38,6 +38,7 @@ mod run_compare_api;
 mod run_limits_api;
 mod run_profile_api;
 mod run_timeline_api;
+mod runs_replay_api;
 mod sandbox_api;
 mod session_api;
 mod skill_registry_api;
@@ -120,9 +121,10 @@ impl From<Error> for ApiError {
     }
 }
 
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let (status, code, message) = match self.0 {
+impl ApiError {
+    /// The status, the name and the words an error is answered with.
+    fn described(self) -> (StatusCode, &'static str, String) {
+        match self.0 {
             Error::Invalid(detail) => (StatusCode::BAD_REQUEST, "invalid_input", detail),
             Error::Forbidden => (
                 StatusCode::FORBIDDEN,
@@ -150,7 +152,13 @@ impl IntoResponse for ApiError {
                 "storage",
                 "Local storage operation failed".into(),
             ),
-        };
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code, message) = self.described();
         (status, Json(json!({"error":code,"message":message}))).into_response()
     }
 }
@@ -1721,6 +1729,7 @@ fn app(
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
         .merge(workflow_wait_api::routes())
+        .merge(runs_replay_api::routes())
         .merge(workflow_code_api::routes())
         .merge(workflow_guardrail_api::routes())
         .merge(workflow_media_api::routes())

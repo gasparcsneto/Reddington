@@ -349,6 +349,23 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of replaying several runs at once (Phase 176)
+- Each replay is a new run that does what the first did, side effects
+  included: a message is sent again, a row is written again. The button in
+  the Studio asks once for the whole list, not once per run.
+- The call is not remembered. A caller that sends it again after a lost
+  answer replays the same runs a second time; there is no idempotency key
+  for it. The answer of a call that was taken lists each new run.
+- The runs are admitted one after another in one turn at the database, so
+  other writers wait for at most 50 admissions. A queue that fills up part
+  of the way refuses the rest with `capacity`; those are sent again later.
+- The button takes the failed runs the list shows (40 a page, more after
+  **Load older runs**), the oldest 50 of them. It does not reach runs the
+  list has not loaded, and there is no "replay everything this filter
+  matches". Runs a person cancelled are not counted as failed.
+- Runs are not deleted, one by one or in bulk: a run leaves the list only
+  through the keep times.
+
 ### Limits of a wait ended by a call (Phase 175)
 - The call is one of the Studio's own API: with members it takes an
   editor's or the owner's sign-in or API key. There is no address with a

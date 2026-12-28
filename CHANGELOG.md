@@ -169,6 +169,15 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### Several runs are replayed by one call (Phase 176)
+- `POST /api/runs/replay` with `{"run_ids": [12, 15, 19]}` replays each named run as `POST /api/runs/{id}/replay` does: a new run with the same input and the revision the run ran with. From 1 to 50 runs, each named once.
+- Each run is replayed on its own, in the order asked. The answer is 200 with two lists: `replayed` (`run_id`, `new_run_id`, `revision`) and `refused` (`run_id`, `error`, `message`). A run that is not there (`not_found`), is still open or past its keep time (`conflict`), or finds the queue full (`capacity`) is refused with the reason its own replay would give, and does not stop the others.
+- A call that is itself refused replays nothing: no run, more than 50, a run named twice, something that is not a run number, or a body that is not that JSON answer 400; a body over 16 KiB answers 413.
+- When the Studio has members, the call takes an editor's or the owner's sign-in or API key, like the replay of one run; with MCP supervision on it takes the operator's sign-in, as that replay does.
+- In the Studio, the run history drawer has **Replay failed runs shown**: it replays the failed runs in the list (not the cancelled ones), the oldest 50 at most, after asking once, and says which could not be replayed and why.
+- Nothing remembers a call: sent twice, it replays the runs twice. There is no deleting of runs, and no replay of every run a filter matches beyond those the list shows.
+- The route is in the API description (`replayRuns`). No workflow schema or SQLite change.
+
 ### A wait is ended before its time by a call (Phase 175)
 - `POST /api/runs/{id}/waits/{node_id}/resume` ends a `wait` step that is waiting: the run carries on now instead of when the wait's time comes. The step hands on what it was given and, beside it, `resumed`: `by` (`"call"`), `at_ms` and `body`, the JSON the call sent (any JSON up to 64 KiB, or nothing, which is kept as `null`). The steps that follow see it.
 - Only a wait that is waiting is ended, and only once: a step that is not a wait, a wait not yet reached, one whose time has come, one already ended by a call, and a wait of a run that is cancelled or over all answer 409 and change nothing. Of several calls at the same moment one is taken. An unknown run answers 404; a body that is not JSON answers 400 and the wait goes on waiting.
