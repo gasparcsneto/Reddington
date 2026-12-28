@@ -1069,3 +1069,5 @@ Phase 147: cache claims now use the executing run's expression scope instead of 
 Phase 148: runtime HTTP and web_extract preparation no longer reads outputs from the preview's fallback to other runs. Extraction settlement keeps its original prepared request. This is an expression-scope fix, not a new network or credential policy.
 
 Phase 149: router and crew runtime prompt templates use run-local expressions, without the editor preview's historical fallback. Crew trace uses the original prepared task. The separate agent and compare preparation paths still need review.
+
+Phase 156-R: graph agent and compare runtime templates use only their executing run; received text and pre-rendered comparison prompts are not scanned again as templates. Explicit previews retain their separate historical scope for configured templates. No previous data is rewritten.
