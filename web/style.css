@@ -574,6 +574,9 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .trigger-card span, .history-run-card span { font-size: .72rem; color: var(--muted); }
 .trigger-card code { font-size: .72rem; overflow-wrap: anywhere; }
 .history-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.history-more-filters { align-items: end; margin-top: 6px; }
+.history-more-filters label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.history-more-filters label.checkbox-row { flex-direction: row; align-items: center; }
 .status-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #efeae2; font-size: .72rem; }
 .status-pill[data-state="active"], .status-succeeded { background: #dcead8; color: #215c2e; }
 .status-pill[data-state="paused"], .status-failed { background: #f3d0c8; color: #8a2b1d; }
