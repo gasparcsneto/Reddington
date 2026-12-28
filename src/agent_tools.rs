@@ -414,23 +414,56 @@ fn text_arg<'a>(arguments: &'a Map<String, Value>, name: &str) -> Result<&'a str
 }
 
 pub fn fs_list(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    fs_list_scoped(root, arguments, |_| true)
+}
+
+/// Inspect a bounded number of directory entries. The worker also checks
+/// each entry against its dedicated-UID sandbox ownership policy.
+pub fn fs_list_scoped(
+    root: &Path,
+    arguments: &Map<String, Value>,
+    permitted: impl Fn(&Path) -> bool,
+) -> Result<Value> {
+    const MAX_SCAN: usize = 1000;
     let relative = arguments.get("path").and_then(Value::as_str).unwrap_or(".");
     let directory = resolve_path(root, relative)?;
     let mut entries = Vec::new();
     let listing = std::fs::read_dir(&directory)
         .map_err(|_| Error::Invalid("directory cannot be listed".into()))?;
-    for entry in listing.flatten() {
+    let mut truncated = false;
+    for (index, entry) in listing.enumerate() {
+        if index == MAX_SCAN {
+            truncated = true;
+            break;
+        }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let candidate = Path::new(relative).join(name);
+        let Some(candidate) = candidate.to_str() else {
+            continue;
+        };
+        let Ok(path) = resolve_path(root, candidate) else {
+            continue;
+        };
+        if !permitted(&path) {
+            continue;
+        }
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
         entries.push(json!({
-            "name": entry.file_name().to_string_lossy(),
+            "name": name,
             "kind": if metadata.is_dir() { "dir" } else { "file" },
             "bytes": metadata.len(),
         }));
     }
     entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    let truncated = entries.len() > MAX_LIST_ENTRIES;
+    truncated |= entries.len() > MAX_LIST_ENTRIES;
     entries.truncate(MAX_LIST_ENTRIES);
     Ok(json!({ "path": relative, "entries": entries, "truncated": truncated }))
 }
@@ -438,18 +471,37 @@ pub fn fs_list(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
 pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
     let relative = text_arg(arguments, "path")?;
     let path = resolve_path(root, relative)?;
-    let metadata =
-        std::fs::metadata(&path).map_err(|_| Error::Invalid("file does not exist".into()))?;
+    let before = std::fs::metadata(&path)
+        .map_err(|_| Error::Invalid("file does not exist".into()))?;
+    if !before.is_file() || before.len() > MAX_FILE_BYTES {
+        return Err(Error::Invalid(
+            "only regular files up to 256 KiB can be read".into(),
+        ));
+    }
+    let file = std::fs::File::open(&path)
+        .map_err(|_| Error::Invalid("file does not exist or cannot be opened".into()))?;
+    let metadata = file.metadata().map_err(|_| Error::Invalid("file cannot be inspected".into()))?;
     if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
         return Err(Error::Invalid(
             "only regular files up to 256 KiB can be read".into(),
         ));
     }
-    let content = std::fs::read_to_string(&path)
-        .map_err(|_| Error::Invalid("file is not UTF-8 text".into()))?;
+    let content = read_bounded(file)?;
     let truncated = content.chars().count() > MAX_READ_CHARS;
     let content: String = content.chars().take(MAX_READ_CHARS).collect();
     Ok(json!({ "path": relative, "content": content, "truncated": truncated }))
+}
+
+fn read_bounded(reader: impl std::io::Read) -> Result<String> {
+    use std::io::Read;
+    let mut content = String::new();
+    reader.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut content)
+        .map_err(|_| Error::Invalid("file is not UTF-8 text".into()))?;
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(Error::Invalid("file grew beyond the 256 KiB limit".into()));
+    }
+    Ok(content)
 }
 
 /// Literal, case-sensitive search in one bounded file. Returning locations
@@ -906,6 +958,38 @@ mod tests {
             fs_read(&root, &args(json!({"path": "public"}))).unwrap()["content"],
             json!("public")
         );
+        let listed = fs_list(&root, &args(json!({}))).unwrap();
+        let names: Vec<_> = listed["entries"].as_array().unwrap().iter()
+            .map(|entry| entry["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["public", "public.txt"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bounded_read_rejects_growth_after_the_initial_metadata_check() {
+        let mut exact = std::io::Read::take(std::io::repeat(b'a'), MAX_FILE_BYTES);
+        assert_eq!(read_bounded(&mut exact).unwrap().len() as u64, MAX_FILE_BYTES);
+        assert!(read_bounded(std::io::repeat(b'a')).is_err());
+    }
+
+    #[test]
+    fn directory_listing_bounds_scanning_and_filters_before_returning() {
+        use std::cell::Cell;
+        let root = workspace();
+        for index in 0..1005 {
+            std::fs::write(root.join(format!("entry-{index:04}")), "").unwrap();
+        }
+        let observed = Cell::new(0);
+        let result = fs_list_scoped(&root, &args(json!({})), |_| {
+            observed.set(observed.get() + 1);
+            true
+        }).unwrap();
+        assert_eq!(observed.get(), 1000);
+        assert_eq!(result["entries"].as_array().unwrap().len(), MAX_LIST_ENTRIES);
+        assert_eq!(result["truncated"], json!(true));
+        let denied = fs_list_scoped(&root, &args(json!({})), |_| false).unwrap();
+        assert_eq!(denied["entries"], json!([]));
+        assert_eq!(denied["truncated"], json!(true));
         let _ = std::fs::remove_dir_all(&root);
     }
 
