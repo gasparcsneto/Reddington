@@ -687,6 +687,28 @@ pub(crate) fn open_run_count(tx: &Connection) -> Result<u32> {
     )?)
 }
 
+/// Checks a new admission under the same write transaction that seeds it.
+pub(crate) fn check_new_run(
+    tx: &Transaction<'_>,
+    request: &StartRun,
+    fixture: Option<&str>,
+) -> Result<Revision> {
+    let selected = revision(tx, &request.workflow_id, request.revision)?;
+    check_admission(&selected, fixture)?;
+    if permission::workflow_blocks_execution(&selected.workflow) {
+        return Err(Error::Invalid(
+            "plan mode does not execute workflows".into(),
+        ));
+    }
+    if let Some(node) = &request.stop_after {
+        crate::workflow_stop_after::validate(&selected.workflow, node)?;
+    }
+    if open_run_count(tx)? >= MAX_OPEN_RUNS {
+        return Err(Error::Capacity);
+    }
+    Ok(selected)
+}
+
 pub(crate) fn enqueue_run(
     tx: &Transaction<'_>,
     request: &StartRun,
@@ -810,19 +832,7 @@ impl SqliteStore {
             }
         }
 
-        let selected = revision(&tx, &request.workflow_id, request.revision)?;
-        check_admission(&selected, fixture)?;
-        if permission::workflow_blocks_execution(&selected.workflow) {
-            return Err(Error::Invalid(
-                "plan mode does not execute workflows".into(),
-            ));
-        }
-        if let Some(node) = &request.stop_after {
-            crate::workflow_stop_after::validate(&selected.workflow, node)?;
-        }
-        if open_run_count(&tx)? >= MAX_OPEN_RUNS {
-            return Err(Error::Capacity);
-        }
+        let selected = check_new_run(&tx, &request, fixture)?;
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
         tx.commit()?;
         self.refresh_delegation_traces(run_id, now)?;
