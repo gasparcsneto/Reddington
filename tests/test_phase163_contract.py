@@ -18,21 +18,44 @@ def squash(text):
 
 
 class Phase163ContractTests(unittest.TestCase):
-    def test_the_callers_key_is_hashed_with_the_slug_and_never_stored_as_sent(self):
+    def test_the_callers_key_is_hashed_for_the_publication_and_never_stored_as_sent(self):
         apps = squash(read("src/published_apps.rs"))
-        make = apps[apps.index("pubfnpublished_idempotency_key(slug:&str,key:&str)->Result<String>{"):]
-        make = make[:make.index("#[cfg(test)]")]
+        make = apps[apps.index("pubfnpublished_idempotency_key(app:&PublishedApp,key:&str)->Result<String>{"):]
+        make = make[:make.index("Ok(stored)}")]
         self.assertIn("key.is_empty()||key.len()>MAX_IDEMPOTENCY_KEY_BYTES||!key.bytes().all(|byte|byte.is_ascii_graphic())", make)
-        self.assertIn("hash.update(slug.as_bytes());hash.update([0]);hash.update(key.as_bytes());", make)
-        self.assertIn('stored.push_str("pub-");', make)
+        # The publication's own identity and its sign-in, each ended, then the key: never the slug.
+        self.assertIn('forpartin["reddingtonpublishedidempotencyv1",&idempotency_domain(app),app.auth_env_var.as_deref().unwrap_or(""),]'
+                      "{hash.update(part.as_bytes());hash.update([0]);}hash.update(key.as_bytes());", make)
+        self.assertNotIn("slug", make)
+        self.assertIn("stored.push_str(STORED_KEY_PREFIX);", make)
+        self.assertIn('pubconstSTORED_KEY_PREFIX:&str="p:";', apps)
+        self.assertIn('pubfnidempotency_domain(app:&PublishedApp)->String{format!("published:{}:{}",app.id,app.created_at)}', apps)
         submit = apps[apps.index("pubfnsubmit_published_request("):apps.index("pubconstIDEMPOTENCY_HEADER")]
-        self.assertIn(".map(|key|published_idempotency_key(&app.slug,key)).transpose()?;", submit)
+        self.assertIn(".map(|key|published_idempotency_key(app,key)).transpose()?;", submit)
         self.assertIn("idempotency_key:stored,", submit)
+        self.assertIn("self.submit_in_domain(request,&domain,now)?", submit)
         # A run that is named again keeps the source it was started from.
         self.assertIn("if!admission.reused{self.set_run_trigger_source(admission.run_id,source)?;}", submit)
         # An earlier run is looked for before the release gate is asked.
-        self.assertLess(submit.index("SELECTrevisionFROMrunsWHEREworkflow_id=?1ANDidempotency_key=?2"),
+        self.assertLess(submit.index("SELECTrevisionFROMrunsWHEREworkflow_id=?1ANDidempotency_key=?2ANDidempotency_domain=?3"),
                         submit.index("self.published_revision(app)?"))
+
+    def test_a_key_is_answered_only_in_the_domain_that_admitted_it(self):
+        store = squash(read("src/sqlite.rs"))
+        admit = store[store.index("fnsubmit_run("):store.index("pubfnsubmit_mcp(")]
+        # An id where no domain is given, the publication's shape where one is, and never a domain without a key.
+        self.assertIn("(None,None)=>true,(None,Some(_))=>false,(Some(key),None)=>valid_id(key),"
+                      "(Some(key),Some(_))=>crate::published_apps::is_published_key(key),", admit)
+        self.assertIn("ifheld.as_deref()!=domain{returnErr(Error::Conflict(", admit)
+        self.assertLess(admit.index("ifheld.as_deref()!=domain{"), admit.index("reused:true"))
+        self.assertIn('"UPDATErunsSETidempotency_domain=?2WHEREid=?1"', admit)
+        self.assertLess(admit.index("UPDATErunsSETidempotency_domain"), admit.index("tx.commit()?;self.refresh_delegation_traces"))
+        # Every other way of starting a run has no domain.
+        self.assertEqual(store.count("Some(domain))"), 1)
+        self.assertIn("crate::published_apps::migrate_idempotency(&tx)?;", store)
+        apps = squash(read("src/published_apps.rs"))
+        self.assertIn("WHEREworkflow_id=?1ANDidempotency_key=?2ANDidempotency_domain=?3", apps)
+        self.assertNotIn("user_version", apps[apps.index("pub(crate)fnmigrate_idempotency("):apps.index("pubfnidempotency_domain(")])
 
     def test_the_endpoint_reads_the_header_and_marks_a_replay(self):
         api = squash(read("src/published_apps_api.rs"))
