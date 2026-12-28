@@ -122,7 +122,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 ### Recorded in Phase 71 and not fixed
 - Phase 173-R supersedes the earlier process-only DLQ replay watcher: new linked replays reconcile on worker completion or the next DLQ read across restart. Earlier unlinked attempts may still stay open.
-- A stdio MCP server outlives its helper when the helper is killed outright.
+- A stdio MCP server can outlive its helper when the helper is killed outright. Phase 203-R separately fixes the reproduced normal-close leak: a same-group descendant that ignores TERM used to survive a promptly exiting leader. KILL is now sent before reaping the leader; a child that escapes its group or a helper killed with SIGKILL remains outside this guarantee.
 
 ### Limits of converted n8n AI nodes (Phase 84)
 - An AI Agent becomes an `llm` node, which calls the model once and calls no
@@ -1694,3 +1694,6 @@ Phase 201-R addresses the long workspace/workflow breadcrumb (the earlier record
 
 
 Phase 202-R — Published chat attachments are a token-protected, bounded multipart invocation at `/api/run/{slug}/with-files`. The publication is checked before buffering and rechecked before storage. The files enter the workflow workspace with existing held-file receipts; recovery keeps a file if the run was queued and otherwise removes it after the grace period. The first version accepts four non-empty UTF-8 `.txt`, `.log` or `.md` files up to 256 KiB each, no caller-supplied top-level attachment reference keys on this route, no idempotency key on multipart, no anonymous or form upload, no PDF or image processing. No new dependencies, database migration or external account. Graph and published browser chat regression tests are registered; no assertion of real external provider support.
+
+
+Phase 203-R — MCP stdio group cleanup. Reproduced on Linux, using the exact previous helper: a child ignoring TERM remained in sleeping state after its leader was reaped. The helper now gives TERM a bounded grace without reaping the leader, sends KILL to the original group, then waits for its leader and closes both pipes and selector. The group ID remains reserved until the final signal; duplicate close is inert. Linux tests distinguish a stopped/absent process from one still executing, including success with a cooperative or non-cooperative leader and a protocol timeout. Graph, linked workflow chat and the connector Check have a registered real-server smoke. No cgroup, sandbox or kernel isolation claim; descendants that detach and helper SIGKILL remain open limitations. No provider account or new dependency.
