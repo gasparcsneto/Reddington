@@ -316,7 +316,8 @@ fn head_value(head: &str, vars: &BTreeMap<String, String>, input: &Payload) -> V
 /// or `None` when it cannot be worked out and stays in the text as written.
 fn with_functions(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> Option<String> {
     let (head, calls) = expression_filters::split(raw)?.ok()?;
-    if !names_a_value(head)
+    if contains_secret_material(raw)
+        || !names_a_value(head)
         || head
             .strip_prefix("vars.")
             .is_some_and(looks_like_secret_key)
@@ -335,6 +336,9 @@ fn with_functions(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -
 
 pub fn resolve_token(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> String {
     if expression_filters::split(raw).is_some() {
+        if contains_secret_material(raw) {
+            return "***".into();
+        }
         return with_functions(raw, vars, input).unwrap_or_else(|| format!("{{{{{raw}}}}}"));
     }
     if let Some(now) = clock(raw) {

@@ -190,10 +190,11 @@ impl SqliteStore {
         let mut resolved_tokens = Vec::new();
         let mut unresolved_tokens = Vec::new();
         for token in collect_tokens(&request.template) {
+            let masked = mask_preview_text(&token, &vars);
             if token_is_resolved(&token, &vars, &input) {
-                resolved_tokens.push(token);
+                resolved_tokens.push(masked);
             } else {
-                unresolved_tokens.push(token);
+                unresolved_tokens.push(masked);
             }
         }
         Ok(PreviewResponse {
