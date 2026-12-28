@@ -222,7 +222,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | ask-user-question | Partial | `src/workflow_human_input.rs` | Form node on the canvas; an agent cannot ask mid-turn |
-| automations (Loops on a schedule or webhook, with review) and create-loop | Has | `src/workspace_routines.rs`, `src/studio_triggers.rs` | Runs workflows, not harness threads; the generator can set a schedule trigger from a prompt. Phase 87 routine history distinguishes actual memory reads from confirmed mutations; Phase 98 rejects mismatched workflow-level modes for pinned revisions before admission; Phase 145 matches routine and workflow workspaces before create, update, plan and dispatch |
+| automations (Loops on a schedule or webhook, with review) and create-loop | Has | `src/workspace_routines.rs`, `src/studio_triggers.rs` | Runs workflows, not harness threads; the generator can set a schedule trigger from a prompt. Phase 87 routine history distinguishes actual memory reads from confirmed mutations; Phase 98 rejects mismatched workflow-level modes for pinned revisions before admission; Phase 145 matches routine and workflow workspaces before create, update, plan and dispatch; Phase 180-R also rejects mismatches for latest-revision routines, without silently changing the workflow |
 | auto-compact, director, drafts, scheduled-send | Missing | — | |
 | computer-use | Missing | — | |
 | File panes: monaco-editor, pdf-preview, editor-3d, video-review, inline-vis | Missing | — | Code node has a plain text editor |
