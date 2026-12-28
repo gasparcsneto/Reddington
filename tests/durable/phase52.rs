@@ -704,3 +704,77 @@ fn a_version_60_database_is_upgraded_in_place() {
     let run = start(&mut store, "capped", 20);
     assert_eq!(store.run_limits_view(run).unwrap().spent.tokens, 0);
 }
+
+fn month_limit(store: &mut SqliteStore, limit: f64, enforce: bool) {
+    store
+        .put_workspace_budget(
+            "default",
+            reddington::studio_budget::BudgetDraft {
+                monthly_limit_usd: limit,
+                warn_at_pct: 80.0,
+                enforce,
+            },
+            1,
+        )
+        .unwrap();
+}
+
+/// Phase 162. A workspace whose month has spent its enforced limit is not
+/// handed a model step: the step never runs, which is what tells this
+/// refusal at the queue from the one inside a running step.
+#[test]
+fn a_workspace_at_its_monthly_limit_is_handed_no_model_step() {
+    let path = Database::new();
+    let mut store = path.open();
+    provider(&mut store);
+    publish(&mut store, two_model_steps(json!({"max_steps": 50})));
+    month_limit(&mut store, 0.2, true);
+    let run = start(&mut store, "capped", 1);
+    let first = at_first_model_step(&mut store, run);
+    // Nothing is spent yet: the step is handed out with what the month has left.
+    assert_eq!(first.budget.month_left_usd, Some(0.2));
+
+    // The step's calls came to $0.25 (`spend`), past the month's $0.20.
+    store.set_step_spend(Some(spend(&first, 30, 30, None)));
+    store.finish(&first, &first.input, 102).unwrap();
+    store.set_step_spend(None);
+
+    assert!(store.claim("w", 103).unwrap().is_none());
+    let view = ExecutionQueue::run(&store, run).unwrap();
+    assert_eq!(view.state, "dead_letter");
+    assert_eq!(step(&view, "first").state, "succeeded");
+    assert_eq!(step(&view, "second").state, "dead_letter");
+    assert_eq!(
+        step(&view, "second").failure.as_deref(),
+        Some("run_limit_month_budget")
+    );
+    assert_eq!(step(&view, "second").attempt, 0, "the step never ran");
+    let limits = store.run_limits_view(run).unwrap();
+    assert_eq!(limits.stopped_by, Some(LimitKind::MonthBudget));
+
+    // A new run of the same workspace gets its trigger step, and no model step.
+    let next = start(&mut store, "capped", 104);
+    let trigger = store.claim("w", 105).unwrap().unwrap();
+    assert_eq!((trigger.run_id, trigger.node.id.as_str()), (next, "start"));
+    assert_eq!(
+        trigger.budget.month_left_usd, None,
+        "not asked for a step that calls no model"
+    );
+    store.finish(&trigger, &trigger.input, 105).unwrap();
+    assert!(store.claim("w", 106).unwrap().is_none());
+    let view = ExecutionQueue::run(&store, next).unwrap();
+    assert_eq!(
+        step(&view, "first").failure.as_deref(),
+        Some("run_limit_month_budget")
+    );
+    assert_eq!(step(&view, "first").attempt, 0);
+
+    // The same budget set to report only: the next run's model step is handed out.
+    month_limit(&mut store, 0.2, false);
+    let free = start(&mut store, "capped", 107);
+    let trigger = store.claim("w", 108).unwrap().unwrap();
+    store.finish(&trigger, &trigger.input, 108).unwrap();
+    let model = store.claim("w", 109).unwrap().unwrap();
+    assert_eq!((model.run_id, model.node.id.as_str()), (free, "first"));
+    assert_eq!(model.budget.month_left_usd, None);
+}
