@@ -65,6 +65,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     const next = layout.dataset.panel === panel ? '' : panel
     layout.dataset.panel = next
     layout.dataset.explorer = next ? 'open' : 'closed'
+    byId('toggle-explorer')?.setAttribute('aria-pressed', String(Boolean(next)))
     for (const button of document.querySelectorAll('[data-rail-panel]')) {
       button.setAttribute('aria-pressed', String(button.dataset.railPanel === next))
     }
@@ -487,6 +488,9 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   }
 
   function bind() {
+    // Primary rail overlays belong to the current view. Do not reset forms or
+    // close separately opened manager drawers on a view transition.
+    views?.onChange?.(() => setPanel(''))
     byId('rail-create')?.addEventListener('click', () => clickId('new'))
     for (const button of document.querySelectorAll('[data-rail-panel]')) {
       button.addEventListener('click', () => setPanel(button.dataset.railPanel))
