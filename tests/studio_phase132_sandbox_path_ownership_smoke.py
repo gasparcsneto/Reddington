@@ -25,12 +25,12 @@ class Script(list):
             tool("fs_read", path="normal.txt"),
         ])
         self.root = root
-        self.previous = set((root / ".sessions").glob("run-*"))
+        self.previous = {item for item in (root / ".sessions").glob("run-*") if item.is_dir()}
         self.session = None
 
     def __getitem__(self, index):
         if index == 1 and self.session is None:
-            new = set((self.root / ".sessions").glob("run-*")) - self.previous
+            new = {item for item in (self.root / ".sessions").glob("run-*") if item.is_dir()} - self.previous
             assert len(new) == 1, new
             self.session = session = new.pop()
             uid = session.stat().st_uid
