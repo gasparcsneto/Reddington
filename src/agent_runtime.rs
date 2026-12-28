@@ -248,12 +248,46 @@ fn text<'a>(arguments: &'a Map<String, Value>, name: &str) -> Result<&'a str, Er
 
 /// Reads (`write` is `None`) or writes a file of the agent's tool workspace,
 /// under the same rules as its file tools, for a transfer with a compute host.
+fn transfer_target(metadata: &std::fs::Metadata) -> Result<(), Error> {
+    if !metadata.is_file() {
+        return Err(Error::Invalid(
+            "transfer path must name a regular file".into(),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 || metadata.mode() & 0o7000 != 0 {
+            return Err(Error::Invalid(
+                "transfer refuses multiply linked or special-mode files".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_transfer(reader: impl std::io::Read, max: usize) -> Result<Vec<u8>, Error> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    reader
+        .take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| Error::Storage(error.to_string()))?;
+    if bytes.len() > max {
+        return Err(Error::Invalid(
+            "transfer file exceeded the 64 MiB limit".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
 async fn local_file(
     store: &Store,
     context: &ToolContext,
     relative: String,
     write: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, Error> {
+    use std::io::Write;
     let (session, guard) = place(store, context).await?;
     let sandboxed = guard.is_some();
     joined(
@@ -264,19 +298,51 @@ async fn local_file(
             let Some(bytes) = write else {
                 let meta = std::fs::metadata(&path)
                     .map_err(|_| Error::Invalid("file does not exist".into()))?;
-                if !meta.is_file() || meta.len() > compute::MAX_TRANSFER as u64 {
-                    return Err(Error::Invalid("not a file, or larger than 64 MiB".into()));
+                transfer_target(&meta)?;
+                if meta.len() > compute::MAX_TRANSFER as u64 {
+                    return Err(Error::Invalid("transfer file exceeds 64 MiB".into()));
                 }
-                return std::fs::read(&path).map_err(|error| Error::Storage(error.to_string()));
+                let file = std::fs::File::open(&path)
+                    .map_err(|error| Error::Storage(error.to_string()))?;
+                let opened = file
+                    .metadata()
+                    .map_err(|error| Error::Storage(error.to_string()))?;
+                transfer_target(&opened)?;
+                if opened.len() > compute::MAX_TRANSFER as u64 {
+                    return Err(Error::Invalid("transfer file exceeds 64 MiB".into()));
+                }
+                return read_transfer(file, compute::MAX_TRANSFER);
             };
+            if bytes.len() > compute::MAX_TRANSFER {
+                return Err(Error::Invalid("transfer file exceeds 64 MiB".into()));
+            }
             if sandboxed && sandbox::measure(&session).1 {
                 return Err(Error::Invalid(OVER_ALLOWANCE.into()));
+            }
+            match path.metadata() {
+                Ok(meta) => transfer_target(&meta)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(Error::Invalid("transfer path cannot be inspected".into())),
             }
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|error| Error::Storage(error.to_string()))?;
             }
-            std::fs::write(&path, bytes).map_err(|error| Error::Storage(error.to_string()))?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .map_err(|error| Error::Storage(error.to_string()))?;
+            transfer_target(
+                &file
+                    .metadata()
+                    .map_err(|error| Error::Storage(error.to_string()))?,
+            )?;
+            file.set_len(0)
+                .map_err(|error| Error::Storage(error.to_string()))?;
+            file.write_all(&bytes)
+                .map_err(|error| Error::Storage(error.to_string()))?;
             sandbox::hand_over(&session, &path)?;
             Ok(Vec::new())
         })
@@ -826,6 +892,13 @@ async fn rollback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_read_stops_at_the_actual_byte_limit() {
+        let four = std::io::Cursor::new(vec![1, 2, 3, 4]);
+        assert_eq!(super::read_transfer(four, 4).unwrap(), vec![1, 2, 3, 4]);
+        assert!(super::read_transfer(std::io::repeat(7), 4).is_err());
+    }
 
     #[test]
     fn incomplete_tool_loop_is_never_an_ordinary_retry() {
