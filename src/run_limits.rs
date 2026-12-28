@@ -126,6 +126,8 @@ pub enum LimitKind {
     Cost,
     Steps,
     Time,
+    /// Not a ceiling of the run: its workspace's enforced monthly limit.
+    MonthBudget,
 }
 
 impl LimitKind {
@@ -136,13 +138,20 @@ impl LimitKind {
             Self::Cost => "run_limit_cost",
             Self::Steps => "run_limit_steps",
             Self::Time => "run_limit_time",
+            Self::MonthBudget => "run_limit_month_budget",
         }
     }
 
     pub fn from_code(code: &str) -> Option<Self> {
-        [Self::Tokens, Self::Cost, Self::Steps, Self::Time]
-            .into_iter()
-            .find(|kind| kind.code() == code)
+        [
+            Self::Tokens,
+            Self::Cost,
+            Self::Steps,
+            Self::Time,
+            Self::MonthBudget,
+        ]
+        .into_iter()
+        .find(|kind| kind.code() == code)
     }
 
     fn tag(self) -> u8 {
@@ -151,6 +160,7 @@ impl LimitKind {
             Self::Cost => 2,
             Self::Steps => 3,
             Self::Time => 4,
+            Self::MonthBudget => 5,
         }
     }
 
@@ -160,6 +170,7 @@ impl LimitKind {
             2 => Some(Self::Cost),
             3 => Some(Self::Steps),
             4 => Some(Self::Time),
+            5 => Some(Self::MonthBudget),
             _ => None,
         }
     }
@@ -172,6 +183,9 @@ pub struct Budget {
     pub limits: RunLimits,
     pub tokens: u64,
     pub cost_usd: f64,
+    /// What the workspace's enforced monthly limit still allowed when the
+    /// step was handed out; `None` when no limit stops anything.
+    pub month_left_usd: Option<f64>,
 }
 
 /// What one attempt of a step spent on model calls.
@@ -223,8 +237,13 @@ impl Meter {
             .saturating_add(self.completion_tokens.load(Ordering::Relaxed))
     }
 
+    /// What this attempt's own calls have cost so far.
+    fn own_cost_usd(&self) -> f64 {
+        self.micro_usd.load(Ordering::Relaxed) as f64 / MICRO
+    }
+
     fn cost_usd(&self) -> f64 {
-        self.budget.cost_usd + self.micro_usd.load(Ordering::Relaxed) as f64 / MICRO
+        self.budget.cost_usd + self.own_cost_usd()
     }
 
     /// Whether a call sending `prompt` may start. A refusal is remembered:
@@ -243,6 +262,13 @@ impl Meter {
             .is_some_and(|max| self.cost_usd() >= max)
         {
             Some(LimitKind::Cost)
+        } else if self
+            .budget
+            .month_left_usd
+            .is_some_and(|left| self.own_cost_usd() >= left)
+        {
+            // What this attempt has spent used up what the month had left.
+            Some(LimitKind::MonthBudget)
         } else {
             None
         };
@@ -336,6 +362,85 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
             updated_ms INTEGER NOT NULL,
             PRIMARY KEY (run_id, node_id, epoch)
         ) STRICT;",
+    )?;
+    // The workspace a spend is counted against is written with the spend and
+    // kept: a workflow that later moves to another workspace takes none of
+    // what it already spent with it. A store from before the column gains it,
+    // and what it already holds is given, once, the workspace its workflow is
+    // in at this opening (where it was spent is no longer known).
+    let has_workspace: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('run_model_spend') WHERE name='workspace_id')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_workspace {
+        tx.execute_batch("ALTER TABLE run_model_spend ADD COLUMN workspace_id TEXT;")?;
+    }
+    let placed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workflows') WHERE name='workspace_id')
+            AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs')",
+        [],
+        |row| row.get(0),
+    )?;
+    if placed {
+        tx.execute(
+            "UPDATE run_model_spend SET workspace_id = (
+                SELECT COALESCE(w.workspace_id, 'default') FROM runs r
+                JOIN workflows w ON w.id = r.workflow_id WHERE r.id = run_model_spend.run_id)
+             WHERE workspace_id IS NULL",
+            [],
+        )?;
+    }
+    // What each workspace spent in each calendar month (UTC), by when the
+    // spend was written and not by when its run began: a run that began last
+    // month and calls a model this month spends this month's allowance. A
+    // store from before the table is given, once, what it already holds, by
+    // the time each spend was last written.
+    let had_months: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_month_spend')",
+        [],
+        |row| row.get(0),
+    )?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workspace_month_spend (
+            workspace_id TEXT NOT NULL,
+            month_start_ms INTEGER NOT NULL,
+            cost_usd REAL NOT NULL CHECK(cost_usd >= 0),
+            updated_ms INTEGER NOT NULL,
+            PRIMARY KEY (workspace_id, month_start_ms)
+        ) STRICT;",
+    )?;
+    if !had_months {
+        let held: Vec<(String, i64, f64)> = {
+            let mut statement = tx.prepare(
+                "SELECT COALESCE(workspace_id, 'default'), updated_ms, cost_usd
+                 FROM run_model_spend WHERE cost_usd > 0",
+            )?;
+            let rows =
+                statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (workspace, written_ms, cost) in held {
+            add_to_month(tx, &workspace, written_ms, cost)?;
+        }
+    }
+    Ok(())
+}
+
+/// Adds `cost` to what `workspace` spent in the month `at_ms` is in.
+fn add_to_month(tx: &Transaction<'_>, workspace: &str, at_ms: i64, cost: f64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO workspace_month_spend(workspace_id,month_start_ms,cost_usd,updated_ms)
+         VALUES(?1,?2,?3,?4)
+         ON CONFLICT(workspace_id,month_start_ms) DO UPDATE SET
+            cost_usd=workspace_month_spend.cost_usd+excluded.cost_usd,
+            updated_ms=excluded.updated_ms",
+        params![
+            workspace,
+            crate::datetime::month_start_ms(at_ms),
+            cost,
+            at_ms
+        ],
     )?;
     Ok(())
 }
@@ -451,13 +556,27 @@ pub(crate) fn record(tx: &Transaction<'_>, spend: &StepSpend, now: i64) -> Resul
     if spend.calls == 0 {
         return Ok(());
     }
+    let key = params![spend.run_id, spend.node_id, spend.epoch];
+    let before: f64 = tx
+        .query_row(
+            "SELECT cost_usd FROM run_model_spend WHERE run_id=?1 AND node_id=?2 AND epoch=?3",
+            key,
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0.0);
     tx.execute(
-        "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+        // The workspace is the one the run's workflow is in when the step's
+        // spend is first written, and is not rewritten after that.
+        "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms,workspace_id)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,
+            (SELECT COALESCE(w.workspace_id, 'default') FROM runs r
+             JOIN workflows w ON w.id = r.workflow_id WHERE r.id = ?1))
          ON CONFLICT(run_id,node_id,epoch) DO UPDATE SET
             calls=excluded.calls, prompt_tokens=excluded.prompt_tokens,
             completion_tokens=excluded.completion_tokens, cost_usd=excluded.cost_usd,
-            updated_ms=excluded.updated_ms",
+            updated_ms=excluded.updated_ms,
+            workspace_id=COALESCE(run_model_spend.workspace_id, excluded.workspace_id)",
         params![
             spend.run_id,
             spend.node_id,
@@ -469,6 +588,19 @@ pub(crate) fn record(tx: &Transaction<'_>, spend: &StepSpend, now: i64) -> Resul
             now
         ],
     )?;
+    // The month is charged what this write added, at the time of this write
+    // and to the workspace kept with the spend: an attempt written again
+    // later moves nothing it had already charged to an earlier month. A
+    // write that would lower an attempt's spend gives nothing back.
+    let added = spend.cost_usd - before;
+    if added > 0.0 {
+        let workspace: Option<String> = tx.query_row(
+            "SELECT workspace_id FROM run_model_spend WHERE run_id=?1 AND node_id=?2 AND epoch=?3",
+            key,
+            |row| row.get(0),
+        )?;
+        add_to_month(tx, workspace.as_deref().unwrap_or("default"), now, added)?;
+    }
     Ok(())
 }
 
@@ -800,6 +932,7 @@ mod tests {
             },
             tokens: 10,
             cost_usd: 0.0,
+            month_left_usd: None,
         };
         let meter = Meter::new(1, "agent", 1, budget);
         let cloud = provider(Locality::Cloud);
@@ -826,6 +959,7 @@ mod tests {
             },
             tokens: 0,
             cost_usd: 0.0,
+            month_left_usd: None,
         };
         let prompt = "x".repeat(40);
         let reply = "y".repeat(40);
@@ -842,6 +976,63 @@ mod tests {
         cloud.charge(&provider(Locality::Cloud), &prompt, &reply);
         assert!((cloud.spend().cost_usd - 0.00006).abs() < 1e-9);
         assert_eq!(cloud.admit(&prompt), Err(LimitKind::Cost));
+    }
+
+    #[test]
+    fn what_the_month_had_left_stops_the_call_after_it_is_spent() {
+        let prompt = "x".repeat(40);
+        let reply = "y".repeat(40);
+        // 10 prompt tokens at $2 and 10 completion tokens at $4 a million: $0.00006 a call.
+        let budget = Budget {
+            month_left_usd: Some(0.0001),
+            ..Budget::default()
+        };
+        let cloud = Meter::new(1, "llm", 1, budget);
+        assert_eq!(cloud.admit(&prompt), Ok(()));
+        cloud.charge(&provider(Locality::Cloud), &prompt, &reply);
+        // $0.00006 spent of the $0.0001 that was left: one more call may start.
+        assert_eq!(cloud.admit(&prompt), Ok(()));
+        cloud.charge(&provider(Locality::Cloud), &prompt, &reply);
+        assert_eq!(cloud.admit(&prompt), Err(LimitKind::MonthBudget));
+        let spend = cloud.spend();
+        assert_eq!(
+            (spend.calls, spend.refused),
+            (2, Some(LimitKind::MonthBudget))
+        );
+        assert_eq!(LimitKind::MonthBudget.code(), "run_limit_month_budget");
+        assert_eq!(
+            LimitKind::from_code("run_limit_month_budget"),
+            Some(LimitKind::MonthBudget)
+        );
+
+        // Calls that cost nothing are not stopped by what the month has left.
+        let local = Meter::new(1, "llm", 1, budget);
+        for _ in 0..5 {
+            assert_eq!(local.admit(&prompt), Ok(()));
+            local.charge(&provider(Locality::Local), &prompt, &reply);
+        }
+        // Without an enforced limit nothing is held against the month.
+        let free = Meter::new(1, "llm", 1, Budget::default());
+        for _ in 0..5 {
+            assert_eq!(free.admit(&prompt), Ok(()));
+            free.charge(&provider(Locality::Cloud), &prompt, &reply);
+        }
+        // A run ceiling that is reached first names itself.
+        let both = Meter::new(
+            1,
+            "llm",
+            1,
+            Budget {
+                limits: RunLimits {
+                    max_cost_usd: Some(0.00005),
+                    ..RunLimits::default()
+                },
+                month_left_usd: Some(0.00005),
+                ..Budget::default()
+            },
+        );
+        both.charge(&provider(Locality::Cloud), &prompt, &reply);
+        assert_eq!(both.admit(&prompt), Err(LimitKind::Cost));
     }
 
     #[test]

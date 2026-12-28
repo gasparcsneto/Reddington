@@ -319,6 +319,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .analytics-budget-bar { height: 10px; border-radius: 999px; background: #e7e1d6; overflow: hidden; }
 .analytics-budget-bar span { display: block; height: 100%; width: 0; background: #0e7490; }
 .analytics-budget-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.analytics-budget-enforce { display: flex; flex-direction: row; align-items: center; gap: 6px; flex-basis: 100%; }
+.analytics-budget-enforce > input { width: auto; margin: 0; }
 .cost-pill { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #ecfeff; color: #155e75; font-size: .78rem; }
 .loop-results, .output-schema-replay { display: grid; gap: 6px; margin-top: 8px; max-height: 96px; overflow: auto; }
 .loop-results pre, .output-schema-replay pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -354,6 +354,9 @@
         <label for="analytics-budget-warn">Warn at %
           <input id="analytics-budget-warn" type="number" min="1" max="100" step="1" value="80">
         </label>
+        <label for="analytics-budget-enforce" class="analytics-budget-enforce" title="Steps that call models are not started in this workspace once the month's metered spend reaches the limit. Other steps still run.">
+          <input id="analytics-budget-enforce" type="checkbox"> Stop model calls at the limit
+        </label>
         <button id="analytics-budget-save" type="submit">Save budget</button>
       </form>
       <div id="analytics-cost-breakdown" class="analytics-bars" aria-label="Local vs cloud cost breakdown"></div>

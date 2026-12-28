@@ -315,6 +315,54 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Limits of the monthly limit that stops model calls (Phase 162)
+- It holds workflow steps only. The direct chat, the Arena, the side chat,
+  the workflow generator and harness sessions call models without being
+  counted or stopped by it.
+- It is not exact. Cost is an estimate (four characters a token, the price
+  typed into the provider), and steps that run at the same time do not see
+  each other's spend until they end: the month can close above the limit.
+- No paid provider was called in the tests. A provider that charges must be
+  reached over https, so the smoke writes the month's spend into the
+  ledger and checks that steps are refused; the refusal between two calls
+  of one step is covered by Rust tests only.
+- A month is the calendar month in UTC, and a spend is counted in the month
+  it was written in (`workspace_month_spend`), whenever its run began. A
+  step's spend is written when its attempt ends: a step in progress over
+  the last midnight of a month is charged whole to the new month, and the
+  calls it makes after midnight are still held to what the old month had
+  left when it was handed out. There is no other period, no limit per
+  workflow or per person, and no count of executions.
+- A store from before the month table is given, at its first opening by
+  this version, what its spend rows hold, each in the month it was last
+  written in. A process of an older version writing to the same database
+  afterwards would charge no month; mixed versions on one database were
+  not tested.
+- The month's sums are kept when runs are deleted, and are never pruned:
+  one row a workspace a month.
+- A run stopped by the limit is a dead letter like any failed run; nothing
+  queues it for the next month.
+- It is not a hard financial ceiling, and must not be described as one:
+  nothing is reserved before a call, and nothing is reconciled against a
+  provider's invoice.
+- A spend stays with the workspace it was written in. Rows kept before
+  that was written are placed, once, in the workspace their workflow is in
+  when the store is first opened by this version: where they were really
+  spent is not known. A workflow moved between the handing out of a step
+  and the writing of its spend is counted in the workspace it arrived in.
+- The older per-step estimate (`month_cost_usd`, the status of a budget
+  that only reports) still follows the workflow's present workspace.
+- No call of the API found in this review moves a saved workflow to
+  another workspace (the store function that does is called at a
+  workflow's first revision); the smoke makes the move in the database.
+- The check reads one row (the workspace's month) when a model step is
+  handed out in a workspace with an enforced limit, and a write of a
+  step's spend reads its earlier figure and adds the difference to that
+  row. Neither was timed.
+- The crossing of a month's end is tested with the clock the tests pass
+  to the queue (31 January to 1 February, a wait for a person, the
+  answer), not by waiting for a real one.
+
 ### Limits of the export, import and audit commands (Phase 161)
 - Workflows only. Variables, credential profiles, data tables, prompts and
   skills travel in a workspace bundle or a package from the Studio, not

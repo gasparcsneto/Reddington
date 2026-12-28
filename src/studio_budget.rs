@@ -27,6 +27,12 @@ pub struct BudgetDraft {
     pub monthly_limit_usd: f64,
     #[serde(default = "default_warn")]
     pub warn_at_pct: f64,
+    /// Stop model calls of the workspace's workflows once the month's
+    /// metered spend reaches the limit. A new budget is off unless asked
+    /// for; left out of a later save, the switch stays as it was, so a
+    /// caller that knows only the limit and the warning cannot turn it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enforce: Option<bool>,
 }
 
 fn default_warn() -> f64 {
@@ -38,6 +44,8 @@ pub struct WorkspaceBudget {
     pub workspace_id: String,
     pub monthly_limit_usd: f64,
     pub warn_at_pct: f64,
+    /// Whether the limit stops model calls, or only reports.
+    pub enforce: bool,
     pub updated_ms: i64,
 }
 
@@ -60,6 +68,12 @@ pub struct AnalyticsCosts {
     /// Spend of runs started in the current calendar month (UTC): what the
     /// monthly limit is measured against.
     pub month_cost_usd: f64,
+    /// What the model calls of this month's runs were metered at, call by
+    /// call: the figure an enforced limit is held against.
+    pub month_metered_cost_usd: f64,
+    /// True while an enforced limit is reached: steps that call models are
+    /// not handed out in this workspace.
+    pub budget_blocked: bool,
     pub local_zero_cost_runs: u64,
     pub by_provider: Vec<CostBreakdown>,
     pub by_model_class: Vec<CostBreakdown>,
@@ -125,7 +139,55 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     )?;
     add_column(tx, "runs", "estimated_cost_usd", "REAL NOT NULL DEFAULT 0")?;
     tx.execute_batch(SCHEMA)?;
+    // Asked of the table as it is, at every open: a store made before the
+    // limit could stop anything gains the switch, turned off.
+    add_column(
+        tx,
+        "workspace_budgets",
+        "enforce",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     Ok(())
+}
+
+/// What the workspace's model calls were metered at in the calendar month
+/// (UTC) that begins at `month_start` (`workspace_month_spend`: every call
+/// that reached a provider, retries and sub-steps included). A spend is
+/// counted in the month it was written in, whenever its run began, and for
+/// the workspace written with it, wherever its workflow is now.
+pub(crate) fn month_metered_cost(
+    connection: &rusqlite::Connection,
+    workspace_id: &str,
+    month_start: i64,
+) -> Result<f64> {
+    // By the month each spend was written in, whenever its run began.
+    Ok(connection.query_row(
+        "SELECT COALESCE(SUM(cost_usd), 0.0) FROM workspace_month_spend
+         WHERE workspace_id = ?1 AND month_start_ms = ?2",
+        params![workspace_id, month_start],
+        |row| row.get(0),
+    )?)
+}
+
+/// What the month still allows the workspace of `workflow_id` to spend on
+/// model calls: `None` when its limit does not stop anything (no limit, or
+/// not enforced), otherwise the limit less the month's metered spend, which
+/// is zero or less once the limit is reached.
+pub(crate) fn month_left(tx: &Transaction<'_>, workflow_id: &str, now: i64) -> Result<Option<f64>> {
+    let enforced: Option<(String, f64)> = tx
+        .query_row(
+            "SELECT b.workspace_id, b.monthly_limit_usd FROM workflows w
+             JOIN workspace_budgets b ON b.workspace_id = COALESCE(w.workspace_id, 'default')
+             WHERE w.id = ?1 AND b.enforce = 1 AND b.monthly_limit_usd > 0",
+            [workflow_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((workspace_id, limit)) = enforced else {
+        return Ok(None);
+    };
+    let spent = month_metered_cost(tx, &workspace_id, crate::datetime::month_start_ms(now))?;
+    Ok(Some(limit - spent))
 }
 
 fn add_column(tx: &Transaction<'_>, table: &str, column: &str, decl: &str) -> Result<()> {
@@ -296,22 +358,31 @@ impl SqliteStore {
         let row = self
             .connection
             .query_row(
-                "SELECT monthly_limit_usd, warn_at_pct, updated_ms FROM workspace_budgets WHERE workspace_id=?1",
+                "SELECT monthly_limit_usd, warn_at_pct, updated_ms, enforce FROM workspace_budgets WHERE workspace_id=?1",
                 [&workspace_id],
-                |row| Ok((row.get::<_, f64>(0)?, row.get::<_, f64>(1)?, row.get::<_, i64>(2)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, f64>(0)?,
+                        row.get::<_, f64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, bool>(3)?,
+                    ))
+                },
             )
             .optional()?;
         Ok(match row {
-            Some((monthly_limit_usd, warn_at_pct, updated_ms)) => WorkspaceBudget {
+            Some((monthly_limit_usd, warn_at_pct, updated_ms, enforce)) => WorkspaceBudget {
                 workspace_id,
                 monthly_limit_usd,
                 warn_at_pct,
+                enforce,
                 updated_ms,
             },
             None => WorkspaceBudget {
                 workspace_id,
                 monthly_limit_usd: 0.0,
                 warn_at_pct: 80.0,
+                enforce: false,
                 updated_ms: 0,
             },
         })
@@ -327,17 +398,19 @@ impl SqliteStore {
         let workspace_id = resolve_workspace_id(Some(workspace_id))?;
         self.require_workspace(&workspace_id)?;
         self.connection.execute(
-            "INSERT INTO workspace_budgets(workspace_id, monthly_limit_usd, warn_at_pct, updated_ms)
-             VALUES(?1,?2,?3,?4)
+            "INSERT INTO workspace_budgets(workspace_id, monthly_limit_usd, warn_at_pct, updated_ms, enforce)
+             VALUES(?1,?2,?3,?4,COALESCE(?5,0))
              ON CONFLICT(workspace_id) DO UPDATE SET
                 monthly_limit_usd=excluded.monthly_limit_usd,
                 warn_at_pct=excluded.warn_at_pct,
-                updated_ms=excluded.updated_ms",
+                updated_ms=excluded.updated_ms,
+                enforce=COALESCE(?5, workspace_budgets.enforce)",
             params![
                 workspace_id,
                 draft.monthly_limit_usd,
                 draft.warn_at_pct,
-                now
+                now,
+                draft.enforce
             ],
         )?;
         let budget = self.workspace_budget(&workspace_id)?;
@@ -352,6 +425,7 @@ impl SqliteStore {
                 metadata: serde_json::json!({
                     "monthly_limit_usd": budget.monthly_limit_usd,
                     "warn_at_pct": budget.warn_at_pct,
+                    "enforce": budget.enforce,
                 }),
             },
             now,
@@ -456,22 +530,35 @@ impl SqliteStore {
             }
         }
         let local_zero_cost_runs = local_runs.difference(&paid_runs).count() as u64;
+        let month_metered_cost_usd = if table_exists_conn(self, "workspace_month_spend")? {
+            month_metered_cost(&self.connection, &workspace_id, month_start)?
+        } else {
+            0.0
+        };
         // A monthly limit is measured against this month's spend, not against
-        // everything the workspace ever spent.
+        // everything the workspace ever spent. A limit that stops calls is
+        // held against the metered figure, so the status and the bar follow
+        // that one: "ok" beside "calls stopped" would say two things at once.
+        let held_against = if budget.enforce {
+            month_metered_cost_usd
+        } else {
+            month_cost_usd
+        };
         let budget_used_pct = if budget.monthly_limit_usd > 0.0 {
-            (month_cost_usd / budget.monthly_limit_usd) * 100.0
+            (held_against / budget.monthly_limit_usd) * 100.0
         } else {
             0.0
         };
         let budget_status = if budget.monthly_limit_usd <= 0.0 {
             "ok"
-        } else if month_cost_usd >= budget.monthly_limit_usd {
+        } else if held_against >= budget.monthly_limit_usd {
             "exceeded"
         } else if budget_used_pct >= budget.warn_at_pct {
             "warn"
         } else {
             "ok"
         };
+        let budget_blocked = budget.enforce && budget_status == "exceeded";
         Ok(AnalyticsCosts {
             workspace_id,
             prompt_tokens,
@@ -479,6 +566,8 @@ impl SqliteStore {
             total_tokens: prompt_tokens + completion_tokens,
             estimated_cost_usd,
             month_cost_usd,
+            month_metered_cost_usd,
+            budget_blocked,
             local_zero_cost_runs,
             by_provider: into_breakdown(by_provider),
             by_model_class: into_breakdown(by_model_class),
@@ -544,4 +633,391 @@ fn has_column_conn(store: &SqliteStore, table: &str, column: &str) -> Result<boo
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod month_tests {
+    use super::*;
+    use crate::file_receipts::testing::{publish, store};
+    use crate::model::StartRun;
+    use crate::ports::ExecutionQueue;
+    use crate::run_limits::{StepSpend, record};
+
+    /// 2027-01-15T08:00:00Z.
+    const NOW: i64 = 1_800_000_000_000;
+    const DAY: i64 = 86_400_000;
+
+    /// A run of `keeper` started at `at`, ended, whose model calls cost `cost`.
+    fn spent(store: &mut SqliteStore, at: i64, cost: f64) -> i64 {
+        let run = store
+            .submit(
+                StartRun {
+                    stop_after: None,
+                    workflow_id: "keeper".into(),
+                    input: Default::default(),
+                    idempotency_key: None,
+                    revision: None,
+                },
+                at,
+            )
+            .unwrap()
+            .run_id;
+        store
+            .connection
+            .execute(
+                "UPDATE runs SET state='succeeded', finished_ms=?2 WHERE id=?1",
+                params![run, at + 1_000],
+            )
+            .unwrap();
+        let tx = store.write().unwrap();
+        record(
+            &tx,
+            &StepSpend {
+                run_id: run,
+                node_id: "fetch".into(),
+                epoch: 1,
+                calls: 1,
+                prompt_tokens: 10,
+                completion_tokens: 10,
+                cost_usd: cost,
+                refused: None,
+            },
+            at,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        run
+    }
+
+    fn left(store: &mut SqliteStore, now: i64) -> Option<f64> {
+        let tx = store.write().unwrap();
+        month_left(&tx, "keeper", now).unwrap()
+    }
+
+    fn budget(store: &mut SqliteStore, limit: f64, enforce: bool) {
+        store
+            .put_workspace_budget(
+                "default",
+                BudgetDraft {
+                    monthly_limit_usd: limit,
+                    warn_at_pct: 80.0,
+                    enforce: Some(enforce),
+                },
+                NOW,
+            )
+            .unwrap();
+    }
+
+    fn near(left: Option<f64>, expected: f64) -> bool {
+        left.is_some_and(|left| (left - expected).abs() < 1e-9)
+    }
+
+    #[test]
+    fn only_an_enforced_limit_above_zero_holds_anything() {
+        let (_home, mut store) = store("month-off");
+        publish(&mut store);
+        spent(&mut store, NOW - DAY, 3.0);
+        // No budget, a budget that only reports, and an enforced limit of nothing.
+        assert_eq!(left(&mut store, NOW), None);
+        budget(&mut store, 1.0, false);
+        assert_eq!(left(&mut store, NOW), None);
+        assert!(!store.workspace_budget("default").unwrap().enforce);
+        budget(&mut store, 0.0, true);
+        assert_eq!(left(&mut store, NOW), None);
+        let costs = store.analytics_costs("default").unwrap();
+        assert!(!costs.budget_blocked);
+    }
+
+    #[test]
+    fn the_limit_is_held_against_this_months_runs_of_this_workspace() {
+        let (_home, mut store) = store("month-on");
+        publish(&mut store);
+        budget(&mut store, 1.0, true);
+        assert!(store.workspace_budget("default").unwrap().enforce);
+        assert!(near(left(&mut store, NOW), 1.0));
+
+        spent(&mut store, NOW - DAY, 0.4);
+        assert!(near(left(&mut store, NOW), 0.6));
+        // A spend written in the last millisecond of the month before does not count; the first of this one does.
+        let month_start = crate::datetime::month_start_ms(NOW);
+        spent(&mut store, month_start - 1, 5.0);
+        assert!(near(left(&mut store, NOW), 0.6));
+        spent(&mut store, month_start, 0.1);
+        assert!(near(left(&mut store, NOW), 0.5));
+
+        // Reached, and then passed: nothing is left, and the Studio is told.
+        spent(&mut store, NOW - 1, 0.5);
+        assert!(left(&mut store, NOW).is_some_and(|left| left <= 1e-9));
+        spent(&mut store, NOW, 0.25);
+        assert!(near(left(&mut store, NOW), -0.25));
+        // (`analytics_costs` reads the clock itself, so it is asked only what does not depend on the month.)
+        assert!(near(
+            Some(month_metered_cost(&store.connection, "default", month_start).unwrap()),
+            1.25
+        ));
+
+        // The next month starts with the whole limit.
+        assert!(near(left(&mut store, NOW + 31 * DAY), 1.0));
+        // A higher limit lets calls through again; switching it off holds nothing.
+        budget(&mut store, 2.0, true);
+        assert!(near(left(&mut store, NOW), 0.75));
+        budget(&mut store, 2.0, false);
+        assert_eq!(left(&mut store, NOW), None);
+    }
+
+    /// A second workspace, `ops`, beside the default one.
+    fn ops(store: &mut SqliteStore) {
+        store
+            .create_studio_workspace(
+                crate::studio_workspaces::WorkspaceDraft {
+                    id: "ops".into(),
+                    name: "Ops".into(),
+                    description: String::new(),
+                    default_permission_mode: Default::default(),
+                    default_provider_id: None,
+                    default_agent_id: None,
+                },
+                NOW,
+            )
+            .unwrap();
+    }
+
+    fn of(store: &SqliteStore, workspace: &str) -> f64 {
+        month_metered_cost(
+            &store.connection,
+            workspace,
+            crate::datetime::month_start_ms(NOW),
+        )
+        .unwrap()
+    }
+
+    fn close(found: f64, expected: f64) -> bool {
+        (found - expected).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_spend_stays_with_the_workspace_it_was_made_in() {
+        let (_home, mut store) = store("month-other");
+        publish(&mut store);
+        ops(&mut store);
+        budget(&mut store, 1.0, true);
+        let first = spent(&mut store, NOW - DAY, 0.9);
+        assert!(near(left(&mut store, NOW), 0.1));
+
+        // The workflow moves to a workspace without a budget: nothing holds it there,
+        // and what it spent stays where it was spent.
+        store.assign_workflow_workspace("keeper", "ops").unwrap();
+        assert_eq!(left(&mut store, NOW), None);
+        assert!(close(of(&store, "default"), 0.9));
+        assert_eq!(of(&store, "ops"), 0.0);
+
+        // What it spends from now on is the new workspace's.
+        spent(&mut store, NOW - 2, 0.3);
+        assert!(close(of(&store, "default"), 0.9));
+        assert!(close(of(&store, "ops"), 0.3));
+
+        // A step's spend written again (a retry of the same attempt) is not moved by it.
+        let tx = store.write().unwrap();
+        record(
+            &tx,
+            &StepSpend {
+                run_id: first,
+                node_id: "fetch".into(),
+                epoch: 1,
+                calls: 2,
+                prompt_tokens: 20,
+                completion_tokens: 20,
+                cost_usd: 0.95,
+                refused: None,
+            },
+            NOW,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        assert!(close(of(&store, "default"), 0.95));
+        assert!(close(of(&store, "ops"), 0.3));
+
+        // Moved back, the workflow finds the limit as spent as it left it, and none of the other's spend.
+        store
+            .assign_workflow_workspace("keeper", "default")
+            .unwrap();
+        assert!(near(left(&mut store, NOW), 0.05));
+        // Moving out and in again is no way under a limit that was reached.
+        spent(&mut store, NOW - 1, 0.2);
+        assert!(left(&mut store, NOW).is_some_and(|left| left < 0.0));
+        store.assign_workflow_workspace("keeper", "ops").unwrap();
+        store
+            .assign_workflow_workspace("keeper", "default")
+            .unwrap();
+        assert!(left(&mut store, NOW).is_some_and(|left| left < 0.0));
+        assert!(close(of(&store, "default"), 1.15));
+        assert!(close(of(&store, "ops"), 0.3));
+    }
+
+    #[test]
+    fn a_spend_kept_before_its_workspace_was_written_is_placed_at_the_next_opening() {
+        let (home, mut store) = store("month-legacy");
+        publish(&mut store);
+        ops(&mut store);
+        spent(&mut store, NOW - DAY, 0.9);
+        // A store from before the column and before the months were kept.
+        store
+            .connection
+            .execute_batch(
+                "ALTER TABLE run_model_spend DROP COLUMN workspace_id;
+                 DROP TABLE workspace_month_spend;",
+            )
+            .unwrap();
+        drop(store);
+        let mut store = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
+        // Where it was spent is not known: it is given the workspace its workflow is in at this opening.
+        let placed: Option<String> = store
+            .connection
+            .query_row("SELECT workspace_id FROM run_model_spend", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(placed.as_deref(), Some("default"));
+        // And the month it was written in is charged with it, once.
+        assert!(close(of(&store, "default"), 0.9));
+        // From then on it stays there.
+        store.assign_workflow_workspace("keeper", "ops").unwrap();
+        assert!(close(of(&store, "default"), 0.9));
+        assert_eq!(of(&store, "ops"), 0.0);
+        // What is spent after the move is the new workspace's.
+        spent(&mut store, NOW - 1, 0.4);
+        assert!(close(of(&store, "ops"), 0.4));
+        // Opening again moves nothing and charges nothing twice.
+        for _ in 0..2 {
+            drop(store);
+            store = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
+            assert!(close(of(&store, "ops"), 0.4));
+            assert!(close(of(&store, "default"), 0.9));
+        }
+    }
+
+    /// Writes what an attempt of a step of `run` has spent so far.
+    fn charge(store: &mut SqliteStore, run: i64, node: &str, cost: f64, at: i64) {
+        let tx = store.write().unwrap();
+        record(
+            &tx,
+            &StepSpend {
+                run_id: run,
+                node_id: node.into(),
+                epoch: 1,
+                calls: 1,
+                prompt_tokens: 10,
+                completion_tokens: 10,
+                cost_usd: cost,
+                refused: None,
+            },
+            at,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    fn in_month(store: &SqliteStore, at: i64) -> f64 {
+        month_metered_cost(
+            &store.connection,
+            "default",
+            crate::datetime::month_start_ms(at),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_spend_is_counted_in_the_month_it_was_written_in_whenever_its_run_began() {
+        let (_home, mut store) = store("month-crossing");
+        publish(&mut store);
+        // 2027-02-01T00:00:00Z, and an hour either side of it.
+        let february = crate::datetime::month_start_ms(NOW + 20 * DAY);
+        assert_eq!(february, 1_801_440_000_000);
+        const HOUR: i64 = 3_600_000;
+        let (eve, morning) = (february - HOUR, february + HOUR);
+
+        // A run begun on 15 January spends $3 that day.
+        let run = spent(&mut store, NOW, 3.0);
+        assert!(close(in_month(&store, NOW), 3.0));
+        // It is still going on 31 January, and on 1 February another of its steps spends $4.
+        charge(&mut store, run, "late", 4.0, morning);
+        assert!(close(in_month(&store, eve), 3.0), "January keeps its own");
+        assert!(close(in_month(&store, morning), 4.0), "February is charged");
+
+        // An attempt written on the eve with $2 and written again in February with $5 so far:
+        // February is charged the $3 added, and the $2 stay in January.
+        charge(&mut store, run, "slow", 2.0, eve);
+        assert!(close(in_month(&store, eve), 5.0));
+        charge(&mut store, run, "slow", 5.0, morning);
+        assert!(close(in_month(&store, eve), 5.0));
+        assert!(close(in_month(&store, morning), 7.0));
+        // The same figure written again adds nothing; a lower one gives nothing back.
+        charge(&mut store, run, "slow", 5.0, morning + 1);
+        charge(&mut store, run, "slow", 1.0, morning + 2);
+        assert!(close(in_month(&store, morning), 7.0));
+        assert!(close(in_month(&store, eve), 5.0));
+
+        // The enforced limit is held against each month's own spend.
+        budget(&mut store, 10.0, true);
+        assert!(near(left(&mut store, eve), 5.0));
+        assert!(near(left(&mut store, morning), 3.0));
+        // A month nothing was written in has all of it left.
+        assert!(near(left(&mut store, morning + 40 * DAY), 10.0));
+    }
+
+    #[test]
+    fn a_save_that_leaves_the_switch_out_keeps_it_as_it_was() {
+        let (_home, mut store) = store("month-keep");
+        let put = |store: &mut SqliteStore, limit: f64, enforce: Option<bool>| {
+            store
+                .put_workspace_budget(
+                    "default",
+                    BudgetDraft {
+                        monthly_limit_usd: limit,
+                        warn_at_pct: 80.0,
+                        enforce,
+                    },
+                    NOW,
+                )
+                .unwrap()
+        };
+        // A new budget stops nothing unless asked to.
+        assert!(!put(&mut store, 1.0, None).enforce);
+        assert!(put(&mut store, 1.0, Some(true)).enforce);
+        // A caller that knows only the limit and the warning changes those and nothing else.
+        let kept = put(&mut store, 2.5, None);
+        assert_eq!((kept.monthly_limit_usd, kept.enforce), (2.5, true));
+        // Only an explicit false turns it off; left out after that, it stays off.
+        assert!(!put(&mut store, 2.5, Some(false)).enforce);
+        assert!(!put(&mut store, 3.0, None).enforce);
+
+        // As a request body: left out and null are both "not said".
+        let only_limit: BudgetDraft =
+            serde_json::from_str(r#"{"monthly_limit_usd": 4.0, "warn_at_pct": 50}"#).unwrap();
+        assert_eq!(only_limit.enforce, None);
+        let null: BudgetDraft =
+            serde_json::from_str(r#"{"monthly_limit_usd": 4.0, "enforce": null}"#).unwrap();
+        assert_eq!(null.enforce, None);
+        let off: BudgetDraft =
+            serde_json::from_str(r#"{"monthly_limit_usd": 4.0, "enforce": false}"#).unwrap();
+        assert_eq!(off.enforce, Some(false));
+    }
+
+    #[test]
+    fn a_store_from_before_the_switch_gains_it_turned_off() {
+        let (home, mut store) = store("month-old");
+        budget(&mut store, 7.5, true);
+        store
+            .connection
+            .execute_batch("ALTER TABLE workspace_budgets DROP COLUMN enforce;")
+            .unwrap();
+        drop(store);
+        let reopened = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
+        let kept = reopened.workspace_budget("default").unwrap();
+        assert_eq!((kept.monthly_limit_usd, kept.enforce), (7.5, false));
+        // Opening again changes nothing.
+        drop(reopened);
+        let again = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
+        assert!(!again.workspace_budget("default").unwrap().enforce);
+    }
 }

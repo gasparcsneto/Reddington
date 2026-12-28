@@ -23,7 +23,9 @@ class Phase103ContractTests(unittest.TestCase):
         self.assertIn('"limits.max_seconds must be from 1 to {MAX_SECONDS}"', rule)
         self.assertIn("max_seconds: lower(self.max_seconds, ceiling.max_seconds),", rule)
         self.assertIn('Self::Time => "run_limit_time",', rule)
-        self.assertIn("[Self::Tokens, Self::Cost, Self::Steps, Self::Time]", rule)
+        # Read back from a step's failure code (the list gained the month's limit in Phase 162).
+        kinds = "".join(rule[rule.index("pub fn from_code(code: &str) -> Option<Self> {"):rule.index(".find(|kind| kind.code() == code)")].split())
+        self.assertIn("[Self::Tokens,Self::Cost,Self::Steps,Self::Time,Self::MonthBudget,]", kinds)
         # A run with only a time ceiling is not treated as one without ceilings.
         empty = rule[rule.index("pub fn is_empty(&self) -> bool {"):rule.index("pub fn validate(&self)")]
         self.assertIn("&& self.max_seconds.is_none()", empty)

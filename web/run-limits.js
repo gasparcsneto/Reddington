@@ -19,6 +19,7 @@ const STOPPED = {
   run_limit_cost: 'cost ceiling',
   run_limit_steps: 'step ceiling',
   run_limit_time: 'time ceiling',
+  run_limit_month_budget: 'workspace monthly budget',
 }
 
 export function ceilingOf(run) {
