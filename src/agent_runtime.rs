@@ -637,6 +637,26 @@ async fn execute(
             })
             .await
         }
+        "schedule_list" => {
+            if arguments.keys().any(|key| key != "limit") {
+                return Err(Error::Invalid("schedule list accepts only limit".into()));
+            }
+            let limit = match arguments.get("limit") {
+                None => 5,
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| {
+                        Error::Invalid("schedule list limit must be an integer".into())
+                    })?,
+            };
+            let run_id = context.run_id;
+            let workspace = context.workspace_id.clone();
+            stored(store, move |store| {
+                store.agent_schedule_list(run_id, &workspace, limit)
+            })
+            .await
+        }
         "memory_read" => {
             let key = text(arguments, "key")?.to_owned();
             let found = stored(store, move |store| {
