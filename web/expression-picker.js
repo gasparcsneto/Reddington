@@ -10,6 +10,7 @@ const FIELD_IDS = [
   'http-body-text',
   'http-body-form',
   'http-body-multipart',
+  'http-keep-name',
   'transform-template',
   'knowledge-query',
   'knowledge-content-template',

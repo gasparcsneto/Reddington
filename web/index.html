@@ -1914,6 +1914,17 @@
           </label>
           <span class="field-hint" data-page-field="any" hidden>The step hands on <code>items</code> of all pages, with <code>pages</code> and <code>more</code>. Every page is asked for on the host of the first address.</span>
         </details>
+        <details id="http-response-file" class="curl-import">
+          <summary>Response file</summary>
+          <label class="checkbox-row" for="http-keep-file">
+            <input id="http-keep-file" type="checkbox">
+            Keep the response as a file in the File Vault
+          </label>
+          <label for="http-keep-name">File name · optional
+            <input id="http-keep-name" maxlength="180" spellcheck="false" autocomplete="off" placeholder="report-{{input.id}}.pdf">
+          </label>
+          <span class="field-hint">For a download: a PDF, an image, an export. The step hands on <code>file_id</code> and <code>file</code> (name, type, size) in place of the body; up to 10 MiB. Without a name, the one the other side gives, then the end of the address. Each run adds a file to this workspace's vault.</span>
+        </details>
         <pre id="http-node-trace" aria-label="Selected HTTP trace">Select a run to inspect this HTTP node.</pre>
       </section>
       <section id="transform-fields" hidden>

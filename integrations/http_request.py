@@ -4,15 +4,17 @@ The helper reads a JSON request from stdin. Bearer tokens are taken only from
 the named environment variable and are never written to stdout or stderr.
 """
 
+import email.message
 import json
 import os
+import re
 import secrets
 import stat
 import sys
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 # The server starts this helper in isolated mode, which leaves its own folder
 # off the import path.
@@ -24,6 +26,9 @@ MAX_RESPONSE = 32_768
 # A multipart form: how many parts, and what its files may weigh together.
 MAX_PARTS = 16
 MAX_PARTS_BYTES = 10 * 1024 * 1024
+# A response kept as a file: what a File Vault file may weigh.
+MAX_SAVE = 10 * 1024 * 1024
+MEDIA_TYPE = re.compile(r"[a-z0-9!#$&^_.+-]{1,60}/[a-z0-9!#$&^_.+-]{1,60}")
 HEADER_SUBSET = {
     "content-type",
     "content-length",
@@ -146,6 +151,39 @@ def build_multipart(parts):
     return bytes(body), f"multipart/form-data; boundary={boundary}"
 
 
+def suggested_name(headers, url):
+    """A file name for a kept response: what `Content-Disposition` says, else the
+    end of the address. Only letters, digits, dots, dashes, underscores and
+    spaces are handed on, and never a folder."""
+    name = ""
+    disposition = next((value for key, value in headers.items() if key.lower() == "content-disposition"), "")
+    if disposition:
+        try:
+            message = email.message.Message()
+            message["Content-Disposition"] = disposition
+            name = message.get_filename() or ""
+        except Exception:
+            name = ""
+    if not isinstance(name, str) or not name:
+        name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "._- ") else "_" for ch in name)
+    return name.strip().strip(".")[:180] or None
+
+
+def keep(path, content):
+    """Writes a response into the file the runtime made for it; it is not created here."""
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_TRUNC)
+        with os.fdopen(descriptor, "wb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return False
+            handle.write(content)
+    except OSError:
+        return False
+    return True
+
+
 def apply_credential_auth(outbound, spec):
     if not isinstance(spec, dict):
         return "invalid credential profile"
@@ -246,6 +284,9 @@ def main():
         if applied:
             return fail(applied)
         secret_headers.add(str(credential_auth.get("header_name") or "Authorization").lower())
+    save_to = request.get("save_to")
+    if save_to is not None and (not isinstance(save_to, str) or not os.path.isabs(save_to)):
+        return fail("invalid save_to")
     data = None
     multipart = request.get("multipart")
     if body is not None and multipart is not None:
@@ -264,12 +305,19 @@ def main():
         outbound["Content-Type"] = built
     started = time.monotonic()
     http_request = urllib.request.Request(url, data=data, headers=outbound, method=method)
+    kept = None
     try:
         opener = guarded_opener(Redirects(secret_headers, allow_private), allow_private=allow_private)
         with opener.open(http_request, timeout=timeout_ms / 1000) as response:
-            payload = response.read(max_response + 1)
             status = response.status
             response_headers = header_map(response.headers)
+            final_url = response.geturl()
+            if save_to is not None and 200 <= status < 300:
+                # Kept as a file: read whole, up to what a file may weigh.
+                kept = response.read(MAX_SAVE + 1)
+                payload = b""
+            else:
+                payload = response.read(max_response + 1)
     except urllib.error.HTTPError as error:
         payload = error.read(max_response + 1)
         status = error.code
@@ -277,6 +325,24 @@ def main():
     except Exception:
         return fail("HTTP request failed")
     content_type = response_headers.get("Content-Type") or response_headers.get("content-type")
+    if kept is not None:
+        if len(kept) > MAX_SAVE:
+            return fail("HTTP response exceeds the file size limit")
+        if not keep(save_to, kept):
+            return fail("the response could not be kept")
+        media = str(content_type or "").split(";")[0].strip().lower()
+        emit({
+            "ok_helper": True,
+            "status": status,
+            "ok": True,
+            "headers_subset": redact_headers(response_headers),
+            "body_json_or_text": None,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "saved_bytes": len(kept),
+            "content_type": media if MEDIA_TYPE.fullmatch(media) else None,
+            "suggested_filename": suggested_name(response_headers, final_url),
+        })
+        return 0
     truncated = len(payload) > max_response
     if truncated:
         # Half a JSON document is of no use to the next step. A page or other text is

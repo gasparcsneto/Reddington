@@ -57,6 +57,9 @@ export function curlImport({ request, commit, message }) {
     byId('http-body-form').value = ''
     byId('http-body-multipart').value = parts.length ? JSON.stringify(parts, null, 2) : ''
     byId('http-forms').open = parts.length > 0
+    byId('http-keep-file').checked = false
+    byId('http-keep-name').value = ''
+    byId('http-response-file').open = false
     byId('http-timeout').value = http.timeout_ms
   }
 
