@@ -10,6 +10,7 @@ import os
 import re
 import selectors
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -139,19 +140,28 @@ def from_environment(text):
 class StdioPeer:
     def __init__(self, command, env, deadline):
         self.deadline = deadline
-        self.process = subprocess.Popen(  # noqa: S603
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            close_fds=True,
-            start_new_session=True,
-        )
+        self.closed = False
         self.selector = selectors.DefaultSelector()
-        self.selector.register(self.process.stdout, selectors.EVENT_READ)
-        os.set_blocking(self.process.stdout.fileno(), False)
+        try:
+            self.process = subprocess.Popen(  # noqa: S603
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except (OSError, ValueError):
+            self.selector.close()
+            raise
         self.buffer = b""
+        try:
+            self.selector.register(self.process.stdout, selectors.EVENT_READ)
+            os.set_blocking(self.process.stdout.fileno(), False)
+        except (OSError, ValueError):
+            self.close()
+            raise
 
     def send(self, message):
         self.process.stdin.write(json.dumps(message).encode() + b"\n")
@@ -184,20 +194,57 @@ class StdioPeer:
     def notify(self, method):
         self.send({"jsonrpc": "2.0", "method": method})
 
-    def close(self):
+    def _signal_group(self, signum):
         try:
-            self.process.stdin.close()
+            os.killpg(self.process.pid, signum)
         except OSError:
             pass
-        try:
-            os.killpg(self.process.pid, 15)
-        except OSError:
-            pass
-        try:
-            self.process.wait(timeout=1)
-        except subprocess.TimeoutExpired:
+
+    def _wait_without_reaping(self):
+        """Give the leader a bounded grace, keeping its PID reserved.
+
+        Reaping before the last group signal both misses a TERM-resistant
+        descendant and can allow the group ID to be reused. On platforms
+        without waitid/WNOWAIT, use the bounded grace without polling.
+        """
+        deadline = time.monotonic() + 1
+        if not all(hasattr(os, name) for name in ("waitid", "P_PID", "WEXITED", "WNOHANG", "WNOWAIT")):
+            time.sleep(1)
+            return True
+        while True:
             try:
-                os.killpg(self.process.pid, 9)
+                if os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                    return True
+            except ChildProcessError:
+                # Something else already reaped the leader. Do not signal a
+                # group ID that we can no longer prove is still reserved.
+                return False
+            except OSError:
+                time.sleep(max(0, deadline - time.monotonic()))
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return True
+            time.sleep(min(0.02, remaining))
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        # The group may have children that ignored TERM even when the leader
+        # exited promptly. Send the final KILL before reaping the leader.
+        if self.process.returncode is None:
+            self._signal_group(signal.SIGTERM)
+            if self._wait_without_reaping():
+                self._signal_group(signal.SIGKILL)
+            try:
+                self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+        self.selector.close()
+        for stream in (self.process.stdin, self.process.stdout):
+            try:
+                stream.close()
             except OSError:
                 pass
 
