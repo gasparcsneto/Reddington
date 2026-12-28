@@ -8,6 +8,8 @@ const FIELD_IDS = [
   'http-query',
   'http-body-json',
   'http-body-text',
+  'http-body-form',
+  'http-body-multipart',
   'transform-template',
   'knowledge-query',
   'knowledge-content-template',

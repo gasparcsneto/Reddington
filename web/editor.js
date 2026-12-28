@@ -2127,6 +2127,11 @@ function fillHttpInspector(node) {
   byId('http-query').value = JSON.stringify(binding.query_params ?? {}, null, 2)
   byId('http-body-json').value = binding.body_json ? JSON.stringify(binding.body_json, null, 2) : ''
   byId('http-body-text').value = binding.body_text ?? ''
+  const form = Object.keys(binding.body_form ?? {}).length > 0
+  const parts = (binding.body_multipart ?? []).length > 0
+  byId('http-body-form').value = form ? JSON.stringify(binding.body_form, null, 2) : ''
+  byId('http-body-multipart').value = parts ? JSON.stringify(binding.body_multipart, null, 2) : ''
+  byId('http-forms').open = form || parts
   byId('http-auth-env').value = binding.auth_env_var ?? ''
   byId('http-timeout').value = binding.timeout_ms ?? 10000
   byId('http-allow-private').checked = Boolean(binding.allow_private_hosts)
@@ -2149,8 +2154,23 @@ function storeHttp() {
   if (query && Object.keys(query).length) next.query_params = query
   const bodyJson = byId('http-body-json').value.trim()
   const bodyText = byId('http-body-text').value
+  const bodyForm = readJsonField('http-body-form', null)
+  const bodyParts = readJsonField('http-body-multipart', null)
+  if (bodyForm !== null && (typeof bodyForm !== 'object' || Array.isArray(bodyForm))) {
+    throw new Error('Form fields must be a JSON object of names and values.')
+  }
+  if (bodyParts !== null && !Array.isArray(bodyParts)) throw new Error('Multipart parts must be a JSON list of parts.')
+  const hasForm = Boolean(bodyForm) && Object.keys(bodyForm).length > 0
+  const hasParts = Boolean(bodyParts) && bodyParts.length > 0
+  // A request has one body. A form filled in beside another body is said, not dropped.
+  const filled = [bodyJson && 'Body JSON', bodyText && 'Body text', hasForm && 'Form fields', hasParts && 'Multipart parts'].filter(Boolean)
+  if (filled.length > 1 && (hasForm || hasParts)) {
+    throw new Error(`A request has one body, and ${filled.join(' and ')} are filled in. Clear all but one.`)
+  }
   if (bodyJson) next.body_json = JSON.parse(bodyJson)
   else if (bodyText) next.body_text = bodyText
+  else if (hasForm) next.body_form = bodyForm
+  else if (hasParts) next.body_multipart = bodyParts
   const auth = byId('http-auth-env').value.trim()
   if (auth) next.auth_env_var = auth
   const credential = byId('http-credential-profile')?.value.trim()
