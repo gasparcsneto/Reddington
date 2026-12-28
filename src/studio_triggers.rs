@@ -2071,6 +2071,36 @@ mod history_tests {
             third > late && third <= late + HOUR + 10 * MINUTE,
             "{third}"
         );
+        // Fired, it is moved on with its jitter: each next time is the one
+        // worked out for this trigger, and over twelve hours they are not
+        // all at the same minute of their hour.
+        let key = jitter_key("default", "spread", "start");
+        assert_eq!(
+            second,
+            crate::workflow_nodes::next_due_ms(&key, line, due).unwrap()
+        );
+        let mut current = third;
+        let mut past_the_hour = std::collections::BTreeSet::new();
+        for _ in 0..12 {
+            assert!(
+                store
+                    .advance_schedule_trigger(&id, current, current)
+                    .unwrap()
+            );
+            let next = store
+                .trigger_registration(&id)
+                .unwrap()
+                .next_run_at
+                .unwrap();
+            assert_eq!(
+                next,
+                crate::workflow_nodes::next_due_ms(&key, line, current).unwrap()
+            );
+            assert!(next > current && next % HOUR <= 10 * MINUTE, "{next}");
+            past_the_hour.insert(next % HOUR);
+            current = next;
+        }
+        assert!(past_the_hour.len() > 6, "{past_the_hour:?}");
 
         // An interval's wait is lengthened; without a jitter it is as it was.
         let every = sync(&mut store, "spread", "interval:60 jitter:10s", start);
