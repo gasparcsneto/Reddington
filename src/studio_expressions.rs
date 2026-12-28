@@ -613,6 +613,30 @@ mod tests {
     }
 
     #[test]
+    fn explicit_catalog_token_previews_the_node_not_a_same_named_input() {
+        use serde_json::json;
+        let payload = Payload::from_iter([("customer".into(), Value::String("Alice".into()))]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        let token = fields
+            .iter()
+            .find(|field| field.token == "{{$node.produce.customer}}")
+            .unwrap();
+        let db = SqliteStore::open(":memory:").unwrap();
+        let result = db
+            .preview_expression(&PreviewRequest {
+                template: format!("Hello {}", token.token),
+                context: json!({
+                    "nodes": {"produce": {"customer": "Alice"}},
+                    "input": {"produce": {"customer": "Wrong"}}
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(result.rendered, "Hello Alice");
+        assert!(result.unresolved_tokens.is_empty());
+    }
+
+    #[test]
     fn whole_node_and_leaf_previews_mask_secret_material() {
         let secret = format!("sk-{}", "aB3d".repeat(8));
         let payload = Payload::from_iter([
