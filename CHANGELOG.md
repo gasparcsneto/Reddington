@@ -1004,3 +1004,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 193-R: native drag from the existing node-input catalog to visible supported mapping fields, using a context-bound local drag and custom transfer type; click alternative retained. No new runtime, schema or dependency.
 
 - Phase 194-R: the shared input catalog offers bounded explicit nested object and array-index node references without additional value previews; keys unaddressable in path syntax or resembling secret values are not suggested as explicit tokens. No runtime expression, schema or dependency change.
+
+- Phase 195-R: passive upstream catalog previews mask sensitive named fields and containing objects/arrays even when their values have no recognizable credential shape. Ordinary scalar previews and workflow execution unchanged. No schema or dependency.
