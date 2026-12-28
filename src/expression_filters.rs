@@ -336,7 +336,10 @@ fn binary_arithmetic(name: &str) -> bool {
 }
 
 fn scalar_operands(name: &str) -> bool {
-    matches!(name, "if_equal" | "default" | "truncate" | "slice" | "round")
+    matches!(
+        name,
+        "if_equal" | "default" | "truncate" | "slice" | "round"
+    )
 }
 
 fn text_operands(name: &str) -> bool {
@@ -980,7 +983,14 @@ mod tests {
         }
         assert!(field(json!("abc"), "truncate: input.x", json!(-1)).is_none());
         assert!(field(json!(""), "default: input.x", json!([1])).is_none());
-        assert!(field(json!(""), "default: input.x", json!("x".repeat(MAX_TEXT + 1))).is_none());
+        assert!(
+            field(
+                json!(""),
+                "default: input.x",
+                json!("x".repeat(MAX_TEXT + 1))
+            )
+            .is_none()
+        );
         let (_, calls) = split("input.x | default: input.auth.password")
             .unwrap()
             .unwrap();
