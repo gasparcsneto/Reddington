@@ -460,6 +460,7 @@ impl SqliteStore {
 
     fn persist_revision(&mut self, publication: Publication) -> Result<Revision> {
         let workflow = publication.workflow;
+        crate::workspace_vars::validate_workflow_expression_literals(&workflow)?;
         let note = crate::workflow_versions::validate_note(publication.version_note.as_deref())?;
         let document = encode(&workflow)?;
         let tx = self.write()?;

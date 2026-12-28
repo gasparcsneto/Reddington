@@ -880,3 +880,5 @@ Phase 127: explicit user-created child ACP threads are supported; agent-driven d
 Phase 128: one strict scalar conditional in expressions. No compound or JavaScript expressions; conditional arguments are literals only.
 
 Phase 129: expression arguments and intermediate values are checked for credential shapes, and preview token labels are masked. Literal credentials elsewhere in stored workflow documents or execution inputs are not addressed by this change.
+
+Phase 130: new direct workflow revisions containing credential-shaped expression tokens are refused before persistence. Other literal strings and historical documents are not retroactively scanned; raw run-input storage is unchanged.

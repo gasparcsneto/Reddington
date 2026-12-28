@@ -429,6 +429,39 @@ pub fn token_is_resolved(raw: &str, vars: &BTreeMap<String, String>, input: &Pay
         && (payload_lookup(input, raw).is_some() || lookup_node_token(input, raw).is_some())
 }
 
+/// New revisions must not store an expression containing credential-shaped
+/// literal text. This is the same conservative shape fence used by the
+/// renderer, not a generic ban on all text that discusses authorization.
+fn value_has_secret_expression(value: &Value) -> bool {
+    fn text_has_secret_expression(text: &str) -> bool {
+        contains_secret_material(text)
+            && collect_tokens(text).iter().any(|token| {
+                contains_secret_material(token) && expression_filters::split(token).is_some()
+            })
+    }
+    match value {
+        Value::String(text) => text_has_secret_expression(text),
+        Value::Array(items) => items.iter().any(value_has_secret_expression),
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            text_has_secret_expression(key) || value_has_secret_expression(value)
+        }),
+        _ => false,
+    }
+}
+
+pub(crate) fn validate_workflow_expression_literals(
+    workflow: &crate::model::Workflow,
+) -> Result<()> {
+    let document = serde_json::to_value(workflow)
+        .map_err(|_| Error::Storage("workflow document could not be inspected".into()))?;
+    if value_has_secret_expression(&document) {
+        return Err(Error::Invalid(
+            "workflow expressions cannot contain credential-shaped literal text; use an approved credential binding".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn collect_tokens(template: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut rest = template;
@@ -739,6 +772,20 @@ pub fn vars_for_run_tx(tx: &Transaction<'_>, run: i64) -> Result<BTreeMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_shaped_expression_literals_are_refused_in_nested_document_values() {
+        let secret = format!("{}{}", "sk-", "example".repeat(4));
+        let template = format!("{{{{input.x | default: '{secret}'}}}}");
+        assert!(value_has_secret_expression(&serde_json::json!({
+            "nodes": [{"template": template}]
+        })));
+        assert!(!value_has_secret_expression(&serde_json::json!({
+            "template": "{{input.x | default: 'task-1'}}",
+            "description": "Authorization: documented separately"
+        })));
+    }
+
     use serde_json::json;
 
     #[test]
