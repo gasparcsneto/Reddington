@@ -683,6 +683,7 @@ const snapRadius = 28
 const pointers = new Map()
 let spacePan = false
 let panDrag = null
+let marquee = null
 let pinch = null
 let connecting = null
 
@@ -3833,6 +3834,73 @@ function beginPan(event) {
   viewport.setPointerCapture(event.pointerId)
 }
 
+// The marquee is transient viewport state: only node centers inside the
+// clipped screen rectangle are selected, regardless of the canvas scale.
+function marqueeBounds(active, clientX, clientY) {
+  const rect = viewport.getBoundingClientRect()
+  const left = rect.left + viewport.clientLeft
+  const top = rect.top + viewport.clientTop
+  const right = left + viewport.clientWidth
+  const bottom = top + viewport.clientHeight
+  const x0 = clamp(active.x, left, right), x1 = clamp(clientX, left, right)
+  const y0 = clamp(active.y, top, bottom), y1 = clamp(clientY, top, bottom)
+  return { left: Math.min(x0, x1), right: Math.max(x0, x1), top: Math.min(y0, y1), bottom: Math.max(y0, y1), originX: left, originY: top }
+}
+
+function paintMarquee(event) {
+  const bounds = marqueeBounds(marquee, event.clientX, event.clientY)
+  Object.assign(marquee.overlay.style, {
+    left: `${bounds.left - bounds.originX}px`, top: `${bounds.top - bounds.originY}px`,
+    width: `${bounds.right - bounds.left}px`, height: `${bounds.bottom - bounds.top}px`,
+  })
+}
+
+function beginMarquee(event) {
+  const overlay = document.createElement('div')
+  overlay.className = 'canvas-marquee'
+  overlay.setAttribute('aria-hidden', 'true')
+  marquee = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, doc: state.doc, overlay }
+  viewport.append(overlay)
+  viewport.classList.add('is-selecting')
+  viewport.focus({ preventScroll: true })
+  viewport.setPointerCapture(event.pointerId)
+  paintMarquee(event)
+}
+
+function finishMarquee(event, commit) {
+  if (!marquee) return
+  const active = marquee
+  marquee = null
+  active.overlay.remove()
+  viewport.classList.remove('is-selecting')
+  pointers.delete(active.pointerId)
+  if (viewport.hasPointerCapture(active.pointerId)) viewport.releasePointerCapture(active.pointerId)
+  if (!commit || active.doc !== state.doc || !event) return
+  const bounds = marqueeBounds(active, event.clientX, event.clientY)
+  if (bounds.right - bounds.left < 6 || bounds.bottom - bounds.top < 6) return
+  const ids = new Set()
+  for (const element of graph.querySelectorAll('.graph-node[data-node]')) {
+    const rect = element.getBoundingClientRect()
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    if (rect.width > 0 && rect.height > 0 && x >= bounds.left && x <= bounds.right &&
+        y >= bounds.top && y <= bounds.bottom && nodeById(element.dataset.node)) ids.add(element.dataset.node)
+  }
+  // No empty inspector state, and no hidden or stale workflow selection.
+  if (!ids.size) return
+  const primary = ids.has(state.selected) ? state.selected : [...ids][0]
+  const changed = state.selected !== primary
+  try {
+    if (changed) storeInspector()
+    state.selection = ids
+    state.selected = primary
+    paintSelection()
+    if (changed) renderInspector()
+    message(`${ids.size} node(s) selected. Drag to move them together.`)
+  } catch (error) {
+    message(error.message, true)
+  }
+}
+
 function pinchState() {
   const points = [...pointers.values()]
   if (points.length < 2) return null
@@ -3846,6 +3914,7 @@ function pinchState() {
 
 viewport.addEventListener('pointerdown', (event) => {
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  if (marquee && event.pointerId !== marquee.pointerId) finishMarquee(null, false)
   if (pointers.size === 2) {
     panDrag = null
     viewport.classList.remove('is-panning')
@@ -3854,8 +3923,14 @@ viewport.addEventListener('pointerdown', (event) => {
   }
   if (connecting || event.target.closest('.canvas-controls')) return
   const overNode = Boolean(event.target.closest('.graph-node, .port'))
-  const panGesture = event.button === 1 || (event.button === 0 && spacePan)
-    || (event.button === 0 && !overNode && (event.target === viewport || event.target === canvas || event.target === wires || event.target === graph))
+  const blank = !overNode && (event.target === viewport || event.target === canvas || event.target === wires || event.target === graph)
+  if (state.doc && blank && event.pointerType === 'mouse' && event.button === 0 && event.shiftKey && !spacePan &&
+      !event.ctrlKey && !event.metaKey && !event.altKey && pointers.size === 1) {
+    event.preventDefault()
+    beginMarquee(event)
+    return
+  }
+  const panGesture = event.button === 1 || (event.button === 0 && spacePan) || (event.button === 0 && blank)
   if (!panGesture) return
   event.preventDefault()
   beginPan(event)
@@ -3874,6 +3949,10 @@ viewport.addEventListener('pointermove', (event) => {
     pinch = next
     return
   }
+  if (marquee && event.pointerId === marquee.pointerId) {
+    paintMarquee(event)
+    return
+  }
   if (connecting && event.pointerId === connecting.pointerId) {
     updateConnectPreview(event.clientX, event.clientY)
     return
@@ -3888,6 +3967,7 @@ viewport.addEventListener('pointermove', (event) => {
 function endPointer(event) {
   pointers.delete(event.pointerId)
   if (pointers.size < 2) pinch = null
+  if (marquee && event.pointerId === marquee.pointerId) finishMarquee(event, event.type === 'pointerup')
   if (connecting && event.pointerId === connecting.pointerId) finishConnect(event.type === 'pointerup')
   if (panDrag && event.pointerId === panDrag.pointerId) {
     panDrag = null
@@ -3898,6 +3978,7 @@ function endPointer(event) {
 viewport.addEventListener('pointerup', endPointer)
 viewport.addEventListener('pointercancel', endPointer)
 viewport.addEventListener('lostpointercapture', (event) => {
+  if (marquee && event.pointerId === marquee.pointerId) finishMarquee(null, false)
   if (panDrag && event.pointerId === panDrag.pointerId) {
     panDrag = null
     viewport.classList.remove('is-panning')
@@ -3906,6 +3987,7 @@ viewport.addEventListener('lostpointercapture', (event) => {
 
 viewport.addEventListener('wheel', (event) => {
   event.preventDefault()
+  if (marquee) finishMarquee(null, false)
   const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08
   zoomAt(event.clientX, event.clientY, view.scale * factor)
 }, { passive: false })
@@ -3915,6 +3997,11 @@ viewport.addEventListener('auxclick', (event) => {
 })
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && marquee) {
+    event.preventDefault()
+    finishMarquee(null, false)
+    return
+  }
   if (event.code === 'Space' && !isTypingTarget(event.target)) {
     event.preventDefault()
     spacePan = true
@@ -4171,7 +4258,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Deactivate or Activate Selected Node', hint: 'A run skips a deactivated node and hands on what it received (D)', keywords: ['deactivate', 'disable', 'activate', 'enable', 'skip', 'off'], run: action(toggleDeactivated) },
-    { group: 'Actions', title: 'Select All Nodes', hint: 'Move all nodes together; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
+    { group: 'Actions', title: 'Select All Nodes', hint: 'Shift+drag empty canvas to select an area; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
     { group: 'Actions', title: 'Delete Selected Linear Nodes', hint: 'Remove selected linear chains with confirmation and undo', keywords: ['delete', 'remove', 'selection'], run: action(deleteSelectedLinearNodes) },
     { group: 'Actions', title: 'Duplicate Selected Node', hint: 'Duplicate a node or connected Set/Wait chain on its own branch (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
     { group: 'Actions', title: 'Copy Selected Node', hint: 'Copy a node or a connected Set/Wait chain (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
