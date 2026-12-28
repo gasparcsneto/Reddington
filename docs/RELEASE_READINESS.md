@@ -315,6 +315,20 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Limits of the list of runs (Phase 160)
+- No filter by data a workflow attaches to its run (n8n's custom
+  execution data), no saved filters, no deleting or retrying several runs
+  at once.
+- No total: a page says nothing about how many runs match. The drawer
+  offers older runs while the last page was full, so the button can show
+  once more than needed.
+- The date fields of the drawer are on the browser's clock and the list
+  shows UTC.
+- The query walks the runs from the newest. With a filter that few runs
+  match, on a table of very many runs, it reads far; it was timed on none.
+  No index was added.
+- Checked in a browser by hand (headless Chromium, not in CI).
+
 ### Limits of "its own workspace, or none" (Phase 159)
 - The earlier note here counted fourteen places that fell back to the
   `default` workspace; a search of every use of the lookup found eighteen,

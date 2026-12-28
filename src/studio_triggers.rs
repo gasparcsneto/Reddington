@@ -202,7 +202,35 @@ pub struct TriggerEventDraft<'a> {
     pub duration_ms: Option<i64>,
 }
 
-pub type HistoryFilters = (Option<String>, Option<String>, Option<String>, Option<u32>);
+/// What a list of runs is narrowed by. Every part is applied by the
+/// database, so the newest `limit` runs that match are returned however far
+/// back they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryQuery {
+    pub workspace_id: Option<String>,
+    /// `succeeded`, `failed` (dead letter or cancelled), or a run state.
+    pub status: Option<String>,
+    pub trigger_type: Option<String>,
+    pub workflow_id: Option<String>,
+    /// Started at or after this instant (milliseconds).
+    pub started_after: Option<i64>,
+    /// Started before this instant (milliseconds).
+    pub started_before: Option<i64>,
+    /// Only runs older than this run id: the last id of the page before.
+    pub before: Option<i64>,
+    pub limit: Option<u32>,
+}
+
+/// The states a run can be listed by, and `failed` for the two it ends badly in.
+const HISTORY_STATUSES: [&str; 7] = [
+    "succeeded",
+    "failed",
+    "queued",
+    "running",
+    "waiting_human",
+    "dead_letter",
+    "cancelled",
+];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct TriggerFireResult {
@@ -1454,63 +1482,96 @@ impl SqliteStore {
             .map_err(Into::into)
     }
 
-    pub fn run_history(
-        &self,
-        workspace_id: Option<&str>,
-        status: Option<&str>,
-        trigger_type: Option<&str>,
-        limit: Option<u32>,
-    ) -> Result<Vec<RunHistoryItem>> {
-        let workspace_id = workspace_id
+    pub fn run_history(&self, query: &HistoryQuery) -> Result<Vec<RunHistoryItem>> {
+        let workspace_id = query
+            .workspace_id
+            .as_deref()
             .map(|value| resolve_workspace_id(Some(value)))
             .transpose()?;
-        let limit = limit.unwrap_or(DEFAULT_HISTORY).clamp(1, MAX_HISTORY);
-        let mut statement = self.connection.prepare(
+        let limit = query.limit.unwrap_or(DEFAULT_HISTORY).clamp(1, MAX_HISTORY);
+        let wanted = |value: &Option<String>| {
+            value
+                .as_deref()
+                .filter(|value| !value.is_empty() && *value != "all")
+                .map(str::to_owned)
+        };
+        let status = wanted(&query.status);
+        if let Some(status) = status.as_deref()
+            && !HISTORY_STATUSES.contains(&status)
+        {
+            return Err(Error::Invalid(format!(
+                "status must be one of: {}",
+                HISTORY_STATUSES.join(", ")
+            )));
+        }
+        let trigger_type = wanted(&query.trigger_type);
+        if let Some(source) = trigger_type.as_deref()
+            && (source.len() > 40
+                || !source
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'))
+        {
+            return Err(Error::Invalid("invalid trigger_type filter".into()));
+        }
+        // `failed` is how the list names the two states a run ends badly in.
+        // The eighth value is bound in every form of the statement, so it is
+        // named in every form too.
+        let (state_clause, state) = match status.as_deref() {
+            None => ("1", None),
+            Some("failed") => ("r.state IN ('dead_letter','cancelled')", None),
+            Some(state) => ("r.state=?8", Some(state.to_owned())),
+        };
+        let mut statement = self.connection.prepare(&format!(
             "SELECT r.id, r.workflow_id, w.name, COALESCE(r.trigger_source,'manual'), r.state,
                     r.created_ms, r.finished_ms, COALESCE(r.estimated_cost_usd,0),
                     (SELECT COUNT(*) FROM steps s WHERE s.run_id=r.id)
              FROM runs r
              JOIN workflows w ON w.id=r.workflow_id
              WHERE (?1 IS NULL OR COALESCE(w.workspace_id,'default')=?1)
+               AND (?2 IS NULL OR r.workflow_id=?2)
+               AND (?3 IS NULL OR COALESCE(r.trigger_source,'manual')=?3)
+               AND (?4 IS NULL OR r.created_ms>=?4)
+               AND (?5 IS NULL OR r.created_ms<?5)
+               AND (?6 IS NULL OR r.id<?6)
+               AND (?8 IS NULL OR 1) AND {state_clause}
              ORDER BY r.id DESC
-             LIMIT ?2",
-        )?;
-        let rows = statement.query_map(params![workspace_id, limit.saturating_mul(4)], |row| {
-            let state: String = row.get(4)?;
-            let created: i64 = row.get(5)?;
-            let finished: Option<i64> = row.get(6)?;
-            let status = match state.as_str() {
-                "succeeded" => "succeeded",
-                "dead_letter" | "cancelled" => "failed",
-                other => other,
-            };
-            Ok(RunHistoryItem {
-                run_id: row.get(0)?,
-                workflow_id: row.get(1)?,
-                workflow_name: row.get(2)?,
-                trigger_type: row.get(3)?,
-                status: status.into(),
+             LIMIT ?7"
+        ))?;
+        let rows = statement.query_map(
+            params![
+                workspace_id,
+                wanted(&query.workflow_id),
+                trigger_type,
+                query.started_after,
+                query.started_before,
+                query.before,
+                limit,
                 state,
-                duration_ms: finished.unwrap_or(created).saturating_sub(created),
-                total_cost_usd: row.get(7)?,
-                node_count: row.get(8)?,
-                created_at: created,
-            })
-        })?;
-        let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some(status) = status.filter(|value| !value.is_empty() && *value != "all") {
-            items.retain(|item| item.status == status || item.state == status);
-        }
-        if let Some(trigger_type) =
-            trigger_type.filter(|value| !value.is_empty() && *value != "all")
-        {
-            if !matches!(trigger_type, "manual" | "webhook" | "schedule" | "api") {
-                return Err(Error::Invalid("invalid trigger_type filter".into()));
-            }
-            items.retain(|item| item.trigger_type == trigger_type);
-        }
-        items.truncate(limit as usize);
-        Ok(items)
+            ],
+            |row| {
+                let state: String = row.get(4)?;
+                let created: i64 = row.get(5)?;
+                let finished: Option<i64> = row.get(6)?;
+                let status = match state.as_str() {
+                    "succeeded" => "succeeded",
+                    "dead_letter" | "cancelled" => "failed",
+                    other => other,
+                };
+                Ok(RunHistoryItem {
+                    run_id: row.get(0)?,
+                    workflow_id: row.get(1)?,
+                    workflow_name: row.get(2)?,
+                    trigger_type: row.get(3)?,
+                    status: status.into(),
+                    state,
+                    duration_ms: finished.unwrap_or(created).saturating_sub(created),
+                    total_cost_usd: row.get(7)?,
+                    node_count: row.get(8)?,
+                    created_at: created,
+                })
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn ensure_registered_workflow(&mut self, registration_id: &str) -> Result<()> {
@@ -1606,13 +1667,57 @@ pub fn query_limit(raw: Option<&str>) -> Result<Option<u32>> {
         .transpose()
 }
 
-pub fn history_filters(raw: Option<&str>) -> Result<HistoryFilters> {
-    Ok((
-        query_workspace_optional(raw)?,
-        query_value(raw, "status"),
-        query_value(raw, "trigger_type"),
-        query_limit(raw)?,
-    ))
+/// An instant of a query: milliseconds, or a date and time as text
+/// (`2027-01-05`, `2027-01-05T09:00`, with `Z` or an offset; UTC without one).
+fn query_instant(raw: Option<&str>, name: &str) -> Result<Option<i64>> {
+    let Some(value) = query_value(raw, name).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if let Ok(millis) = value.parse::<i64>() {
+        return if millis >= 0 {
+            Ok(Some(millis))
+        } else {
+            Err(Error::Invalid(format!("{name} must not be negative")))
+        };
+    }
+    crate::datetime::parse_text(&value)
+        .map(|moment| Some(moment.millis))
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "{name} must be milliseconds or a date and time such as 2027-01-05T09:00:00Z"
+            ))
+        })
+}
+
+pub fn history_filters(raw: Option<&str>) -> Result<HistoryQuery> {
+    let before = query_value(raw, "before")
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<i64>()
+                .ok()
+                .filter(|id| *id > 0)
+                .ok_or_else(|| Error::Invalid("before must be a run id".into()))
+        })
+        .transpose()?;
+    let query = HistoryQuery {
+        workspace_id: query_workspace_optional(raw)?,
+        status: query_value(raw, "status"),
+        trigger_type: query_value(raw, "trigger_type"),
+        workflow_id: query_value(raw, "workflow_id"),
+        started_after: query_instant(raw, "started_after")?,
+        started_before: query_instant(raw, "started_before")?,
+        before,
+        limit: query_limit(raw)?,
+    };
+    if let (Some(after), Some(before)) = (query.started_after, query.started_before)
+        && after >= before
+    {
+        return Err(Error::Invalid(
+            "started_after must be earlier than started_before".into(),
+        ));
+    }
+    Ok(query)
 }
 
 pub fn webhook_triage_template() -> crate::workflow_resilience::WorkflowTemplate {
@@ -1694,5 +1799,279 @@ mod tests {
         let query = parse_query(Some("api%5Fkey%3Dx=1&ok=Bearer%20abc"));
         assert!(query.get("api_key=x").is_none(), "{query:?}");
         assert_eq!(query["ok"], json!("[redacted]"));
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use crate::file_receipts::testing::{publish, store};
+    use crate::model::StartRun;
+    use crate::ports::ExecutionQueue;
+
+    const DAY: i64 = 86_400_000;
+    const T0: i64 = 1_800_000_000_000;
+
+    /// A run that started at `at` and has ended well (so that any number can be made).
+    fn started(store: &mut SqliteStore, at: i64) -> i64 {
+        let run = store
+            .submit(
+                StartRun {
+                    stop_after: None,
+                    workflow_id: "keeper".into(),
+                    input: Default::default(),
+                    idempotency_key: None,
+                    revision: None,
+                },
+                at,
+            )
+            .unwrap()
+            .run_id;
+        store
+            .connection
+            .execute(
+                "UPDATE runs SET state='succeeded', finished_ms=?2 WHERE id=?1",
+                params![run, at + 1_000],
+            )
+            .unwrap();
+        run
+    }
+
+    fn ids(store: &SqliteStore, query: HistoryQuery) -> Vec<i64> {
+        store
+            .run_history(&query)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.run_id)
+            .collect()
+    }
+
+    /// 130 runs, one a day; every tenth ended badly and every seventh came by webhook.
+    fn ledger(name: &str) -> (crate::file_receipts::testing::Home, SqliteStore, Vec<i64>) {
+        let (home, mut store) = store(name);
+        publish(&mut store);
+        let runs: Vec<i64> = (0..130)
+            .map(|day| started(&mut store, T0 + day * DAY))
+            .collect();
+        for (n, run) in runs.iter().enumerate() {
+            if n % 10 == 0 {
+                let state = if n % 20 == 0 {
+                    "dead_letter"
+                } else {
+                    "cancelled"
+                };
+                store
+                    .connection
+                    .execute("UPDATE runs SET state=?2 WHERE id=?1", params![run, state])
+                    .unwrap();
+            }
+            if n % 7 == 0 {
+                store.set_run_trigger_source(*run, "webhook").unwrap();
+            }
+        }
+        (home, store, runs)
+    }
+
+    #[test]
+    fn a_filter_reaches_runs_that_are_not_among_the_newest() {
+        let (_home, store, runs) = ledger("history-far");
+        // The only failed runs among the newest 160 are far apart: the
+        // filter is the database's, so the page is full of them.
+        let failed = ids(
+            &store,
+            HistoryQuery {
+                status: Some("failed".into()),
+                limit: Some(10),
+                ..Default::default()
+            },
+        );
+        let expected: Vec<i64> = (0..130)
+            .rev()
+            .filter(|n| n % 10 == 0)
+            .take(10)
+            .map(|n| runs[n])
+            .collect();
+        assert_eq!(failed, expected);
+        assert_eq!(failed.last(), Some(&runs[30]));
+        // One of the two states by its own name.
+        let dead = ids(
+            &store,
+            HistoryQuery {
+                status: Some("dead_letter".into()),
+                limit: Some(100),
+                ..Default::default()
+            },
+        );
+        assert_eq!(dead.len(), 7);
+        assert!(dead.iter().all(|id| (id - runs[0]) % 20 == 0), "{dead:?}");
+        // A source, as far back as it goes.
+        let hooks = ids(
+            &store,
+            HistoryQuery {
+                trigger_type: Some("webhook".into()),
+                limit: Some(100),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hooks.len(), 19);
+        assert_eq!(hooks.last(), Some(&runs[0]));
+        // Both at once: the runs that are a multiple of 70 days in.
+        let both = ids(
+            &store,
+            HistoryQuery {
+                status: Some("failed".into()),
+                trigger_type: Some("webhook".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(both, vec![runs[70], runs[0]]);
+    }
+
+    #[test]
+    fn runs_are_listed_by_when_they_started_and_page_by_page() {
+        let (_home, store, runs) = ledger("history-when");
+        // From day 20 (included) to day 25 (not included).
+        let window = HistoryQuery {
+            started_after: Some(T0 + 20 * DAY),
+            started_before: Some(T0 + 25 * DAY),
+            ..Default::default()
+        };
+        assert_eq!(
+            ids(&store, window.clone()),
+            vec![runs[24], runs[23], runs[22], runs[21], runs[20]]
+        );
+        // Pages of two, each asked for with the last run of the one before.
+        let mut seen = Vec::new();
+        let mut before = None;
+        loop {
+            let page = ids(
+                &store,
+                HistoryQuery {
+                    before,
+                    limit: Some(2),
+                    ..window.clone()
+                },
+            );
+            if page.is_empty() {
+                break;
+            }
+            before = page.last().copied();
+            seen.extend(page);
+        }
+        assert_eq!(seen, vec![runs[24], runs[23], runs[22], runs[21], runs[20]]);
+        // An open end on either side.
+        let since = ids(
+            &store,
+            HistoryQuery {
+                started_after: Some(T0 + 128 * DAY),
+                ..Default::default()
+            },
+        );
+        assert_eq!(since, vec![runs[129], runs[128]]);
+        let until = ids(
+            &store,
+            HistoryQuery {
+                started_before: Some(T0 + DAY),
+                ..Default::default()
+            },
+        );
+        assert_eq!(until, vec![runs[0]]);
+        // Without a limit a page is forty runs; no more than a hundred are given at once.
+        assert_eq!(ids(&store, HistoryQuery::default()).len(), 40);
+        let many = HistoryQuery {
+            limit: Some(5_000),
+            ..Default::default()
+        };
+        assert_eq!(ids(&store, many).len(), 100);
+    }
+
+    #[test]
+    fn a_workflow_and_a_workspace_narrow_the_list() {
+        let (_home, store, runs) = ledger("history-whose");
+        let mine = HistoryQuery {
+            workflow_id: Some("keeper".into()),
+            limit: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(ids(&store, mine), vec![runs[129], runs[128], runs[127]]);
+        let other = HistoryQuery {
+            workflow_id: Some("someone-else".into()),
+            ..Default::default()
+        };
+        assert!(ids(&store, other).is_empty());
+        // The workflow is in the default workspace: another workspace lists none of its runs.
+        let listed = |store: &SqliteStore, workspace: &str| {
+            ids(
+                store,
+                HistoryQuery {
+                    workspace_id: Some(workspace.into()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(listed(&store, "default"), vec![runs[129]]);
+        assert!(listed(&store, "p160-b").is_empty());
+        // Moved to the other workspace, its runs are listed there and not here.
+        store
+            .connection
+            .execute(
+                "UPDATE workflows SET workspace_id='p160-b' WHERE id='keeper'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(listed(&store, "p160-b"), vec![runs[129]]);
+        assert!(listed(&store, "default").is_empty());
+    }
+
+    #[test]
+    fn what_is_asked_for_is_read_from_the_query_or_refused() {
+        let query = history_filters(Some(
+            "status=failed&trigger_type=webhook&workflow_id=keeper&started_after=2027-01-05T09:00:00-03:00&started_before=1800000000000&before=77&limit=5",
+        ))
+        .unwrap();
+        assert_eq!(query.status.as_deref(), Some("failed"));
+        assert_eq!(query.workflow_id.as_deref(), Some("keeper"));
+        // Noon UTC of that day, from the offset that was written.
+        assert_eq!(query.started_after, Some(1_799_150_400_000));
+        assert_eq!(query.started_before, Some(1_800_000_000_000));
+        assert_eq!((query.before, query.limit), (Some(77), Some(5)));
+        // A day alone is its first instant in UTC.
+        let day = history_filters(Some("started_after=2027-01-05")).unwrap();
+        assert_eq!(day.started_after, Some(1_799_107_200_000));
+        // Nothing asked for narrows nothing.
+        assert_eq!(history_filters(None).unwrap(), HistoryQuery::default());
+        for refused in [
+            "started_after=yesterday",
+            "started_before=-5",
+            "before=0",
+            "before=abc",
+            "started_after=2027-01-06&started_before=2027-01-05",
+            "limit=0",
+        ] {
+            assert!(history_filters(Some(refused)).is_err(), "{refused}");
+        }
+        let (_home, store, _) = ledger("history-refused");
+        for (status, source) in [
+            (Some("done"), None),
+            (None, Some("web hook")),
+            (None, Some("x' OR 1=1 --")),
+        ] {
+            let refused = store.run_history(&HistoryQuery {
+                status: status.map(str::to_owned),
+                trigger_type: source.map(str::to_owned),
+                ..Default::default()
+            });
+            assert!(
+                matches!(refused, Err(Error::Invalid(_))),
+                "{status:?} {source:?}"
+            );
+        }
+        // A source nobody uses is not an error: it lists nothing.
+        let unused = HistoryQuery {
+            trigger_type: Some("mcp".into()),
+            ..Default::default()
+        };
+        assert!(store.run_history(&unused).unwrap().is_empty());
     }
 }
