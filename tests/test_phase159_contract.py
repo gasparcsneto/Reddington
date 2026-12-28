@@ -65,7 +65,12 @@ class Phase159ContractTests(unittest.TestCase):
             self.assertNotIn("vars_for_workflow(&workflow.id).unwrap_or_default()", read(path), path)
         expressions = read("src/studio_expressions.rs")
         self.assertNotIn("vars_for_workflow(workflow_id).unwrap_or(vars)", expressions)
-        self.assertIn("Ok(home) => vars = self.variable_map(&home)?,", expressions)
+        # Phase 162-R separates saved-workflow ownership from draft history.
+        self.assertIn("self.workspace_for_workflow(id)?;", expressions)
+        self.assertIn("let linked = self.workspace_for_workflow(workflow_id)?;", expressions)
+        self.assertIn("requested != linked", expressions)
+        self.assertIn("let mut vars = self.variable_map(workspace_id)?;", expressions)
+        self.assertIn("if saved_workflow && let Some(workflow_id)", expressions)
 
     def test_it_is_written_down_and_in_ci(self):
         self.assertIn("python3 tests/studio_phase159_workspace_or_none_smoke.py", read(".github/workflows/phase-0.yml"))

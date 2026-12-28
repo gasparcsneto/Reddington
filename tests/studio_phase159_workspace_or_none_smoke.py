@@ -63,8 +63,10 @@ def main():
             view = wait_run(base, start(base, "p159-kept"))
             assert view["state"] == "succeeded" and step(view, "say")["output"]["whose"] == MINE, view
             assert preview(base, OTHER, "p159-kept")["rendered"] == MINE
-            # A saved workflow is previewed with its own workspace's variables, whichever is asked for.
-            assert preview(base, "default", "p159-kept")["rendered"] == MINE
+            # A mismatched explicit workspace is now rejected rather than silently substituted.
+            refused = call(base, "/api/expressions/preview", method="POST", status=400, payload={
+                "template": "{{vars.WHOSE}}", "workflow_id": "p159-kept", "workspace_id": "default"})
+            assert MINE not in json.dumps(refused) and THEIRS not in json.dumps(refused), refused
             # A draft has no workspace of its own yet: the one it is previewed in.
             assert preview(base, OTHER, "p159-never-saved")["rendered"] == MINE
             assert preview(base, "default", "p159-never-saved")["rendered"] == THEIRS
