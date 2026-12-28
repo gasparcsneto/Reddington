@@ -1051,3 +1051,5 @@ Phase 138: file listing bounds enumeration at 1,000 entries and response at 200 
 Phase 139: native text writes refuse observed non-regular, hard-linked and special-mode files; append validates the final bounded UTF-8 text including credential-shaped material spanning calls. Concurrent filesystem writers can still race these checks; this is neither a kernel quota nor a complete secret detector.
 
 Phase 140: native SSH compute transfers bound the actual local read and received bytes and refuse observed non-regular, multiply linked or special-mode local files before replacing them. Loopback SSH and a scripted model only; no real GPU or paid provider. Concurrent filesystem replacement and remote filesystem isolation remain outside this guarantee.
+
+Phase 141: shared output redactors remove credential-shaped object keys rather than leaking the key name. The marker avoids ordinary-key collisions. HTTP header redaction and native agent transcript clipping use the same protection; raw historical data and other stores are not retroactively purged.
