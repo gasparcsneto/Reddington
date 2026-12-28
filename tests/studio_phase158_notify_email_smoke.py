@@ -349,7 +349,7 @@ def refused_when_saved(base):
         ({"email_from": "shop@example.com\r\nBcc: x@example.com"}, "email_from is not a plain address"),
         ({"smtp_url_env": "smtp_url"}, "smtp_url_env must be an uppercase environment variable name"),
         ({"email_to": "x" * 513}, "email_to is empty, too large"),
-        ({"email_cc": "c@example.com"}, "email_cc"),
+        ({"email_html": "<b>paid</b>"}, "email_html"),
     ]:
         workflow = mailer("p158-bad", "P158_RELAY")
         workflow["nodes"][1]["notify"].update(change)

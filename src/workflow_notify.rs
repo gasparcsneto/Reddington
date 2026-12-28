@@ -164,6 +164,15 @@ pub struct NotifyBinding {
     /// Email: up to ten addresses, separated by commas; may hold `{{...}}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email_to: Option<String>,
+    /// Email: addresses that get a copy and are named in the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_cc: Option<String>,
+    /// Email: addresses that get a copy and are named nowhere in the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_bcc: Option<String>,
+    /// Email: the one address an answer goes to, when not to the sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_reply_to: Option<String>,
 }
 
 impl Default for NotifyBinding {
@@ -181,6 +190,9 @@ impl Default for NotifyBinding {
             smtp_url_env: None,
             email_from: None,
             email_to: None,
+            email_cc: None,
+            email_bcc: None,
+            email_reply_to: None,
         }
     }
 }
@@ -226,6 +238,20 @@ impl NotifyBinding {
             return Err(Error::Invalid(
                 "email_to is empty, too large, or contains secret material".into(),
             ));
+        }
+        for (field, line) in [
+            ("email_cc", self.email_cc.as_deref()),
+            ("email_bcc", self.email_bcc.as_deref()),
+            ("email_reply_to", self.email_reply_to.as_deref()),
+        ] {
+            if let Some(line) = line
+                && (!valid_text(line, crate::notify_email::MAX_TO_LINE, false)
+                    || contains_secret_material(line))
+            {
+                return Err(Error::Invalid(format!(
+                    "{field} is empty, too large, or contains secret material"
+                )));
+            }
         }
         crate::credential_profiles::validate_optional_profile_id(
             self.credential_profile_id.as_deref(),
@@ -283,6 +309,12 @@ pub struct NotifyTestRequest {
     pub email_from: Option<String>,
     #[serde(default)]
     pub email_to: Option<String>,
+    #[serde(default)]
+    pub email_cc: Option<String>,
+    #[serde(default)]
+    pub email_bcc: Option<String>,
+    #[serde(default)]
+    pub email_reply_to: Option<String>,
 }
 
 impl NotifyTestRequest {
@@ -300,6 +332,9 @@ impl NotifyTestRequest {
             smtp_url_env: self.smtp_url_env.clone(),
             email_from: self.email_from.clone(),
             email_to: self.email_to.clone(),
+            email_cc: self.email_cc.clone(),
+            email_bcc: self.email_bcc.clone(),
+            email_reply_to: self.email_reply_to.clone(),
         }
     }
 }
@@ -504,6 +539,21 @@ fn redact_payload(value: Value) -> Value {
     crate::workflow_nodes::redact_value(&value)
 }
 
+/// What a notify node hands on of what it sent. A node's output goes to the
+/// nodes after it, and can be what a published workflow, a webhook or a
+/// sub-workflow answers its caller with: who got a hidden copy of an e-mail
+/// is not in it. Those addresses stay in the notification's own record,
+/// which only people signed in to the workspace read.
+fn handed_on(prepared: &PreparedNotify) -> Value {
+    let mut payload = prepared.payload.clone();
+    if prepared.email.is_some()
+        && let Value::Object(shown) = &mut payload
+    {
+        shown.remove("bcc");
+    }
+    payload
+}
+
 pub fn prepare_notify(
     binding: &NotifyBinding,
     vars: &BTreeMap<String, String>,
@@ -531,6 +581,15 @@ pub fn prepare_notify(
         if let Value::Object(shown) = &mut payload {
             shown.insert("from".into(), json!(envelope.from));
             shown.insert("to".into(), json!(envelope.to));
+            if !envelope.cc.is_empty() {
+                shown.insert("cc".into(), json!(envelope.cc));
+            }
+            if !envelope.bcc.is_empty() {
+                shown.insert("bcc".into(), json!(envelope.bcc));
+            }
+            if let Some(address) = envelope.reply_to.as_deref() {
+                shown.insert("reply_to".into(), json!(address));
+            }
         }
         Some(envelope)
     } else {
@@ -568,6 +627,22 @@ fn email_envelope(
         ));
     };
     let to = crate::notify_email::recipients(&interpolate(to, vars, input)?)?;
+    // A line that is not written, or that its `{{...}}` left empty, names nobody.
+    let more = |line: Option<&str>, field: &str| -> Result<Vec<String>> {
+        match line {
+            Some(line) => crate::notify_email::addresses(&interpolate(line, vars, input)?, field),
+            None => Ok(Vec::new()),
+        }
+    };
+    let (to, cc, bcc) = crate::notify_email::everyone(
+        to,
+        more(binding.email_cc.as_deref(), "email_cc")?,
+        more(binding.email_bcc.as_deref(), "email_bcc")?,
+    )?;
+    let reply_to = match binding.email_reply_to.as_deref() {
+        Some(line) => crate::notify_email::reply_address(&interpolate(line, vars, input)?)?,
+        None => None,
+    };
     let url_env = if live {
         let name = binding
             .smtp_url_env
@@ -591,6 +666,9 @@ fn email_envelope(
         url_env,
         from: from.to_owned(),
         to,
+        cc,
+        bcc,
+        reply_to,
         subject: crate::notify_email::subject(title),
     })
 }
@@ -891,7 +969,7 @@ impl SqliteStore {
         );
         output.insert("delivery_mode".into(), Value::String(delivery_mode.into()));
         output.insert("status".into(), Value::String(status.into()));
-        output.insert("payload".into(), prepared.payload.clone());
+        output.insert("payload".into(), handed_on(prepared));
         output.insert("notification_id".into(), Value::String(record.id));
         output.insert("title".into(), Value::String(prepared.title.clone()));
         output.insert("message".into(), Value::String(prepared.message.clone()));
@@ -1260,6 +1338,161 @@ mod email_tests {
                    "to": ["ops@example.com", "client@example.org"],
                    "subject": "Order 7", "text": "Paid."})
         );
+    }
+
+    fn copied(cc: &str, bcc: &str, reply_to: &str) -> NotifyBinding {
+        NotifyBinding {
+            email_cc: Some(cc.into()),
+            email_bcc: Some(bcc.into()),
+            email_reply_to: Some(reply_to.into()),
+            ..email("ops@example.com, {{input.email}}")
+        }
+    }
+
+    #[test]
+    fn copies_and_a_reply_address_are_filled_in_checked_and_shown() {
+        let vars = BTreeMap::new();
+        let prepared = prepare_notify(
+            &copied(
+                "{{input.email}}; boss@example.com",
+                "audit@example.com, OPS@example.com",
+                "{{input.help}}",
+            ),
+            &vars,
+            &serde_json::from_value(
+                json!({"order": 7, "email": "client@example.org", "help": "help@example.com"}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let envelope = prepared.email.as_ref().unwrap();
+        // An address named twice gets one copy, under the first line that names it.
+        assert_eq!(envelope.to, ["ops@example.com", "client@example.org"]);
+        assert_eq!(envelope.cc, ["boss@example.com"]);
+        assert_eq!(envelope.bcc, ["audit@example.com"]);
+        assert_eq!(envelope.reply_to.as_deref(), Some("help@example.com"));
+        assert_eq!(
+            prepared.payload,
+            json!({"channel": "email", "from": "shop@example.com", "severity": "info",
+                   "to": ["ops@example.com", "client@example.org"], "cc": ["boss@example.com"],
+                   "bcc": ["audit@example.com"], "reply_to": "help@example.com",
+                   "subject": "Order 7", "text": "Paid."})
+        );
+        // What the node hands on names everyone but the hidden copy; the
+        // notification's own record names them all.
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let output = store
+            .settle_notify("default", 0, "mail", &prepared, None, None, &Payload::new())
+            .unwrap();
+        assert_eq!(
+            output["payload"],
+            json!({"channel": "email", "from": "shop@example.com", "severity": "info",
+                   "to": ["ops@example.com", "client@example.org"], "cc": ["boss@example.com"],
+                   "reply_to": "help@example.com", "subject": "Order 7", "text": "Paid."})
+        );
+        assert!(!serde_json::to_string(&output).unwrap().contains("audit@"));
+        let kept = store
+            .notification(output["notification_id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(kept.payload, prepared.payload);
+        assert_eq!(kept.payload["bcc"], json!(["audit@example.com"]));
+        // Lines whose `{{...}}` come out empty name nobody, and the message is as it was without them.
+        let plain = prepare_notify(
+            &copied("{{input.none}}", "{{input.none}}", "{{input.none}}"),
+            &vars,
+            &input(),
+        )
+        .unwrap();
+        let without =
+            prepare_notify(&email("ops@example.com, {{input.email}}"), &vars, &input()).unwrap();
+        assert_eq!(plain.email, without.email);
+        assert_eq!(plain.payload, without.payload);
+        // What is refused, with the field named and what was written not repeated.
+        let line = |field: usize, text: &str| {
+            let mut binding = email("ops@example.com, {{input.email}}");
+            match field {
+                0 => binding.email_cc = Some(text.into()),
+                1 => binding.email_bcc = Some(text.into()),
+                _ => binding.email_reply_to = Some(text.into()),
+            }
+            binding
+        };
+        let many: Vec<String> = (0..9).map(|n| format!("n{n}@example.com")).collect();
+        let input: Payload = serde_json::from_value(json!({
+            "order": 7, "email": "client@example.org", "many": many.join(","),
+            "evil": "audit@example.com\r\nBcc: x@example.com", "two": "a@example.com, b@example.com"}))
+        .unwrap();
+        for (binding, said) in [
+            (
+                line(0, "Boss <boss@example.com>"),
+                "email_cc holds something that is not a plain address",
+            ),
+            (
+                line(1, "{{input.evil}}"),
+                "email_bcc holds something that is not a plain address",
+            ),
+            (
+                line(2, "{{input.two}}"),
+                "email_reply_to is not one plain address",
+            ),
+            (
+                line(2, "{{input.evil}}"),
+                "email_reply_to is not one plain address",
+            ),
+            (
+                line(0, "{{input.many}}"),
+                "together name more than 10 addresses",
+            ),
+            (
+                line(1, "{{input.many}}"),
+                "together name more than 10 addresses",
+            ),
+        ] {
+            let refused = prepare_notify(&binding, &vars, &input)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains(said), "{refused}");
+            assert!(
+                !refused.contains("Boss") && !refused.contains("x@example.com"),
+                "{refused}"
+            );
+        }
+        // Nine more is one too many only because two are already named: eight more are sent.
+        let eight: Payload = serde_json::from_value(
+            json!({"order": 7, "email": "client@example.org", "many": many[..8].join(",")}),
+        )
+        .unwrap();
+        let full = prepare_notify(&line(1, "{{input.many}}"), &vars, &eight).unwrap();
+        assert_eq!(full.email.as_ref().unwrap().bcc.len(), 8);
+        // What a binding may hold when it is saved.
+        for field in 0..3 {
+            for bad in [
+                String::new(),
+                "x".repeat(513),
+                "a@example.com\r\nBcc: x@example.com".to_owned(),
+                format!("sk-{}@example.com", "a1B2".repeat(8)),
+            ] {
+                let mut binding = copied("a@example.com", "b@example.com", "c@example.com");
+                let (name, slot) = match field {
+                    0 => ("email_cc", &mut binding.email_cc),
+                    1 => ("email_bcc", &mut binding.email_bcc),
+                    _ => ("email_reply_to", &mut binding.email_reply_to),
+                };
+                *slot = Some(bad);
+                let refused = binding.validate().unwrap_err().to_string();
+                assert!(
+                    refused.contains(&format!(
+                        "{name} is empty, too large, or contains secret material"
+                    )),
+                    "{refused}"
+                );
+            }
+        }
+        // A workflow saved before these fields is read as it was, and written back without them.
+        let old = json!({"channel": "email", "title": "t", "message": "m", "severity": "info", "dry_run": true,
+                         "email_from": "shop@example.com", "email_to": "ops@example.com"});
+        let binding: NotifyBinding = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&binding).unwrap(), old);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-"""Hands one plain-text message to an SMTP server.
+"""Hands one plain-text message to an SMTP server, for `to`, `cc` and `bcc`.
 
 The server and the account come from the environment variable the request
 names: `smtps://user:password@host[:465]` (TLS from the first byte) or
@@ -71,6 +71,12 @@ def message_of(request):
         message = EmailMessage(policy=policy.SMTP)
         message["From"] = request["from"]
         message["To"] = ", ".join(request["to"])
+        # Who else is named in the message. `bcc` is not: those addresses are
+        # given to the server and written nowhere in what is sent.
+        if request.get("cc"):
+            message["Cc"] = ", ".join(request["cc"])
+        if request.get("reply_to"):
+            message["Reply-To"] = request["reply_to"]
         message["Subject"] = request["subject"]
         message["Date"] = format_datetime(datetime.datetime.now(datetime.timezone.utc))
         # The same id on every attempt of one step, when the caller names one:
@@ -85,6 +91,19 @@ def message_of(request):
         return message.as_bytes()
     except (ValueError, IndexError, UnicodeError):
         raise Refused("bad_message") from None
+
+
+def everyone(request):
+    """Each address the server is asked to deliver to, once: `to`, then `cc`, then `bcc`."""
+    found = []
+    for name in ("to", "cc", "bcc"):
+        listed = request.get(name) or []
+        if not isinstance(listed, list) or not all(isinstance(address, str) for address in listed):
+            raise Refused("bad_message")
+        for address in listed:
+            if address.lower() not in (known.lower() for known in found):
+                found.append(address)
+    return found
 
 
 def expect(reply, wanted, kind):
@@ -113,6 +132,8 @@ def hand_over(link, body):
 def send(request):
     server = server_of(os.environ.get(request["url_env"], ""))
     body = message_of(request)
+    # Read before anything is opened: a request that cannot be read sends nothing.
+    addresses = everyone(request)
     seconds = max(1.0, request["timeout_ms"] / 1000)
     context = ssl.create_default_context()
     try:
@@ -140,7 +161,7 @@ def send(request):
                 raise Refused("auth_unavailable")
             link.login(server["user"], server["password"])
         expect(link.mail(request["from"]), (250,), "sender_refused")
-        for address in request["to"]:
+        for address in addresses:
             # One refused address and nobody gets the message: no half-delivered mail.
             expect(link.rcpt(address), (250, 251), "recipient_refused")
         hand_over(link, body)

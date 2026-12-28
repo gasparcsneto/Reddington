@@ -169,6 +169,15 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### Copies and a reply address on an e-mail, and n8n's Send Email node converted (Phase 171)
+- A notify node on the `email` channel takes three more lines: `email_cc` and `email_bcc` (addresses separated by commas, `{{...}}` allowed) and `email_reply_to` (one address). **Cc**, **Bcc** and **Reply-To** in the node editor.
+- A hidden copy is given to the mail server and written nowhere in the message. An address named in more than one line gets one copy, under the first of To, Cc, Bcc that names it. All three together name ten addresses at most, as `email_to` alone did; one address the server refuses, and nobody gets the message.
+- Who got a hidden copy is not in what the node hands on. A node's output goes to the nodes after it, and can be what a published workflow (`/api/run/{slug}`, `/v1/chat/completions`, `/v1/responses`, as JSON or as a stream), a webhook or a workflow that calls this one answers with: its `payload` names the sender, `to`, `cc` and `reply_to`, and no `bcc`. The hidden addresses are kept in the notification's record (`GET /api/notifications`, read signed in), and the editor's own test of a node shows them.
+- A node without these lines, or whose lines come out empty, sends the message it sent before, with the `Message-ID` it had. Who else gets a message is part of which message it is: with copies the id is another.
+- The converter turns n8n's Send Email node (`emailSend`) into such a node: sender, addresses, copies, reply address, subject and text. It is converted as a dry run that reads its server from `N8N_SMTP_URL`: the account is a credential in n8n and is in no export. The report names what is not carried: the HTML form, attachments, names beside addresses, a sender read from the item, "send and wait for an answer".
+- Changed: an `emailSend` node in an n8n export used to become a pass-through `set` node; it now becomes a notify node that shows its message and sends nothing until the operator names the server and switches the dry run off.
+- No workflow schema or SQLite change.
+
 ### An OpenAI-shaped request that is safe to send again (Phase 170)
 - `POST /v1/chat/completions` and `POST /v1/responses` read the `Idempotency-Key` header, as `POST /api/run/{slug}` does since Phase 163. The same key with the same input answers with the run the first request started, with the header `Idempotent-Replayed: true`, and starts nothing; with another input it is refused (409); a key that is empty, longer than 255 characters or not visible ASCII is refused (400).
 - The object answered to a request sent again is the first one: the same `id`, the same `created` (when the run was started, not when the repeat arrived), the same text and usage. A run that gave no answer gives the same error again and is not tried again.
@@ -278,7 +287,7 @@ Each phase landed as one pull request with its own smoke test in
 - Every attempt of a step gives its message the same `Message-ID` (`<reddington.<run>.<node>.<digest>@<sender's domain>>`), and the reason of an uncertain delivery names it: that is what to look for in the mail server's log. Replaying the run sends a new message with a new id.
 - `GET /api/system/health` → `protection.email_deliveries` counts `in_flight` and `unconfirmed`.
 - SQLite: the notifications table names the channels it takes, so it is made again once, with its rows, when a database from before this change is opened. `user_version` stays 72, and an older binary still reads the database.
-- Not in this change: HTML, attachments, Cc/Bcc/Reply-To, display names, addresses outside ASCII, OAuth2 sign-in to the mail server, the n8n Send Email node in the converter.
+- Not in this change (Cc, Bcc and Reply-To came in Phase 171): HTML, attachments, Cc/Bcc/Reply-To, display names, addresses outside ASCII, OAuth2 sign-in to the mail server, the n8n Send Email node in the converter.
 - No workflow schema change, no new dependency: the helper uses Python's own `smtplib`.
 
 ### A schedule that fires once (Phase 157)

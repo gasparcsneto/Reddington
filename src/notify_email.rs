@@ -1,4 +1,5 @@
-//! The `email` channel of a notify node: one plain-text message handed to an SMTP server.
+//! The `email` channel of a notify node: one plain-text message handed to an SMTP server,
+//! to up to ten addresses in all (`To`, `Cc` and those nobody else sees, `Bcc`).
 //!
 //! The server, and the account on it, come from one environment variable that
 //! holds a URL (`smtps://user:password@host` or `smtp://user:password@host:587`).
@@ -12,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::time::timeout;
 
-/// How many addresses one message may go to.
+/// How many addresses one message may go to, counting `To`, `Cc` and `Bcc` together.
 pub const MAX_RECIPIENTS: usize = 10;
 /// The longest address a mail server takes.
 pub const MAX_ADDRESS: usize = 254;
@@ -29,6 +30,12 @@ pub struct Envelope {
     pub url_env: Option<String>,
     pub from: String,
     pub to: Vec<String>,
+    /// Named in the message, as `To` is.
+    pub cc: Vec<String>,
+    /// Given to the server and written nowhere in the message.
+    pub bcc: Vec<String>,
+    /// Where an answer goes, when not to the sender.
+    pub reply_to: Option<String>,
     pub subject: String,
 }
 
@@ -57,8 +64,9 @@ pub fn valid_address(value: &str) -> bool {
         })
 }
 
-/// The addresses of an `email_to` line after its `{{...}}` were filled in.
-pub fn recipients(line: &str) -> Result<Vec<String>> {
+/// The addresses of one line (`email_to`, `email_cc`, `email_bcc`) after its
+/// `{{...}}` were filled in. A line may name none.
+pub fn addresses(line: &str, field: &str) -> Result<Vec<String>> {
     let mut found: Vec<String> = Vec::new();
     for part in line.split([',', ';']) {
         let address = part.trim();
@@ -67,9 +75,9 @@ pub fn recipients(line: &str) -> Result<Vec<String>> {
         }
         if !valid_address(address) {
             // The text may come from a run's input: it is not repeated here.
-            return Err(Error::Invalid(
-                "email_to holds something that is not a plain address (name@domain)".into(),
-            ));
+            return Err(Error::Invalid(format!(
+                "{field} holds something that is not a plain address (name@domain)"
+            )));
         }
         if !found
             .iter()
@@ -78,15 +86,65 @@ pub fn recipients(line: &str) -> Result<Vec<String>> {
             found.push(address.to_owned());
         }
     }
-    if found.is_empty() {
-        return Err(Error::Invalid("email_to names no address".into()));
-    }
     if found.len() > MAX_RECIPIENTS {
         return Err(Error::Invalid(format!(
-            "email_to names more than {MAX_RECIPIENTS} addresses"
+            "{field} names more than {MAX_RECIPIENTS} addresses"
         )));
     }
     Ok(found)
+}
+
+/// The addresses of an `email_to` line after its `{{...}}` were filled in.
+pub fn recipients(line: &str) -> Result<Vec<String>> {
+    let found = addresses(line, "email_to")?;
+    if found.is_empty() {
+        return Err(Error::Invalid("email_to names no address".into()));
+    }
+    Ok(found)
+}
+
+/// `To`, `Cc` and `Bcc` as they are sent: an address gets one copy, under the
+/// first of the three it is named in (so one named in `To` and in `Bcc` is
+/// not hidden), and all three together name ten at most.
+pub fn everyone(
+    to: Vec<String>,
+    cc: Vec<String>,
+    bcc: Vec<String>,
+) -> Result<(Vec<String>, Vec<String>, Vec<String>)> {
+    let named = |known: &[String], address: &str| {
+        known
+            .iter()
+            .any(|other| other.eq_ignore_ascii_case(address))
+    };
+    let cc: Vec<String> = cc
+        .into_iter()
+        .filter(|address| !named(&to, address))
+        .collect();
+    let bcc: Vec<String> = bcc
+        .into_iter()
+        .filter(|address| !named(&to, address) && !named(&cc, address))
+        .collect();
+    if to.len() + cc.len() + bcc.len() > MAX_RECIPIENTS {
+        return Err(Error::Invalid(format!(
+            "email_to, email_cc and email_bcc together name more than {MAX_RECIPIENTS} addresses"
+        )));
+    }
+    Ok((to, cc, bcc))
+}
+
+/// The one address of an `email_reply_to` line after its `{{...}}` were
+/// filled in, or none when the line came out empty.
+pub fn reply_address(line: &str) -> Result<Option<String>> {
+    let address = line.trim();
+    if address.is_empty() {
+        return Ok(None);
+    }
+    if !valid_address(address) {
+        return Err(Error::Invalid(
+            "email_reply_to is not one plain address (name@domain)".into(),
+        ));
+    }
+    Ok(Some(address.to_owned()))
 }
 
 /// A subject is one line: what a run's input put into the title cannot start a header.
@@ -164,6 +222,18 @@ pub fn message_id(run_id: i64, node_id: &str, envelope: &Envelope, text: &str) -
         digest.update((part.len() as u64).to_be_bytes());
         digest.update(part.as_bytes());
     }
+    // A message with none of these keeps the id it had before they existed:
+    // a step that was under way across an upgrade still names its message.
+    if !envelope.cc.is_empty() || !envelope.bcc.is_empty() || envelope.reply_to.is_some() {
+        for part in [
+            envelope.cc.join(","),
+            envelope.bcc.join(","),
+            envelope.reply_to.clone().unwrap_or_default(),
+        ] {
+            digest.update((part.len() as u64).to_be_bytes());
+            digest.update(part.as_bytes());
+        }
+    }
     let digest = digest.finalize();
     let short: String = digest
         .iter()
@@ -210,6 +280,15 @@ pub async fn deliver(envelope: &Envelope, text: &str, message_id: Option<&str>) 
         "text": text,
         "timeout_ms": TIMEOUT_MS,
     });
+    if !envelope.cc.is_empty() {
+        request["cc"] = json!(envelope.cc);
+    }
+    if !envelope.bcc.is_empty() {
+        request["bcc"] = json!(envelope.bcc);
+    }
+    if let Some(address) = envelope.reply_to.as_deref() {
+        request["reply_to"] = json!(address);
+    }
     if let Some(id) = message_id {
         request["message_id"] = json!(id);
     }
@@ -347,6 +426,83 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         assert_eq!(recipients(&most).unwrap().len(), MAX_RECIPIENTS);
+    }
+
+    fn list(line: &str) -> Vec<String> {
+        addresses(line, "email_cc").unwrap()
+    }
+
+    #[test]
+    fn copies_are_checked_as_the_first_line_is_and_may_be_none() {
+        assert!(list(" , ; ").is_empty());
+        assert_eq!(list("a@example.com; A@EXAMPLE.com"), vec!["a@example.com"]);
+        let refused = addresses("a@example.com, Boss <b@example.com>", "email_bcc").unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("email_bcc holds something that is not a plain address"),
+            "{refused}"
+        );
+        assert!(!refused.to_string().contains("Boss"), "{refused}");
+        let many = (0..=MAX_RECIPIENTS)
+            .map(|n| format!("n{n}@example.com"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(
+            addresses(&many, "email_cc")
+                .unwrap_err()
+                .to_string()
+                .contains("email_cc names more than 10")
+        );
+    }
+
+    #[test]
+    fn everyone_gets_one_copy_and_ten_at_most_get_one() {
+        let (to, cc, bcc) = everyone(
+            list("a@example.com, b@example.com"),
+            list("B@example.com, c@example.com"),
+            list("a@example.com, C@example.com, d@example.com"),
+        )
+        .unwrap();
+        // Named in `To`, an address is not hidden; named in `Cc`, it is not sent a second, hidden copy.
+        assert_eq!(to, list("a@example.com, b@example.com"));
+        assert_eq!(cc, list("c@example.com"));
+        assert_eq!(bcc, list("d@example.com"));
+        let line = |from: usize, count: usize| {
+            (from..from + count)
+                .map(|n| format!("n{n}@example.com"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        assert!(everyone(list(&line(0, 4)), list(&line(4, 3)), list(&line(7, 3))).is_ok());
+        let over = everyone(list(&line(0, 4)), list(&line(4, 3)), list(&line(7, 4))).unwrap_err();
+        assert!(
+            over.to_string().contains("together name more than 10"),
+            "{over}"
+        );
+        // The same ten named three times are ten.
+        assert!(everyone(list(&line(0, 10)), list(&line(0, 10)), list(&line(0, 10))).is_ok());
+    }
+
+    #[test]
+    fn an_answer_goes_to_one_address_or_to_the_sender() {
+        assert_eq!(reply_address("  ").unwrap(), None);
+        assert_eq!(
+            reply_address(" help@example.com ").unwrap().as_deref(),
+            Some("help@example.com")
+        );
+        for bad in [
+            "a@example.com, b@example.com",
+            "Help <help@example.com>",
+            "help@example.com\r\nBcc: x@example.com",
+        ] {
+            let refused = reply_address(bad).unwrap_err().to_string();
+            assert!(
+                refused.contains("email_reply_to is not one plain address")
+                    && !refused.contains("Bcc"),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
