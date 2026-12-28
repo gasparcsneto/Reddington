@@ -848,6 +848,31 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 170: an OpenAI-shaped request that is safe to send again
+
+`src/published_apps_api.rs` (`admit_openai`, `mark_replayed`); the storage is Phase 163's (`submit_published_request` in `src/published_apps.rs`).
+
+An OpenAI client library sends a request again when it gets no answer. With a key the second one starts nothing:
+
+```bash
+KEY=$(uuidgen)
+curl -sS -D - "$BASE/v1/chat/completions" -H 'Content-Type: application/json' -H "Idempotency-Key: $KEY" \
+  -d '{"model":"reddington/orders","messages":[{"role":"user","content":"order 17"}]}'   # starts a run
+curl -sS -D - "$BASE/v1/chat/completions" -H 'Content-Type: application/json' -H "Idempotency-Key: $KEY" \
+  -d '{"model":"reddington/orders","messages":[{"role":"user","content":"order 17"}]}'   # the same completion; Idempotent-Replayed: true
+```
+
+| Sent again with | Answer |
+| --- | --- |
+| the same key and messages | the object of the first request: same `id`, `created`, text and usage; `Idempotent-Replayed: true` |
+| the same, with `stream: true` | a stream of the same object: the stored answer in one piece, or what is still being written |
+| the same key and messages, to the other OpenAI-shaped endpoint | the same run, in that endpoint's shape |
+| the same key, other messages (or the workflow's own endpoint) | 409, nothing started |
+| a key that is empty, longer than 255, or not visible ASCII | 400, nothing started |
+| no key | a new run each time, as before |
+
+The key is kept as Phase 163 keeps it: hashed, under the publication and the sign-in it asks for, for as long as the run is kept.
+
 ## Phase 169: a published workflow and a webhook answer while the model writes
 
 Two callers that used to wait for the whole answer can now read it as it is written.

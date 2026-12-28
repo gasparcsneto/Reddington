@@ -26,7 +26,7 @@ class Phase151ContractTests(unittest.TestCase):
         # The key is checked, and the request is refused, before a run is asked for.
         self.assertLess(handler.index("authorize_published_app(&app, authorization_header(&headers)).is_err()"),
                         handler.index("responses::messages(&request)"))
-        self.assertLess(handler.index("responses::messages(&request)"), handler.index('submit_app(store.clone(), &app, payload, "api")'))
+        self.assertLess(handler.index("responses::messages(&request)"), handler.index("admit_openai(store.clone(), &app, payload, &headers)"))
         # The same input a chat completion gives the workflow.
         self.assertIn("responses::messages(&request).and_then(|messages| chat_payload(&messages))", handler)
 

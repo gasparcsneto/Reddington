@@ -1079,7 +1079,21 @@
           {}
         ],
         "summary": "Run a published workflow as an OpenAI chat completion",
-        "description": "With `stream: true` the answer is `chat.completion.chunk` events and a final `[DONE]`.",
+        "description": "With `stream: true` the answer is `chat.completion.chunk` events and a final `[DONE]`. With an `Idempotency-Key` header the request may be sent again: the same key with the same input answers with the completion of the run the first request started (and the header `Idempotent-Replayed: true`), and starts nothing. The key is one of the publication: it names the same run on each of its three endpoints.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[!-~]+$"
+            },
+            "description": "A value the caller makes up for one request, to be sent again unchanged when the request is. Keys of one publication are apart from every other key."
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1104,6 +1118,17 @@
                   "type": "string"
                 }
               }
+            },
+            "headers": {
+              "Idempotent-Replayed": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                },
+                "description": "Present when the key named the run of an earlier request and nothing was started."
+              }
             }
           },
           "400": {
@@ -1124,7 +1149,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The publication is held to tests that no revision passed.",
+            "description": "The publication is held to tests that no revision passed, or the `Idempotency-Key` was used before with another input.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1179,7 +1204,21 @@
           {}
         ],
         "summary": "Run a published workflow in the shape of the OpenAI Responses API",
-        "description": "Text in, one assistant message out. Tools of the caller's own, stored conversations and input that is not text are refused. With `stream: true` the answer is the typed events of that API.",
+        "description": "Text in, one assistant message out. Tools of the caller's own, stored conversations and input that is not text are refused. With `stream: true` the answer is the typed events of that API. With an `Idempotency-Key` header the request may be sent again: the same key with the same input answers with the response of the run the first request started (and the header `Idempotent-Replayed: true`), and starts nothing. The key is one of the publication: it names the same run on each of its three endpoints.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[!-~]+$"
+            },
+            "description": "A value the caller makes up for one request, to be sent again unchanged when the request is. Keys of one publication are apart from every other key."
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1204,6 +1243,17 @@
                   "type": "string"
                 }
               }
+            },
+            "headers": {
+              "Idempotent-Replayed": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                },
+                "description": "Present when the key named the run of an earlier request and nothing was started."
+              }
             }
           },
           "400": {
@@ -1224,7 +1274,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "The publication is held to tests that no revision passed.",
+            "description": "The publication is held to tests that no revision passed, or the `Idempotency-Key` was used before with another input.",
             "content": {
               "application/json": {
                 "schema": {
