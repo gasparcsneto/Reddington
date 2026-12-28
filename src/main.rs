@@ -2468,7 +2468,12 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 Ok(request) => match reddington::workflow_web_extract::dispatch(&request).await {
                     Ok(extracted) => {
                         let finished = db(store.clone(), move |s| {
-                            s.settle_web_extract_prepared_claim(&claim, &request, &extracted, now_ms())
+                            s.settle_web_extract_prepared_claim(
+                                &claim,
+                                &request,
+                                &extracted,
+                                now_ms(),
+                            )
                         })
                         .await;
                         if finished.is_err() {

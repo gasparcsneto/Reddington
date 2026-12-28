@@ -548,11 +548,20 @@ impl SqliteStore {
     }
 
     pub fn router_prompt(&self, workflow_id: &str, node: &Node, input: &Payload) -> Result<String> {
-        self.router_prompt_with(node, input, |text| self.interpolate_workflow_text(workflow_id, text, input))
+        self.router_prompt_with(node, input, |text| {
+            self.interpolate_workflow_text(workflow_id, text, input)
+        })
     }
 
-    pub fn router_prompt_for_run(&self, run_id: i64, node: &Node, input: &Payload) -> Result<String> {
-        self.router_prompt_with(node, input, |text| self.interpolate_run_text(run_id, text, input))
+    pub fn router_prompt_for_run(
+        &self,
+        run_id: i64,
+        node: &Node,
+        input: &Payload,
+    ) -> Result<String> {
+        self.router_prompt_with(node, input, |text| {
+            self.interpolate_run_text(run_id, text, input)
+        })
     }
 
     fn router_prompt_with(
@@ -1045,17 +1054,25 @@ mod tests {
                 {"from":"crew","from_port":"main","to":"later","to_port":"main"}
             ]
         })).unwrap();
-        store.publish(crate::model::Publication {
-            workflow: workflow.clone(), expected_revision: None, version_note: None,
-        }).unwrap();
+        store
+            .publish(crate::model::Publication {
+                workflow: workflow.clone(),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
         let start = |prompt: &str| crate::model::StartRun {
             workflow_id: "model-scope".into(),
             input: Payload::from_iter([("prompt".into(), json!(prompt))]),
-            idempotency_key: None, revision: None, stop_after: None,
+            idempotency_key: None,
+            revision: None,
+            stop_after: None,
         };
         let first = store.submit(start("old"), 1).unwrap();
         for now in 2..20 {
-            let Some(claim) = store.claim("model-scope-worker", now).unwrap() else { break; };
+            let Some(claim) = store.claim("model-scope-worker", now).unwrap() else {
+                break;
+            };
             let mut output = claim.input.clone();
             if claim.node.id == "later" {
                 output.insert("marker".into(), json!("from-previous-run"));
@@ -1068,15 +1085,29 @@ mod tests {
         let router = workflow.node("router").unwrap();
         let crew = workflow.node("crew").unwrap();
         assert_eq!(
-            store.router_prompt_for_run(second.run_id, router, &input).unwrap(),
+            store
+                .router_prompt_for_run(second.run_id, router, &input)
+                .unwrap(),
             "Router new / {{later.marker}}"
         );
         assert_eq!(
-            store.crew_task_for_run(second.run_id, crew, &input).unwrap(),
+            store
+                .crew_task_for_run(second.run_id, crew, &input)
+                .unwrap(),
             "Crew new / {{later.marker}}"
         );
-        assert!(store.router_prompt("model-scope", router, &input).unwrap().contains("from-previous-run"));
-        assert!(store.crew_task("model-scope", crew, &input).unwrap().contains("from-previous-run"));
+        assert!(
+            store
+                .router_prompt("model-scope", router, &input)
+                .unwrap()
+                .contains("from-previous-run")
+        );
+        assert!(
+            store
+                .crew_task("model-scope", crew, &input)
+                .unwrap()
+                .contains("from-previous-run")
+        );
     }
 
     #[test]

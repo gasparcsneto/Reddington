@@ -1150,9 +1150,13 @@ impl SqliteStore {
         node: &Node,
         input: &Payload,
     ) -> Result<AgentDispatch> {
-        self.prepare_agent_dispatch_with(workflow, node, input, &|text| {
-            self.interpolate_workflow_text(&workflow.id, text, input)
-        }, None)
+        self.prepare_agent_dispatch_with(
+            workflow,
+            node,
+            input,
+            &|text| self.interpolate_workflow_text(&workflow.id, text, input),
+            None,
+        )
     }
 
     pub fn prepare_agent_dispatch_for_run(
@@ -1162,9 +1166,13 @@ impl SqliteStore {
         node: &Node,
         input: &Payload,
     ) -> Result<AgentDispatch> {
-        self.prepare_agent_dispatch_with(workflow, node, input, &|text| {
-            self.interpolate_run_text(run_id, text, input)
-        }, None)
+        self.prepare_agent_dispatch_with(
+            workflow,
+            node,
+            input,
+            &|text| self.interpolate_run_text(run_id, text, input),
+            None,
+        )
     }
 
     pub(crate) fn prepare_agent_dispatch_with(
@@ -1368,10 +1376,13 @@ fn assemble_agent_prompt(
     if let Some(path) = &binding.prompt_path {
         let value = crate::model::payload_at_path(input, path)
             .ok_or_else(|| Error::Invalid("prompt path is missing from the step input".into()))?;
-        parts.push((match value {
-            Value::String(text) => text.clone(),
-            other => other.to_string(),
-        }, false));
+        parts.push((
+            match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            },
+            false,
+        ));
     } else if let Some(text) = input.get("prompt").and_then(Value::as_str) {
         parts.push((text.to_owned(), false));
     }
@@ -1379,7 +1390,11 @@ fn assemble_agent_prompt(
         parts.push(("Respond using the workflow input.".into(), false));
         parts.push((Value::Object(input.clone()).to_string(), false));
     }
-    let original = parts.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join("\n\n");
+    let original = parts
+        .iter()
+        .map(|(text, _)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     if original.trim().is_empty() || original.len() > 8_192 {
         return Err(Error::Invalid(
             "assembled agent prompt is empty or too large".into(),
@@ -1390,12 +1405,19 @@ fn assemble_agent_prompt(
             "assembled agent prompt cannot include secret material".into(),
         ));
     }
-    let rendered = parts.into_iter().map(|(text, is_template)| {
-        if is_template { render(&text) } else { Ok(text) }
-    }).collect::<Result<Vec<_>>>()?;
+    let rendered = parts
+        .into_iter()
+        .map(
+            |(text, is_template)| {
+                if is_template { render(&text) } else { Ok(text) }
+            },
+        )
+        .collect::<Result<Vec<_>>>()?;
     let prompt = rendered.join("\n\n");
     if prompt.len() > crate::workspace_vars::MAX_TEMPLATE || contains_secret_material(&prompt) {
-        return Err(Error::Invalid("rendered agent prompt exceeds the bound or contains secret material".into()));
+        return Err(Error::Invalid(
+            "rendered agent prompt exceeds the bound or contains secret material".into(),
+        ));
     }
     Ok(prompt)
 }

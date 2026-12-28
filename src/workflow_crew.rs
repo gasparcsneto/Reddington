@@ -593,11 +593,15 @@ impl SqliteStore {
     }
 
     pub fn crew_task(&self, workflow_id: &str, node: &Node, input: &Payload) -> Result<String> {
-        self.crew_task_with(node, input, |text| self.interpolate_workflow_text(workflow_id, text, input))
+        self.crew_task_with(node, input, |text| {
+            self.interpolate_workflow_text(workflow_id, text, input)
+        })
     }
 
     pub fn crew_task_for_run(&self, run_id: i64, node: &Node, input: &Payload) -> Result<String> {
-        self.crew_task_with(node, input, |text| self.interpolate_run_text(run_id, text, input))
+        self.crew_task_with(node, input, |text| {
+            self.interpolate_run_text(run_id, text, input)
+        })
     }
 
     fn crew_task_with(

@@ -181,14 +181,19 @@ mod tests {
     #[test]
     fn narrow_description_scalars_preserve_text_without_metadata_grants() {
         let parse_description = |header: &str| {
-            parse(&format!("---\nname: example\ndescription: {header}\n---\nDo work."))
+            parse(&format!(
+                "---\nname: example\ndescription: {header}\n---\nDo work."
+            ))
         };
         for (header, expected) in [
             ("'It''s safe: review #1'", "It's safe: review #1"),
             (">-\n  First line\n  Second line", "First line Second line"),
             (">\n  First line\n  Second line", "First line Second line\n"),
             ("|-\n  First line\n  Second line", "First line\nSecond line"),
-            ("|\n  First line\n  Second line", "First line\nSecond line\n"),
+            (
+                "|\n  First line\n  Second line",
+                "First line\nSecond line\n",
+            ),
         ] {
             let draft = parse_description(header).unwrap();
             assert_eq!(draft.description, expected);

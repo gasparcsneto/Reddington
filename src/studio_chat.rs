@@ -371,13 +371,19 @@ impl SqliteStore {
             || contains_secret_material(query)
             || !(1..=20).contains(&limit)
         {
-            return Err(Error::Invalid("session search requires a bounded title query and limit 1–20".into()));
+            return Err(Error::Invalid(
+                "session search requires a bounded title query and limit 1–20".into(),
+            ));
         }
-        let workflow_id: String = self.connection.query_row(
-            "SELECT workflow_id FROM runs WHERE id=?1",
-            [run_id],
-            |row| row.get(0),
-        ).optional()?.ok_or(Error::NotFound)?;
+        let workflow_id: String = self
+            .connection
+            .query_row(
+                "SELECT workflow_id FROM runs WHERE id=?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
         let workspace_id = self.workflow_workspace_id(&workflow_id)?;
         let mut statement = self.connection.prepare(
             "SELECT id,title,updated_at FROM (
@@ -385,15 +391,17 @@ impl SqliteStore {
                 WHERE workspace_id=?1 AND workflow_id=?2 AND mode='workflow'
                 ORDER BY updated_at DESC,id LIMIT 500
              ) WHERE instr(lower(title),lower(?3))>0
-             ORDER BY updated_at DESC,id LIMIT ?4"
+             ORDER BY updated_at DESC,id LIMIT ?4",
         )?;
         let rows = statement.query_map(
             params![workspace_id, workflow_id, query, limit as i64],
-            |row| Ok(json!({
-                "id": row.get::<_, String>(0)?,
-                "title": row.get::<_, String>(1)?,
-                "updated_at": row.get::<_, i64>(2)?,
-            })),
+            |row| {
+                Ok(json!({
+                    "id": row.get::<_, String>(0)?,
+                    "title": row.get::<_, String>(1)?,
+                    "updated_at": row.get::<_, i64>(2)?,
+                }))
+            },
         )?;
         let sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"sessions": sessions, "scope": "latest_500_linked_titles"}))
@@ -410,9 +418,15 @@ impl SqliteStore {
         })
     }
 
-    pub fn require_chat_workflow_workspace(&self, workflow_id: &str, workspace_id: &str) -> Result<()> {
+    pub fn require_chat_workflow_workspace(
+        &self,
+        workflow_id: &str,
+        workspace_id: &str,
+    ) -> Result<()> {
         if self.workflow_workspace_id(workflow_id)? != workspace_id {
-            return Err(Error::Invalid("linked workflow belongs to another workspace".into()));
+            return Err(Error::Invalid(
+                "linked workflow belongs to another workspace".into(),
+            ));
         }
         Ok(())
     }
@@ -1043,53 +1057,89 @@ mod tests {
                     {"id": "answer", "kind": "set", "fields": {"done": true}}
                 ],
                 "edges": [{"from": "start", "from_port": "main", "to": "answer", "to_port": "main"}]
-            })).unwrap();
+            }))
+            .unwrap();
             db.publish(crate::model::Publication {
-                workflow, expected_revision: None, version_note: None
-            }).unwrap();
+                workflow,
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
         }
-        let run = db.submit(crate::model::StartRun {
-            workflow_id: "search-target".into(), input: Payload::new(),
-            idempotency_key: None, revision: None, stop_after: None
-        }, 1).unwrap();
+        let run = db
+            .submit(
+                crate::model::StartRun {
+                    workflow_id: "search-target".into(),
+                    input: Payload::new(),
+                    idempotency_key: None,
+                    revision: None,
+                    stop_after: None,
+                },
+                1,
+            )
+            .unwrap();
         for (workflow, title) in [
             ("search-target", "Alpha % mark"),
             ("search-target", "Alpha unrelated"),
-            ("search-other", "Alpha % other")
+            ("search-other", "Alpha % other"),
         ] {
             db.create_chat_session(ChatSessionDraft {
-                workflow_id: Some(workflow.into()), mode: Some("workflow".into()),
-                title: Some(title.into()), ..Default::default()
-            }).unwrap();
+                workflow_id: Some(workflow.into()),
+                mode: Some("workflow".into()),
+                title: Some(title.into()),
+                ..Default::default()
+            })
+            .unwrap();
         }
         db.create_studio_workspace(
-            serde_json::from_value(json!({"id": "other-space", "name": "Other space"})).unwrap(), 1
-        ).unwrap();
-        let legacy = db.create_chat_session(ChatSessionDraft {
-            workflow_id: Some("search-target".into()),
-            mode: Some("workflow".into()),
-            title: Some("Alpha % foreign".into()),
-            ..Default::default()
-        }).unwrap();
-        db.connection.execute(
-            "UPDATE chat_sessions SET workspace_id='other-space' WHERE id=?1",
-            [&legacy.id],
-        ).unwrap();
-        assert!(db.create_chat_session(ChatSessionDraft {
-            workspace_id: Some("other-space".into()),
-            workflow_id: Some("search-target".into()),
-            ..Default::default()
-        }).is_err());
-        assert!(db.update_chat_session(&legacy.id, ChatSessionUpdate {
-            title: Some("Cannot retain a foreign link".into()),
-            ..Default::default()
-        }).is_err());
-        assert!(db.require_chat_workflow_workspace("search-target", "other-space").is_err());
+            serde_json::from_value(json!({"id": "other-space", "name": "Other space"})).unwrap(),
+            1,
+        )
+        .unwrap();
+        let legacy = db
+            .create_chat_session(ChatSessionDraft {
+                workflow_id: Some("search-target".into()),
+                mode: Some("workflow".into()),
+                title: Some("Alpha % foreign".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        db.connection
+            .execute(
+                "UPDATE chat_sessions SET workspace_id='other-space' WHERE id=?1",
+                [&legacy.id],
+            )
+            .unwrap();
+        assert!(
+            db.create_chat_session(ChatSessionDraft {
+                workspace_id: Some("other-space".into()),
+                workflow_id: Some("search-target".into()),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            db.update_chat_session(
+                &legacy.id,
+                ChatSessionUpdate {
+                    title: Some("Cannot retain a foreign link".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            db.require_chat_workflow_workspace("search-target", "other-space")
+                .is_err()
+        );
         let found = db.search_linked_chat_titles(run.run_id, "%", 5).unwrap();
         assert_eq!(found["sessions"].as_array().unwrap().len(), 1);
         assert_eq!(found["sessions"][0]["title"], "Alpha % mark");
         assert!(db.search_linked_chat_titles(run.run_id, "", 5).is_err());
-        assert!(db.search_linked_chat_titles(run.run_id, "alpha", 21).is_err());
+        assert!(
+            db.search_linked_chat_titles(run.run_id, "alpha", 21)
+                .is_err()
+        );
         assert!(db.search_linked_chat_titles(i64::MAX, "alpha", 5).is_err());
     }
 

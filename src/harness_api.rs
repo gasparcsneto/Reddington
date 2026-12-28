@@ -789,7 +789,10 @@ struct SendChildrenBody {
 fn valid_child_selection(selected: &[String], content: &str) -> bool {
     !selected.is_empty()
         && selected.len() <= 8
-        && selected.iter().enumerate().all(|(index, id)| !selected[..index].contains(id))
+        && selected
+            .iter()
+            .enumerate()
+            .all(|(index, id)| !selected[..index].contains(id))
         && reddington::harness_queue_drafts::valid_prompt(content)
 }
 
@@ -802,13 +805,20 @@ async fn send_children(
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
     use reddington::access_roles::StudioRole;
     operator(&access, &identity)?;
-    if !access.active() || !access.studio_role().is_some_and(|role| role >= StudioRole::Editor) {
+    if !access.active()
+        || access
+            .studio_role()
+            .is_none_or(|role| role < StudioRole::Editor)
+    {
         return Err(Error::Forbidden.into());
     }
     let content = body.content.trim().to_owned();
     let selected = body.child_ids;
     if !valid_child_selection(&selected, &content) {
-        return Err(Error::Invalid("select one to eight distinct children and a valid prompt".into()).into());
+        return Err(Error::Invalid(
+            "select one to eight distinct children and a valid prompt".into(),
+        )
+        .into());
     }
     // Reject a malformed selection as a whole before launching anything.
     db(store.clone(), {
@@ -819,32 +829,48 @@ async fn send_children(
             if root.parent_session_id.is_some() || root.mode != "direct_model" {
                 return Err(Error::Invalid("select an ACP root thread".into()));
             }
-            let provider = root.provider_id.as_deref()
+            let provider = root
+                .provider_id
+                .as_deref()
                 .and_then(|id| store.model_provider(id).ok())
                 .filter(|provider| provider.enabled && provider.kind == ProviderKind::Acp)
                 .ok_or_else(|| Error::Invalid("root has no enabled ACP provider".into()))?;
             harness_of(&provider)?;
             let children = store.harness_child_threads(&parent)?;
-            if selected.iter().any(|id| !children.iter().any(|child| &child.id == id)) {
-                return Err(Error::Invalid("selection contains a thread outside this root".into()));
+            if selected
+                .iter()
+                .any(|id| !children.iter().any(|child| &child.id == id))
+            {
+                return Err(Error::Invalid(
+                    "selection contains a thread outside this root".into(),
+                ));
             }
             Ok(())
         }
-    }).await?;
+    })
+    .await?;
     // Admission is independent for every destination, so busy or refused
     // threads do not trigger retries, overrides, or abort admitted siblings.
     let mut results = Vec::with_capacity(selected.len());
     for id in selected {
         let outcome = crate::studio_chat_api::launch_child(
-            store.clone(), parent.clone(), id.clone(), content.clone(), access.clone()
-        ).await;
+            store.clone(),
+            parent.clone(),
+            id.clone(),
+            content.clone(),
+            access.clone(),
+        )
+        .await;
         results.push(match outcome {
             Ok(user) => json!({"id":id,"state":"started","user_message_id":user}),
             Err(_) => json!({"id":id,"state":"not_admitted"}),
         });
     }
     // A partial result is explicit; a successful admission is not completion.
-    Ok((axum::http::StatusCode::ACCEPTED, Json(json!({"children":results}))))
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({"children":results})),
+    ))
 }
 
 async fn list(
@@ -1322,13 +1348,22 @@ mod tests {
 
     #[test]
     fn child_dispatch_requires_unique_bounded_selection_and_prompt() {
-        assert!(super::valid_child_selection(&["first".into(), "second".into()], "task"));
+        assert!(super::valid_child_selection(
+            &["first".into(), "second".into()],
+            "task"
+        ));
         assert!(!super::valid_child_selection(&[], "task"));
-        assert!(!super::valid_child_selection(&["first".into(), "first".into()], "task"));
+        assert!(!super::valid_child_selection(
+            &["first".into(), "first".into()],
+            "task"
+        ));
         let many: Vec<String> = (0..9).map(|id| id.to_string()).collect();
         assert!(!super::valid_child_selection(&many, "task"));
         assert!(!super::valid_child_selection(&["first".into()], ""));
-        assert!(!super::valid_child_selection(&["first".into()], &"x".repeat(8193)));
+        assert!(!super::valid_child_selection(
+            &["first".into()],
+            &"x".repeat(8193)
+        ));
     }
 
     #[test]

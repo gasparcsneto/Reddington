@@ -585,7 +585,9 @@ impl SqliteStore {
         let workspace_id = self
             .workflow_workspace_id(&view.workflow_id)
             .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
-        let vars = self.vars_for_workflow(&view.workflow_id).unwrap_or_default();
+        let vars = self
+            .vars_for_workflow(&view.workflow_id)
+            .unwrap_or_default();
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         match apply_data_table_scoped(
             self,
