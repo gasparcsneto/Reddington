@@ -216,6 +216,10 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - A call's body is held in memory while it is read and split: up to
   12 MiB a call, for as many calls as arrive together from callers who
   passed the sign-in.
+- A caller who is refused (wrong secret, address not listed, trigger
+  paused) is answered without their body being read, and the connection
+  is closed. A client that sends a large body to the end before it reads
+  the answer sees a broken connection, not the 401.
 - Files stay in the vault after the run; nothing removes them with it. A
   run that is cancelled or fails keeps its files.
 - If the server stops between storing the files and queueing the run, the

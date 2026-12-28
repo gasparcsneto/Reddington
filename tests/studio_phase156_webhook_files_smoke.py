@@ -151,12 +151,11 @@ def refused_before_anything_is_kept(base):
     # No secret, a wrong one, a paused trigger: answered as on any webhook.
     assert post_form(base, LIVE + "p156-inbox", blob_form, headers=None)[0] == 401
     assert post_form(base, LIVE + "p156-inbox", blob_form, headers={"X-Reddington-Secret": "wrong"})[0] == 401
-    # A caller who is not let in is answered without their body being read:
-    # 3 MiB arrives nowhere, and the answer is the refusal, not "too large".
-    status, refused, _ = send(base, LIVE + "p156-inbox", raw=bytes(3 * MIB), headers={"Content-Type": "application/pdf"})
-    assert status == 401 and refused["error"] == "unauthorized", (status, refused)
-    # Seen from the wire: with 1 KiB of a promised 3 MiB sent, a stranger already has the refusal,
-    # and a caller who signed in is still being read. The same on a paused trigger.
+    # A caller who is not let in is answered without their body being read, and the answer is
+    # the refusal, not "too large". Seen from the wire: with 1 KiB of a promised 3 MiB sent, a
+    # stranger already has the refusal, and a caller who signed in is still being read. The same
+    # on a paused trigger. (Not asked with a client that sends all 3 MiB first: the server has
+    # hung up by then, and such a client sees a broken connection and no answer.)
     assert answered_unread(base, LIVE + "p156-inbox", {}, 20) == "HTTP/1.1 401 Unauthorized"
     assert answered_unread(base, LIVE + "p156-inbox", {"X-Reddington-Secret": "wrong"}, 20) == "HTTP/1.1 401 Unauthorized"
     assert answered_unread(base, LIVE + "p156-inbox", SIGNED, 2) is None
