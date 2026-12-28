@@ -62,6 +62,8 @@ class AskedWait(unittest.TestCase):
         self.assertEqual(self.wait(429, {"retry-after": "7"}), 7_000)
         self.assertEqual(self.wait(429, {"retry-after-ms": "1500"}), 1_500)
         self.assertEqual(self.wait(429, {"Retry-After": date(10)}), 10_000)
+        # A date that names no zone (`-0000`) is read as the universal time it is written in.
+        self.assertEqual(self.wait(429, {"Retry-After": "Mon, 28 Dec 2026 12:00:10 -0000"}), 10_000)
         # The finer line wins; one that cannot be read leaves the other in force.
         self.assertEqual(self.wait(429, {"retry-after-ms": "1500", "Retry-After": "9"}), 1_500)
         self.assertEqual(self.wait(429, {"retry-after-ms": "soon", "Retry-After": "4"}), 4_000)

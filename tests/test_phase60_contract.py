@@ -34,8 +34,9 @@ class Phase60ContractTests(unittest.TestCase):
         ports = read("src/ports.rs")
         self.assertIn("Stopped,", ports)
         self.assertIn('Self::Stopped => "stopped",', ports)
-        # Only a transient failure is retryable by itself.
-        self.assertIn("matches!(self, Self::Transient)", body_of(ports, "pub fn retryable(self)"))
+        # Only a transient failure is retryable by itself. Since Phase 172 that has two
+        # forms: one that names no wait, and one a provider asked a wait for.
+        self.assertIn("matches!(self, Self::Transient | Self::Throttled(_))", body_of(ports, "pub fn retryable(self)"))
         store = read("src/sqlite.rs")
         failing = body_of(store, "fn fail_as(")
         self.assertIn("!matches!(cause, Failure::Stopped)", failing)
