@@ -1033,3 +1033,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 192-R: the existing node input pane lists searchable, explicit saved upstream and input field tokens using the shared workspace-scoped catalog. It retains context shortcuts and click insertion; catalog requests are fenced by selected workflow/node/workspace and are not repeated by the editor timer. No new route or schema.
 
 - Phase 193-R: native drag from the existing node-input catalog to visible supported mapping fields, using a context-bound local drag and custom transfer type; click alternative retained. No new runtime, schema or dependency.
+
+- Phase 194-R: the shared input catalog offers bounded explicit nested object and array-index node references without additional value previews; keys unaddressable in path syntax or resembling secret values are not suggested as explicit tokens. No runtime expression, schema or dependency change.
