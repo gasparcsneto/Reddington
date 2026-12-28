@@ -6,7 +6,9 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use reddington::model::Error;
-use reddington::workspace_vars::{EnvStatusItem, VariableDraft, VariableUpdate, WorkspaceVariable};
+use reddington::workspace_vars::{
+    EnvStatusItem, VariableDraft, VariableUpdate, WorkspaceVariableView,
+};
 
 pub fn routes() -> Router<Store> {
     Router::new()
@@ -49,12 +51,12 @@ async fn list(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     RawQuery(query): RawQuery,
-) -> ApiResult<Json<Vec<WorkspaceVariable>>> {
+) -> ApiResult<Json<Vec<WorkspaceVariableView>>> {
     operator(&access, &identity)?;
     let workspace_id = workspace_from_query(query.as_deref())?;
     Ok(Json(
         db(store, move |store| {
-            store.list_workspace_variables(&workspace_id)
+            store.public_workspace_variables(&workspace_id)
         })
         .await?,
     ))
@@ -79,12 +81,12 @@ async fn read(
     Extension(access): Extension<Access>,
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
-) -> ApiResult<Json<WorkspaceVariable>> {
+) -> ApiResult<Json<WorkspaceVariableView>> {
     operator(&access, &identity)?;
     let workspace_id = workspace_from_query(query.as_deref())?;
     Ok(Json(
         db(store, move |store| {
-            store.workspace_variable(&id, &workspace_id)
+            store.public_workspace_variable(&id, &workspace_id)
         })
         .await?,
     ))
@@ -96,13 +98,14 @@ async fn create(
     Extension(access): Extension<Access>,
     RawQuery(query): RawQuery,
     Json(mut draft): Json<VariableDraft>,
-) -> ApiResult<(StatusCode, Json<WorkspaceVariable>)> {
+) -> ApiResult<(StatusCode, Json<WorkspaceVariableView>)> {
     operator(&access, &identity)?;
     if draft.workspace_id.is_none() {
         draft.workspace_id = Some(workspace_from_query(query.as_deref())?);
     }
     let variable = db(store, move |store| {
-        store.create_workspace_variable(draft, now_ms())
+        let variable = store.create_workspace_variable(draft, now_ms())?;
+        store.public_workspace_variable(&variable.id, &variable.workspace_id)
     })
     .await?;
     Ok((StatusCode::CREATED, Json(variable)))
@@ -115,14 +118,15 @@ async fn update(
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
     Json(mut update): Json<VariableUpdate>,
-) -> ApiResult<Json<WorkspaceVariable>> {
+) -> ApiResult<Json<WorkspaceVariableView>> {
     operator(&access, &identity)?;
     if update.workspace_id.is_none() {
         update.workspace_id = Some(workspace_from_query(query.as_deref())?);
     }
     Ok(Json(
         db(store, move |store| {
-            store.update_workspace_variable(&id, update, now_ms())
+            let variable = store.update_workspace_variable(&id, update, now_ms())?;
+            store.public_workspace_variable(&variable.id, &variable.workspace_id)
         })
         .await?,
     ))
