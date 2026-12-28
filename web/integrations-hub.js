@@ -542,18 +542,19 @@ export function integrationsHub({ request, scoped = path => path, onAddNode, onO
       return row(`${need.name || need.id} → `, `${need.id}${detail ? ` · ${detail}` : ''} · ${need.status.replace('_', ' ')}`, [select])
     }
     const run = dryRun => button(dryRun ? 'Preview import' : 'Import', async () => {
-      const done = await request(scoped('/api/packages/import'), { package: JSON.parse(source.value), ...maps, dry_run: dryRun })
+      const packageText = source.value
+      const done = await request(scoped('/api/packages/import'), { package: packageText, ...maps, dry_run: dryRun })
       const count = group => Object.entries(done[group] ?? {}).map(([kind, total]) => `${total} ${kind.replace('_', ' ')}`).join(', ') || 'nothing'
       const notes = [...done.blocking, ...done.warnings]
       message(`${dryRun ? 'Would create' : 'Created'} ${count('created')}; skipped ${count('skipped')}.${notes.length ? ` ${notes.join('; ')}.` : ''}`, notes.length > 0)
       if (!dryRun) {
         await refresh()
-        await onOpenWorkflow?.(JSON.parse(source.value).contents.workflows[0]?.id)
+        await onOpenWorkflow?.(JSON.parse(packageText).contents.workflows[0]?.id)
       }
     })
     const inspect = button('Inspect package', async () => {
       for (const group of Object.keys(maps)) maps[group] = {}
-      const report = await request(scoped('/api/packages/inspect'), { package: JSON.parse(source.value) })
+      const report = await request(scoped('/api/packages/inspect'), { package: source.value })
       const needs = report.requirements
       const list = element('ul', { class: 'hub-list' }, [
         row(`${report.package.name} v${report.package.version}`, `${report.contents.workflows.length} workflows · ${report.contents.prompt_templates} prompts · ${report.contents.skills} skills · ${report.contents.data_tables} tables · ${report.contents.variables} variables`),

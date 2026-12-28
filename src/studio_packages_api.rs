@@ -106,10 +106,20 @@ async fn export(
     ))
 }
 
-fn package_of(body: &Value) -> Result<&Value, Error> {
-    body.get("package")
-        .filter(|package| package.is_object())
-        .ok_or_else(|| Error::Invalid("send the package JSON as `package`".into()))
+fn package_of(body: &Value) -> Result<std::borrow::Cow<'_, Value>, Error> {
+    use std::borrow::Cow;
+    let invalid = || Error::Invalid("send the package JSON as `package`".into());
+    match body.get("package") {
+        Some(package @ Value::Object(_)) => Ok(Cow::Borrowed(package)),
+        Some(Value::String(text)) => {
+            let package = reddington::integrations_hub::parse_unique_json(text)?;
+            if !package.is_object() {
+                return Err(invalid());
+            }
+            Ok(Cow::Owned(package))
+        }
+        _ => Err(invalid()),
+    }
 }
 
 async fn inspect(
@@ -117,10 +127,11 @@ async fn inspect(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     RawQuery(query): RawQuery,
-    Json(body): Json<Value>,
+    Json(raw): Json<Box<serde_json::value::RawValue>>,
 ) -> ApiResult<Json<Value>> {
     member(&access, &identity)?;
-    let package = package_of(&body)?.clone();
+    let body = reddington::integrations_hub::parse_unique_json(raw.get())?;
+    let package = package_of(&body)?.into_owned();
     let workspace = body
         .get("workspace_id")
         .and_then(Value::as_str)
@@ -139,10 +150,12 @@ async fn import(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     RawQuery(query): RawQuery,
-    Json(body): Json<Value>,
+    Json(raw): Json<Box<serde_json::value::RawValue>>,
 ) -> ApiResult<Json<Value>> {
     let actor = member(&access, &identity)?;
-    package_of(&body)?;
+    let mut body = reddington::integrations_hub::parse_unique_json(raw.get())?;
+    let package = package_of(&body)?.into_owned();
+    body["package"] = package;
     let mut request: ImportPackage = serde_json::from_value(body)
         .map_err(|error| Error::Invalid(format!("invalid import request: {error}")))?;
     request.workspace_id = request.workspace_id.or_else(|| workspace(query.as_deref()));
@@ -152,4 +165,24 @@ async fn import(
         })
         .await?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_text_is_checked_without_changing_object_compatibility() {
+        let package = json!({"name": "one", "contents": {}});
+        let object = json!({"package": package});
+        assert!(matches!(
+            package_of(&object).unwrap(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let text = json!({"package": package.to_string()});
+        assert_eq!(package_of(&text).unwrap().as_ref(), &package);
+        let ambiguous = json!({"package": r#"{"name":"one","\u006eame":"two"}"#});
+        assert!(package_of(&ambiguous).is_err());
+        assert!(package_of(&json!({"package": "[]"})).is_err());
+    }
 }
