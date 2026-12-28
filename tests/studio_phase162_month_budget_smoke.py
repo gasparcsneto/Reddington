@@ -122,9 +122,22 @@ def main():
                 check(costs(base)["budget_status"] == "warn" and costs(base)["budget_blocked"] is False, costs(base))
                 budget(base, monthly_limit_usd=1, warn_at_pct=80, enforce=True)
                 refused(base, "m-ask")
-                budget(base, monthly_limit_usd=1, warn_at_pct=80)
+                # A caller that knows only the limit and the warning (the Studio before this switch,
+                # a script) changes those and leaves the stop as it was: it cannot turn it off unawares.
+                kept = budget(base, monthly_limit_usd=1, warn_at_pct=70)
+                check(kept["enforce"] is True and kept["warn_at_pct"] == 70, kept)
+                check(budget(base, monthly_limit_usd=1)["enforce"] is True)
+                check(budget(base, monthly_limit_usd=1, warn_at_pct=80, enforce=None)["enforce"] is True)
+                check(ledger(database, "SELECT enforce FROM workspace_budgets WHERE workspace_id='default'")[0][0] == 1)
+                refused(base, "m-ask")
+                # Only an explicit false turns it off, and left out after that it stays off.
+                check(budget(base, monthly_limit_usd=1, warn_at_pct=80, enforce=False)["enforce"] is False)
                 allowed(base, "m-ask")
+                check(budget(base, monthly_limit_usd=1, warn_at_pct=80)["enforce"] is False)
                 check(costs(base)["budget"]["enforce"] is False)
+                # A workspace's first budget stops nothing unless asked to.
+                check(budget(base, "ops", monthly_limit_usd=9)["enforce"] is False)
+                call(base, "/api/workspaces/ops/budget", method="PUT", payload={"monthly_limit_usd": 0, "warn_at_pct": 80, "enforce": False})
                 # A limit of zero is no limit, enforced or not.
                 budget(base, monthly_limit_usd=0, warn_at_pct=80, enforce=True)
                 allowed(base, "m-ask")
@@ -136,6 +149,34 @@ def main():
                 ledger(database, "UPDATE runs SET created_ms = created_ms - ? WHERE id = ?", 40 * 86_400_000, first["id"])
                 check(costs(base)["month_metered_cost_usd"] == 0 and costs(base)["budget_blocked"] is False, costs(base))
                 allowed(base, "m-ask")
+
+                # What a workflow spent stays with the workspace it was spent in. (No call of the API
+                # that I found moves a saved workflow to another workspace; the store can, so the move
+                # is made in the ledger, as the store makes it.)
+                spent = ledger(database, "SELECT DISTINCT workspace_id FROM run_model_spend WHERE node_id='ask' AND run_id IN"
+                                         " (SELECT id FROM runs WHERE workflow_id='m-ask')")
+                check(spent == [("default",)], spent)
+                spent = ledger(database, "SELECT DISTINCT workspace_id FROM run_model_spend WHERE run_id IN"
+                                         " (SELECT id FROM runs WHERE workflow_id='o-ask')")
+                check(spent == [("ops",)], spent)
+                last = allowed(base, "m-ask")
+                ledger(database, "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms,workspace_id)"
+                                 " VALUES(?,?,?,?,?,?,?,?,?)", last["id"], "seeded", 99, 1, 10, 10, 1.5, int(time.time() * 1000), "default")
+                refused(base, "m-mixed")
+                ledger(database, "UPDATE workflows SET workspace_id='ops' WHERE id='m-ask'")
+                # The workspace it left is as spent as before, and still stops its other workflows.
+                seen = costs(base)
+                check(abs(seen["month_metered_cost_usd"] - 1.5) < 1e-9 and seen["budget_blocked"] is True, seen)
+                refused(base, "m-mixed")
+                # The workspace it arrived in was handed none of it, and holds it by its own limit only.
+                check(costs(base, "ops")["month_metered_cost_usd"] == 0, costs(base, "ops"))
+                allowed(base, "m-ask")
+                budget(base, "ops", monthly_limit_usd=1, warn_at_pct=80, enforce=True)
+                allowed(base, "m-ask")
+                # Back where it was, it meets the limit it left.
+                ledger(database, "UPDATE workflows SET workspace_id='default' WHERE id='m-ask'")
+                refused(base, "m-ask")
+                check(abs(costs(base)["month_metered_cost_usd"] - 1.5) < 1e-9 and costs(base, "ops")["month_metered_cost_usd"] == 0)
 
                 # The switch is a yes or a no, and the change is in the audit log.
                 budget(base, status=422, monthly_limit_usd=1, warn_at_pct=80, enforce="yes")

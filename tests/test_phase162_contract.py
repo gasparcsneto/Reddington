@@ -19,7 +19,10 @@ def squash(text):
 class Phase162ContractTests(unittest.TestCase):
     def test_the_switch_is_off_unless_asked_for(self):
         budget = squash(read("src/studio_budget.rs"))
-        self.assertIn("#[serde(default)]pubenforce:bool,", budget)
+        # Left out of a save, the switch is "not said", and what is stored is kept.
+        self.assertIn('#[serde(default,skip_serializing_if="Option::is_none")]pubenforce:Option<bool>,', budget)
+        self.assertIn("VALUES(?1,?2,?3,?4,COALESCE(?5,0))", budget)
+        self.assertIn("enforce=COALESCE(?5,workspace_budgets.enforce)", budget)
         self.assertIn('"workspace_budgets","enforce","INTEGERNOTNULLDEFAULT0",', budget)
         # Only a budget that is enforced and above zero holds anything.
         self.assertIn("WHEREw.id=?1ANDb.enforce=1ANDb.monthly_limit_usd>0", budget)
@@ -43,6 +46,18 @@ class Phase162ContractTests(unittest.TestCase):
         limits = squash(read("src/run_limits.rs"))
         self.assertIn(".month_left_usd.is_some_and(|left|self.own_cost_usd()>=left)", limits)
         self.assertIn('Self::MonthBudget=>"run_limit_month_budget",', limits)
+
+    def test_a_spend_is_counted_in_the_workspace_written_with_it(self):
+        limits = squash(read("src/run_limits.rs"))
+        write = limits[limits.index("pub(crate)fnrecord(tx:&Transaction<'_>,spend:&StepSpend,now:i64)->Result<()>{"):]
+        write = write[:write.index("///Arun'sceilingsandspend,fortheStudio.")]
+        self.assertIn("(SELECTCOALESCE(w.workspace_id,'default')FROMrunsrJOINworkflowswONw.id=r.workflow_idWHEREr.id=?1))", write)
+        # Written once: a later write of the same step's spend does not move it.
+        self.assertIn("workspace_id=COALESCE(run_model_spend.workspace_id,excluded.workspace_id)", write)
+        budget = squash(read("src/studio_budget.rs"))
+        self.assertIn("WHERECOALESCE(s.workspace_id,w.workspace_id,'default')=?1ANDr.created_ms>=?2", budget)
+        # Rows from before the column are placed when the store is opened, not left to follow their workflow.
+        self.assertIn("UPDATErun_model_spendSETworkspace_id=(SELECTCOALESCE(w.workspace_id,'default')FROMrunsrJOINworkflowswONw.id=r.workflow_idWHEREr.id=run_model_spend.run_id)WHEREworkspace_idISNULL", limits)
 
     def test_the_studio_has_the_switch_and_names_the_stop(self):
         page = read("web/index.html")

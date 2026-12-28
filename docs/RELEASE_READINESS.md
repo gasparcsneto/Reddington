@@ -331,6 +331,19 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   executions.
 - A run stopped by the limit is a dead letter like any failed run; nothing
   queues it for the next month.
+- It is not a hard financial ceiling, and must not be described as one:
+  nothing is reserved before a call, and nothing is reconciled against a
+  provider's invoice.
+- A spend stays with the workspace it was written in. Rows kept before
+  that was written are placed, once, in the workspace their workflow is in
+  when the store is first opened by this version: where they were really
+  spent is not known. A workflow moved between the handing out of a step
+  and the writing of its spend is counted in the workspace it arrived in.
+- The older per-step estimate (`month_cost_usd`, the status of a budget
+  that only reports) still follows the workflow's present workspace.
+- No call of the API found in this review moves a saved workflow to
+  another workspace (the store function that does is called at a
+  workflow's first revision); the smoke makes the move in the database.
 - The check is one query over the month's spend rows when a model step is
   handed out in a workspace with an enforced limit. It was not timed on a
   large ledger.

@@ -712,7 +712,7 @@ fn month_limit(store: &mut SqliteStore, limit: f64, enforce: bool) {
             reddington::studio_budget::BudgetDraft {
                 monthly_limit_usd: limit,
                 warn_at_pct: 80.0,
-                enforce,
+                enforce: Some(enforce),
             },
             1,
         )

@@ -363,6 +363,34 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
             PRIMARY KEY (run_id, node_id, epoch)
         ) STRICT;",
     )?;
+    // The workspace a spend is counted against is written with the spend and
+    // kept: a workflow that later moves to another workspace takes none of
+    // what it already spent with it. A store from before the column gains it,
+    // and what it already holds is given, once, the workspace its workflow is
+    // in at this opening (where it was spent is no longer known).
+    let has_workspace: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('run_model_spend') WHERE name='workspace_id')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_workspace {
+        tx.execute_batch("ALTER TABLE run_model_spend ADD COLUMN workspace_id TEXT;")?;
+    }
+    let placed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workflows') WHERE name='workspace_id')
+            AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs')",
+        [],
+        |row| row.get(0),
+    )?;
+    if placed {
+        tx.execute(
+            "UPDATE run_model_spend SET workspace_id = (
+                SELECT COALESCE(w.workspace_id, 'default') FROM runs r
+                JOIN workflows w ON w.id = r.workflow_id WHERE r.id = run_model_spend.run_id)
+             WHERE workspace_id IS NULL",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -478,12 +506,17 @@ pub(crate) fn record(tx: &Transaction<'_>, spend: &StepSpend, now: i64) -> Resul
         return Ok(());
     }
     tx.execute(
-        "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+        // The workspace is the one the run's workflow is in when the step's
+        // spend is first written, and is not rewritten after that.
+        "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms,workspace_id)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,
+            (SELECT COALESCE(w.workspace_id, 'default') FROM runs r
+             JOIN workflows w ON w.id = r.workflow_id WHERE r.id = ?1))
          ON CONFLICT(run_id,node_id,epoch) DO UPDATE SET
             calls=excluded.calls, prompt_tokens=excluded.prompt_tokens,
             completion_tokens=excluded.completion_tokens, cost_usd=excluded.cost_usd,
-            updated_ms=excluded.updated_ms",
+            updated_ms=excluded.updated_ms,
+            workspace_id=COALESCE(run_model_spend.workspace_id, excluded.workspace_id)",
         params![
             spend.run_id,
             spend.node_id,

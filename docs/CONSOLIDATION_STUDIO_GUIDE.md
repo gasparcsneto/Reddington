@@ -837,7 +837,8 @@ curl -s "$BASE/api/analytics/costs?workspace_id=default"   # month_metered_cost_
 
 | Setting | What happens at the limit |
 | --- | --- |
-| `enforce` absent or `false` | Nothing is stopped; the status says `exceeded` (as before) |
+| `enforce` never set, or `false` | Nothing is stopped; the status says `exceeded` (as before) |
+| `enforce` left out of a later save (or `null`) | The switch stays as it was; only `false` turns it off |
 | `enforce: true`, limit above zero | A step that calls models is not started: failure `run_limit_month_budget`, the run ends as a dead letter (and is in the dead-letter queue, from where it can be replayed once the limit is raised or the month has turned) |
 | `enforce: true`, limit `0` | No limit |
 
