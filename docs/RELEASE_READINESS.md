@@ -370,10 +370,19 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   buffers responses, or a real n8n export with a streaming webhook.
 
 ### Limits of one time zone for a whole workflow (Phase 168)
-- A step reads the zone of the workflow's newest revision when it runs,
-  not the zone of the revision the run started with. A run in flight
-  while a revision with another zone is saved reads the new zone from
-  then on, and so does a replay of an older run.
+- A run reads the zone of the revision it was started with, for all of
+  its steps and when it is replayed. The workspace's variables are not
+  kept that way: a step reads their values as they are when it runs, as
+  before.
+- A child workflow run by a `subworkflow` step is read at its newest
+  revision, and so is its zone; the parent's zone is not handed down.
+- A step run by a worker of this program knows its run. A caller of the
+  library that fills a text by workflow id outside a step in progress
+  (`interpolate_workflow_text`, `prepare_http` and the like, without
+  `set_step_spend`) gets the newest revision's zone.
+- The expression preview reads the zone of the newest saved revision,
+  though the example data it shows comes from the latest run, which may
+  be of an older revision.
 - A registered schedule keeps the zone it was registered with. A newer
   revision in another zone does not move it until the workflow's triggers
   are registered again (**Register / Sync Trigger** in the Studio).
@@ -1270,3 +1279,5 @@ Phase 140: native SSH compute transfers bound the actual local read and received
 Phase 141: shared output redactors remove credential-shaped object keys rather than leaking the key name. The marker avoids ordinary-key collisions. HTTP header redaction and native agent transcript clipping use the same protection; raw historical data and other stores are not retroactively purged.
 
 Phase 142: explicit confirmed removal of selected ordinary linear chains in the canvas, with undo and port-preserving reconnection. Structural nodes and unsafe branch removals are refused; expression references are not rewritten. Browser tests exercise actual selection, confirmation, undo and save; the resulting graph is executed directly and in linked chat.
+
+Phase 143: explicitly enabled native session title search is restricted to up to 500 recent chats linked to the executing workflow and its workspace. It returns at most 20 metadata matches and never message contents, with literal query semantics. No general cross-session search or ACP graph dispatch.

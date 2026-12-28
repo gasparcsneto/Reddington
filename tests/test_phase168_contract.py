@@ -28,16 +28,46 @@ class Phase168ContractTests(unittest.TestCase):
 
     def test_the_zone_travels_with_the_variables_and_is_not_one(self):
         zone = squash(read("src/workflow_zone.rs"))
-        # Put in only after it was read on this host; read from the newest revision.
+        # Put in only after it was read on this host.
         self.assertIn("ifletSome(zone)=zone{validate(&zone)?;vars.insert(VARS_KEY.into(),zone);}", zone)
-        self.assertIn("ANDrevision=(SELECTMAX(revision)FROMrevisionsWHEREworkflow_id=?1)", zone)
         variables = squash(read("src/workspace_vars.rs"))
         self.assertIn("crate::workflow_zone::carry(&mutvars,zone)?;", variables)
-        self.assertIn("crate::workflow_zone::carry(&mutvars,crate::workflow_zone::newest(tx,&workflow_id)?)?;", variables)
         # A token reaches a variable only through a variable's key.
         self.assertIn("vars.get(key).filter(|_|valid_variable_key(key))", variables)
         self.assertNotIn('strip_prefix("vars."){returnvars.get(key)', variables)
         self.assertNotIn('strip_prefix("vars."){returnvars.contains_key(key)', variables)
+
+    def test_a_run_reads_the_zone_of_the_revision_it_was_started_with(self):
+        zone = squash(read("src/workflow_zone.rs"))
+        of_run = zone[zone.index("pubfnof_run("):zone.index("pubfnnewest(")]
+        # The revision is the run's own, not the newest one.
+        self.assertIn("FROMrunsrJOINrevisionsvONv.workflow_id=r.workflow_idANDv.revision=r.revisionWHEREr.id=?1", of_run)
+        self.assertNotIn("MAX(revision)", of_run)
+        variables = read("src/workspace_vars.rs")
+        in_tx = squash(variables[variables.index("pub fn vars_for_run_tx("):variables.index("#[cfg(test)]")])
+        self.assertIn("crate::workflow_zone::of_run(tx,run)?", in_tx)
+        self.assertNotIn("newest", in_tx)
+        by_run = squash(variables[variables.index("pub fn vars_for_run("):variables.index("pub fn interpolate_workflow_text(")])
+        self.assertIn("crate::workflow_zone::of_run(&self.connection,run_id)?.ok_or(Error::NotFound)?", by_run)
+        self.assertNotIn("newest", by_run)
+        # By workflow id: the step in progress decides, and only for its own workflow.
+        by_id = squash(variables[variables.index("pub fn vars_for_workflow("):variables.index("pub fn vars_for_run(")])
+        self.assertIn("Some(spend)=>crate::workflow_zone::of_run(&self.connection,spend.run_id)?,", by_id)
+        self.assertIn("Some((owner,zone))ifowner==workflow_id=>zone,", by_id)
+        self.assertIn("_=>crate::workflow_zone::newest(&self.connection,workflow_id)?,", by_id)
+        # A step that holds its claim asks by run.
+        for path in ("src/workflow_code.rs", "src/workflow_knowledge.rs", "src/workflow_loop.rs",
+                     "src/workflow_notify.rs", "src/workflow_transform.rs", "src/sqlite.rs"):
+            self.assertIn("vars_for_run(claim.run_id)?", read(path), path)
+        self.assertIn("s.vars_for_run(run_id)?", read("src/main.rs"))
+        # The newest revision is read in two places only: with no step in hand, and in the preview.
+        users = [path.name for path in sorted((ROOT / "src").glob("*.rs"))
+                 if "workflow_zone::newest(" in path.read_text()]
+        self.assertEqual(users, ["studio_expressions.rs", "workspace_vars.rs"])
+        self.assertEqual(variables.count("workflow_zone::newest("), 1)
+        smoke = read("tests/studio_phase168_workflow_time_zone_smoke.py")
+        self.assertIn("def pinned(base, echo, apart):", smoke)
+        self.assertIn('worker_mode="external"', smoke)
         # A script is handed variables only, and a preview does not bring its own clock.
         self.assertIn(".filter(|(key,_)|crate::workspace_vars::valid_variable_key(key))", squash(read("src/workflow_code.rs")))
         preview = squash(read("src/studio_expressions.rs"))

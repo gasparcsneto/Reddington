@@ -1285,7 +1285,7 @@ impl SqliteStore {
             claim.node.transform.as_ref().ok_or_else(|| {
                 Error::Invalid("transform nodes require a transform binding".into())
             })?;
-        let vars = self.vars_for_workflow(&view.workflow_id)?;
+        let vars = self.vars_for_run(claim.run_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         match apply_scoped_transform(binding, &vars, &claim.input, &scoped) {
             Ok(mut output) => {

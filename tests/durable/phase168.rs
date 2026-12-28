@@ -188,7 +188,7 @@ fn a_zone_no_host_knows_is_refused_when_the_workflow_is_saved() {
 }
 
 #[test]
-fn a_steps_clock_follows_the_newest_revision_of_its_workflow() {
+fn with_no_run_in_hand_the_clock_is_the_one_of_the_newest_revision() {
     let path = Database::new();
     let mut store = path.open();
     let render = |store: &SqliteStore, id: &str, text: &str| {
@@ -252,7 +252,8 @@ fn a_steps_clock_follows_the_newest_revision_of_its_workflow() {
     assert_eq!(west_today, west_now);
     assert_ne!(east_today, west_today);
 
-    // The newest revision decides, as the workspace's variables do.
+    // With no run in hand, the newest revision decides: it is the one a
+    // run started now would read.
     save_next(
         &mut store,
         &document("zoned", "0 9 * * *", Some("America/Sao_Paulo")),
@@ -266,6 +267,230 @@ fn a_steps_clock_follows_the_newest_revision_of_its_workflow() {
             .unwrap()
             .contains_key(VARS_KEY)
     );
+}
+
+/// A run started on revision 1 goes on, and is replayed, on the clock of
+/// revision 1, whatever revision 2 says; a run started on revision 2 reads
+/// the clock of revision 2. Three ways a step reads its variables are walked:
+/// by its claim (a `transform` step), inside the transaction that settles a
+/// step (a person's task), and by workflow id inside a step in progress (how
+/// the prompt of a model step and the request of an `http` step are filled).
+///
+/// The zones are given as offsets, which is also how a time is written.
+fn a_run_keeps_its_clock(first: Option<&str>, second: Option<&str>) {
+    use reddington::model::{Claim, StartRun};
+    use reddington::ports::ExecutionQueue;
+    use reddington::run_limits::StepSpend;
+    use reddington::workflow_human_input::{HumanTaskQuery, HumanTaskResponse};
+
+    let ends = |zone: Option<&str>| zone.unwrap_or("Z").to_owned();
+    let (first_ends, second_ends) = (ends(first), ends(second));
+    assert_ne!(first_ends, second_ends);
+    let flow = |zone: Option<&str>| -> Workflow {
+        let stamp = |id: &str| {
+            json!({"id": id, "kind": "transform", "transform": {
+                "operation": "template", "output_field": "stamp",
+                "template": "{{$now}}|{{$now | date: \"x\"}}"}})
+        };
+        let mut workflow = json!({"schema_version": 26, "id": "flow", "name": "flow",
+            "nodes": [{"id": "start", "kind": "manual"}, stamp("before"),
+                {"id": "ask", "kind": "human_input", "human_input": {
+                    "title": "At {{$now}}", "instructions": "Go on?",
+                    "require_decision": true, "on_reject": "cancel",
+                    "fields": [{"key": "notes", "label": "Notes", "field_type": "text", "required": false}]
+                }},
+                stamp("after")],
+            "edges": [{"from": "start", "from_port": "main", "to": "before", "to_port": "main"},
+                {"from": "before", "from_port": "main", "to": "ask", "to_port": "main"},
+                {"from": "ask", "from_port": "main", "to": "after", "to_port": "main"}]});
+        if let Some(zone) = zone {
+            workflow["time_zone"] = json!(zone);
+        }
+        serde_json::from_value(workflow).unwrap()
+    };
+    let path = Database::new();
+    let mut store = path.open();
+    let mut now = MONDAY;
+    let mut tick = || {
+        now += 10;
+        now
+    };
+    let start = |store: &mut SqliteStore, at: i64| {
+        let run = store
+            .submit(
+                StartRun {
+                    stop_after: None,
+                    workflow_id: "flow".into(),
+                    revision: None,
+                    idempotency_key: None,
+                    input: serde_json::Map::new(),
+                },
+                at,
+            )
+            .unwrap();
+        (run.run_id, run.revision)
+    };
+    let claim = |store: &mut SqliteStore, run: i64, node: &str, at: i64| -> Claim {
+        let claim = store.claim("w", at).unwrap().unwrap();
+        assert_eq!((claim.run_id, claim.node.id.as_str()), (run, node));
+        claim
+    };
+    // The trigger, then the first stamp: (the time as written, its instant).
+    let stamp_before = |store: &mut SqliteStore, run: i64, at: i64| {
+        let trigger = claim(store, run, "start", at);
+        store.finish(&trigger, &trigger.input, at + 1).unwrap();
+        let before = claim(store, run, "before", at + 2);
+        store.execute_transform_claim(&before, at + 3).unwrap();
+    };
+    let stamp = |store: &SqliteStore, run: i64, node: &str| -> (String, i64) {
+        let view = ExecutionQueue::run(store, run).unwrap();
+        let step = view.steps.iter().find(|step| step.node_id == node).unwrap();
+        let text = step.output.as_ref().unwrap()["stamp"].as_str().unwrap();
+        let (written, instant) = text.split_once('|').unwrap();
+        (written.to_owned(), instant.parse().unwrap())
+    };
+    // The person's task of the run: its id and its title.
+    let asked = |store: &mut SqliteStore, run: i64, at: i64| {
+        let ask = claim(store, run, "ask", at);
+        store.finish(&ask, &ask.input, at + 1).unwrap();
+        let tasks = store
+            .list_human_tasks(&HumanTaskQuery {
+                workspace_id: None,
+                status: None,
+                run_id: Some(run),
+                limit: None,
+            })
+            .unwrap();
+        assert_eq!(tasks.len(), 1);
+        (tasks[0].id.clone(), tasks[0].title.clone())
+    };
+    let in_step = |run: i64| StepSpend {
+        run_id: run,
+        node_id: "after".into(),
+        epoch: 1,
+        calls: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        cost_usd: 0.0,
+        refused: None,
+    };
+    let by_workflow = |store: &SqliteStore, id: &str| {
+        store
+            .interpolate_workflow_text(id, "{{$now}}", &Payload::new())
+            .unwrap()
+    };
+
+    // Revision 1, and a run started on it that has taken its first step.
+    save(&mut store, &flow(first));
+    let (old, revision) = start(&mut store, tick());
+    assert_eq!(revision, 1);
+    stamp_before(&mut store, old, tick());
+    let (before, before_ms) = stamp(&store, old, "before");
+    assert!(before.ends_with(&first_ends), "{before}");
+
+    // Revision 2, on another clock, before the run's next step.
+    save_next(&mut store, &flow(second));
+    assert_eq!(
+        WorkflowStore::revision(&store, "flow", None)
+            .unwrap()
+            .revision,
+        2
+    );
+
+    // The run goes on with the clock it started with: inside the
+    // transaction that settles a step,
+    let (task, title) = asked(&mut store, old, tick());
+    assert!(title.ends_with(&first_ends), "{title}");
+    // by workflow id while one of its steps is in progress,
+    store.set_step_spend(Some(in_step(old)));
+    assert!(by_workflow(&store, "flow").ends_with(&first_ends));
+    assert_eq!(
+        store
+            .vars_for_workflow("flow")
+            .unwrap()
+            .get(VARS_KEY)
+            .map(String::as_str),
+        first
+    );
+    // (a step lends its clock to no other workflow,)
+    save(&mut store, &document("other", "0 9 * * *", Some("+09:00")));
+    assert!(by_workflow(&store, "other").ends_with("+09:00"));
+    store.set_step_spend(None);
+    // (and with no step in progress the answer is the newest revision's,)
+    assert!(by_workflow(&store, "flow").ends_with(&second_ends));
+    assert_eq!(
+        store
+            .vars_for_run(old)
+            .unwrap()
+            .get(VARS_KEY)
+            .map(String::as_str),
+        first
+    );
+    // and by its claim, after the person answered.
+    store
+        .respond_human_task(
+            &task,
+            HumanTaskResponse {
+                decision: "approve".into(),
+                values: serde_json::Map::new(),
+                comment: None,
+            },
+            tick(),
+        )
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let at = tick();
+    let after = claim(&mut store, old, "after", at);
+    store.execute_transform_claim(&after, at + 1).unwrap();
+    let (after, after_ms) = stamp(&store, old, "after");
+    assert!(after.ends_with(&first_ends), "{after}");
+    // What is kept is the zone, not the moment: the second stamp is later.
+    assert!(after_ms > before_ms, "{before_ms} {after_ms}");
+    let done = ExecutionQueue::run(&store, old).unwrap();
+    assert_eq!((done.state.as_str(), done.revision), ("succeeded", 1));
+
+    // A run started now is on revision 2 and reads its clock.
+    let (new, revision) = start(&mut store, tick());
+    assert_eq!(revision, 2);
+    stamp_before(&mut store, new, tick());
+    assert!(stamp(&store, new, "before").0.ends_with(&second_ends));
+    let (_, title) = asked(&mut store, new, tick());
+    assert!(title.ends_with(&second_ends), "{title}");
+    store.set_step_spend(Some(in_step(new)));
+    assert!(by_workflow(&store, "flow").ends_with(&second_ends));
+    store.set_step_spend(None);
+
+    // A replay of the first run runs revision 1 again, on its clock.
+    let again = store.replay(old, tick()).unwrap();
+    assert_eq!(again.revision, 1);
+    stamp_before(&mut store, again.run_id, tick());
+    let (replayed, replayed_ms) = stamp(&store, again.run_id, "before");
+    assert!(replayed.ends_with(&first_ends), "{replayed}");
+    assert!(replayed_ms >= after_ms);
+    let (_, title) = asked(&mut store, again.run_id, tick());
+    assert!(title.ends_with(&first_ends), "{title}");
+    store.set_step_spend(Some(in_step(again.run_id)));
+    assert!(by_workflow(&store, "flow").ends_with(&first_ends));
+    store.set_step_spend(None);
+    // The first run's own stamps are as they were written.
+    assert_eq!(stamp(&store, old, "before").0, before);
+}
+
+#[test]
+fn a_run_keeps_the_zone_of_the_revision_it_was_started_with() {
+    a_run_keeps_its_clock(Some("+05:30"), Some("-03:00"));
+}
+
+/// A run started before its workflow named a zone stays on UTC.
+#[test]
+fn a_run_started_without_a_zone_stays_on_utc_when_a_later_revision_names_one() {
+    a_run_keeps_its_clock(None, Some("-03:00"));
+}
+
+/// And one started with a zone keeps it when a later revision names none.
+#[test]
+fn a_run_started_with_a_zone_keeps_it_when_a_later_revision_names_none() {
+    a_run_keeps_its_clock(Some("+09:30"), None);
 }
 
 /// A step that reads its variables inside the transaction that hands it

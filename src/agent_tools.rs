@@ -112,6 +112,12 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         effect: Effect::Write,
     },
     ToolSpec {
+        id: "session_search",
+        description: "Search recent chat titles linked to this workflow only; no message text or other workspaces.",
+        arguments: r#"{"query": "title contains this literal", "limit": 5}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
         id: "memory_read",
         description: "Read one of your saved memories by key.",
         arguments: r#"{"key": "name"}"#,

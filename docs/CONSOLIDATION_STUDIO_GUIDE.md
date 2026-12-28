@@ -889,7 +889,7 @@ The hosted page `/app/{slug}` asks for the stream in chat mode and shows the ans
 
 ## Phase 168: one time zone for a whole workflow
 
-`src/workflow_zone.rs`, `clock` in `src/workspace_vars.rs`, `upsert_trigger_registration` in `src/studio_triggers.rs`, `transform` in `src/workflow_transform.rs`.
+`src/workflow_zone.rs`, `clock`, `vars_for_run` and `vars_for_workflow` in `src/workspace_vars.rs`, `upsert_trigger_registration` in `src/studio_triggers.rs`, `transform` in `src/workflow_transform.rs`.
 
 ```json
 {"schema_version": 29, "id": "morning-report", "name": "Morning report", "time_zone": "America/Sao_Paulo",
@@ -904,10 +904,14 @@ The hosted page `/app/{slug}` asks for the stream in chat mode and shows the ans
 | What follows the workflow's zone | Where it names its own instead | Which zone it reads |
 | --- | --- | --- |
 | A schedule of the workflow's triggers (`0 9 * * *`, `@daily`, `at:2027-03-05T09:00`) | a line that starts with `TZ=` or `CRON_TZ=`; `@every` and `interval:` follow no clock | the one the workflow had when its triggers were registered; the registered line shows it |
-| `{{$now}}` and `{{$today}}` in a text a step fills in | `{{$now \| date_in: "Asia/Tokyo"}}` | the one of the workflow's newest revision when the step runs |
+| `{{$now}}` and `{{$today}}` in a text a step fills in | `{{$now \| date_in: "Asia/Tokyo"}}` | the one of the revision the step's run was started with |
 | A date operation of a `transform` step (`date_now`, `date_format`, `date_add`, `date_diff`, `date_extract`, `date_round`) | `utc_offset` on the step | the same as `$now` |
 
 `{{$now}}` is the same instant in either case, written with the zone's offset (`2027-01-04T06:00:00.000-03:00` instead of `…09:00:00.000Z`); `{{$today}}` is the date on that clock. A schedule is registered with the zone written into its line, so the Trigger Inspector shows the line that is used, and a line given to a registration later takes the zone the workflow had when it was registered.
+
+**A run keeps its clock.** A step reads the zone of the revision its run was started with, the same revision it reads its nodes from. Saving a revision in another zone while a run is under way, or waiting for a person, a timer or a retry, does not move that run: its later steps write on the clock its first step did. A replay runs the revision of the run it replays, so it reads that revision's zone too, also when the workflow has since been saved in another or in none. A run started after the save is on the new revision and reads the new zone. What is kept is the zone, not the moment: `{{$now}}` is the instant the step reads it.
+
+The expression preview has no run in hand (it borrows the latest run's data to show an example): it reads the zone of the newest revision, the one a run started now would read.
 
 The zone is read from the system's zone database, as a schedule's `TZ=` is. A name the host cannot read is refused when the workflow is saved; if the database goes missing afterwards, a step of that workflow that fills in a text or works on a date stops with the reason instead of writing a time on another clock. A fixed offset needs no database.
 
@@ -2811,3 +2815,7 @@ The shared JSON redactors remove credential-shaped object keys together with the
 ### Phase 142 — Delete selected ordinary linear chains
 
 With multiple canvas nodes selected, Delete (while the canvas has focus) or the existing command palette action **Delete Selected Linear Nodes** checks the whole selection before asking for confirmation. Only ordinary nodes with exactly one input and at most one output are eligible; root/trigger, condition, switch, join and pure MCP preview are protected. The editor contracts each selected linear chain, preserving its entry source port and exit destination port, refusing to leave a routing output without a destination. It preserves unrelated edge order, records a single undo entry, and edits only the unsaved document; it does not rewrite expression references or delete server-side history. Confirmation, cancellation, protected root, undo and save are exercised with real browser events. The saved graph is also executed directly and through linked workflow chat. This is not arbitrary group deletion, group copy or group-to-subworkflow. No new schema or dependency.
+
+### Phase 143 — Native workflow-linked session title search
+
+The opt-in `session_search` native read tool takes a nonempty literal title query (up to 120 bytes) and a result limit of 1–20, default 5. The store derives the workflow and workspace from the executing run, not from model arguments, and searches the latest 500 threads linked to that exact workflow and workspace, using SQLite's `lower` + `instr` (ASCII case-insensitive; `%` and `_` are literal). It returns only session id, title and last update time, not message content, provider details or other threads. Unknown scope arguments are refused; no automatic enabling. The store test includes a cross-workspace linked row, and the real graph and linked-chat regression excludes other workflows and direct-model sessions. No schema or dependency change; no ACP workflow execution or cross-session context transfer.
