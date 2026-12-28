@@ -446,7 +446,7 @@ fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
             fields.push(FieldToken {
                 path: explicit.clone(),
                 token: format!("{{{{{explicit}}}}}"),
-                preview: preview_value(value),
+                preview: preview_field(&explicit, value),
             });
             push_explicit_descendants(
                 &mut fields,
@@ -459,7 +459,7 @@ fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
         fields.push(FieldToken {
             path: format!("input.{key}"),
             token: format!("{{{{input.{key}}}}}"),
-            preview: preview_value(value),
+            preview: preview_field(key, value),
         });
     }
     fields
@@ -529,7 +529,7 @@ fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
     fields.push(FieldToken {
         path: path.to_owned(),
         token: format!("{{{{{path}}}}}"),
-        preview: preview_value(value),
+        preview: preview_field(path, value),
     });
     if let Some(object) = value.as_object() {
         for (key, child) in object {
@@ -538,7 +538,36 @@ fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
     }
 }
 
+fn sensitive_catalog_name(name: &str) -> bool {
+    looks_like_secret_key(name)
+        || name.split('.').any(|segment| {
+            segment.eq_ignore_ascii_case("credential")
+                || segment.eq_ignore_ascii_case("credentials")
+        })
+}
+
+fn has_sensitive_catalog_field(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| sensitive_catalog_name(key) || has_sensitive_catalog_field(value)),
+        Value::Array(items) => items.iter().any(has_sensitive_catalog_field),
+        _ => false,
+    }
+}
+
+fn preview_field(path: &str, value: &Value) -> String {
+    if path.split('.').any(sensitive_catalog_name) {
+        MASK.into()
+    } else {
+        preview_value(value)
+    }
+}
+
 fn preview_value(value: &Value) -> String {
+    if has_sensitive_catalog_field(value) {
+        return MASK.into();
+    }
     let text = stringify_value(value);
     if looks_like_secret_value(&text) {
         MASK.into()
@@ -748,6 +777,38 @@ mod tests {
                 .count(),
             256
         );
+    }
+
+    #[test]
+    fn passive_catalog_masks_opaque_values_under_sensitive_names() {
+        use serde_json::json;
+        let payload = Payload::from_iter([
+            ("customer".into(), json!("Alice")),
+            ("password".into(), json!("bluebird")),
+            ("nested".into(), json!({"credentials": {"value": "violet"}})),
+            ("items".into(), json!([{"api_key": "yellow"}])),
+        ]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        for token in [
+            "{{$node.produce}}",
+            "{{$node.produce.password}}",
+            "{{input.password}}",
+            "{{produce.nested.credentials.value}}",
+            "{{$node.produce.items}}",
+        ] {
+            let field = fields.iter().find(|field| field.token == token).unwrap();
+            assert_eq!(field.preview, MASK, "{token}");
+        }
+        assert!(fields.iter().all(|field| {
+            !["bluebird", "violet", "yellow"]
+                .iter()
+                .any(|value| field.preview.contains(*value))
+        }));
+        let customer = fields
+            .iter()
+            .find(|field| field.token == "{{$node.produce.customer}}")
+            .unwrap();
+        assert_eq!(customer.preview, "Alice");
     }
 
     #[test]
