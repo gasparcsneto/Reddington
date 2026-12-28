@@ -239,7 +239,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | storage skill (private files to 5 GB) | Partial | `src/workspace_files.rs` | Local File Vault, 10 MB per file |
 | snippets | Partial | `src/prompt_library.rs` | Prompt templates with variables; no inline expansion |
 | swarm | Partial | `src/workflow_crew.rs`, `src/harness_api.rs`, `web/cloudroom-chat.js` | Fixed crew members; explicit operator dispatch to existing independent ACP children (Phase 137); no automatic task split or coordination |
-| tasks | Partial | `src/profile_kanban.rs` | Per-profile board with cards and dependencies, moved by hand; no delegation |
+| tasks | Partial | `src/profile_kanban.rs`, `web/profile-kanban.js`, `web/editor.js` | Per-profile board with cards and dependencies, moved by hand; Phase 186-R restores access in the private profile view; no delegation |
 | workflows (durable multi-agent workflows) | Has | `src/workflow_nodes.rs`, `src/sqlite.rs` | As a visual graph, not JavaScript |
 | streamer-mode, time-in-cloudroom, wallpaper | Not planned | — | Cosmetic |
 
