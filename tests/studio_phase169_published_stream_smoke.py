@@ -401,7 +401,7 @@ def main():
                 protection = call(base, "/api/system/health")["protection"]
                 check(protection["limits"]["stream_reader_wait_secs"] == 30, protection["limits"])
                 check(protection["counters"]["streams_stalled"] == 0, protection["counters"])
-            check(sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 72)
+            check(sqlite3.connect(database).execute("pragma user_version").fetchone()[0] == 73)
             for name in ("stream.sqlite", "stream.sqlite-wal"):
                 stored = (Path(tmp) / name).read_bytes() if (Path(tmp) / name).exists() else b""
                 check(os.environ["P169_APP_KEY"].encode() not in stored and HOOK_SECRET.encode() not in stored, name)

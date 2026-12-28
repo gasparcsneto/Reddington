@@ -299,7 +299,7 @@ def main():
             check(operation["operationId"] == "replayRuns" and set(operation["responses"]) == {"200", "400", "401", "403"}, operation)
         # No change to the database's layout.
         with closing(sqlite3.connect(database)) as connection:
-            check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+            check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
         a_run_past_its_keep_time_is_refused_beside_one_that_is_not(binary, tmp)
         only_an_editor_replays(binary, tmp)
     print(f"phase 176 replay runs smoke passed ({CHECKS} checks)")

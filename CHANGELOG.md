@@ -7,7 +7,7 @@ owner's approval (see `AGENTS.md`).
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an
-earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
+earlier schema stay valid and run unchanged. SQLite `user_version` is 73.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
@@ -977,3 +977,5 @@ A partial replay with a known failed node now checks the original run input, sch
 ### Phase 176-R — Bounded recursive workspace text search
 
 `fs_grep` is an opt-in native read tool for graph agents and workflow-linked chat. The same bounded traversal as `fs_find` checks relative paths, excludes private sessions and symbolic aliases, and applies dedicated sandbox ownership before descending and reading. It returns only relative file paths and one-based line numbers for a literal case-sensitive single-line query, never excerpts. Text reads are limited to 64 regular UTF-8 files, 256 KiB per file, 1 MiB total, 1,000 directory entries, depth eight, 100 locations and 4,000 encoded match bytes. Oversized, unreadable, linked or non-text files and incomplete traversal are reported as truncated; paths and line numbers are sorted. Opened files are checked again, including inode and hard-link checks on Unix. Linux verifies the opened file's path through `/proc/self/fd` before reading, and Linux x86-64 uses nonblocking, no-follow open flags. This is not a race-free filesystem sandbox in shared mode or a full indexing/regular-expression engine. The native unit covers limits, private paths, multiline rejection, hard links, case and locations; the stand-in smoke exercises graph and linked chat plus the dedicated UID sandbox as root. No schema, dependency or migration.
+
+- Phase 177-R: atomic, server-owned workflow-chat run provenance; no message-content search or new HTTP surface. SQLite user_version 73, no workflow schema or dependency change.

@@ -272,7 +272,7 @@ def main():
             an_n8n_form_page_is_converted_and_can_be_answered(base)
         # No change to the database's layout.
         with closing(sqlite3.connect(database)) as connection:
-            check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+            check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
     print(f"phase 174 form fields smoke passed ({CHECKS} checks)")
 
 
