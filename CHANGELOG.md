@@ -863,3 +863,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 162-R: reject mixed-workspace expression previews and upstream fields; infer the saved workflow's workspace and preserve unsaved previews. No schema/database change.
 
 - Phase 163-R: allow scalar input field operands in `if_equal`, with strict equality, all-branch credential checks, sensitive path refusal and literal returned data. No schema/database change.
+
+- Phase 164-R: copy/paste of a bounded connected Set/Wait chain in the same workspace, without pins and with new IDs, separate branch and one undo. No schema/database/dependency change.
