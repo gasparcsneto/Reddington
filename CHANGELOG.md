@@ -741,3 +741,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 139: check opened file type and mode before native writes, enforce final text append size, and refuse credential-shaped combined text or multiply linked files. No schema/database change.
 
 - Phase 140: bound the local reads and writes of native SSH compute transfers and refuse observed non-regular, multiply linked or special-mode local files. No schema/database change.
+
+- Phase 141: remove credential-shaped JSON keys and their values from shared redaction paths; preserve clean keys and redact native agent tool results before clipping. No schema/database change.
