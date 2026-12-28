@@ -210,6 +210,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .canvas-viewport { min-height: 350px; height: 48vh; overflow: hidden; clip-path: inset(0); border-block: 1px solid var(--edge); background: #e8e6e0; position: relative; touch-action: none; cursor: grab; }
 .canvas-viewport.is-panning { cursor: grabbing; }
 .canvas-viewport.is-connecting { cursor: crosshair; }
+.canvas-viewport.is-selecting { cursor: crosshair; }
+.canvas-marquee { position: absolute; z-index: 3; pointer-events: none; box-sizing: border-box; border: 1px solid #a63927; background: #a639271a; }
 .canvas-controls { position: absolute; z-index: 4; top: 10px; right: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: min(520px, calc(100% - 20px)); padding: 4px; border: 1px solid var(--edge); border-radius: 8px; background: #fffdfaee; box-shadow: 0 2px 8px #32201518; }
 .canvas-minimap { position: absolute; z-index: 4; right: 10px; bottom: 10px; width: 180px; height: 120px; border: 1px solid var(--edge); border-radius: 8px; background: #efeae2; box-shadow: 0 2px 8px #32201518; cursor: pointer; }
 .canvas-viewport:has(#replay-bar:not([hidden])) .canvas-minimap { display: none; }
