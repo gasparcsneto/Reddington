@@ -295,6 +295,23 @@ pub fn apply_data_table(
     workflow_id: Option<&str>,
     plan: bool,
 ) -> Result<Payload> {
+    let vars = workflow_id
+        .map(|id| store.vars_for_workflow(id).unwrap_or_default())
+        .unwrap_or_default();
+    let scoped_owned = workflow_id.map(|id| store.scoped_input_for_workflow(id, input));
+    let scoped = scoped_owned.as_ref().unwrap_or(input);
+    apply_data_table_scoped(store, binding, input, workspace_id, &vars, scoped, plan)
+}
+
+fn apply_data_table_scoped(
+    store: &mut SqliteStore,
+    binding: &DataTableBinding,
+    input: &Payload,
+    workspace_id: &str,
+    vars: &BTreeMap<String, String>,
+    scoped: &Payload,
+    plan: bool,
+) -> Result<Payload> {
     binding.validate()?;
     if binding.table_name.trim().is_empty() {
         return Err(Error::Invalid(
@@ -314,11 +331,6 @@ pub fn apply_data_table(
         extra.insert("planned".into(), Value::Bool(true));
         return merge_output(input, extra);
     }
-    let vars = workflow_id
-        .map(|id| store.vars_for_workflow(id).unwrap_or_default())
-        .unwrap_or_default();
-    let scoped_owned = workflow_id.map(|id| store.scoped_input_for_workflow(id, input));
-    let scoped = scoped_owned.as_ref().unwrap_or(input);
     store.require_workspace(workspace_id)?;
     let table = match store.find_workspace_table_by_name(workspace_id, &binding.table_name)? {
         Some(table) => table,
@@ -328,7 +340,7 @@ pub fn apply_data_table(
                 TableOperation::Insert | TableOperation::Upsert
             ) =>
         {
-            let seed = resolve_record(&binding.record_template, &vars, scoped)?;
+            let seed = resolve_record(&binding.record_template, vars, scoped)?;
             store.ensure_workspace_table(workspace_id, &binding.table_name, Some(&seed))?
         }
         None => {
@@ -340,7 +352,7 @@ pub fn apply_data_table(
     };
     match binding.operation {
         TableOperation::Insert => {
-            let record = resolve_record(&binding.record_template, &vars, scoped)?;
+            let record = resolve_record(&binding.record_template, vars, scoped)?;
             let row_key = binding
                 .key_field
                 .as_deref()
@@ -368,7 +380,7 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Upsert => {
-            let record = resolve_record(&binding.record_template, &vars, scoped)?;
+            let record = resolve_record(&binding.record_template, vars, scoped)?;
             let key_field = binding
                 .key_field
                 .as_deref()
@@ -388,7 +400,7 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Query => {
-            let query = resolved_query(binding, &vars, scoped)?;
+            let query = resolved_query(binding, vars, scoped)?;
             let (_, rows) = store.list_workspace_table_rows(&table.id, &query)?;
             let payloads: Vec<Value> = rows.iter().map(row_payload).collect();
             let count = payloads.len() as i64;
@@ -405,7 +417,7 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Count => {
-            let query = resolved_query(binding, &vars, scoped)?;
+            let query = resolved_query(binding, vars, scoped)?;
             let count = store.count_workspace_table_rows(&table.id, &query)?;
             merge_output(
                 input,
@@ -420,11 +432,11 @@ pub fn apply_data_table(
             )
         }
         TableOperation::Delete => {
-            let mut query = resolved_query(binding, &vars, scoped)?;
+            let mut query = resolved_query(binding, vars, scoped)?;
             if query.filter_field.is_none()
                 && let Some(key_field) = binding.key_field.as_deref()
             {
-                let record = resolve_record(&binding.record_template, &vars, scoped)?;
+                let record = resolve_record(&binding.record_template, vars, scoped)?;
                 if let Some(value) = record.get(key_field) {
                     query.filter_field = Some(key_field.to_owned());
                     query.filter_value = Some(match value {
@@ -573,12 +585,17 @@ impl SqliteStore {
         let workspace_id = self
             .workflow_workspace_id(&view.workflow_id)
             .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
-        match apply_data_table(
+        let vars = self
+            .vars_for_workflow(&view.workflow_id)
+            .unwrap_or_default();
+        let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
+        match apply_data_table_scoped(
             self,
             &binding,
             &claim.input,
             &workspace_id,
-            Some(&view.workflow_id),
+            &vars,
+            &scoped,
             dry_run,
         ) {
             Ok(output) => self.finish(claim, &output, now),
@@ -654,6 +671,83 @@ pub fn web_research_crm_template() -> crate::workflow_resilience::WorkflowTempla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_claims_scope_records_and_filters_to_the_current_run() {
+        let mut db = SqliteStore::open(":memory:").unwrap();
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "table-scope", "name": "Table scope",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"}},
+                {"id":"insert","kind":"data_table","data_table":{
+                    "table_name":"scope_table","operation":"insert",
+                    "record_template":{"seen":"{{later.marker}}","actual":"{{start.prompt}}"}}},
+                {"id":"query","kind":"data_table","data_table":{
+                    "table_name":"scope_table","operation":"query",
+                    "filter_field":"seen","filter_value":"{{later.marker}}"}},
+                {"id":"later","kind":"set","fields":{"marker":"previous-run-only"}}
+            ],
+            "edges": [
+                {"from":"start","from_port":"main","to":"insert","to_port":"main"},
+                {"from":"insert","from_port":"main","to":"query","to_port":"main"},
+                {"from":"query","from_port":"main","to":"later","to_port":"main"}
+            ]
+        }))
+        .unwrap();
+        db.publish(crate::model::Publication {
+            workflow,
+            expected_revision: None,
+            version_note: None,
+        })
+        .unwrap();
+        for (start, prompt, count) in [(10, "first", 1), (100, "second", 2)] {
+            let run = db
+                .submit(
+                    crate::model::StartRun {
+                        workflow_id: "table-scope".into(),
+                        input: Payload::from_iter([("prompt".into(), json!(prompt))]),
+                        idempotency_key: None,
+                        revision: None,
+                        stop_after: None,
+                    },
+                    start,
+                )
+                .unwrap();
+            for now in start + 1..start + 20 {
+                let Some(claim) = db.claim("scope-worker", now).unwrap() else {
+                    break;
+                };
+                if claim.node.kind == NodeKind::DataTable {
+                    db.execute_data_table_claim(&claim, now).unwrap();
+                } else {
+                    let mut output = claim.input.clone();
+                    if claim.node.id == "later" {
+                        output.insert("marker".into(), json!("previous-run-only"));
+                    }
+                    db.finish(&claim, &output, now).unwrap();
+                }
+            }
+            let view = db.run(run.run_id).unwrap();
+            assert_eq!(view.state, "succeeded");
+            let inserted = view
+                .steps
+                .iter()
+                .find(|step| step.node_id == "insert")
+                .unwrap();
+            let output = inserted.output.as_ref().unwrap();
+            let row = output["row"].to_string();
+            assert!(row.contains("{{later.marker}}"), "{row}");
+            assert!(row.contains(prompt), "{row}");
+            assert!(!row.contains("previous-run-only"), "{row}");
+            let queried = view
+                .steps
+                .iter()
+                .find(|step| step.node_id == "query")
+                .unwrap();
+            assert_eq!(queried.output.as_ref().unwrap()["count"], count);
+        }
+    }
 
     #[test]
     fn default_binding_validates() {

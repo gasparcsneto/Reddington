@@ -140,7 +140,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Item model with paired-item lineage | Partial | `src/model.rs` | One JSON payload per step; no item arrays or lineage |
-| Data tables | Has | `src/workspace_tables.rs`, `src/workflow_data_table.rs` | CSV export; no CSV import found |
+| Data tables | Has | `src/workspace_tables.rs`, `src/workflow_data_table.rs` | CSV export; no CSV import found; Phase 157-R scopes runtime record and filter expressions to their executing run |
 | Custom variables `[paid in n8n]` | Has | `src/workspace_vars.rs` | |
 | Workflow static data | Partial | `src/workflow_cache.rs` | `cache` and `data_table` nodes persist between runs; Phase 92 inspector previews roll back SQL effects (`src/node_preview.rs`); Phase 135 resolves cache trigger aliases in one pass; Phase 136 guards serialized cache values and masks credential-shaped historical cache entries; Phase 147 uses only the executing run for cache expressions (`src/workflow_cache.rs`); no in-code API |
 
