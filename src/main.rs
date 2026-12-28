@@ -2275,22 +2275,17 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             let crew_started = now_ms();
             let outcome = run_crew_claim(store.clone(), &claim).await;
             let finished = db(store.clone(), move |s| match outcome {
-                Ok((binding, transcript, members_ran, final_output)) => {
+                Ok((binding, transcript, members_ran, final_output, task)) => {
                     let duration = now_ms().saturating_sub(crew_started);
-                    if let Ok(view) = s.run(claim.run_id)
-                        && let Ok(task) = s.crew_task(&view.workflow_id, &claim.node, &claim.input)
-                    {
-                        let _ =
-                            s.record_crew_node_steps(reddington::run_agent_steps::CrewNodeTrace {
-                                run_id: claim.run_id,
-                                node: &claim.node,
-                                task: &task,
-                                transcript: &transcript,
-                                final_output: &final_output,
-                                duration_ms: duration,
-                                now: now_ms(),
-                            });
-                    }
+                    let _ = s.record_crew_node_steps(reddington::run_agent_steps::CrewNodeTrace {
+                        run_id: claim.run_id,
+                        node: &claim.node,
+                        task: &task,
+                        transcript: &transcript,
+                        final_output: &final_output,
+                        duration_ms: duration,
+                        now: now_ms(),
+                    });
                     s.finish_crew(
                         &claim,
                         &binding,
@@ -2483,8 +2478,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let node = claim.node.clone();
                 let input = claim.input.clone();
                 db(store.clone(), move |s| {
-                    let view = s.run(run_id)?;
-                    s.prepare_web_extract(&view.workflow_id, &node, &input)
+                    s.prepare_web_extract_for_run(run_id, &node, &input)
                 })
                 .await
             };
@@ -2492,7 +2486,12 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 Ok(request) => match reddington::workflow_web_extract::dispatch(&request).await {
                     Ok(extracted) => {
                         let finished = db(store.clone(), move |s| {
-                            s.settle_web_extract_claim(&claim, &extracted, now_ms())
+                            s.settle_web_extract_prepared_claim(
+                                &claim,
+                                &request,
+                                &extracted,
+                                now_ms(),
+                            )
                         })
                         .await;
                         if finished.is_err() {
@@ -2721,7 +2720,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let input = claim.input.clone();
                 db(store.clone(), move |s| {
                     let view = s.run(run_id)?;
-                    let request = s.prepare_http(&view.workflow_id, &node, &input)?;
+                    let request = s.prepare_http_for_run(run_id, &node, &input)?;
                     // Where a response kept as a file will go is settled
                     // before the request leaves.
                     let workspace = s.response_file_workspace(&view.workflow_id, &request)?;
@@ -3400,11 +3399,10 @@ async fn run_router_claim(
         let node = claim.node.clone();
         let input = claim.input.clone();
         db(store.clone(), move |s| {
-            let view = s.run(run_id)?;
             let binding = node.router.clone().ok_or_else(|| {
                 model::Error::Invalid("router nodes require a router binding".into())
             })?;
-            let prompt = s.router_prompt(&view.workflow_id, &node, &input)?;
+            let prompt = s.router_prompt_for_run(run_id, &node, &input)?;
             let order = s.router_execution_order(&binding, &prompt)?;
             Ok((binding, prompt, order))
         })
@@ -3477,6 +3475,7 @@ async fn run_crew_claim(
         Vec<reddington::workflow_crew::CrewTurn>,
         Vec<String>,
         String,
+        String,
     ),
     Failure,
 > {
@@ -3485,18 +3484,17 @@ async fn run_crew_claim(
         let node = claim.node.clone();
         let input = claim.input.clone();
         db(store.clone(), move |s| {
-            let view = s.run(run_id)?;
             let binding = node
                 .crew
                 .clone()
                 .ok_or_else(|| model::Error::Invalid("crew nodes require a crew binding".into()))?;
-            let task = s.crew_task(&view.workflow_id, &node, &input)?;
-            Ok((binding, task, view.workflow_id))
+            let task = s.crew_task_for_run(run_id, &node, &input)?;
+            Ok((binding, task))
         })
         .await
         .map_err(|_| Failure::InvalidOutput)?
     };
-    let (binding, task, _) = prepared;
+    let (binding, task) = prepared;
     let original = reddington::workflow_crew::original_input_text(&claim.input);
     let mut transcript = Vec::new();
     let mut members_ran = Vec::new();
@@ -3675,7 +3673,7 @@ async fn run_crew_claim(
         .or_else(|| transcript.last())
         .map(|item| item.content.clone())
         .unwrap_or_else(|| "crew produced no member output".into());
-    Ok((binding, transcript, members_ran, final_output))
+    Ok((binding, transcript, members_ran, final_output, task))
 }
 
 async fn collect_memory(store: Store, period: Duration) {

@@ -596,6 +596,14 @@ impl SqliteStore {
         interpolate(text, &vars, &scoped)
     }
 
+    /// Render a running node's text without the editor's historical fallback.
+    pub fn interpolate_run_text(&self, run_id: i64, text: &str, input: &Payload) -> Result<String> {
+        let view = crate::ports::ExecutionQueue::run(self, run_id)?;
+        let vars = self.vars_for_workflow(&view.workflow_id)?;
+        let scoped = self.scoped_input_for_run(run_id, input);
+        interpolate(text, &vars, &scoped)
+    }
+
     pub fn create_workspace_variable(
         &mut self,
         draft: VariableDraft,
