@@ -1150,6 +1150,14 @@ mod tests {
     }
 
     #[test]
+    fn canvas_selection_remains_outside_the_workflow_document() {
+        let mut serialized = serde_json::to_value(example()).unwrap();
+        assert!(serialized.get("selection").is_none());
+        serialized["selection"] = json!(["start", "set"]);
+        assert!(serde_json::from_value::<Workflow>(serialized).is_err());
+    }
+
+    #[test]
     fn rejects_invalid_and_unreachable_edges() {
         let mut workflow = example();
         assert!(workflow.validate().is_ok());
