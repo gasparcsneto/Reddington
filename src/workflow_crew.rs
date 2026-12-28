@@ -593,11 +593,28 @@ impl SqliteStore {
     }
 
     pub fn crew_task(&self, workflow_id: &str, node: &Node, input: &Payload) -> Result<String> {
+        self.crew_task_with(node, input, |text| {
+            self.interpolate_workflow_text(workflow_id, text, input)
+        })
+    }
+
+    pub fn crew_task_for_run(&self, run_id: i64, node: &Node, input: &Payload) -> Result<String> {
+        self.crew_task_with(node, input, |text| {
+            self.interpolate_run_text(run_id, text, input)
+        })
+    }
+
+    fn crew_task_with(
+        &self,
+        node: &Node,
+        input: &Payload,
+        render: impl FnOnce(&str) -> Result<String>,
+    ) -> Result<String> {
         let binding = node
             .crew
             .as_ref()
             .ok_or_else(|| Error::Invalid("crew nodes require a crew binding".into()))?;
-        let task = self.interpolate_workflow_text(workflow_id, &binding.task_prompt, input)?;
+        let task = render(&binding.task_prompt)?;
         if task.trim().is_empty() {
             Ok(payload_text(input))
         } else {

@@ -102,7 +102,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| AI Agent node; Model Selector | Has | `src/agent_runtime.rs`, `src/workflow_router.rs` | Tool loop, structured output, streaming; router with fallback chain |
+| AI Agent node; Model Selector | Has | `src/agent_runtime.rs`, `src/workflow_router.rs` | Tool loop, structured output, streaming; router with fallback chain; Phase 149 scopes router prompt expressions to their executing run |
 | Chains and task nodes (Q&A, summarize, extract, classify) | Partial | `src/workflow_model.rs`, `src/workflow_output_schema.rs` | Built from `llm` + `output_schema` + `knowledge`; no dedicated nodes |
 | Chat model providers (21 native) | Partial | `src/model_providers.rs` | llama.cpp, any OpenAI-compatible endpoint, ACP; no native Anthropic, Gemini, Bedrock, Vertex |
 | Vendor action nodes (image, audio, files) | Missing | — | |
@@ -277,7 +277,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Subagents (`delegate_task`) | Partial | `src/workflow_crew.rs`, `src/delegation.rs` | Crew and sub-workflow on the canvas; agent delegation covers two pure tools only |
 | Standing goals and `/loop` | Partial | `src/profile_goals.rs`, `src/workspace_routines.rs` | Goal records moved by hand, scheduled routines; no judge loop |
 | Kanban with a dispatcher that starts agents | Partial | `src/profile_kanban.rs` | Manual board; no dispatcher |
-| Mixture of Agents | Partial | `src/workflow_crew.rs` | `parallel_merge` and `debate` crews; not a provider |
+| Mixture of Agents | Partial | `src/workflow_crew.rs` | `parallel_merge` and `debate` crews; Phase 149 scopes the crew task prompt to its executing run and records the actual task; not a provider |
 | Context compression, context engines, prompt caching | Missing | — | Searched `compress`, `compact`, `cache_control` |
 | Interruption and turn controls (steer, queue, `/stop`, `/btw`, `/retry`, `/undo`) | Partial | `src/token_streams.rs`, `src/side_chat.rs` | Stop, Side Chat, fork; no steer, queue or retry |
 | Retries, fallback chain, outage recovery | Partial | `src/workflow_resilience.rs`, `src/workflow_router.rs` | Node retry up to 3; fallback only inside a `router` node |
