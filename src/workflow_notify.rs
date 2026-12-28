@@ -539,6 +539,21 @@ fn redact_payload(value: Value) -> Value {
     crate::workflow_nodes::redact_value(&value)
 }
 
+/// What a notify node hands on of what it sent. A node's output goes to the
+/// nodes after it, and can be what a published workflow, a webhook or a
+/// sub-workflow answers its caller with: who got a hidden copy of an e-mail
+/// is not in it. Those addresses stay in the notification's own record,
+/// which only people signed in to the workspace read.
+fn handed_on(prepared: &PreparedNotify) -> Value {
+    let mut payload = prepared.payload.clone();
+    if prepared.email.is_some()
+        && let Value::Object(shown) = &mut payload
+    {
+        shown.remove("bcc");
+    }
+    payload
+}
+
 pub fn prepare_notify(
     binding: &NotifyBinding,
     vars: &BTreeMap<String, String>,
@@ -954,7 +969,7 @@ impl SqliteStore {
         );
         output.insert("delivery_mode".into(), Value::String(delivery_mode.into()));
         output.insert("status".into(), Value::String(status.into()));
-        output.insert("payload".into(), prepared.payload.clone());
+        output.insert("payload".into(), handed_on(prepared));
         output.insert("notification_id".into(), Value::String(record.id));
         output.insert("title".into(), Value::String(prepared.title.clone()));
         output.insert("message".into(), Value::String(prepared.message.clone()));
@@ -1363,6 +1378,24 @@ mod email_tests {
                    "bcc": ["audit@example.com"], "reply_to": "help@example.com",
                    "subject": "Order 7", "text": "Paid."})
         );
+        // What the node hands on names everyone but the hidden copy; the
+        // notification's own record names them all.
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let output = store
+            .settle_notify("default", 0, "mail", &prepared, None, None, &Payload::new())
+            .unwrap();
+        assert_eq!(
+            output["payload"],
+            json!({"channel": "email", "from": "shop@example.com", "severity": "info",
+                   "to": ["ops@example.com", "client@example.org"], "cc": ["boss@example.com"],
+                   "reply_to": "help@example.com", "subject": "Order 7", "text": "Paid."})
+        );
+        assert!(!serde_json::to_string(&output).unwrap().contains("audit@"));
+        let kept = store
+            .notification(output["notification_id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(kept.payload, prepared.payload);
+        assert_eq!(kept.payload["bcc"], json!(["audit@example.com"]));
         // Lines whose `{{...}}` come out empty name nobody, and the message is as it was without them.
         let plain = prepare_notify(
             &copied("{{input.none}}", "{{input.none}}", "{{input.none}}"),

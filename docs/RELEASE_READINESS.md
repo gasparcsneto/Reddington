@@ -378,10 +378,20 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Checked against the stand-in mail servers of the Phase 158 smoke, in
   the clear. No real mail server was used: whether a given provider
   accepts a message with hidden copies as written here was not seen.
-- A hidden copy is hidden from the other readers of the message. It is
-  not hidden here: every address a message went to, hidden ones too, is
-  kept in the clear in the step's output and in the notifications, and
-  shown to anyone who may read the run.
+- A hidden copy is hidden from the other readers of the message, and is
+  not in the step's output: no node after it, no run view and no answer
+  to a caller of a published workflow, a webhook or a calling workflow
+  names it (checked for each of those, as JSON and as a stream). It is
+  not hidden from the workspace: the address is kept in the clear in the
+  notification's record, which anyone signed in may read (the `viewer`
+  role too), and in the workflow as its author wrote it.
+- The other addresses of a message (`from`, `to`, `cc`, `reply_to`) are
+  in the step's output as before, and so can be in an answer to a caller
+  when the workflow's last node hands them on. Every reader of the
+  message sees those lines too.
+- Where a line is filled from the run's input (`{{input.audit}}`), the
+  address is in that input as well, wherever the input goes. This change
+  is about what the notify node adds.
 - Ten addresses in all, not ten a line. Where the lines come from a run's
   input, whoever starts the run chooses who gets the text, as before.
 - Still plain text only: no HTML, no attachments, no display names, ASCII
