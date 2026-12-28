@@ -1855,6 +1855,16 @@
         <label for="http-body-text">Body text
           <textarea id="http-body-text" rows="2" maxlength="32768" spellcheck="false"></textarea>
         </label>
+        <details id="http-forms" class="curl-import">
+          <summary>Form body</summary>
+          <label for="http-body-form">Form fields JSON · sent urlencoded
+            <textarea id="http-body-form" rows="2" spellcheck="false" placeholder='{"grant_type":"client_credentials","scope":"{{input.scope}}"}'></textarea>
+          </label>
+          <label for="http-body-multipart">Multipart parts JSON · texts and File Vault files
+            <textarea id="http-body-multipart" rows="3" spellcheck="false" placeholder='[{"name":"purpose","value":"{{input.purpose}}"},{"name":"file","file_id":"{{input.file_id}}"}]'></textarea>
+          </label>
+          <span class="field-hint">A request has one body: JSON, text, form fields or multipart parts. A file part names a file of this workspace by its id (Copy file_id in the File Vault); up to 4 files, 10 MiB together.</span>
+        </details>
         <label for="http-auth-env">Auth env var
           <input id="http-auth-env" maxlength="64" spellcheck="false" placeholder="HTTP_API_TOKEN" autocomplete="off">
         </label>

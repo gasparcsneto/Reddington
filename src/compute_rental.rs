@@ -1098,6 +1098,7 @@ fn request(
         url,
         headers,
         body,
+        parts: Vec::new(),
         auth_env_var: None,
         // The key is read from the environment by the HTTP helper; it never passes through here.
         credential_auth: Some(CredentialAuthSpec {

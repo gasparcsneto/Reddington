@@ -6,6 +6,8 @@ the named environment variable and are never written to stdout or stderr.
 
 import json
 import os
+import secrets
+import stat
 import sys
 import time
 import urllib.error
@@ -19,6 +21,9 @@ from net_guard import guarded_opener, origin, private_host  # noqa: E402
 
 MAX_REQUEST = 65_536
 MAX_RESPONSE = 32_768
+# A multipart form: how many parts, and what its files may weigh together.
+MAX_PARTS = 16
+MAX_PARTS_BYTES = 10 * 1024 * 1024
 HEADER_SUBSET = {
     "content-type",
     "content-length",
@@ -79,6 +84,66 @@ def decode_body(raw, content_type):
         return json.loads(text, parse_constant=not_json)
     except ValueError:
         return text
+
+
+def quotable(text, limit):
+    """Text that may stand between quotes in a part's header."""
+    return (isinstance(text, str) and 0 < len(text) <= limit
+            and not any(ch in '"\\' or ord(ch) < 32 or ord(ch) == 127 for ch in text))
+
+
+def build_multipart(parts):
+    """The body of a multipart form and its Content-Type, or `(None, why)`.
+
+    A part is `{name, value}` or `{name, path, filename, content_type}`; the
+    path is one the runtime found in the workflow's own workspace. The
+    boundary is random, and checked not to stand in what is sent.
+    """
+    if not isinstance(parts, list) or not 0 < len(parts) <= MAX_PARTS:
+        return None, "multipart must be a list of 1 to 16 parts"
+    pieces = []
+    files_bytes = 0
+    for part in parts:
+        if not isinstance(part, dict) or not quotable(part.get("name"), 128):
+            return None, "a multipart part needs a name"
+        name = part["name"]
+        if isinstance(part.get("value"), str) and "path" not in part:
+            pieces.append((f'Content-Disposition: form-data; name="{name}"', None, part["value"].encode("utf-8")))
+            continue
+        path, filename, content_type = part.get("path"), part.get("filename"), part.get("content_type")
+        if not isinstance(path, str) or not os.path.isabs(path) or not quotable(filename, 180) or "/" in filename:
+            return None, "a multipart file needs a path and a file name"
+        if not quotable(content_type, 100) or any(ch in content_type for ch in " ;,"):
+            return None, "a multipart file needs a content type"
+        try:
+            # Opened without following a link, and only a regular file is read.
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            return None, "a multipart file could not be read"
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None, "a multipart file could not be read"
+            content = handle.read(MAX_PARTS_BYTES - files_bytes + 1)
+        files_bytes += len(content)
+        if files_bytes > MAX_PARTS_BYTES:
+            return None, "the files of the form exceed 10 MiB"
+        pieces.append((f'Content-Disposition: form-data; name="{name}"; filename="{filename}"',
+                       f"Content-Type: {content_type}", content))
+    for _ in range(8):
+        boundary = "reddington-" + secrets.token_hex(16)
+        marker = boundary.encode("ascii")
+        if not any(marker in content for _, _, content in pieces):
+            break
+    else:
+        return None, "no boundary could be chosen"
+    body = bytearray()
+    for disposition, type_line, content in pieces:
+        body += b"--" + marker + b"\r\n" + disposition.encode("utf-8") + b"\r\n"
+        if type_line:
+            body += type_line.encode("ascii") + b"\r\n"
+        body += b"\r\n" + content + b"\r\n"
+    body += b"--" + marker + b"--\r\n"
+    return bytes(body), f"multipart/form-data; boundary={boundary}"
 
 
 def apply_credential_auth(outbound, spec):
@@ -182,11 +247,21 @@ def main():
             return fail(applied)
         secret_headers.add(str(credential_auth.get("header_name") or "Authorization").lower())
     data = None
+    multipart = request.get("multipart")
+    if body is not None and multipart is not None:
+        return fail("a request has one body")
     if body is not None:
         if not isinstance(body, str):
             return fail("body must be text")
         data = body.encode("utf-8")
         outbound.setdefault("Content-Type", "application/json")
+    if multipart is not None:
+        if any(key.lower() == "content-type" for key in outbound):
+            return fail("a multipart form sets its own Content-Type")
+        data, built = build_multipart(multipart)
+        if data is None:
+            return fail(built)
+        outbound["Content-Type"] = built
     started = time.monotonic()
     http_request = urllib.request.Request(url, data=data, headers=outbound, method=method)
     try:

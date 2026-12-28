@@ -854,6 +854,21 @@ impl SqliteStore {
         Ok((file, bytes))
     }
 
+    /// A file of a workspace and where its bytes are, for a reader that takes
+    /// a path (the HTTP helper sending it as a part of a form).
+    pub fn workspace_file_path(
+        &self,
+        id: &str,
+        workspace_id: Option<&str>,
+    ) -> Result<(WorkspaceFile, PathBuf)> {
+        let file = self.workspace_file(id, workspace_id)?;
+        let path = safe_join(&self.files_root, &file.safe_relpath)?;
+        if !path.is_file() {
+            return Err(Error::NotFound);
+        }
+        Ok((file, path))
+    }
+
     pub fn workspace_file_data_uri(&self, id: &str, workspace_id: Option<&str>) -> Result<String> {
         let (file, bytes) = self.workspace_file_bytes(id, workspace_id)?;
         Ok(format!(
