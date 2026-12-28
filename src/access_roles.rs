@@ -173,6 +173,22 @@ mod tests {
     }
 
     #[test]
+    fn legacy_operator_panels_do_not_expand_route_permissions() {
+        for route in [
+            "/api/mcp/catalog",
+            "/api/mcp/pure",
+            "/api/mcp/workflow",
+            "/api/skills/revisions",
+            "/api/workflow-schedules",
+            "/api/workflow-webhooks",
+        ] {
+            assert_eq!(required_role("GET", route), Owner, "{route}");
+            assert_eq!(required_role("POST", route), Owner, "{route}");
+        }
+        assert_eq!(required_role("POST", "/api/effects"), Owner);
+    }
+
+    #[test]
     fn viewers_read_editors_build_owners_configure() {
         for route in [
             "/api/workflows",
