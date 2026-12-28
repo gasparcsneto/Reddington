@@ -86,6 +86,8 @@ class Phase179ContractTests(unittest.TestCase):
         field = field[:field.index(">")]
         self.assertIn("jitter:5m", field)
         self.assertIn("up to 1h", field)
+        # As the field's hint, which is what a pointer over it shows.
+        self.assertIn(' title="A schedule that repeats may end with jitter: and a length up to 1h,', field)
         header = page[page.index("<header"):page.index("</header>")]
         self.assertNotIn("jitter", header)
         runtime = read("web/trigger-runtime.js")

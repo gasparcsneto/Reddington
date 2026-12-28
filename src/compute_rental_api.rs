@@ -206,34 +206,49 @@ async fn approve(
 ) -> ApiResult<Json<Value>> {
     let actor = operator(&access, &identity)?;
     let workspace = query_workspace(query.as_deref())?;
-    let rented = db(store.clone(), move |store| {
-        let now = now_ms();
-        let provider = store.compute_provider(&workspace, &body.provider_id, now)?;
-        let quoted = rental::worst_cost(&provider, body.minutes);
-        if !body.accept_usd.is_finite() || (quoted - body.accept_usd).abs() > 0.005 {
-            return Err(Error::Conflict(format!(
-                "the price is ${quoted:.2} now, not the ${:.2} that was approved: read the quote again",
-                body.accept_usd
-            )));
-        }
-        store.approve_compute_rental(&workspace, &body.provider_id, body.minutes, &actor, now)
-    })
-    .await?;
-    audit(
-        &store,
-        &rented,
-        "create",
-        format!(
-            "Rental approved: {} min at ${:.4}/h",
-            rented.minutes, rented.hourly_usd
-        ),
-    )
-    .await;
-    // Claimed before the task starts, so the janitor never takes it for a
-    // rental a stopped server left behind.
-    if claim(rented.id) {
+    // Keep an accepted approval alive if the HTTP caller disconnects. Claim
+    // it before releasing the store lock, so a janitor cannot mistake it for
+    // a creation abandoned by a previous server process.
+    let task = crate::spawn_as_caller(async move {
+        let rented = db(store.clone(), move |store| {
+            let now = now_ms();
+            let provider = store.compute_provider(&workspace, &body.provider_id, now)?;
+            let quoted = rental::worst_cost(&provider, body.minutes);
+            if !body.accept_usd.is_finite() || (quoted - body.accept_usd).abs() > 0.005 {
+                return Err(Error::Conflict(format!(
+                    "the price is ${quoted:.2} now, not the ${:.2} that was approved: read the quote again",
+                    body.accept_usd
+                )));
+            }
+            let rented = store.approve_compute_rental(
+                &workspace,
+                &body.provider_id,
+                body.minutes,
+                &actor,
+                now,
+            )?;
+            if !claim(rented.id) {
+                return Err(Error::Conflict("rental driver already claimed".into()));
+            }
+            Ok(rented)
+        })
+        .await?;
+        audit(
+            &store,
+            &rented,
+            "create",
+            format!(
+                "Rental approved: {} min at ${:.4}/h",
+                rented.minutes, rented.hourly_usd
+            ),
+        )
+        .await;
         crate::spawn_as_caller(drive(store, rented.id));
-    }
+        Ok::<_, crate::ApiError>(rented)
+    });
+    let rented = task
+        .await
+        .map_err(|_| Error::Storage("rental admission task unavailable".into()))??;
     Ok(Json(json!(rented)))
 }
 
@@ -581,6 +596,29 @@ async fn reconcile(
     Ok(Json(json!(rented)))
 }
 
+// A sweep's list can be stale by the time it reaches a row. Recheck it and
+// reserve the driver under the same store lock as approval, before recovery.
+fn recover_pending_creation(
+    store: &mut reddington::sqlite::SqliteStore,
+    id: i64,
+) -> Result<bool, Error> {
+    let rented = store.compute_rental(id, now_ms())?;
+    if rented.status != "creating" || !claim(id) {
+        return Ok(false);
+    }
+    if rented.instance_id.is_some() {
+        return Ok(true);
+    }
+    let why = format!(
+        "the server stopped before the provider answered the create call: look for `{}` in the provider's console",
+        rented.label
+    );
+    let released = store.release_compute_rental(id, Some(&why), now_ms());
+    unclaim(id);
+    released?;
+    Ok(false)
+}
+
 /// One janitor pass: nothing rented outlives its session, and a destroy that
 /// was not confirmed is asked for again.
 pub(crate) async fn sweep(store: &Store) {
@@ -590,22 +628,13 @@ pub(crate) async fn sweep(store: &Store) {
     for rented in open {
         let id = rented.id;
         match rented.status.as_str() {
-            "creating" if driving(id) => {}
-            // The server stopped while this one was starting.
-            "creating" if rented.instance_id.is_some() => {
-                if claim(id) {
+            "creating" => {
+                if stored(store, move |store| recover_pending_creation(store, id))
+                    .await
+                    .unwrap_or(false)
+                {
                     tokio::spawn(drive(store.clone(), id));
                 }
-            }
-            "creating" => {
-                let why = format!(
-                    "the server stopped before the provider answered the create call: look for `{}` in the provider's console",
-                    rented.label
-                );
-                let _ = stored(store, move |store| {
-                    store.release_compute_rental(id, Some(&why), now_ms())
-                })
-                .await;
             }
             // A request is ending its session right now and destroys it itself.
             "running"
@@ -625,5 +654,60 @@ pub(crate) async fn sweep(store: &Store) {
                 settle(store, id).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reddington::sqlite::SqliteStore;
+
+    #[test]
+    fn creation_recovery_rechecks_state_and_respects_the_driver_claim() {
+        let directory = std::env::temp_dir().join(format!(
+            "reddington-rental-recovery-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("store.sqlite");
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            let fixture = rusqlite::Connection::open(&path).unwrap();
+            fixture
+                .execute_batch(
+                    "INSERT INTO compute_rentals(id,workspace_id,provider_id,label,instance_id,status,hourly_usd,minutes,approved_by,created_ms,reserve_usd)
+                     VALUES (910001,'default','one','one',NULL,'creating',0.6,5,'owner',1,0.07),
+                            (910002,'default','two','two','instance-two','running',0.6,5,'owner',1,0.07),
+                            (910003,'default','three','three',NULL,'creating',0.6,5,'owner',1,0.07),
+                            (910004,'default','four','four','instance-four','creating',0.6,5,'owner',1,0.07);",
+                )
+                .unwrap();
+            drop(fixture);
+            assert!(claim(910001));
+            assert!(!recover_pending_creation(&mut store, 910001).unwrap());
+            assert_eq!(store.compute_rental(910001, 1).unwrap().status, "creating");
+            store.fail_uncreated_rental(910001, "refused", 2).unwrap();
+            unclaim(910001);
+            assert!(!recover_pending_creation(&mut store, 910001).unwrap());
+            assert_eq!(store.compute_rental(910001, 2).unwrap().status, "failed");
+            // A stale "creating" snapshot must not release a now-running rental.
+            assert!(!recover_pending_creation(&mut store, 910002).unwrap());
+            assert_eq!(store.compute_rental(910002, 2).unwrap().status, "running");
+            assert!(!recover_pending_creation(&mut store, 910003).unwrap());
+            assert_eq!(
+                store.compute_rental(910003, 2).unwrap().status,
+                "unconfirmed"
+            );
+            assert!(!driving(910003));
+            assert!(recover_pending_creation(&mut store, 910004).unwrap());
+            assert!(driving(910004));
+            assert!(!recover_pending_creation(&mut store, 910004).unwrap());
+            unclaim(910004);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
