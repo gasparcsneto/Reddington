@@ -136,6 +136,19 @@ pub(crate) fn require_exportable_variable_rows(
     Ok(())
 }
 
+pub(crate) fn assert_known_variable_export_text(
+    rows: &[WorkspaceVariable],
+    exported: &str,
+) -> Result<()> {
+    let known = known_sensitive_values(rows);
+    if contains_known_value(exported, &known) {
+        return Err(Error::Invalid(
+            "export contains a known sensitive workspace value".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn assert_known_variable_export_hygiene(
     rows: &[WorkspaceVariable],
     exported: &Value,
