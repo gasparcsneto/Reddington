@@ -684,6 +684,7 @@ pub fn fs_patch(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
 }
 
 pub fn fs_write(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
+    use std::io::Write;
     let relative = text_arg(arguments, "path")?;
     let content = text_arg(arguments, "content")?;
     if content.len() as u64 > MAX_FILE_BYTES {
@@ -695,25 +696,62 @@ pub fn fs_write(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
         ));
     }
     let path = resolve_path(root, relative)?;
-    if path == root || path.is_dir() {
-        return Err(Error::Invalid("path must name a file".into()));
+    let invalid = || Error::Invalid("path must name a regular file".into());
+    if path == root {
+        return Err(invalid());
+    }
+    match path.metadata() {
+        Ok(meta) if !meta.is_file() => return Err(invalid()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(invalid()),
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|_| Error::Invalid("parent directory cannot be created".into()))?;
     }
     let append = arguments.get("append").and_then(Value::as_bool) == Some(true);
-    let written = if append {
-        use std::io::Write;
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .and_then(|mut file| file.write_all(content.as_bytes()))
+    let failure = || Error::Invalid("file cannot be written".into());
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false);
+    if append {
+        options.read(true).append(true);
     } else {
-        std::fs::write(&path, content)
-    };
-    written.map_err(|_| Error::Invalid("file cannot be written".into()))?;
+        options.write(true);
+    }
+    let mut file = options.open(&path).map_err(|_| failure())?;
+    let metadata = file.metadata().map_err(|_| failure())?;
+    if !metadata.is_file() {
+        return Err(invalid());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 || metadata.mode() & 0o7000 != 0 {
+            return Err(Error::Invalid(
+                "write refuses multiply linked or special-mode files".into(),
+            ));
+        }
+    }
+    if append {
+        if metadata.len().saturating_add(content.len() as u64) > MAX_FILE_BYTES {
+            return Err(Error::Invalid("appended file would exceed 256 KiB".into()));
+        }
+        let mut combined = read_bounded(&file)?;
+        if combined.len().saturating_add(content.len()) > MAX_FILE_BYTES as usize {
+            return Err(Error::Invalid("appended file would exceed 256 KiB".into()));
+        }
+        combined.push_str(content);
+        if crate::model_providers::contains_secret_material(&combined) {
+            return Err(Error::Invalid(
+                "appended text would include secret material".into(),
+            ));
+        }
+    } else {
+        // Inspect the open file before truncating, not merely the path.
+        file.set_len(0).map_err(|_| failure())?;
+    }
+    file.write_all(content.as_bytes()).map_err(|_| failure())?;
     Ok(json!({ "path": relative, "bytes": content.len(), "appended": append }))
 }
 
@@ -969,6 +1007,57 @@ mod tests {
             .map(|entry| entry["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["public", "public.txt"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_refuse_oversized_append_and_split_credentials() {
+        let root = workspace();
+        let write = |content: &str, append: bool| {
+            args(json!({
+                "path": "text.txt", "content": content, "append": append
+            }))
+        };
+        let large = "a".repeat(MAX_FILE_BYTES as usize);
+        fs_write(&root, &write(&large, false)).unwrap();
+        assert!(fs_write(&root, &write("b", true)).is_err());
+        assert_eq!(
+            std::fs::read_to_string(root.join("text.txt")).unwrap(),
+            large
+        );
+        fs_write(&root, &write("sk-", false)).unwrap();
+        assert!(fs_write(&root, &write(&"abcd".repeat(8), true)).is_err());
+        assert_eq!(
+            std::fs::read_to_string(root.join("text.txt")).unwrap(),
+            "sk-"
+        );
+        fs_write(&root, &write("replaced", false)).unwrap();
+        fs_write(&root, &write(" successfully", true)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("text.txt")).unwrap(),
+            "replaced successfully"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_refuse_hard_link_aliases_before_truncation() {
+        let root = workspace();
+        std::fs::write(root.join("first"), "keep").unwrap();
+        std::fs::hard_link(root.join("first"), root.join("second")).unwrap();
+        for append in [false, true] {
+            assert!(
+                fs_write(
+                    &root,
+                    &args(json!({
+                        "path": "second", "content": "bad", "append": append
+                    }))
+                )
+                .is_err()
+            );
+            assert_eq!(std::fs::read_to_string(root.join("first")).unwrap(), "keep");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
