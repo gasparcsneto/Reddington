@@ -6247,8 +6247,12 @@ function renderSkillAdmin() {
   byId('skill-admin-revoke').disabled = busy || !grant?.reference
 }
 
+function legacyOperatorControls() {
+  return session?.principal.role === 'operator' && document.body.dataset.role === 'owner'
+}
+
 async function skillAdminAction(operation, nextFocus, conflict) {
-  if (session?.principal.role !== 'operator' || skillAdmin.busy) return
+  if (!legacyOperatorControls() || skillAdmin.busy) return
   skillAdmin.busy = true
   renderSkillAdmin()
   const status = byId('skill-admin-status')
@@ -6909,7 +6913,8 @@ byId('effect-refresh').onclick = action(async () => showEffect(await request(`/a
 
 async function loadAgentCatalog(profileOnly) {
   const [models, tools, effects] = await Promise.all([
-    request('/api/models'), request('/api/tools'), profileOnly ? { enabled: false } : request('/api/effects'),
+    request('/api/models'), request('/api/tools'),
+    profileOnly || (session && !legacyOperatorControls()) ? { enabled: false } : request('/api/effects'),
   ])
   for (const model of models) {
     const option = new Option(model.id, model.id)
@@ -6923,7 +6928,7 @@ async function loadAgentCatalog(profileOnly) {
 }
 
 async function loadMcpCatalog() {
-  if (session?.principal.role !== 'operator') return
+  if (!legacyOperatorControls()) return
   const snapshot = await request('/api/mcp/catalog')
   if (!snapshot) return
   const { catalog, sha256 } = snapshot
@@ -7063,7 +7068,7 @@ byId('mcp-preview-reset').onclick = () => {
 }
 
 async function loadMcpPreview() {
-  if (session?.principal.role !== 'operator') return
+  if (!legacyOperatorControls()) return
   const fixture = await request('/api/mcp/pure')
   if (!fixture) return
   mcpPreview.fixture = fixture
@@ -7108,9 +7113,14 @@ async function startWorkspace() {
     if (!access.can.edit) {
       for (const id of ['save', 'run']) byId(id).title = 'Your role is viewer: read-only'
     }
-    if (session?.principal.role === 'operator') {
+    if (legacyOperatorControls()) {
       schedules.attach()
       webhooks.attach()
+      document.body.dataset.legacyOperator = 'true'
+      byId('operator-skill-controls').append(byId('skill-admin'))
+      for (const id of ['effect-panel', 'mcp-catalog', 'mcp-preview']) {
+        byId('operator-tool-controls').append(byId(id))
+      }
       byId('skill-admin').hidden = false
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
@@ -7184,7 +7194,7 @@ byId('sign-out').onclick = action(async () => {
       kanban.attach(session.principal.profile)
       routines.attach(session.principal.profile)
     }
-    if (session?.principal.role === 'operator') {
+    if (legacyOperatorControls()) {
       schedules.attach()
       webhooks.attach()
     }
