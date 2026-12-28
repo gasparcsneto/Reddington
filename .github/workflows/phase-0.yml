@@ -375,4 +375,5 @@ jobs:
           python3 tests/studio_phase184_expression_division_smoke.py
           python3 tests/studio_phase185_scalar_integer_operands_smoke.py
           python3 tests/studio_phase186_profile_workspace_smoke.py
+          python3 tests/studio_phase187_operator_panels_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py

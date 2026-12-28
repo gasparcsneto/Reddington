@@ -470,6 +470,9 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
     if (checkpointPanel) checkpointPanel.hidden = state.tab !== 'checkpoints'
     if (skillPanel) skillPanel.hidden = state.tab !== 'skills'
     if (mcpPanel) mcpPanel.hidden = state.tab !== 'tools'
+    const legacyOperator = document.body.dataset.legacyOperator === 'true'
+    document.getElementById('operator-skill-controls').hidden = !legacyOperator || state.tab !== 'skills'
+    document.getElementById('operator-tool-controls').hidden = !legacyOperator || state.tab !== 'tools'
     list.replaceChildren()
     if (state.tab === 'analytics') {
       const hint = document.createElement('p')
