@@ -4145,6 +4145,7 @@ mod tests {
             "/api/webhook-tests/orders/new",
             "/hooks/routines/daily",
             "/api/run/my-app",
+            "/api/run/my-app/with-files",
             "/mcp/my-app",
             "/app/my-app",
             "/app-runner.js",

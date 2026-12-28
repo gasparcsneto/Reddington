@@ -124,10 +124,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 ### Recorded in Phase 71 and not fixed
 - Phase 173-R supersedes the earlier process-only DLQ replay watcher: new linked replays reconcile on worker completion or the next DLQ read across restart. Earlier unlinked attempts may still stay open.
-- The public page of a published app uploads attachments to a protected
-  endpoint: with sign-in on, the upload fails; without it, the file lands in
-  the Default workspace. A public upload endpoint with a quota is a design
-  decision.
+- Phase 202-R addresses the published chat attachment route: authenticated publications may bring bounded UTF-8 text files in the same invocation. Anonymous, binary and form attachments remain unsupported; the administrative vault route is unchanged.
 - A stdio MCP server outlives its helper when the helper is killed outright.
 
 ### Limits of converted n8n AI nodes (Phase 84)
@@ -1564,3 +1561,6 @@ Phase 199-R addresses the Phase 82 observation that Fit may place nodes under th
 Phase 200-R: the primary Workflows/Explorer rail drawer is dismissed when switching Studio views, so a panel from the preceding view no longer carries over to cover thread controls or Execute workflow. The rail can still be explicitly opened over the current view. Independently opened manager drawers remain open (potential unsaved form data), and the long header label issue remains. Registered graph/chat browser regression. No redesign or persistence change.
 
 Phase 201-R addresses the long workspace/workflow breadcrumb (the earlier recorded header overlap): the fields share the available column and revision text can ellipsize; compact widths hide only the workspace caption, not its accessible select. The layout still uses the existing header, and very short fields at unusually narrow widths can require horizontal caret navigation within the input. Browser regression registered; no persistence, permissions or workflow execution changes.
+
+
+Phase 202-R — Published chat attachments are a token-protected, bounded multipart invocation at `/api/run/{slug}/with-files`. The publication is checked before buffering and rechecked before storage. The files enter the workflow workspace with existing held-file receipts; recovery keeps a file if the run was queued and otherwise removes it after the grace period. The first version accepts four non-empty UTF-8 `.txt`, `.log` or `.md` files up to 256 KiB each, no caller-supplied attachment IDs on this route, no idempotency key on multipart, no anonymous or form upload, no PDF or image processing. No new dependencies, database migration or external account. Graph and published browser chat regression tests are registered; no assertion of real external provider support.
