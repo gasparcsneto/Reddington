@@ -233,6 +233,7 @@ jobs:
           python3 tests/studio_phase137_child_send_smoke.py
           python3 tests/studio_phase138_bounded_file_listing_smoke.py
           python3 tests/studio_phase139_file_write_bounds_smoke.py
+          python3 tests/studio_phase140_local_transfer_bounds_smoke.py
           python3 tests/studio_phase57_list_operations_smoke.py
           python3 tests/studio_phase58_plain_words_smoke.py
           python3 tests/studio_phase59_dates_hash_lists_smoke.py

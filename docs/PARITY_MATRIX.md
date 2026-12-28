@@ -206,7 +206,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | --- | --- | --- | --- |
 | Desktop app (macOS, Linux, Windows, self-updating) | Missing | — | Browser Studio only (searched `electron`, `tauri`) |
 | Phone access (PWA through the Connect relay) | Missing | — | No relay, no PWA manifest |
-| Execution machines (enroll hosts, SSH machines, other Macs) | Partial | `src/compute.rs`, `src/compute_api.rs` | Phase 54: a machine is registered with a pinned host key and agents run commands, jobs and file transfers on it inside a session a person opens. It is not a worker: whole sessions or harnesses do not move there, and extra workers must still share one SQLite file |
+| Execution machines (enroll hosts, SSH machines, other Macs) | Partial | `src/compute.rs`, `src/compute_api.rs` | Phase 54: a machine is registered with a pinned host key and agents run commands, jobs and file transfers on it inside a session a person opens. Phase 140 bounds local transfer reads/writes and refuses multiply linked/special-mode local files (`src/agent_runtime.rs`). It is not a worker: whole sessions or harnesses do not move there, and extra workers must still share one SQLite file |
 | Thread splits (up to 8 panes) | Partial | `web/studio-views.js` | Canvas, Split and Chat views |
 | Message editing (replace a message and later turns) | Missing | — | Fork is the nearest |
 | Automatic thread naming and purpose line | Partial | `src/studio_chat.rs` | Title is the first 48 characters of the first message; no model naming, no purpose |
