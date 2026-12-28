@@ -18,6 +18,7 @@ pub mod delegation;
 pub mod effects;
 pub mod eval_suites;
 pub mod expression_filters;
+pub mod file_receipts;
 pub mod harness;
 pub mod harness_compaction;
 pub mod harness_event_archive;

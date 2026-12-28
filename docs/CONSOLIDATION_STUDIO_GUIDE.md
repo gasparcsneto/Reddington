@@ -869,7 +869,11 @@ The workflow's first step is handed:
 - **Who may send them.** The trigger needs `secret_env` or `allowed_ips`; saving it without either is refused. A caller without the secret is answered `401` without their body being read.
 - **Limits.** 4 files a call, 10 MiB a file, 12 MiB a call, 32 parts, 16 KiB of text in a form (the run's input is a payload of 64 KiB and holds the body three times: at the top, under `input` and under `webhook`). Past them the call is answered `400 invalid_form` with the reason, or `413` for the body as a whole.
 - **`file_id` and `attachments` are the server's.** A form field of either name is dropped, so the ids a workflow reads there are always of files this call brought.
-- **No run, no file.** If the call is refused after its files were stored (the wrong method, a test call nobody listens for, a full queue, a full vault part of the way), they are deleted again.
+- **No run, no file.** If the call is refused after its files were stored (the wrong method, a test call nobody listens for, a full queue, a full vault part of the way), they are deleted again. Each file is held by a receipt from the moment it is stored until its run is queued; what a server that stopped, or a caller that hung up, leaves behind is deleted ten minutes later, at start or by the janitor.
+- **In JSON too.** A JSON body sent to a webhook that takes files has `file_id` and `attachments` taken out as well.
+- **`409 changed`.** If the webhook was edited, moved to another workspace or replaced while the body was on its way, the call is answered `409` with `"error": "changed"` and nothing of it is stored. Call again. (Every webhook does this, with files or not.)
+- **`429 busy`.** `REDDINGTON_WEBHOOK_FILES_AT_ONCE` calls with files (default 4) are read at once; one more is answered `429` with `Retry-After: 1`.
+- **Its own workspace or none.** A workflow whose workspace cannot be read stores nothing; the `default` workspace does not stand in.
 - **Files stay** in the vault after the run, as with a kept response (Phase 155): delete them there. A full vault (256 files) answers `400` with `files: workspace file vault is full`.
 - `raw_body` and `files` cannot both be set: a body handed on as text is not split into files.
 
@@ -901,6 +905,8 @@ The step's output is then:
 - **Where it goes.** Into the File Vault of the workflow's workspace, like an upload: it is listed in the vault, read by a `media` node, and can be sent on by another HTTP node as a multipart part (`"file_id": "{{input.file_id}}"`).
 - **Its name.** `filename` if the node gives one (a template); else the name in the response's `Content-Disposition`; else the end of the address; else `response`. Only a file name is taken: `../../x` from the other side becomes `x`, and from the node's own template fails the step (`response_file: "…" is not a file name`).
 - **Its type.** The response's `Content-Type`, when it is one; else from the name's extension.
+- **A name that is no file name** (`../../x` once its template is filled in) fails the step before the request is sent.
+- **Stored with its step.** The file is stored and the step finished in one database call. If the run was cancelled or the step lost its lease while the request was out, nothing is stored; if the workflow is in another workspace by then, the step fails with `response_file: the workflow changed workspace while the request was out`; if the step cannot be finished, the file is deleted again.
 - **What is kept.** A success (2xx) only. Another status is an ordinary answer: `ok: false`, the body in the output, no file.
 - **Limits.** 10 MiB (`response_file: the response is larger than the 10 MiB a File Vault file may be`), not empty, and room in the vault (256 files per workspace). The download has the node's `timeout_ms`, 30 s at most.
 - **Each run adds a file.** Files are not removed with the run: delete them in the File Vault, or the vault fills and the step fails with `response_file: workspace file vault is full`.

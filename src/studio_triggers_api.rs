@@ -13,11 +13,13 @@ use reddington::published_apps::{duration_ms, terminal_state};
 use reddington::studio_triggers::{
     PreparedFire, RunHistoryItem, TriggerEvent, TriggerEventDraft, TriggerFireResult, TriggerPatch,
     TriggerRegisterRequest, TriggerRegistration, TriggerSyncRequest, TriggerTestRequest,
-    TriggerTickRequest, TriggerTickResult, attach_claims, authorize_webhook, fire_status,
-    history_filters, outputs_from_run, parse_body, parse_query, query_limit,
+    TriggerTickRequest, TriggerTickResult, WEBHOOK_CHANGED, attach_claims, authorize_webhook,
+    fire_status, history_filters, outputs_from_run, parse_body, parse_query, query_limit,
     query_workspace_optional, raw_body, sanitize_headers, schedule_payload,
 };
-use reddington::webhook_files::{BODY_LIMIT, PLAIN_BODY_LIMIT, Read as FilesRead};
+use reddington::webhook_files::{
+    BODY_LIMIT, PLAIN_BODY_LIMIT, Read as FilesRead, Room, without_reserved,
+};
 use reddington::webhook_listen::{Listeners, Listening, Received};
 use reddington::webhook_options::{WebhookAuth, WebhookOptions};
 use reddington::webhook_response::{Reply, ResponseMode, reply_from};
@@ -455,17 +457,20 @@ async fn admitted(
     path: &str,
     headers: &HeaderMap,
     caller: Caller,
-) -> Result<(TriggerRegistration, WebhookOptions, Option<String>), Response> {
+) -> Result<(TriggerRegistration, WebhookOptions, Option<String>, String), Response> {
     let found = db(store.clone(), {
         let path = path.to_owned();
         move |store| {
             let registration = store.trigger_registration_by_path(&path)?;
             let options = store.webhook_options(&registration)?;
-            Ok((registration, options))
+            // The workspace the workflow is in as the caller is let in:
+            // what the call brings is stored there or nowhere.
+            let workspace = store.workflow_workspace_id(&registration.workflow_id)?;
+            Ok((registration, options, workspace))
         }
     })
     .await;
-    let (registration, options) = match found {
+    let (registration, options, workspace) = match found {
         Ok(found) => found,
         Err(_) if caller.foreign => return Err(origin_refused()),
         Err(error) => return Err(error.into_response()),
@@ -477,7 +482,7 @@ async fn admitted(
     if caller.foreign && allow.is_none() {
         return Err(origin_refused());
     }
-    Ok((registration, options, allow))
+    Ok((registration, options, allow, workspace))
 }
 
 fn with_origin(mut response: Response, allow: Option<String>) -> Response {
@@ -497,7 +502,7 @@ async fn preflight(
     headers: HeaderMap,
 ) -> Response {
     let path = webhook_path.trim_matches('/').to_owned();
-    let (registration, _, allow) =
+    let (registration, _, allow, _) =
         match admitted(&store, &path, &headers, Caller::of(&extensions)).await {
             Ok(admitted) => admitted,
             Err(refused) => return refused,
@@ -546,9 +551,33 @@ async fn deliver_webhook(
     test: bool,
 ) -> Response {
     let path = webhook_path.trim_matches('/').to_owned();
-    let (registration, options, allow) = match admitted(&store, &path, &headers, caller).await {
-        Ok(admitted) => admitted,
-        Err(refused) => return refused,
+    let (registration, options, allow, workspace) =
+        match admitted(&store, &path, &headers, caller).await {
+            Ok(admitted) => admitted,
+            Err(refused) => return refused,
+        };
+    // The body of a call that brings files is held in memory, so only so
+    // many are read at once; one more is told to come back, unread.
+    let room = if options.files
+        && method != Method::GET
+        && would_admit(&registration, &options, &headers, caller, test)
+    {
+        match Room::take(reddington::ops_guard::limits().webhook_files_at_once) {
+            Some(room) => Some(room),
+            None => {
+                let _ = record_rejected(store, registration, "busy", None).await;
+                let mut busy = json_error(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "busy",
+                    "Too many calls with files are being read; try again",
+                );
+                busy.headers_mut()
+                    .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+                return with_origin(busy, allow);
+            }
+        }
+    } else {
+        None
     };
     let body = match read_body(
         &method,
@@ -574,6 +603,7 @@ async fn deliver_webhook(
         body,
         registration,
         options,
+        Admission { workspace, room },
         test,
     )
     .await;
@@ -651,6 +681,14 @@ async fn read_body(
     })
 }
 
+/// What was settled when the caller was let in and holds until the call is
+/// handed on: the workspace the workflow was in, and room in memory for a
+/// body that brings files.
+struct Admission {
+    workspace: String,
+    room: Option<Room>,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn deliver_admitted(
     store: Store,
@@ -662,8 +700,10 @@ async fn deliver_admitted(
     body: Bytes,
     registration: TriggerRegistration,
     options: WebhookOptions,
+    admission: Admission,
     test: bool,
 ) -> Response {
+    let Admission { workspace, room } = admission;
     // A test call is taken while the trigger is paused too: that is when a
     // workflow is still being built. It is taken only while an editor listens.
     if !registration.enabled && !test {
@@ -742,10 +782,17 @@ async fn deliver_admitted(
         None
     };
     let plain = files.is_none().then(|| {
-        if options.raw_body {
+        let read = if options.raw_body {
             raw_body(&body)
         } else {
             parse_body(&body)
+        };
+        // The keys the server writes when files arrive are its own in
+        // every body such a webhook takes, JSON included.
+        if options.files {
+            without_reserved(read)
+        } else {
+            read
         }
     });
     drop(body);
@@ -756,12 +803,18 @@ async fn deliver_admitted(
         let path = path.clone();
         let method_name = method_name.clone();
         let workflow_id = registration.workflow_id.clone();
+        let let_in = registration.clone();
         db(store.clone(), move |store| {
+            // The body took its time to arrive. Before anything is stored
+            // or handed on, the webhook must still be the one the caller
+            // was checked against; this and what follows are one call to
+            // the store.
+            store.webhook_still_admitted(&path, &let_in, &options, &workspace)?;
             // The files go into the vault first, so that the run is handed
             // their ids; they are taken back if the call does not become one.
             let (body_value, kept) = match (files, plain) {
                 (Some((fields, files)), _) => {
-                    store.keep_webhook_files(&workflow_id, fields, files)?
+                    store.keep_webhook_files(&workflow_id, &workspace, fields, files)?
                 }
                 (None, plain) => (plain.unwrap_or(Value::Null), Default::default()),
             };
@@ -787,6 +840,7 @@ async fn deliver_admitted(
                     if let Some(claims) = claims {
                         attach_claims(&mut prepared.input, claims);
                     }
+                    prepared.held_files = kept.file_ids.clone();
                     Ok((prepared, body_value, kept))
                 }
                 Err(error) => {
@@ -797,6 +851,8 @@ async fn deliver_admitted(
         })
         .await
     };
+    // The body and its parts are out of memory: the next call may be read.
+    drop(room);
     let shown = shown.zip(prepared.as_ref().ok().map(|(_, body, _)| body.clone()));
     match prepared {
         Ok((mut prepared, _, kept)) => {
@@ -850,12 +906,15 @@ async fn deliver_admitted(
             }
             response
         }
-        Err(error) => {
-            if matches!(error.0, Error::Conflict(_)) {
-                return json_error(StatusCode::CONFLICT, "paused", "Trigger is paused");
-            }
-            error.into_response()
-        }
+        Err(error) => match &error.0 {
+            Error::Conflict(message) if message == WEBHOOK_CHANGED => json_error(
+                StatusCode::CONFLICT,
+                "changed",
+                "The webhook changed while the call was being read; nothing was stored. Call again",
+            ),
+            Error::Conflict(_) => json_error(StatusCode::CONFLICT, "paused", "Trigger is paused"),
+            _ => error.into_response(),
+        },
     }
 }
 
@@ -1030,6 +1089,7 @@ async fn tick_due(store: Store, now: i64) -> Result<TriggerTickResult, crate::Ap
             registration,
             response_mode: ResponseMode::RunSummary,
             respond_nodes: Vec::new(),
+            held_files: Vec::new(),
         };
         match execute_prepared(store.clone(), prepared, false).await {
             Ok(result) => fired.push(result),
@@ -1074,8 +1134,14 @@ async fn submit_prepared(
     let source = prepared.registration.trigger_type.clone();
     let workflow_id = prepared.workflow_id.clone();
     let input = prepared.input.clone();
+    let held = prepared.held_files.clone();
     let run_id = db(store, move |store| {
-        store.submit_trigger_run(&workflow_id, input, &source, started)
+        let run_id = store.submit_trigger_run(&workflow_id, input, &source, started)?;
+        // The run has the files it was queued with: their receipts go, in
+        // the call that queued it. Should that fail, recovery finds the
+        // run naming them and lets them be.
+        let _ = store.release_file_receipts(&held);
+        Ok(run_id)
     })
     .await?;
     Ok((run_id, started))

@@ -214,8 +214,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - No anonymous uploads: the option is refused without `secret_env` or
   `allowed_ips`. A public upload form needs something in front of it.
 - A call's body is held in memory while it is read and split: up to
-  12 MiB a call, for as many calls as arrive together from callers who
-  passed the sign-in.
+  12 MiB a call, about three times over, for
+  `REDDINGTON_WEBHOOK_FILES_AT_ONCE` calls at once (default 4) from
+  callers who passed the sign-in; one more is answered `429`. The count
+  is of calls, not of bytes, and is one for the whole server, not per
+  webhook or per caller: one caller with the secret can keep the others
+  waiting.
 - A caller who is refused (wrong secret, address not listed, trigger
   paused) is answered without their body being read, and the connection
   is closed. A client that sends a large body to the end before it reads
@@ -223,7 +227,23 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Files stay in the vault after the run; nothing removes them with it. A
   run that is cancelled or fails keeps its files.
 - If the server stops between storing the files and queueing the run, the
-  files stay in the vault with no run that names them.
+  files are deleted ten minutes later, at the next start or janitor pass
+  (their receipts say no run took them). Until then they are in the vault.
+  Whether a run took a file is read from the run's input naming the file's
+  id; a run whose input was removed by a retention setting within those
+  ten minutes would not be seen.
+- The bytes of a file are written before its row is. A server that stops
+  between the two leaves bytes on disk that no row names: nothing can read
+  them, and nothing removes them (the folder is shared by every database
+  beside it, so the server does not delete what it finds no row for).
+- The check that a webhook is unchanged and the storing of the files are
+  one call to the store, which one server makes one at a time. A second
+  process writing to the same database (the `run` command with another
+  workspace, say) between that call and the queueing of the run is not
+  excluded.
+- "Killed at a chosen instant" is not something a test here does: the
+  rows a stop leaves are written into the database with the server down,
+  and the recovery is checked at the next start.
 - The parser reads `name` and `filename` as written; `filename*` (names
   outside ASCII, RFC 5987) is not read, and such a file is named `upload`
   or by its plain `filename`.
@@ -231,15 +251,29 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   keep it as a file.
 - The chat and the channel gateways do not take files this way.
 
+### Other nodes still fall back to the default workspace
+The HTTP node and the webhook no longer do. Variables, credential
+profiles, the cache, data tables, knowledge, media, notify, web extract,
+expressions preview, the dead-letter queue, session checkpoints and side
+chat still read or write the `default` workspace when the workflow's own
+cannot be read (`unwrap_or_else(|_| DEFAULT_WORKSPACE…)`, fourteen places).
+The lookup fails only for a workflow that is not in the database, which a
+run's workflow always is, and an unsaved workflow previewed in the editor
+relies on the fallback. Found while fixing the two above; not changed here.
+
 ### Limits of a response kept as a file (Phase 155)
 - Checked against a local server that sends files, not against a real API.
 - A kept file stays in the File Vault after the run: nothing removes it
   with the run, and the history retention settings do not cover the vault.
   A workflow that runs on a schedule fills the vault (256 files a
   workspace) unless files are deleted; the step then fails with the reason.
-- A step whose run is cancelled, or whose worker lost its lease, between
-  storing the file and recording the step leaves the file in the vault
-  with no step that names it. A retried step stores the file again.
+- The file is stored and its step finished in one database call, for a
+  step that is still leased. A step whose lease was lost is run again by
+  the queue, as every step is: the request is sent again, and the other
+  side sees it twice. The file of the lost attempt is not kept.
+- Cancelling a run stops the request in flight, so "cancelled before the
+  step was settled" is checked end to end only that far; the refusal to
+  store for a step that is no longer leased is checked by a Rust test.
 - The response is read whole into the helper's memory and written to a
   temporary file before it is stored: up to 10 MiB, not a stream, and the
   bytes are on disk twice for a moment.

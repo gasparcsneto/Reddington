@@ -7,9 +7,11 @@
 //! workflow's workspace by the caller of this module; here the body is only
 //! read. A trigger without the option reads its body as before.
 
+use crate::file_receipts::{Hold, Origin};
 use crate::model::{Error, Result};
 use crate::workspace_files::{MAX_FILE_BYTES, sanitize_filename};
 use serde_json::{Map, Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How many files one call may bring.
 pub const MAX_FILES: usize = 4;
@@ -30,6 +32,39 @@ pub const PLAIN_BODY_LIMIT: usize = 64 * 1024;
 /// The keys of the body the server writes when files arrive. A form field
 /// of one of these names is not handed on: a caller cannot name a file.
 pub const RESERVED: [&str; 2] = ["attachments", "file_id"];
+
+/// Calls whose bodies are in memory now.
+static IN_MEMORY: AtomicUsize = AtomicUsize::new(0);
+
+/// Room in memory for the body of one call to a webhook that takes files,
+/// held from before the body is read until its files are stored. A body is
+/// up to [`BODY_LIMIT`] and is held about three times over while it is
+/// read apart, so the calls held at once are counted.
+#[derive(Debug)]
+pub struct Room(());
+
+impl Room {
+    /// Room for one more call, unless `at_once` are held already.
+    pub fn take(at_once: usize) -> Option<Self> {
+        IN_MEMORY
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
+                (held < at_once).then_some(held + 1)
+            })
+            .ok()
+            .map(|_| Self(()))
+    }
+
+    /// How many calls hold room now.
+    pub fn held() -> usize {
+        IN_MEMORY.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        IN_MEMORY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// A file as it arrived, before it is stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -303,32 +338,54 @@ pub fn with_stored(mut fields: Map<String, Value>, stored: Vec<Value>) -> Value 
     Value::Object(fields)
 }
 
+/// The body of a call that brought no file to a webhook that takes files,
+/// without the keys the server writes: a caller cannot name a file in JSON
+/// either. A body that is not an object has no keys.
+pub fn without_reserved(body: Value) -> Value {
+    match body {
+        Value::Object(fields) => with_stored(fields, Vec::new()),
+        other => other,
+    }
+}
+
 impl crate::sqlite::SqliteStore {
-    /// Stores the files of a webhook call in the File Vault of the workflow's
-    /// workspace and writes them into the body the workflow is handed. The
-    /// text fields are read as any webhook body is: what reads as a
-    /// credential is blanked out. Says which files were stored and where, so
-    /// that they can be taken back if the call does not become a run.
+    /// Stores the files of a webhook call in the File Vault of the workspace
+    /// it is told, which is the workflow's: a workflow whose workspace
+    /// cannot be read, or is another by now, stores nothing anywhere. Writes
+    /// the files into the body the workflow is handed. The text fields are
+    /// read as any webhook body is: what reads as a credential is blanked
+    /// out. Each file is held by a receipt until its run is queued; the
+    /// files are said back so that they can be taken back if it is not.
     pub fn keep_webhook_files(
         &mut self,
         workflow_id: &str,
+        workspace_id: &str,
         fields: Map<String, Value>,
         files: Vec<Incoming>,
     ) -> Result<(Value, Kept)> {
-        let workspace_id = self
-            .workflow_workspace_id(workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        if self.workflow_workspace_id(workflow_id)? != workspace_id {
+            return Err(Error::Conflict(
+                crate::studio_triggers::WEBHOOK_CHANGED.into(),
+            ));
+        }
+        let hold = Hold {
+            origin: Origin::Webhook,
+            workflow_id: workflow_id.to_owned(),
+            run_id: None,
+            node_id: None,
+        };
         let mut kept = Kept {
-            workspace_id,
+            workspace_id: workspace_id.to_owned(),
             file_ids: Vec::new(),
         };
         let mut stored = Vec::new();
         for file in files {
-            let uploaded = self.upload_workspace_file(
-                Some(&kept.workspace_id),
+            let uploaded = self.upload_held_file(
+                &kept.workspace_id,
                 &file.filename,
                 file.content_type.as_deref(),
                 &file.bytes,
+                &hold,
             );
             match uploaded {
                 Ok(uploaded) => {
@@ -361,11 +418,11 @@ impl crate::sqlite::SqliteStore {
         Ok((with_stored(fields, stored), kept))
     }
 
-    /// Takes back the files of a call that did not become a run.
+    /// Takes back the files of a call that did not become a run. A file a
+    /// run has taken is left alone; one that cannot be deleted now keeps
+    /// its receipt, and recovery deletes it later.
     pub fn discard_webhook_files(&mut self, kept: &Kept) {
-        for id in &kept.file_ids {
-            let _ = self.delete_workspace_file(id, Some(&kept.workspace_id));
-        }
+        self.take_back_held_files(&kept.workspace_id, &kept.file_ids);
     }
 }
 
@@ -623,5 +680,229 @@ mod tests {
         );
         let big = vec![0u8; MAX_FILE_BYTES + 1];
         assert!(read(Some("application/octet-stream"), None, &big).is_err());
+    }
+
+    use crate::file_receipts::testing::{bytes_on_disk, files as in_vault, store};
+    use crate::model::Publication;
+    use crate::ports::WorkflowStore;
+    use crate::sqlite::SqliteStore;
+    use crate::studio_triggers::WEBHOOK_CHANGED;
+
+    fn hook(options: Value, secret: Option<&str>) -> crate::model::Workflow {
+        let mut trigger = json!({
+            "trigger_type": "webhook", "path": "in", "method": "POST", "options": options});
+        if let Some(name) = secret {
+            trigger["secret_env"] = json!(name);
+        }
+        serde_json::from_value(json!({
+            "schema_version": 32, "id": "hook", "name": "Hook",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": trigger},
+                {"id": "keep", "kind": "set", "fields": {"seen": true}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "keep", "to_port": "main"}]
+        }))
+        .unwrap()
+    }
+
+    fn saved(store: &mut SqliteStore, workflow: crate::model::Workflow, revision: Option<i64>) {
+        store
+            .publish(Publication {
+                workflow: workflow.clone(),
+                expected_revision: revision,
+                version_note: None,
+            })
+            .unwrap();
+        store
+            .sync_workflow_triggers("default", &workflow, 1_000)
+            .unwrap();
+    }
+
+    fn one_file() -> Vec<Incoming> {
+        vec![Incoming {
+            field: "file".into(),
+            filename: "a.txt".into(),
+            content_type: Some("text/plain".into()),
+            bytes: b"private".to_vec(),
+        }]
+    }
+
+    #[test]
+    fn a_workflow_whose_workspace_cannot_be_read_stores_nothing_anywhere() {
+        let (_home, mut store) = store("hook-unread");
+        saved(
+            &mut store,
+            hook(json!({"files": true}), Some("HOOK_SECRET")),
+            None,
+        );
+        let refused =
+            store.keep_webhook_files("no-such-workflow", "default", Map::new(), one_file());
+        assert!(matches!(refused, Err(Error::NotFound)), "{refused:?}");
+        // Not in the workflow's workspace and not in the default one.
+        assert!(in_vault(&store).is_empty());
+        assert_eq!(bytes_on_disk(&store), 0);
+        assert_eq!(store.held_file_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_workflow_in_another_workspace_by_now_stores_nothing_anywhere() {
+        let (_home, mut store) = store("hook-moved");
+        saved(
+            &mut store,
+            hook(json!({"files": true}), Some("HOOK_SECRET")),
+            None,
+        );
+        let draft = serde_json::from_value(json!({"id": "other", "name": "Other"})).unwrap();
+        store.create_studio_workspace(draft, 1_000).unwrap();
+        store.assign_workflow_workspace("hook", "other").unwrap();
+        // The caller was let in while the workflow was in `default`.
+        let refused = store.keep_webhook_files("hook", "default", Map::new(), one_file());
+        assert!(
+            matches!(&refused, Err(Error::Conflict(why)) if why == WEBHOOK_CHANGED),
+            "{refused:?}"
+        );
+        assert!(in_vault(&store).is_empty());
+        assert_eq!(bytes_on_disk(&store), 0);
+    }
+
+    #[test]
+    fn stored_files_are_held_until_a_run_takes_them_and_taken_back_if_none_does() {
+        let (_home, mut store) = store("hook-held");
+        saved(
+            &mut store,
+            hook(json!({"files": true}), Some("HOOK_SECRET")),
+            None,
+        );
+        let (body, kept) = store
+            .keep_webhook_files("hook", "default", Map::new(), one_file())
+            .unwrap();
+        assert_eq!(kept.workspace_id, "default");
+        assert_eq!(body["file_id"], json!(kept.file_ids[0]));
+        assert_eq!(store.held_file_count().unwrap(), 1);
+        // The call did not become a run.
+        store.discard_webhook_files(&kept);
+        assert!(in_vault(&store).is_empty());
+        assert_eq!(store.held_file_count().unwrap(), 0);
+
+        // A second call's file is taken by its run: a discard that comes
+        // late (the caller hung up, say) does not touch it.
+        let (_, kept) = store
+            .keep_webhook_files("hook", "default", Map::new(), one_file())
+            .unwrap();
+        store.release_file_receipts(&kept.file_ids).unwrap();
+        store.discard_webhook_files(&kept);
+        assert_eq!(in_vault(&store).len(), 1);
+
+        // A form with one file too many: the files before it are not left.
+        let mut many = one_file();
+        many.push(Incoming {
+            field: "bad".into(),
+            filename: "empty.bin".into(),
+            content_type: None,
+            bytes: Vec::new(),
+        });
+        assert!(
+            store
+                .keep_webhook_files("hook", "default", Map::new(), many)
+                .is_err()
+        );
+        assert_eq!(in_vault(&store).len(), 1);
+        assert_eq!(bytes_on_disk(&store), 1);
+        assert_eq!(store.held_file_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_webhook_that_is_not_what_the_caller_was_let_into_is_refused() {
+        let (_home, mut store) = store("hook-changed");
+        let options = json!({"files": true});
+        saved(&mut store, hook(options.clone(), Some("HOOK_SECRET")), None);
+        let let_in = store.trigger_registration_by_path("in").unwrap();
+        let asked = store.webhook_options(&let_in).unwrap();
+        let still =
+            |store: &SqliteStore| store.webhook_still_admitted("in", &let_in, &asked, "default");
+        let changed = |outcome: Result<()>| {
+            assert!(
+                matches!(&outcome, Err(Error::Conflict(why)) if why == WEBHOOK_CHANGED),
+                "{outcome:?}"
+            );
+        };
+        still(&store).unwrap();
+        // Saved again as it was: still the same webhook.
+        saved(
+            &mut store,
+            hook(options.clone(), Some("HOOK_SECRET")),
+            Some(1),
+        );
+        still(&store).unwrap();
+        // Its options changed while the body was on its way.
+        let opened = json!({"files": true, "allowed_ips": ["10.0.0.0/8"]});
+        saved(&mut store, hook(opened, Some("HOOK_SECRET")), Some(2));
+        changed(still(&store));
+        saved(
+            &mut store,
+            hook(options.clone(), Some("HOOK_SECRET")),
+            Some(3),
+        );
+        still(&store).unwrap();
+        // It asks for another secret, or for none.
+        saved(
+            &mut store,
+            hook(options.clone(), Some("OTHER_SECRET")),
+            Some(4),
+        );
+        changed(still(&store));
+        let listed = json!({"files": true, "allowed_ips": ["10.0.0.0/8"]});
+        saved(&mut store, hook(listed, None), Some(5));
+        changed(still(&store));
+        saved(
+            &mut store,
+            hook(options.clone(), Some("HOOK_SECRET")),
+            Some(6),
+        );
+        still(&store).unwrap();
+        // Its workflow is in another workspace by now.
+        let draft = serde_json::from_value(json!({"id": "other", "name": "Other"})).unwrap();
+        store.create_studio_workspace(draft, 1_000).unwrap();
+        store.assign_workflow_workspace("hook", "other").unwrap();
+        changed(still(&store));
+        store.assign_workflow_workspace("hook", "default").unwrap();
+        still(&store).unwrap();
+        // The address belongs to no webhook any more.
+        store
+            .connection
+            .execute("DELETE FROM trigger_registrations", [])
+            .unwrap();
+        changed(still(&store));
+    }
+
+    #[test]
+    fn the_keys_the_server_writes_are_taken_out_of_a_json_body_too() {
+        let sent = json!({
+            "file_id": "file-1-1", "attachments": [{"file_id": "file-1-1"}], "note": "kept"});
+        assert_eq!(without_reserved(sent), json!({"note": "kept"}));
+        // What is not an object has no keys, and stays what it was.
+        assert_eq!(without_reserved(json!("file_id")), json!("file_id"));
+        assert_eq!(
+            without_reserved(json!([{"file_id": "x"}])),
+            json!([{"file_id": "x"}])
+        );
+        assert_eq!(without_reserved(Value::Null), Value::Null);
+    }
+
+    #[test]
+    fn only_so_many_calls_hold_room_at_once() {
+        // The count is the process's own, and this is its only test.
+        let first = Room::take(2).unwrap();
+        let second = Room::take(2).unwrap();
+        assert!(Room::take(2).is_none());
+        assert_eq!(Room::held(), 2);
+        drop(first);
+        let third = Room::take(2).unwrap();
+        assert!(Room::take(2).is_none());
+        drop((second, third));
+        assert_eq!(Room::held(), 0);
+        assert!(Room::take(1).is_some());
+        assert_eq!(Room::held(), 0);
     }
 }

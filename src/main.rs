@@ -2701,7 +2701,11 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let input = claim.input.clone();
                 db(store.clone(), move |s| {
                     let view = s.run(run_id)?;
-                    s.prepare_http(&view.workflow_id, &node, &input)
+                    let request = s.prepare_http(&view.workflow_id, &node, &input)?;
+                    // Where a response kept as a file will go is settled
+                    // before the request leaves.
+                    let workspace = s.response_file_workspace(&view.workflow_id, &request)?;
+                    Ok((request, workspace))
                 })
                 .await
             };
@@ -2711,50 +2715,64 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 .http
                 .as_ref()
                 .and_then(|http| http.pagination.clone());
+            // `Ok(None)`: the step was settled where its file was stored, or
+            // is no longer this worker's to settle.
             let outcome = match (prepared, pagination) {
                 // Page after page, each sent as one request is.
-                (Ok(request), Some(pagination)) => {
+                (Ok((request, _)), Some(pagination)) => {
                     let budget = reddington::http_pagination::items_budget(&claim.input);
                     match reddington::http_pagination::dispatch_paged(&request, &pagination, budget)
                         .await
                     {
                         Ok(paged) => {
                             reddington::http_pagination::apply_pages(claim.input.clone(), paged)
+                                .map(Some)
                                 .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))
                         }
                         Err(failure) => Err(failure),
                     }
                 }
-                (Ok(request), None) => {
+                (Ok((request, workspace)), None) => {
                     match reddington::workflow_http::dispatch_explained(&request).await {
-                        Ok(response) => {
-                            // A response kept as a file goes into the File
-                            // Vault of the workflow's workspace first.
-                            let kept = match response.saved.clone() {
-                                Some(saved) => {
-                                    let run_id = claim.run_id;
-                                    db(store.clone(), move |s| {
-                                        let view = s.run(run_id)?;
-                                        s.keep_response_file(&view.workflow_id, &request, &saved)
-                                    })
-                                    .await
-                                    .map(Some)
+                        Ok(response) => match response.saved.clone() {
+                            // A response kept as a file is stored and its
+                            // step settled in one database call: a step
+                            // that was cancelled or lost its lease while
+                            // the request was out stores nothing, and a
+                            // file whose step cannot be finished is taken
+                            // back.
+                            Some(saved) => {
+                                let held = claim.clone();
+                                let settled = db(store.clone(), move |s| {
+                                    s.settle_kept_response(
+                                        &held,
+                                        &request,
+                                        &saved,
+                                        workspace.as_deref(),
+                                        response,
+                                        now_ms(),
+                                    )
+                                })
+                                .await;
+                                match settled {
+                                    Ok(()) => Ok(None),
+                                    Err(error) if matches!(error.0, model::Error::StaleLease) => {
+                                        Ok(None)
+                                    }
+                                    Err(error) => Err((
+                                        Failure::InvalidOutput,
+                                        reddington::workflow_http::preparing_reason(&error.0),
+                                    )),
                                 }
-                                None => Ok(None),
-                            };
-                            match kept {
-                                Ok(file) => reddington::workflow_http::apply_kept_response(
-                                    claim.input.clone(),
-                                    response,
-                                    file,
-                                )
-                                .map_err(|error| (Failure::InvalidOutput, Some(error.to_string()))),
-                                Err(error) => Err((
-                                    Failure::InvalidOutput,
-                                    reddington::workflow_http::preparing_reason(&error.0),
-                                )),
                             }
-                        }
+                            None => reddington::workflow_http::apply_kept_response(
+                                claim.input.clone(),
+                                response,
+                                None,
+                            )
+                            .map(Some)
+                            .map_err(|error| (Failure::InvalidOutput, Some(error.to_string()))),
+                        },
                         Err((failure, reason)) => Err((failure, reason.map(str::to_owned))),
                     }
                 }
@@ -2765,7 +2783,8 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 )),
             };
             let finished = db(store.clone(), move |s| match outcome {
-                Ok(output) => s.finish(&claim, &output, now_ms()),
+                Ok(None) => Ok(()),
+                Ok(Some(output)) => s.finish(&claim, &output, now_ms()),
                 Err((failure, Some(reason))) => {
                     s.fail_with_reason(&claim, failure, &reason, now_ms())
                 }

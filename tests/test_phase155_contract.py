@@ -42,9 +42,14 @@ class Phase155ContractTests(unittest.TestCase):
 
     def test_the_file_goes_to_the_workflows_workspace_under_a_file_name(self):
         source = read("src/workflow_http.rs")
-        keep = squash(method_of(source, "    pub fn keep_response_file("))
-        self.assertIn("self.workflow_workspace_id(workflow_id)", keep)
-        self.assertIn(".upload_workspace_file(Some(&workspace_id),&name,saved.content_type.as_deref(),&bytes,)", keep)
+        keep = squash(method_of(source, "    fn keep_response_file("))
+        # It is told the workspace, and the file is held by a receipt until its step is settled.
+        self.assertIn(".upload_held_file(workspace_id,&name,saved.content_type.as_deref(),&bytes,hold,)", keep)
+        # No workspace stands in for one that cannot be read, for a file kept or a file sent.
+        self.assertNotIn("DEFAULT_WORKSPACE", source)
+        asked = squash(method_of(source, "    pub fn response_file_workspace("))
+        self.assertIn("ifrequest.response_file.is_none(){returnOk(None);}", asked)
+        self.assertIn("self.workflow_workspace_id(workflow_id).map(Some).map_err(", asked)
         self.assertIn("letname=kept_name(wanted,saved.suggested_filename.as_deref(),&request.url)?;", keep)
         # What the step is told of the file: nothing of its content, no path.
         told = keep[keep.index("Ok(json!({"):]
@@ -87,12 +92,27 @@ class Phase155ContractTests(unittest.TestCase):
         self.assertIn('ch.isalnum() or ch in "._- "', name)
         self.assertIn('.rsplit("/", 1)[-1]', name)
 
-    def test_the_worker_stores_the_file_before_the_step_is_recorded(self):
+    def test_the_file_is_stored_and_its_step_settled_in_one_call(self):
         worker = squash(read("src/main.rs"))
-        stored = worker.index("s.keep_response_file(&view.workflow_id,&request,&saved)")
-        applied = worker.index("reddington::workflow_http::apply_kept_response(")
-        self.assertLess(stored, applied)
+        # Where the file will go is settled with the request, before it leaves.
+        self.assertIn("letworkspace=s.response_file_workspace(&view.workflow_id,&request)?;Ok((request,workspace))", worker)
+        self.assertIn("s.settle_kept_response(&held,&request,&saved,workspace.as_deref(),response,now_ms(),)", worker)
+        # A step that is no longer this worker's stored nothing and is not settled here.
+        self.assertIn("Err(error)ifmatches!(error.0,model::Error::StaleLease)=>{Ok(None)}", worker)
         source = read("src/workflow_http.rs")
+        then = squash(method_of(source, "    pub fn keep_response_then<T>("))
+        leased = then.index("crate::sqlite::valid_lease(&self.connection,claim,now)?;")
+        same = then.index("ifcurrent!=workspace_id{returnErr(refused(")
+        stored = then.index("self.keep_response_file(workspace_id,request,saved,&hold)?;")
+        settled = then.index("matchsettle(self,file){")
+        self.assertTrue(leased < same < stored < settled)
+        self.assertIn("Err(error)=>{self.take_back_held_files(workspace_id,&id);Err(error)}", then)
+        settle = squash(method_of(source, "    pub fn settle_kept_response("))
+        self.assertIn("ExecutionQueue::finish(store,claim,&output,now)", settle)
+        # A name the node asks for is checked as the request is prepared.
+        prepared = squash(body_of(source, "pub fn resolve_request("))
+        self.assertIn('filled.validate()?;', prepared)
+        self.assertIn('kept_name(filled.filename.as_deref(),None,"")?;', prepared)
         self.assertIn('pub const FILE_ERROR: &str = "response_file";', source)
         reason = body_of(source, "pub fn preparing_reason(")
         self.assertIn("Error::Invalid(message) if message.starts_with(FILE_ERROR) => Some(message.clone()),", reason)
