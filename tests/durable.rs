@@ -1106,3 +1106,6 @@ fn partial_dlq_replay_refuses_changed_input_and_prefix() {
 
 #[path = "durable/phase177.rs"]
 mod phase177;
+
+#[path = "durable/phase178.rs"]
+mod phase178;
