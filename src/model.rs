@@ -1429,6 +1429,17 @@ mod tests {
     }
 
     #[test]
+    fn long_workflow_names_round_trip_without_layout_truncation() {
+        let mut workflow = example();
+        workflow.name = "W".repeat(120);
+        workflow.validate().unwrap();
+        let stored = serde_json::to_value(&workflow).unwrap();
+        assert_eq!(stored["name"].as_str().unwrap(), "W".repeat(120));
+        workflow.name.push('X');
+        assert!(workflow.validate().is_err());
+    }
+
+    #[test]
     fn code_nodes_require_schema_nineteen() {
         let workflow: Workflow = serde_json::from_value(json!({
             "schema_version":19,"id":"script","name":"Script",
