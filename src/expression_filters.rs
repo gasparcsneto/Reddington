@@ -1211,10 +1211,7 @@ mod tests {
         assert_eq!(run(json!(i64::MAX), "times: 2"), None);
         assert_eq!(run(json!(i64::MIN), "abs"), None);
         assert_eq!(run(json!(i64::MIN), "divided_by: -1"), None);
-        assert_eq!(
-            run(json!(i64::MIN), "divided_by: 1"),
-            Some(json!(i64::MIN))
-        );
+        assert_eq!(run(json!(i64::MIN), "divided_by: 1"), Some(json!(i64::MIN)));
         let (_, division) = split("input.a | divided_by: input.b").unwrap().unwrap();
         assert!(apply_with(json!(i64::MIN), &division, |_| Some(json!(-1))).is_none());
         assert_eq!(run(json!(1e308), "times: 10"), None);
