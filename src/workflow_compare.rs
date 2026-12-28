@@ -257,10 +257,19 @@ fn locality_str(value: crate::model_providers::Locality) -> &'static str {
 }
 
 pub fn assemble_prompt(binding: &CompareBinding, input: &Payload) -> Result<String> {
+    assemble_prompt_with(binding, input, &|text| Ok(text.to_owned()))
+}
+
+fn assemble_prompt_with(
+    binding: &CompareBinding,
+    input: &Payload,
+    render: &impl Fn(&str) -> Result<String>,
+) -> Result<String> {
     let mut parts = Vec::new();
     if let Some(prompt) = &binding.prompt {
         parts.push(prompt.clone());
     }
+    // Values from prompt_path are literal data.
     if let Some(path) = &binding.prompt_path {
         let value = payload_at_path(input, path)
             .ok_or_else(|| Error::Invalid("prompt path is missing from the step input".into()))?;
@@ -275,7 +284,16 @@ pub fn assemble_prompt(binding: &CompareBinding, input: &Payload) -> Result<Stri
             "assembled compare prompt is empty or too large".into(),
         ));
     }
-    Ok(prompt)
+    if binding.prompt.is_some()
+        && let Some(first) = parts.first_mut()
+    {
+        *first = render(first)?;
+    }
+    let rendered = parts.join("\n\n");
+    if rendered.len() > crate::workspace_vars::MAX_TEMPLATE {
+        return Err(Error::Invalid("rendered compare prompt is too large".into()));
+    }
+    Ok(rendered)
 }
 
 fn synthetic_agent(node: &Node, candidate: &CompareCandidate, prompt: &str) -> Result<Node> {
@@ -432,6 +450,30 @@ impl SqliteStore {
         node: &Node,
         input: &Payload,
     ) -> Result<(CompareBinding, String, Vec<PreparedCandidate>)> {
+        self.prepare_compare_with(workflow, node, input, &|text| {
+            self.interpolate_workflow_text(&workflow.id, text, input)
+        })
+    }
+
+    pub fn prepare_compare_for_run(
+        &self,
+        run_id: i64,
+        workflow: &Workflow,
+        node: &Node,
+        input: &Payload,
+    ) -> Result<(CompareBinding, String, Vec<PreparedCandidate>)> {
+        self.prepare_compare_with(workflow, node, input, &|text| {
+            self.interpolate_run_text(run_id, text, input)
+        })
+    }
+
+    fn prepare_compare_with(
+        &self,
+        workflow: &Workflow,
+        node: &Node,
+        input: &Payload,
+        render: &impl Fn(&str) -> Result<String>,
+    ) -> Result<(CompareBinding, String, Vec<PreparedCandidate>)> {
         if node.kind != NodeKind::Compare {
             return Err(Error::Invalid("expected a compare node".into()));
         }
@@ -440,14 +482,15 @@ impl SqliteStore {
             .clone()
             .ok_or_else(|| Error::Invalid("compare nodes require a compare binding".into()))?;
         binding.validate()?;
-        let prompt = assemble_prompt(&binding, input)?;
-        let prompt = self.interpolate_workflow_text(&workflow.id, &prompt, input)?;
+        let prompt = assemble_prompt_with(&binding, input, render)?;
         let mut prepared = Vec::new();
         for candidate in &binding.candidates {
             let resolved = self.resolve_candidate(workflow, node, candidate)?;
             if candidate.agent_id.is_some() {
                 let agent_node = synthetic_agent(node, candidate, &prompt)?;
-                let dispatch = self.prepare_agent_dispatch(workflow, &agent_node, input)?;
+                let dispatch = self.prepare_agent_dispatch_with(
+                    workflow, &agent_node, input, render, Some(&prompt),
+                )?;
                 let request = Box::new(crate::agent_profiles::dispatch_request(&dispatch, false));
                 let fallback = dispatch
                     .fallback
@@ -1192,6 +1235,89 @@ mod tests {
             "edges":[{"from":"start","from_port":"main","to":"arena","to_port":"main"}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn agent_and_comparison_prompts_are_run_local_and_render_data_once() {
+        use crate::ports::ExecutionQueue;
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        store.create_model_provider(serde_json::from_value(json!({
+            "id":"scope-model", "name":"Scope model","kind":"openai_compatible",
+            "classification":"standard","locality":"local","model_id":"scripted",
+            "base_url":"http://127.0.0.1:9/v1","enabled":true
+        })).unwrap(), "test-owner", 1).unwrap();
+        store.create_agent_profile(serde_json::from_value(json!({
+            "id":"scope-profile","name":"Scope profile","harness":"local_agent",
+            "provider_id":"scope-model","permission_mode":"full_access",
+            "system_instructions":"Profile {{trigger.prompt}}"
+        })).unwrap(), "test-owner", 2).unwrap();
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version":32,"id":"agent-compare-scope","name":"Agent compare scope",
+            "permission_mode":"full_access",
+            "nodes":[
+                {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"}},
+                {"id":"agent","kind":"agent","agent":{
+                    "provider_id":"scope-model","harness":"openai_compatible",
+                    "prompt":"Agent {{trigger.prompt}} / {{later.marker}}"
+                }},
+                {"id":"compare","kind":"compare","compare":{
+                    "prompt":"Compare {{trigger.prompt}} / {{later.marker}}","prompt_path":["prompt"],
+                    "strategy":"fastest","candidates":[
+                        {"id":"plain","provider_id":"scope-model"},
+                        {"id":"profile","agent_id":"scope-profile","provider_id":"scope-model"}
+                    ]
+                }},
+                {"id":"later","kind":"set","fields":{"marker":"previous-run-only"}}
+            ],
+            "edges":[
+                {"from":"start","from_port":"main","to":"agent","to_port":"main"},
+                {"from":"agent","from_port":"main","to":"compare","to_port":"main"},
+                {"from":"compare","from_port":"main","to":"later","to_port":"main"}
+            ]
+        })).unwrap();
+        store.publish(crate::model::Publication {
+            workflow: workflow.clone(), expected_revision: None, version_note: None,
+        }).unwrap();
+        let start = |prompt: &str| crate::model::StartRun {
+            workflow_id: "agent-compare-scope".into(),
+            input: Payload::from_iter([
+                ("prompt".into(), json!(prompt)),
+                ("private_marker".into(), json!("should-not-expand")),
+            ]),
+            idempotency_key: None, revision: None, stop_after: None,
+        };
+        let first = store.submit(start("old"), 3).unwrap();
+        for now in 4..20 {
+            let Some(claim) = store.claim("scope-worker", now).unwrap() else { break; };
+            let mut output = claim.input.clone();
+            if claim.node.id == "later" {
+                output.insert("marker".into(), json!("previous-run-only"));
+            }
+            store.finish(&claim, &output, now).unwrap();
+        }
+        assert_eq!(store.run(first.run_id).unwrap().state, "succeeded");
+        let second = store.submit(start("new {{input.private_marker}}"), 30).unwrap();
+        let input = start("new {{input.private_marker}}").input;
+        let agent = store.prepare_agent_dispatch_for_run(
+            second.run_id, &workflow, workflow.node("agent").unwrap(), &input,
+        ).unwrap();
+        let (_, prompt, candidates) = store.prepare_compare_for_run(
+            second.run_id, &workflow, workflow.node("compare").unwrap(), &input,
+        ).unwrap();
+        let safe = |prompt: &str| {
+            assert!(prompt.contains("new {{input.private_marker}}"), "{prompt}");
+            assert!(prompt.contains("{{later.marker}}"), "{prompt}");
+            assert!(!prompt.contains("should-not-expand"), "{prompt}");
+            assert!(!prompt.contains("previous-run-only"), "{prompt}");
+        };
+        safe(&agent.prompt);
+        safe(&prompt);
+        for candidate in candidates {
+            match candidate.kind {
+                CandidateKind::Provider(request) => safe(&request.prompt),
+                CandidateKind::Agent { request, .. } => safe(&request.prompt),
+            }
+        }
     }
 
     #[test]
