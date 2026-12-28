@@ -618,6 +618,7 @@ mod tests {
             url: url.into(),
             headers: BTreeMap::new(),
             body: None,
+            parts: Vec::new(),
             auth_env_var: Some("API_TOKEN".into()),
             credential_auth: None,
             timeout_ms: 1_000,

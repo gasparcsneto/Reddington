@@ -15,7 +15,8 @@
 use crate::model::{Error, Result};
 use crate::model_providers::contains_secret_material;
 use crate::workflow_http::{
-    DEFAULT_TIMEOUT_MS, HttpBinding, HttpMethod, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS,
+    DEFAULT_TIMEOUT_MS, FormPart, HttpBinding, HttpMethod, MAX_PARTS, MAX_TIMEOUT_MS,
+    MIN_TIMEOUT_MS,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -322,6 +323,12 @@ struct Read {
     query: Vec<String>,
     get: bool,
     forms: usize,
+    /// The text parts of `-F`, as name and text.
+    form_parts: Vec<(String, String)>,
+    /// `-F name=@file` and `-F name=<file`: a file of the computer the command ran on.
+    form_files: usize,
+    /// `-F` parts with a type, a file name or headers of their own, or no name.
+    form_odd: usize,
     files: usize,
     upload: bool,
     timeout_ms: Option<f64>,
@@ -463,7 +470,35 @@ impl Read {
                     self.json.push(value);
                 }
             }
-            Opt::Form => self.forms += 1,
+            Opt::Form => {
+                self.forms += 1;
+                // `--form-string` takes the text as written; `-F` reads a
+                // leading @ or < as a file and a `;type=` as the part's type.
+                let literal = shown.trim_start_matches('-') == "form-string";
+                match value.split_once('=') {
+                    Some(("", _)) => self.form_odd += 1,
+                    Some((_, text)) if !literal && text.starts_with(['@', '<']) => {
+                        self.form_files += 1
+                    }
+                    Some((_, text))
+                        if !literal
+                            && [";type=", ";filename=", ";headers=", ";encoder="]
+                                .iter()
+                                .any(|mark| text.contains(mark)) =>
+                    {
+                        self.form_odd += 1
+                    }
+                    Some((name, text)) => {
+                        // curl drops one pair of double quotes around the text of -F.
+                        let text = match text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+                            Some(inner) if !literal => inner,
+                            _ => text,
+                        };
+                        self.form_parts.push((name.to_owned(), text.to_owned()));
+                    }
+                    None => self.form_odd += 1,
+                }
+            }
             Opt::User => {
                 self.leave_out("user", "-u", "credential");
                 self.credential("basic", None);
@@ -859,8 +894,64 @@ pub fn import(command: &str) -> Result<Value> {
         text.push_str(&read.json.concat());
         body = Some(text);
     }
-    if read.forms > 0 {
-        read.leave_out("form", "-F", "an HTTP node does not send multipart forms");
+    // The text parts of -F become the node's multipart form. A request has
+    // one body: with data in the command too, the data is what is kept.
+    let mut body_multipart: Vec<FormPart> = Vec::new();
+    if read.forms > 0 && (has_data || read.get) {
+        read.leave_out(
+            "form",
+            "-F",
+            "the command also sends data, and a request has one body",
+        );
+    } else if read.forms > 0 {
+        for (name, text) in std::mem::take(&mut read.form_parts) {
+            let part = FormPart {
+                name,
+                value: Some(text),
+                file_id: None,
+                filename: None,
+                content_type: None,
+            };
+            let secret = secret_name(&part.name) || part.value.as_deref().is_some_and(secret_value);
+            if secret {
+                read.leave_out(
+                    "form",
+                    "a part of the form",
+                    "it holds what looks like a credential",
+                );
+            } else if part.validate().is_err() {
+                read.leave_out(
+                    "form",
+                    "a part of the form",
+                    "its name or text cannot be sent as a part",
+                );
+            } else {
+                body_multipart.push(part);
+            }
+        }
+        if body_multipart.len() > MAX_PARTS {
+            return Err(invalid(
+                "the command has more than the 16 parts an HTTP node sends",
+            ));
+        }
+        if read.form_files > 0 {
+            read.leave_out(
+                "file",
+                "-F name=@file",
+                "a file of the computer the command ran on is not imported: add the part with the id of a File Vault file",
+            );
+        }
+        if read.form_odd > 0 {
+            read.leave_out(
+                "form",
+                "-F",
+                "a part with a type, a file name or headers of its own is not imported",
+            );
+        }
+        // The form writes its own Content-Type, with the boundary of what is sent.
+        if !body_multipart.is_empty() {
+            headers.retain(|name, _| !name.eq_ignore_ascii_case("content-type"));
+        }
     }
     if read.files > 0 {
         read.leave_out("file", "@file", "an HTTP node does not read files");
@@ -989,6 +1080,8 @@ pub fn import(command: &str) -> Result<Value> {
         query_params,
         body_json,
         body_text,
+        body_form: BTreeMap::new(),
+        body_multipart,
         auth_env_var: None,
         credential_profile_id: None,
         timeout_ms,
@@ -1002,6 +1095,10 @@ pub fn import(command: &str) -> Result<Value> {
         || binding.headers.values().any(|value| templated(value))
         || binding.query_params.values().any(|value| templated(value))
         || binding.body_text.as_deref().is_some_and(templated)
+        || binding
+            .body_multipart
+            .iter()
+            .any(|part| part.value.as_deref().is_some_and(templated))
         || binding
             .body_json
             .as_ref()
@@ -1313,10 +1410,15 @@ mod tests {
         let read = import("curl https://api.example.com/upload -F 'file=@a.png' -F name=x -d @body.json -T report.pdf").unwrap();
         assert_eq!(read["http"]["method"], "PUT");
         assert_eq!(read["http"].get("body_text"), None);
+        // The text part of the form is kept; the files of that computer are not.
+        assert_eq!(
+            read["http"]["body_multipart"],
+            json!([{"name": "name", "value": "x"}])
+        );
         assert_eq!(
             read["left_out"],
             json!([
-                {"kind": "form", "name": "-F", "reason": "an HTTP node does not send multipart forms"},
+                {"kind": "file", "name": "-F name=@file", "reason": "a file of the computer the command ran on is not imported: add the part with the id of a File Vault file"},
                 {"kind": "file", "name": "@file", "reason": "an HTTP node does not read files"},
             ])
         );
@@ -1330,6 +1432,63 @@ mod tests {
         assert!(
             matches!(import(&"x".repeat(MAX_COMMAND + 1)), Err(Error::Invalid(message)) if message.contains("64 KiB"))
         );
+    }
+
+    #[test]
+    fn the_text_parts_of_a_form_become_the_multipart_body() {
+        let read = import(
+            "curl https://api.example.com/v1/files -H 'Content-Type: multipart/form-data' \\
+             -F purpose=assistants -F 'note=\"two words\"' --form-string 'raw=@not-a-file' \\
+             -F 'file=@report.pdf;type=application/pdf' -F 'meta={\"a\":1};type=application/json'",
+        )
+        .unwrap();
+        assert_eq!(read["http"]["method"], "POST");
+        assert_eq!(
+            read["http"]["body_multipart"],
+            json!([
+                {"name": "purpose", "value": "assistants"},
+                {"name": "note", "value": "two words"},
+                {"name": "raw", "value": "@not-a-file"},
+            ])
+        );
+        // The form writes its own Content-Type: the one of the command is not kept.
+        assert_eq!(read["http"].get("headers"), None);
+        assert_eq!(read["http"].get("body_text"), None);
+        let reasons: Vec<&str> = read["left_out"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(reasons, ["-F name=@file", "-F"]);
+
+        // A part that looks like a credential is left out; the others are kept.
+        let read = import(
+            "curl https://api.example.com/upload -F api_key=form-key-778899 -F title=Report",
+        )
+        .unwrap();
+        nothing_secret(&read);
+        assert_eq!(
+            read["http"]["body_multipart"],
+            json!([{"name": "title", "value": "Report"}])
+        );
+        assert_eq!(
+            read["left_out"][0]["reason"],
+            "it holds what looks like a credential"
+        );
+
+        // With data in the command too, the data is the body.
+        let read = import("curl https://api.example.com/x -d a=1 -F b=2").unwrap();
+        assert_eq!(read["http"]["body_text"], "a=1");
+        assert_eq!(read["http"].get("body_multipart"), None);
+        assert_eq!(read["left_out"][0]["kind"], "form");
+
+        let many: String = (0..17).map(|n| format!(" -F f{n}=v")).collect();
+        let Err(Error::Invalid(message)) = import(&format!("curl https://api.example.com/x{many}"))
+        else {
+            panic!("17 parts were imported");
+        };
+        assert!(message.contains("16 parts"), "{message}");
     }
 
     #[test]
