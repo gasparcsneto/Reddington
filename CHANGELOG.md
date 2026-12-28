@@ -1011,3 +1011,4 @@ A partial replay with a known failed node now checks the original run input, sch
 - Profile sign-in restores the existing goals, Kanban, routines and local-agent panels in a private, scrollable view instead of the hidden node editor. Canvas keyboard shortcuts and the workflow header/rail are inactive in that view. Studio owner/editor/viewer layout and server authorization remain unchanged.
 
 - Phase 187-R: restore authenticated owner-only legacy skill administration, effect approval and pinned MCP fixture panels through the existing Explorer tabs. Lower Studio roles no longer initialize owner-only legacy endpoints during login. No new permission, schema or dependency.
+- Phase 188-R: existing date expression functions accept exact input-field format, calendar amount, unit and time-zone arguments, using their existing bounds and type checks. No new function, schema, route or dependency.
