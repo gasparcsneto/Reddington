@@ -1066,12 +1066,20 @@ fn redact_header_value(value: Value) -> Value {
     match value {
         Value::Object(map) => {
             let mut next = Map::new();
+            let mut removed = false;
             for (key, item) in map {
+                if contains_secret_material(&key) {
+                    removed = true;
+                    continue;
+                }
                 if key.to_ascii_lowercase().contains("authorization") {
                     next.insert(key, json!("[redacted]"));
                 } else {
                     next.insert(key, crate::workflow_nodes::redact_value(&item));
                 }
+            }
+            if removed {
+                crate::workflow_nodes::mark_redacted_keys(&mut next);
             }
             Value::Object(next)
         }
