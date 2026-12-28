@@ -932,3 +932,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 165-R: duplicate a selected bounded Set/Wait chain on a separate branch from its original predecessor, with fresh IDs, no pins, unchanged clipboards, and one undo. No schema or database change.
 
 - Phase 166-R: Shift+mouse-drag on blank canvas selects node centers within a viewport-clipped rectangle, with cancellation and unchanged pan/zoom/group actions. Selection stays out of the workflow document. No schema or database change.
+
+- Phase 167-R: refuse long credential-shaped `sk-` provider-key literals in any new workflow-revision string or object key, including nested Set fields and direct model prompts. Keep the existing expression fence, allow short examples and ordinary authorization documentation, and do not change raw run admission or historical revisions. No dependency, schema or database change.
