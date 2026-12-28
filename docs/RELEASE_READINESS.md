@@ -1075,3 +1075,5 @@ Phase 156-R: graph agent and compare runtime templates use only their executing 
 Phase 157-R: actual data-table claims render record templates and filters using the executing run rather than historical node outputs. Editor test routes preserve their previous behavior; existing table rows are unchanged.
 
 Phase 158-R: claimed direct LLM nodes render configured prompts in the executing run only. Prompt-path and multimodal text stays literal instead of being interpolated as instructions. No rewrite of existing documents.
+
+Phase 159-R: implicit knowledge ingest content is data, not a template. Explicit configuration continues to render once; existing documents are unchanged. Plan-mode previews use the same distinction.
