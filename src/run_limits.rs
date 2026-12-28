@@ -391,6 +391,57 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
             [],
         )?;
     }
+    // What each workspace spent in each calendar month (UTC), by when the
+    // spend was written and not by when its run began: a run that began last
+    // month and calls a model this month spends this month's allowance. A
+    // store from before the table is given, once, what it already holds, by
+    // the time each spend was last written.
+    let had_months: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_month_spend')",
+        [],
+        |row| row.get(0),
+    )?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workspace_month_spend (
+            workspace_id TEXT NOT NULL,
+            month_start_ms INTEGER NOT NULL,
+            cost_usd REAL NOT NULL CHECK(cost_usd >= 0),
+            updated_ms INTEGER NOT NULL,
+            PRIMARY KEY (workspace_id, month_start_ms)
+        ) STRICT;",
+    )?;
+    if !had_months {
+        let held: Vec<(String, i64, f64)> = {
+            let mut statement = tx.prepare(
+                "SELECT COALESCE(workspace_id, 'default'), updated_ms, cost_usd
+                 FROM run_model_spend WHERE cost_usd > 0",
+            )?;
+            let rows =
+                statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (workspace, written_ms, cost) in held {
+            add_to_month(tx, &workspace, written_ms, cost)?;
+        }
+    }
+    Ok(())
+}
+
+/// Adds `cost` to what `workspace` spent in the month `at_ms` is in.
+fn add_to_month(tx: &Transaction<'_>, workspace: &str, at_ms: i64, cost: f64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO workspace_month_spend(workspace_id,month_start_ms,cost_usd,updated_ms)
+         VALUES(?1,?2,?3,?4)
+         ON CONFLICT(workspace_id,month_start_ms) DO UPDATE SET
+            cost_usd=workspace_month_spend.cost_usd+excluded.cost_usd,
+            updated_ms=excluded.updated_ms",
+        params![
+            workspace,
+            crate::datetime::month_start_ms(at_ms),
+            cost,
+            at_ms
+        ],
+    )?;
     Ok(())
 }
 
@@ -505,6 +556,15 @@ pub(crate) fn record(tx: &Transaction<'_>, spend: &StepSpend, now: i64) -> Resul
     if spend.calls == 0 {
         return Ok(());
     }
+    let key = params![spend.run_id, spend.node_id, spend.epoch];
+    let before: f64 = tx
+        .query_row(
+            "SELECT cost_usd FROM run_model_spend WHERE run_id=?1 AND node_id=?2 AND epoch=?3",
+            key,
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0.0);
     tx.execute(
         // The workspace is the one the run's workflow is in when the step's
         // spend is first written, and is not rewritten after that.
@@ -528,6 +588,19 @@ pub(crate) fn record(tx: &Transaction<'_>, spend: &StepSpend, now: i64) -> Resul
             now
         ],
     )?;
+    // The month is charged what this write added, at the time of this write
+    // and to the workspace kept with the spend: an attempt written again
+    // later moves nothing it had already charged to an earlier month. A
+    // write that would lower an attempt's spend gives nothing back.
+    let added = spend.cost_usd - before;
+    if added > 0.0 {
+        let workspace: Option<String> = tx.query_row(
+            "SELECT workspace_id FROM run_model_spend WHERE run_id=?1 AND node_id=?2 AND epoch=?3",
+            key,
+            |row| row.get(0),
+        )?;
+        add_to_month(tx, workspace.as_deref().unwrap_or("default"), now, added)?;
+    }
     Ok(())
 }
 

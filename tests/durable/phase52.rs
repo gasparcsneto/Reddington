@@ -778,3 +778,145 @@ fn a_workspace_at_its_monthly_limit_is_handed_no_model_step() {
     assert_eq!((model.run_id, model.node.id.as_str()), (free, "first"));
     assert_eq!(model.budget.month_left_usd, None);
 }
+
+/// Phase 162, after review. A run that began in January, waited for a person
+/// over the end of the month and went on in February spends February's
+/// limit: the month is charged when a spend is written, not when its run
+/// began. The clock is the one the test passes; no provider is called.
+#[test]
+fn a_run_that_waited_over_the_end_of_the_month_spends_the_new_months_limit() {
+    use reddington::workflow_human_input::{HumanTaskQuery, HumanTaskResponse};
+    const HOUR: i64 = 3_600_000;
+    // 2027-02-01T00:00:00Z.
+    const FEBRUARY: i64 = 1_801_440_000_000;
+    assert_eq!(
+        reddington::datetime::month_start_ms(FEBRUARY + HOUR),
+        FEBRUARY
+    );
+    let january = reddington::datetime::month_start_ms(FEBRUARY - HOUR);
+    assert!(january < FEBRUARY);
+
+    let path = Database::new();
+    let mut store = path.open();
+    provider(&mut store);
+    publish(
+        &mut store,
+        json!({
+            "schema_version": 26, "id": "capped", "name": "Capped",
+            "nodes": [
+                {"id": "start", "kind": "manual"}, llm("first"),
+                {"id": "ask", "kind": "human_input", "human_input": {
+                    "title": "Go on?", "instructions": "Answer to go on.",
+                    "require_decision": true, "on_reject": "cancel",
+                    "fields": [{"key": "notes", "label": "Notes", "field_type": "text", "required": false}]
+                }},
+                llm("second"), llm("third")
+            ],
+            "edges": [edge("start", "first"), edge("first", "ask"), edge("ask", "second"), edge("second", "third")],
+            "limits": {"max_steps": 50}
+        }),
+    );
+    month_limit(&mut store, 0.4, true);
+    let month = |at: i64| -> f64 {
+        raw(&path)
+            .query_row(
+                "SELECT COALESCE(SUM(cost_usd),0.0) FROM workspace_month_spend
+                 WHERE workspace_id='default' AND month_start_ms=?1",
+                [at],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let near = |found: f64, expected: f64| (found - expected).abs() < 1e-9;
+
+    // 31 January, 23:00: the run begins and its first model step spends $0.25 of the $0.40.
+    let eve = FEBRUARY - HOUR;
+    let run = start(&mut store, "capped", eve);
+    let trigger = store.claim("w", eve + 1).unwrap().unwrap();
+    store.finish(&trigger, &trigger.input, eve + 1).unwrap();
+    let first = store.claim("w", eve + 2).unwrap().unwrap();
+    assert_eq!(first.node.id, "first");
+    assert_eq!(first.budget.month_left_usd, Some(0.4));
+    store.set_step_spend(Some(spend(&first, 30, 30, None)));
+    store.finish(&first, &first.input, eve + 3).unwrap();
+    store.set_step_spend(None);
+    assert!(near(month(january), 0.25) && month(FEBRUARY) == 0.0);
+
+    // It waits for a person (the step is handed out, and held open instead of ended), and is
+    // answered on 1 February.
+    let ask = store.claim("w", eve + 4).unwrap().unwrap();
+    assert_eq!(ask.node.id, "ask");
+    store.finish(&ask, &ask.input, eve + 5).unwrap();
+    assert!(store.claim("w", eve + 6).unwrap().is_none());
+    assert_eq!(
+        ExecutionQueue::run(&store, run).unwrap().state,
+        "waiting_human"
+    );
+    let morning = FEBRUARY + HOUR;
+    let tasks = store
+        .list_human_tasks(&HumanTaskQuery {
+            workspace_id: None,
+            status: None,
+            run_id: Some(run),
+            limit: None,
+        })
+        .unwrap();
+    assert_eq!(tasks.len(), 1);
+    store
+        .respond_human_task(
+            &tasks[0].id,
+            HumanTaskResponse {
+                decision: "approve".into(),
+                values: serde_json::Map::new(),
+                comment: None,
+            },
+            morning,
+        )
+        .unwrap();
+
+    // The new month has spent nothing, whatever January spent: the step is handed out with all of it.
+    let second = store.claim("w", morning + 1).unwrap().unwrap();
+    assert_eq!((second.run_id, second.node.id.as_str()), (run, "second"));
+    assert_eq!(second.budget.month_left_usd, Some(0.4));
+    store.set_step_spend(Some(spend(&second, 30, 30, None)));
+    store.finish(&second, &second.input, morning + 2).unwrap();
+    store.set_step_spend(None);
+    // What the January run spends now is February's: $0.25 of it, and January's stays as it was.
+    assert!(near(month(FEBRUARY), 0.25) && near(month(january), 0.25));
+    let third = store.claim("w", morning + 3).unwrap().unwrap();
+    assert_eq!(third.node.id, "third");
+    assert!(
+        third
+            .budget
+            .month_left_usd
+            .is_some_and(|left| near(left, 0.15))
+    );
+    store.set_step_spend(Some(spend(&third, 30, 30, None)));
+    store.finish(&third, &third.input, morning + 4).unwrap();
+    store.set_step_spend(None);
+    assert_eq!(ExecutionQueue::run(&store, run).unwrap().state, "succeeded");
+    assert!(near(month(FEBRUARY), 0.5) && near(month(january), 0.25));
+
+    // February's limit was spent by the run that began in January: a run begun in February gets no model step.
+    let next = start(&mut store, "capped", morning + 5);
+    let trigger = store.claim("w", morning + 6).unwrap().unwrap();
+    assert_eq!((trigger.run_id, trigger.node.id.as_str()), (next, "start"));
+    store.finish(&trigger, &trigger.input, morning + 6).unwrap();
+    assert!(store.claim("w", morning + 7).unwrap().is_none());
+    let view = ExecutionQueue::run(&store, next).unwrap();
+    assert_eq!(view.state, "dead_letter");
+    assert_eq!(
+        step(&view, "first").failure.as_deref(),
+        Some("run_limit_month_budget")
+    );
+    assert_eq!(step(&view, "first").attempt, 0, "the step never ran");
+
+    // March begins with the whole limit again.
+    let march = reddington::datetime::month_start_ms(FEBRUARY + 30 * 24 * HOUR) + HOUR;
+    let later = start(&mut store, "capped", march);
+    let trigger = store.claim("w", march + 1).unwrap().unwrap();
+    store.finish(&trigger, &trigger.input, march + 1).unwrap();
+    let model = store.claim("w", march + 2).unwrap().unwrap();
+    assert_eq!((model.run_id, model.node.id.as_str()), (later, "first"));
+    assert_eq!(model.budget.month_left_usd, Some(0.4));
+}

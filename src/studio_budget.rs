@@ -150,21 +150,20 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// What the model calls of runs started since `month_start` were metered at
-/// for the workspace (`run_model_spend`: every call that reached a provider,
-/// retries and sub-steps included). A spend belongs to the workspace written
-/// with it, wherever its workflow is now; one written before that was kept
-/// (and not yet placed by an opening of the store) follows its workflow.
+/// What the workspace's model calls were metered at in the calendar month
+/// (UTC) that begins at `month_start` (`workspace_month_spend`: every call
+/// that reached a provider, retries and sub-steps included). A spend is
+/// counted in the month it was written in, whenever its run began, and for
+/// the workspace written with it, wherever its workflow is now.
 pub(crate) fn month_metered_cost(
     connection: &rusqlite::Connection,
     workspace_id: &str,
     month_start: i64,
 ) -> Result<f64> {
+    // By the month each spend was written in, whenever its run began.
     Ok(connection.query_row(
-        "SELECT COALESCE(SUM(s.cost_usd), 0.0) FROM run_model_spend s
-         JOIN runs r ON r.id = s.run_id
-         LEFT JOIN workflows w ON w.id = r.workflow_id
-         WHERE COALESCE(s.workspace_id, w.workspace_id, 'default') = ?1 AND r.created_ms >= ?2",
+        "SELECT COALESCE(SUM(cost_usd), 0.0) FROM workspace_month_spend
+         WHERE workspace_id = ?1 AND month_start_ms = ?2",
         params![workspace_id, month_start],
         |row| row.get(0),
     )?)
@@ -531,7 +530,7 @@ impl SqliteStore {
             }
         }
         let local_zero_cost_runs = local_runs.difference(&paid_runs).count() as u64;
-        let month_metered_cost_usd = if table_exists_conn(self, "run_model_spend")? {
+        let month_metered_cost_usd = if table_exists_conn(self, "workspace_month_spend")? {
             month_metered_cost(&self.connection, &workspace_id, month_start)?
         } else {
             0.0
@@ -739,7 +738,7 @@ mod month_tests {
 
         spent(&mut store, NOW - DAY, 0.4);
         assert!(near(left(&mut store, NOW), 0.6));
-        // A run started in the last millisecond of the month before does not count; the first of this one does.
+        // A spend written in the last millisecond of the month before does not count; the first of this one does.
         let month_start = crate::datetime::month_start_ms(NOW);
         spent(&mut store, month_start - 1, 5.0);
         assert!(near(left(&mut store, NOW), 0.6));
@@ -861,10 +860,13 @@ mod month_tests {
         publish(&mut store);
         ops(&mut store);
         spent(&mut store, NOW - DAY, 0.9);
-        // A store from before the column.
+        // A store from before the column and before the months were kept.
         store
             .connection
-            .execute_batch("ALTER TABLE run_model_spend DROP COLUMN workspace_id;")
+            .execute_batch(
+                "ALTER TABLE run_model_spend DROP COLUMN workspace_id;
+                 DROP TABLE workspace_month_spend;",
+            )
             .unwrap();
         drop(store);
         let mut store = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
@@ -876,34 +878,91 @@ mod month_tests {
             })
             .unwrap();
         assert_eq!(placed.as_deref(), Some("default"));
+        // And the month it was written in is charged with it, once.
+        assert!(close(of(&store, "default"), 0.9));
         // From then on it stays there.
         store.assign_workflow_workspace("keeper", "ops").unwrap();
         assert!(close(of(&store, "default"), 0.9));
         assert_eq!(of(&store, "ops"), 0.0);
-
-        // A row another process wrote without a workspace is still counted, with its workflow,
-        // until an opening places it.
+        // What is spent after the move is the new workspace's.
         spent(&mut store, NOW - 1, 0.4);
-        store
-            .connection
-            .execute(
-                "UPDATE run_model_spend SET workspace_id=NULL WHERE cost_usd < 0.5",
-                [],
-            )
-            .unwrap();
         assert!(close(of(&store, "ops"), 0.4));
-        drop(store);
-        let store = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
-        store
-            .assign_workflow_workspace("keeper", "default")
-            .unwrap();
-        assert!(close(of(&store, "ops"), 0.4));
-        assert!(close(of(&store, "default"), 0.9));
-        // Opening again moves nothing.
-        drop(store);
-        let store = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
-        assert!(close(of(&store, "ops"), 0.4));
-        assert!(close(of(&store, "default"), 0.9));
+        // Opening again moves nothing and charges nothing twice.
+        for _ in 0..2 {
+            drop(store);
+            store = SqliteStore::open(home.0.join("ledger.sqlite")).unwrap();
+            assert!(close(of(&store, "ops"), 0.4));
+            assert!(close(of(&store, "default"), 0.9));
+        }
+    }
+
+    /// Writes what an attempt of a step of `run` has spent so far.
+    fn charge(store: &mut SqliteStore, run: i64, node: &str, cost: f64, at: i64) {
+        let tx = store.write().unwrap();
+        record(
+            &tx,
+            &StepSpend {
+                run_id: run,
+                node_id: node.into(),
+                epoch: 1,
+                calls: 1,
+                prompt_tokens: 10,
+                completion_tokens: 10,
+                cost_usd: cost,
+                refused: None,
+            },
+            at,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    fn in_month(store: &SqliteStore, at: i64) -> f64 {
+        month_metered_cost(
+            &store.connection,
+            "default",
+            crate::datetime::month_start_ms(at),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_spend_is_counted_in_the_month_it_was_written_in_whenever_its_run_began() {
+        let (_home, mut store) = store("month-crossing");
+        publish(&mut store);
+        // 2027-02-01T00:00:00Z, and an hour either side of it.
+        let february = crate::datetime::month_start_ms(NOW + 20 * DAY);
+        assert_eq!(february, 1_801_440_000_000);
+        const HOUR: i64 = 3_600_000;
+        let (eve, morning) = (february - HOUR, february + HOUR);
+
+        // A run begun on 15 January spends $3 that day.
+        let run = spent(&mut store, NOW, 3.0);
+        assert!(close(in_month(&store, NOW), 3.0));
+        // It is still going on 31 January, and on 1 February another of its steps spends $4.
+        charge(&mut store, run, "late", 4.0, morning);
+        assert!(close(in_month(&store, eve), 3.0), "January keeps its own");
+        assert!(close(in_month(&store, morning), 4.0), "February is charged");
+
+        // An attempt written on the eve with $2 and written again in February with $5 so far:
+        // February is charged the $3 added, and the $2 stay in January.
+        charge(&mut store, run, "slow", 2.0, eve);
+        assert!(close(in_month(&store, eve), 5.0));
+        charge(&mut store, run, "slow", 5.0, morning);
+        assert!(close(in_month(&store, eve), 5.0));
+        assert!(close(in_month(&store, morning), 7.0));
+        // The same figure written again adds nothing; a lower one gives nothing back.
+        charge(&mut store, run, "slow", 5.0, morning + 1);
+        charge(&mut store, run, "slow", 1.0, morning + 2);
+        assert!(close(in_month(&store, morning), 7.0));
+        assert!(close(in_month(&store, eve), 5.0));
+
+        // The enforced limit is held against each month's own spend.
+        budget(&mut store, 10.0, true);
+        assert!(near(left(&mut store, eve), 5.0));
+        assert!(near(left(&mut store, morning), 3.0));
+        // A month nothing was written in has all of it left.
+        assert!(near(left(&mut store, morning + 40 * DAY), 10.0));
     }
 
     #[test]

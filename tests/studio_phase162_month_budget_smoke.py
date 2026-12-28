@@ -2,8 +2,11 @@
 
 A real server and a stand-in model. The stand-in is local, so its calls
 cost nothing; what the month has spent is written into the spend ledger
-directly (a provider that charges must be reached over https, which no
-stand-in here can be). Everything else is the product's own path: the
+directly, as the product writes it: the step's spend, and the same sum
+added to the month it was written in (a provider that charges must be
+reached over https, which no stand-in here can be). The product's own
+writing of both, over the end of a month, is in the Rust tests.
+Everything else is the product's own path: the
 budget is set through the API, runs are started through the API, and the
 steps are handed out, or not, by the queue.
 """
@@ -12,6 +15,7 @@ import sqlite3
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -44,6 +48,24 @@ def costs(base, workspace="default"):
 def ledger(database, statement, *values):
     with sqlite3.connect(database, timeout=20) as connection:
         return connection.execute(statement, values).fetchall()
+
+
+def month_start(at_ms):
+    day = datetime.fromtimestamp(at_ms / 1000, tz=timezone.utc)
+    return int(datetime(day.year, day.month, 1, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def spend(database, run_id, usd, workspace="default", node="seeded"):
+    """A step of `run_id` whose model calls cost `usd`, written now."""
+    now = int(time.time() * 1000)
+    with sqlite3.connect(database, timeout=20) as connection:
+        connection.execute(
+            "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms,workspace_id)"
+            " VALUES(?,?,?,?,?,?,?,?,?)", (run_id, node, 99, 1, 10, 10, usd, now, workspace))
+        connection.execute(
+            "INSERT INTO workspace_month_spend(workspace_id,month_start_ms,cost_usd,updated_ms) VALUES(?,?,?,?)"
+            " ON CONFLICT(workspace_id,month_start_ms) DO UPDATE SET cost_usd=cost_usd+excluded.cost_usd, updated_ms=excluded.updated_ms",
+            (workspace, month_start(now), usd, now))
 
 
 def refused(base, workflow_id, node="ask"):
@@ -82,8 +104,9 @@ def main():
                 check(saved["enforce"] is False and saved["monthly_limit_usd"] == 1, saved)
                 first = allowed(base, "m-ask")
                 # The month has spent its limit (written into the ledger: see the top of this file).
-                ledger(database, "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms)"
-                                 " VALUES(?,?,?,?,?,?,?,?)", first["id"], "seeded", 99, 1, 10, 10, 1.0, int(time.time() * 1000))
+                # Until here only the local stand-in was called: no month was charged anything.
+                check(ledger(database, "SELECT COALESCE(SUM(cost_usd),0), COUNT(*) FROM workspace_month_spend") == [(0, 0)])
+                spend(database, first["id"], 1.0)
                 seen = costs(base)
                 check(seen["budget"]["enforce"] is False and seen["budget_blocked"] is False
                       and abs(seen["month_metered_cost_usd"] - 1.0) < 1e-9, seen)
@@ -143,10 +166,18 @@ def main():
                 allowed(base, "m-ask")
                 check(costs(base)["budget_blocked"] is False)
 
-                # What a run of last month spent is not held against this month.
+                # A month is the one a spend was written in, whenever its run began. A run that began
+                # last month and spent this month is held against this month.
                 budget(base, monthly_limit_usd=1, warn_at_pct=80, enforce=True)
                 refused(base, "m-ask")
                 ledger(database, "UPDATE runs SET created_ms = created_ms - ? WHERE id = ?", 40 * 86_400_000, first["id"])
+                seen = costs(base)
+                check(abs(seen["month_metered_cost_usd"] - 1.0) < 1e-9 and seen["budget_blocked"] is True, seen)
+                refused(base, "m-ask")
+                # What was spent last month is not: the same sum written in the month before holds nothing now.
+                this_month = month_start(int(time.time() * 1000))
+                ledger(database, "UPDATE workspace_month_spend SET month_start_ms=? WHERE workspace_id='default' AND month_start_ms=?",
+                       month_start(this_month - 1), this_month)
                 check(costs(base)["month_metered_cost_usd"] == 0 and costs(base)["budget_blocked"] is False, costs(base))
                 allowed(base, "m-ask")
 
@@ -160,8 +191,7 @@ def main():
                                          " (SELECT id FROM runs WHERE workflow_id='o-ask')")
                 check(spent == [("ops",)], spent)
                 last = allowed(base, "m-ask")
-                ledger(database, "INSERT INTO run_model_spend(run_id,node_id,epoch,calls,prompt_tokens,completion_tokens,cost_usd,updated_ms,workspace_id)"
-                                 " VALUES(?,?,?,?,?,?,?,?,?)", last["id"], "seeded", 99, 1, 10, 10, 1.5, int(time.time() * 1000), "default")
+                spend(database, last["id"], 1.5)
                 refused(base, "m-mixed")
                 ledger(database, "UPDATE workflows SET workspace_id='ops' WHERE id='m-ask'")
                 # The workspace it left is as spent as before, and still stops its other workflows.
