@@ -124,7 +124,7 @@ def main():
                 assert users == ["please USE-TOOL", "allowed queued"], users
                 with sqlite3.connect(database) as connection:
                     assert connection.execute("SELECT COUNT(*) FROM chat_harness_queue_drafts").fetchone()[0] == 0
-                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 72
+                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 73
                     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
                 api(base, owner, other, method="DELETE", status=204)
                 with sqlite3.connect(database) as connection:
