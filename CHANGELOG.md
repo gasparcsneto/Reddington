@@ -1038,3 +1038,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 200-R: changing between Canvas, Split and Chat dismisses the primary rail overlay and synchronizes its pressed state, without clearing chat drafts, editing forms or separately opened managers. No route, schema or dependency.
 
 - Phase 201-R: bound the workspace and workflow breadcrumb to its header column, with compact caption behavior and a shrinkable revision label. The actual names and existing actions are unchanged. No schema, route or dependency change.
+
+- Phase 202-R: the published chat runner holds selected files in browser memory until send, and token-protected chat publications accept bounded multipart text attachments in their workflow workspace. The generic administrative upload is not exposed. Existing held-file receipts and memory admission protect failed calls; plain JSON invocation stays compatible. No schema or dependency change.

@@ -40,7 +40,12 @@ class PhaseTwentyFiveContractTests(unittest.TestCase):
         self.assertIn("vision_payload", media)
         runner = (ROOT / "web" / "app-runner.js").read_text()
         self.assertIn("attachments", runner)
-        self.assertIn("/api/files/upload", runner)
+        # Published chat brings files with the invocation; it no longer uses
+        # the administrative vault endpoint or sends caller-owned IDs.
+        self.assertIn("/with-files", runner)
+        self.assertIn("new FormData()", runner)
+        self.assertNotIn("/api/files/upload", runner)
+        self.assertIn('"/api/run/{slug}/with-files"', (ROOT / "src" / "published_apps_api.rs").read_text())
 
     def test_guide_documents_media_files_and_attachments(self):
         guide = (ROOT / "docs" / "CONSOLIDATION_STUDIO_GUIDE.md").read_text()
