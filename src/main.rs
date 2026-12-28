@@ -70,6 +70,7 @@ mod workflow_schedule_api;
 mod workflow_schedule_supervisor;
 mod workflow_tests_api;
 mod workflow_versions_api;
+mod workflow_wait_api;
 mod workflow_web_extract_api;
 mod workflow_webhook_http;
 mod workspace_api;
@@ -1719,6 +1720,7 @@ fn app(
         .merge(openapi_api::routes())
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
+        .merge(workflow_wait_api::routes())
         .merge(workflow_code_api::routes())
         .merge(workflow_guardrail_api::routes())
         .merge(workflow_media_api::routes())

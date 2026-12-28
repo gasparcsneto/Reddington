@@ -634,7 +634,7 @@ const mcpPreview = { fixture: null, arguments: null, receipt: null, deadline: 0,
 const workflowMcp = { capability: null, run: null, review: null, receipt: null, busy: false, expiry: 0, timer: null }
 const terminal = new Set(['succeeded', 'dead_letter', 'cancelled'])
 const graphEvents = new Set(['step.branch_selected', 'step.skipped', 'step.join_ready', 'step.batch_checkpoint'])
-const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed'])
+const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed', 'step.wait_resumed'])
 const maxWaitMs = 86_400_000
 const maxBatchSize = 64
 const exactNumbers = typeof JSON.rawJSON === 'function' && JSON.parse('1.0', (_, value, context) => context?.source) === '1.0'
@@ -3381,6 +3381,26 @@ function renderWaits(steps) {
     const time = document.createElement('time')
     displayUtcTime(time, step.wake_ms, true)
     item.append(`${step.node_id} · Eligible at `, time)
+    // A wait that is waiting can be ended now: the run carries on from it.
+    const run = state.runView?.id
+    if (run) {
+      const offer = document.createElement('button')
+      offer.type = 'button'
+      offer.dataset.waitNode = step.node_id
+      offer.textContent = 'Resume now'
+      offer.title = 'End this wait now and carry on with the run'
+      offer.onclick = action(async () => {
+        offer.disabled = true
+        try {
+          const view = await request(`/api/runs/${run}/waits/${encodeURIComponent(step.node_id)}/resume`, {})
+          message(`Wait ${step.node_id} ended.`)
+          if (state.runView?.id === run) drawRun(view)
+        } finally {
+          offer.disabled = false
+        }
+      })
+      item.append(' ', offer)
+    }
     list.append(item)
   }
 }
