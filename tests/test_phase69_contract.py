@@ -52,7 +52,12 @@ class Phase69ContractTests(unittest.TestCase):
     def test_a_rollback_does_not_switch_a_skill_on(self):
         memory = read("src/agent_memory.rs")
         rollback = memory[memory.index("pub fn rollback_skill("):memory.index("pub fn agent_skill_save(")]
-        self.assertIn("let enabled = self.studio_skill(skill_id)?.enabled;", rollback)
+        self.assertIn("let tx = self.write()?;", rollback)
+        self.assertIn("skill_version_on(&tx, skill_id, version)", rollback)
+        self.assertIn("crate::skill_registry::update_skill_on(", rollback)
+        self.assertRegex(rollback, r"enabled: false,\s*\},\s*true,")
+        self.assertIn("enabled=CASE WHEN ?10 THEN enabled ELSE ?8 END", read("src/skill_registry.rs"))
+        self.assertLess(rollback.index("insert_skill_version(&tx"), rollback.index("tx.commit()?;"))
         self.assertNotIn("enabled: snapshot.enabled,", rollback)
         self.assertIn('"DELETE FROM studio_skill_versions WHERE skill_id=?1"', read("src/skill_registry.rs"))
 
