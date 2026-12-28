@@ -216,6 +216,13 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
                 "waiting_for_a_run": store.held_file_count()?,
                 "webhook_calls_in_memory": crate::webhook_files::Room::held(),
             });
+            // Emails written to a mail server with no verdict known: being
+            // sent now, and those that ended that way and were not sent again.
+            let (in_flight, unconfirmed) = store.unconfirmed_email_deliveries()?;
+            protection["email_deliveries"] = serde_json::json!({
+                "in_flight": in_flight,
+                "unconfirmed": unconfirmed,
+            });
             protection
         },
         env: env_status(),

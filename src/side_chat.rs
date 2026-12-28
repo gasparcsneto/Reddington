@@ -285,8 +285,7 @@ impl SqliteStore {
         }
         let id = new_id(self, "side")?;
         let workspace_id = if let Some(workflow_id) = &draft.workflow_id {
-            self.workflow_workspace_id(workflow_id)
-                .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.into())
+            self.workspace_for_workflow(workflow_id)?
         } else {
             crate::studio_workspaces::DEFAULT_WORKSPACE.into()
         };

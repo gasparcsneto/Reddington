@@ -160,6 +160,31 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A workflow's steps read its own workspace, or none (Phase 159)
+- Variables, credential profiles, files, data tables, the cache, knowledge, notifications, agent memory, the dead-letter queue and the audit trail belong to a workspace, and a step finds its workspace through its workflow. Where that lookup failed, the `default` workspace stood in: eighteen places said `unwrap_or_else(|_| DEFAULT_WORKSPACE…)`. None does now.
+- One lookup decides, `workspace_for_workflow`. A workflow that was never saved (no row, no revision: a draft previewed in the editor) is in the default workspace, as before. A workflow that has revisions is in the workspace its row names, and when that row cannot be read the error is returned.
+- Shown before it was changed: with a workflow in another workspace and its row removed from outside while its run waited, the next step filled `{{vars.…}}` from the default workspace's variable. Now the step is not run: it is retried as a step that could not be settled and the run ends in the dead-letter queue (`lease_attempt_limit`), with nothing of the default workspace in it.
+- A model step used to read the files its input names from every workspace when its run's workspace could not be read ("no workspace" meant "any"). It now reads none.
+- The expression preview of a draft uses the variables of the workspace it is previewed in; it used those of the default workspace whichever workspace was asked for. A saved workflow is previewed with its own workspace's variables.
+- Three callers that turned a failed variable lookup into "no variables" (an MCP tool step, the cache and data-table previews) now return the error.
+- Nothing in the product removes a workflow's row, so no workflow that worked before behaves differently. No schema or SQLite change, no new dependency.
+
+### Email from a notify node (Phase 158)
+- A notify node has a sixth channel, `email`: one plain-text message through an SMTP server. The title is the subject and the message is the text; `email_from` is the sender and `email_to` up to ten addresses separated by commas, which may hold `{{...}}`.
+- The server and the account come from one environment variable, named in `smtp_url_env`, that holds `smtps://user:password@host` (TLS from the first byte, port 465) or `smtp://user:password@host` (STARTTLS, port 587). Only the variable's name is stored. The value is read by the helper process that sends the message; it is not in a run, a notification, an answer or the database.
+- TLS is not optional by accident: on `smtp://`, a server that offers no STARTTLS gets neither the account nor the message. A relay that takes plain connections is named with `?tls=none` at the end of the URL, by whoever sets the variable. A certificate that does not verify fails the step; `SSL_CERT_FILE` and `SSL_CERT_DIR` of the server's environment are passed to the helper, for a mail server behind a private authority.
+- One refused address and nobody gets the message. The addresses are checked after `{{...}}` were filled in: plain `name@domain`, no display names, at most ten.
+- What a run's input puts into the title cannot add a header or an address: the subject is one line.
+- A dry run (the default) and the editor's **Test / Preview Payload** show sender, addresses, subject and text and send nothing. In plan mode the node is a dry run, as on the other channels.
+- A message that could not be handed over is in the notifications as failed, with a reason in fixed words (`the mail server refused a recipient, so nothing was sent (SMTP 550)`). What the server said is not repeated.
+- Refused, sent, or not known. From the moment the text of a message is written to the mail server until its answer is read, the server may have taken it. A connection that is lost or goes quiet then, a helper that does not answer in time, and a server that stops with a message on its way are no longer failures like the others: the step stops with `the message was written to the mail server and no verdict came back: it may have been delivered and is not sent again`, and no retry of the node sends it again. A refusal the server did give (before or after the text) delivered nothing, and the node's retries apply to it as before.
+- Each live email step keeps a receipt in SQLite (`notify_email_receipts`: `started`, `sent`, `refused`, `unknown`), written under the step's lease before the message leaves. A step that is run again reads it first: `sent` finishes the step without sending, `started` or `unknown` stops it, and only a refusal or no receipt sends. The janitor marks as `unknown` an attempt whose step nobody runs any more (a cancelled run, a worker that stopped).
+- Every attempt of a step gives its message the same `Message-ID` (`<reddington.<run>.<node>.<digest>@<sender's domain>>`), and the reason of an uncertain delivery names it: that is what to look for in the mail server's log. Replaying the run sends a new message with a new id.
+- `GET /api/system/health` → `protection.email_deliveries` counts `in_flight` and `unconfirmed`.
+- SQLite: the notifications table names the channels it takes, so it is made again once, with its rows, when a database from before this change is opened. `user_version` stays 72, and an older binary still reads the database.
+- Not in this change: HTML, attachments, Cc/Bcc/Reply-To, display names, addresses outside ASCII, OAuth2 sign-in to the mail server, the n8n Send Email node in the converter.
+- No workflow schema change, no new dependency: the helper uses Python's own `smtplib`.
+
 ### A schedule that fires once (Phase 157)
 - A schedule can be one time and no other: `at:2027-01-05T09:00:00Z`, with an offset (`at:2027-01-05T09:00-03:00`), or on a zone's clock (`TZ=America/Sao_Paulo at:2027-01-05T09:00`). Without an offset or a zone the time is UTC. It works on a schedule trigger and on a routine.
 - It fires once. Afterwards the trigger stays registered with no next run, and its line reads `once at 2027-01-05T12:00:00Z · no further run`. Saving the workflow again does not arm it again; a new time does.
@@ -194,7 +219,7 @@ What review of the two changes above asked for, before the second was merged.
 - **Only so many bodies with files in memory.** `REDDINGTON_WEBHOOK_FILES_AT_ONCE` (1 to 64, default 4) calls are read at once; one more is answered `429 busy` with `Retry-After: 1`, unread. Only a caller who would be let in takes room.
 - `GET /api/system/health` shows `protection.held_files`: files waiting for a run, and calls with files in memory.
 - The table is made where it is missing and SQLite `user_version` stays 72. No workflow schema change, no new dependency.
-- Not changed: a step whose lease is lost is run again by the queue, as every step is, so its request is sent again; the file of the lost attempt is not kept. Other nodes (variables, credential profiles, cache, data tables, knowledge, media, notify, web extract) still read the `default` workspace when the workflow's cannot be read; that is its own change.
+- Not changed: a step whose lease is lost is run again by the queue, as every step is, so its request is sent again; the file of the lost attempt is not kept. Other nodes (variables, credential profiles, cache, data tables, knowledge, media, notify, web extract) still read the `default` workspace when the workflow's cannot be read; that is its own change (Phase 159, above).
 
 ### A response kept as a file (Phase 155)
 - The HTTP node can keep what it downloads. With `response_file` the response is not read into the step's output (32 KiB of text): it becomes a file of the File Vault, in the workflow's own workspace, and the step hands on `file_id` and `file` (`filename`, `mime_type`, `size_bytes`, `sha256`, `kind`). Up to 10 MiB, the size of a File Vault file.

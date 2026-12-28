@@ -453,6 +453,14 @@ pub(crate) async fn janitor(store: Store) {
             Ok(_) => {}
             Err(_) => ops_guard::count(Counter::JanitorFailures, 1),
         }
+        // Emails whose attempt is no longer being run are marked as of
+        // unknown outcome, and the receipts of runs that are gone are removed.
+        if db(store.clone(), |s| s.tend_email_receipts(now_ms()))
+            .await
+            .is_err()
+        {
+            ops_guard::count(Counter::JanitorFailures, 1);
+        }
         // Sandboxes of runs nobody touched for the idle time: folder, row and user id.
         crate::sandbox_api::sweep_idle(&store).await;
         // Sandboxes of chat threads that are gone, or unused for the harness idle time.

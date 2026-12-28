@@ -21,6 +21,7 @@ const FIELD_IDS = [
   'loop-prompt',
   'notify-title',
   'notify-message',
+  'notify-email-to',
   'cache-key-template',
   'cache-value-template',
   'web-extract-url',

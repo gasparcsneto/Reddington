@@ -723,9 +723,7 @@ impl SqliteStore {
         workflow_id: &str,
         profile_id: &str,
     ) -> Result<CredentialAuthSpec> {
-        let workspace_id = self
-            .workflow_workspace_id(workflow_id)
-            .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(workflow_id)?;
         self.credential_auth_spec(&workspace_id, profile_id)
     }
 }

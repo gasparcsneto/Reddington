@@ -2,7 +2,7 @@
 use crate::model::{Error, Payload, Result, Workflow, valid_id};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::sqlite::SqliteStore;
-use crate::studio_workspaces::{DEFAULT_WORKSPACE, resolve_workspace_id};
+use crate::studio_workspaces::resolve_workspace_id;
 use crate::workflow_pin::is_pinned;
 use crate::workspace_vars::{
     collect_tokens, interpolate, looks_like_secret_key, looks_like_secret_value, token_is_resolved,
@@ -219,9 +219,7 @@ impl SqliteStore {
         }
         let workspace_id = match workspace_id {
             Some(value) => resolve_workspace_id(Some(value))?,
-            None => self
-                .workflow_workspace_id(workflow_id)
-                .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned()),
+            None => self.workspace_for_workflow(workflow_id)?,
         };
         self.require_workspace(&workspace_id)?;
         let run_id = self.latest_run_id_for_workflow(workflow_id)?;
@@ -284,7 +282,17 @@ impl SqliteStore {
             if !valid_id(workflow_id) {
                 return Err(Error::Invalid("invalid workflow id".into()));
             }
-            vars = self.vars_for_workflow(workflow_id).unwrap_or(vars);
+            // A saved workflow is previewed with the variables of its own
+            // workspace; a draft keeps those of the workspace it is
+            // previewed in. A saved workflow whose workspace cannot be read
+            // is previewed with neither.
+            match self.workflow_workspace_id(workflow_id) {
+                Ok(home) => vars = self.variable_map(&home)?,
+                Err(Error::NotFound) => {
+                    self.workspace_for_workflow(workflow_id)?;
+                }
+                Err(error) => return Err(error),
+            }
             let run_id = self.latest_run_id_for_workflow(workflow_id)?;
             if let Some(run_id) = run_id
                 && let Ok(view) = self.run(run_id)

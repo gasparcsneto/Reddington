@@ -912,6 +912,8 @@ fn check_notify_nodes(graph: &Workflow, checks: &mut Vec<PreflightCheck>) {
         {
             let env_name = if binding.channel == crate::workflow_notify::NotifyChannel::Telegram {
                 binding.bot_token_env.as_deref().unwrap_or("bot_token_env")
+            } else if binding.channel == crate::workflow_notify::NotifyChannel::Email {
+                binding.smtp_url_env.as_deref().unwrap_or("smtp_url_env")
             } else {
                 binding
                     .webhook_url_env

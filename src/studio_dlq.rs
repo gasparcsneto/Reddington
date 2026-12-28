@@ -2,7 +2,7 @@
 use crate::model::{Error, Payload, Result, StartRun, valid_id, validate_payload};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::sqlite::{SqliteStore, decode, encode, finish_step};
-use crate::studio_workspaces::{DEFAULT_WORKSPACE, resolve_workspace_id};
+use crate::studio_workspaces::resolve_workspace_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -142,9 +142,7 @@ impl SqliteStore {
         }
         let workflow =
             WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
-        let workspace_id = self
-            .workflow_workspace_id(&view.workflow_id)
-            .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         let failed = view
             .steps
             .iter()

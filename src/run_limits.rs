@@ -495,11 +495,17 @@ impl SqliteStore {
         self.step_spend = spend;
     }
 
-    /// The workspace of the run whose step is in progress, if one is.
-    pub fn step_workspace(&self) -> Option<String> {
+    /// The workspace of the run whose step is in progress: `None` when no
+    /// step is, and an error when one is and its workspace cannot be read.
+    /// The two are not the same: outside a step there is no workspace to
+    /// keep to, and inside one a workspace that could not be read is not
+    /// leave to read every workspace.
+    pub fn step_workspace(&self) -> Option<crate::model::Result<String>> {
         let run_id = self.step_spend.as_ref()?.run_id;
-        let view = crate::ports::ExecutionQueue::run(self, run_id).ok()?;
-        self.workflow_workspace_id(&view.workflow_id).ok()
+        Some(
+            crate::ports::ExecutionQueue::run(self, run_id)
+                .and_then(|view| self.workspace_for_workflow(&view.workflow_id)),
+        )
     }
 
     /// The spend handed over for exactly this attempt, if any.
