@@ -92,6 +92,17 @@ def a_database_that_is_not_there(binary, tmp):
     check(list(folder.iterdir()) == [])
 
 
+def a_report_that_looks_like_it_holds_a_secret_is_not_shown(binary, tmp):
+    """The path of the database is part of the report: one shaped like a secret stops the report whole."""
+    folder = Path(tmp) / ("api_" + "key=" + "held-back")
+    folder.mkdir()
+    database = folder / "studio.sqlite"
+    for flags in ((), ("--json",)):
+        out, err = doctor(binary, database, *flags, code=1)
+        check(out == "" and err == "the report held what looks like a secret and is not shown\n", (flags, out, err))
+    check(list(folder.iterdir()) == [])
+
+
 def the_wrong_way_of_calling_it(binary, tmp):
     database = Path(tmp) / "usage.sqlite"
     for flags in (("--yaml",), ("--json", "--json"), ("json",), ("--json", "more")):
@@ -333,6 +344,7 @@ def main():
     with TemporaryDirectory() as tmp:
         a_database_that_is_not_there(binary, tmp)
         the_wrong_way_of_calling_it(binary, tmp)
+        a_report_that_looks_like_it_holds_a_secret_is_not_shown(binary, tmp)
         database = beside_a_server(binary, tmp)
         settings_that_stop_a_start(binary, tmp, database)
         a_database_of_another_layout(binary, tmp, database)
