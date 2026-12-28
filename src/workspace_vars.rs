@@ -465,7 +465,7 @@ fn value_has_secret_expression(value: &Value) -> bool {
 /// A narrow admission fence for a long, token-shaped provider key.
 /// Short examples, ordinary words and text about authorization are not keys.
 /// This is deliberately not a general-purpose detector for arbitrary input.
-fn has_long_provider_key(text: &str) -> bool {
+pub(crate) fn has_long_provider_key(text: &str) -> bool {
     const MIN_BODY_ALPHANUMERIC: usize = 20;
     let bytes = text.as_bytes();
     text.match_indices("sk-").any(|(at, prefix)| {
