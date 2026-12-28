@@ -159,13 +159,29 @@ class StdioPeer:
         try:
             self.selector.register(self.process.stdout, selectors.EVENT_READ)
             os.set_blocking(self.process.stdout.fileno(), False)
+            os.set_blocking(self.process.stdin.fileno(), False)
         except (OSError, ValueError):
             self.close()
             raise
 
     def send(self, message):
-        self.process.stdin.write(json.dumps(message).encode() + b"\n")
-        self.process.stdin.flush()
+        # A peer need not read its stdin. A blocking BufferedWriter can
+        # outlive our deadline, making the outer Rust timeout kill this
+        # helper before it can clean the peer's process group.
+        pending = memoryview(json.dumps(message).encode() + b"\n")
+        with selectors.DefaultSelector() as writable:
+            writable.register(self.process.stdin, selectors.EVENT_WRITE)
+            while pending:
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0 or not writable.select(remaining):
+                    raise TimeoutError("MCP request timed out")
+                try:
+                    written = os.write(self.process.stdin.fileno(), pending)
+                except BlockingIOError:
+                    continue
+                if written <= 0:
+                    raise McpError("MCP stdio peer did not accept the request")
+                pending = pending[written:]
 
     def read(self):
         while b"\n" not in self.buffer:
