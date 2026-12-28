@@ -969,3 +969,17 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 166-R gate repair: claim a newly approved rental under the store lock, detach accepted admission from the HTTP caller, and re-read the current rental before the janitor recovers a pending creation. Preserve the distinction between a definite refusal and an unconfirmed create. Regression uses the existing simulated GPU provider; no real rental, schema, dependency or budget change.
 
 - Phase 167-R: refuse long credential-shaped `sk-` provider-key literals in any new workflow-revision string or object key, including nested Set fields and direct model prompts. Keep the existing expression fence, allow short examples and ordinary authorization documentation, and do not change raw run admission or historical revisions. No dependency, schema or database change.
+
+- Phase 168-R: individual and group canvas copies retain configuration but discard observed pins. Bound node clipboard configuration to 128 KiB and refuse long provider-key-shaped literals. Normalize accessed legacy single-node clipboard entries before paste; discard an unsafe entry without graph mutation. No schema or database change.
+
+### Phase 169-R — Preserve operator DLQ decisions during replay settlement
+
+Successful replay settlement now conditionally updates only an existing non-dismissed entry. A later operator dismissal (including its timestamp) or deletion remains authoritative, while the successful run itself still returns success. The SQLite update is conditional at write time, including when another process operates on the same database. This is not cancellation, replay deduplication or durable settlement after restart. Unit coverage exercises normal settlement, dismissal and deletion; a real-server smoke gates a replay using a local HTTP stand-in and exercises the concurrent operator actions through the existing APIs. No schema, dependency or migration.
+
+### Phase 170-R — Atomic skill rollback
+
+The shared rollback path used by the operator API and agent tool reads the selected version, updates validated skill content while preserving current activation in SQL, and records and reads the new version inside a single write transaction. A rejected history insert therefore leaves both skill content and history unchanged. Unit and real-server regression coverage inject a failed history write before allowing a successful restore, check the disabled state and verify the exact history snapshot after restart. Other skill create/edit and standalone snapshot paths are not changed by this phase. No schema, dependency or migration.
+
+### Phase 171-R — Atomic recorded skill creates and edits
+
+The Studio create and legacy full PUT APIs, content editor, portable import and agent skill create/update use write-transaction helpers to persist validated content and history together. The standalone snapshot reads its source and resulting record within its write transaction. Agent edits preserve activation at write time; the legacy full PUT still explicitly sets its enabled field and the content-only editor still preserves activation. Low-level unrecorded registry calls remain available to internal callers. Unit coverage injects denied history writes in the agent tool path; a real-server smoke exercises failed create, failed full and content-only edits, successful retries and exact persisted snapshots after restart. No schema, dependency or migration.

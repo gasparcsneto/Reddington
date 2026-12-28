@@ -72,11 +72,13 @@ def each_time_once_and_within_the_jitter(base):
     """With the scheduler off, time is whatever the tick is told."""
     before = now()
     first, revision = register(base, HOURLY, "p179-hourly")
-    slot = next_hour(before)
     due = first["next_run_at"]
-    # The hour may have turned between the two lines above.
-    if due >= slot + HOUR:
-        slot += HOUR
+    # The first of the line's moved times still ahead. In the first minutes of an hour that
+    # can be this hour's own, moved to a moment that has not come yet; otherwise it is the
+    # next hour's (or the one after, if the hour turned between the two lines above).
+    slot = due - due % HOUR
+    ahead = next_hour(before)
+    check(before < due and slot in (ahead - HOUR, ahead, ahead + HOUR), (before, slot, due))
     check(slot <= due <= slot + 10 * MINUTE and due % 1_000 == 0, (slot, due))
     check(first["next_run_preview"] == f"cron 0 * * * *, each time up to 10m later · next {stamp(due)}", first["next_run_preview"])
     # Saved again as it is, and changed without a new line: the moment stands.

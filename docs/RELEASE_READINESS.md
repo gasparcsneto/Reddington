@@ -388,6 +388,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   when it runs. It spreads load; it hides nothing.
 - A trigger whose workflow or node is renamed, and a workflow imported
   under another id, draws other amounts.
+- A line set, or turned on, within its jitter after one of its times
+  may still run for that time: `0 9 * * * jitter:5m` set at 09:02 runs
+  today if today's moved time (say 09:03:20) has not come. This is what
+  lets a save between 09:00 and 09:03:20 keep the day's run, and it
+  follows from nothing being stored.
 - With a jitter longer than the gap between two of a cron line's times
   (`* * * * * jitter:5m`), times run out of their order, and two that land
   on the same second are one run.
@@ -1679,3 +1684,17 @@ Phase 166-R: Shift+mouse-drag on blank canvas supports a clipped, center-based r
 Phase 166-R gate repair — CI run 52388406585 on 70f4663d612c3beab28d2293769d21a854fac3cd failed in the Phase 55 fake-provider smoke (expected definite HTTP 402 refusal, observed unconfirmed with the janitor's stopped-server diagnostic). Code inspection confirmed an admission/claim gap and stale sweep snapshots. Register the driver under the approval store lock, keep accepted approval alive independently of the response, and recheck the current state under that same lock before recovery. Added deterministic Rust fixture and strengthened registered fake-provider smoke; new candidate not yet tested. The unconfirmed reservation and owner reconciliation remain intact. This is not real GPU validation or multi-process coordination.
 
 Phase 167-R: the common new-workflow-revision gate rejects long provider-key-shaped `sk-` literals in strings and object keys, including direct Set fields and direct model prompts. Short examples and authorization documentation remain acceptable under this narrow gate. Matching is heuristic, not exhaustive: other formats, historical revisions, encoded/split credentials and raw run-input storage are unchanged. The parity matrix now limits the no-secret-storage claim to configured credential values.
+
+Phase 168-R: all canvas copy paths keep static configuration without observed pins, and refuse long provider-key-shaped literals within a 128 KiB node clipboard bound. Accessed legacy clipboard data is cleaned or discarded before paste. The original pinned node remains unchanged and single-node cross-workflow browser clipboard use is preserved. This is not a general browser-storage purge or a universal credential detector.
+
+### Phase 169-R — Preserve operator DLQ decisions during replay settlement
+
+Successful replay settlement now conditionally updates only an existing non-dismissed entry. A later operator dismissal (including its timestamp) or deletion remains authoritative, while the successful run itself still returns success. The SQLite update is conditional at write time, including when another process operates on the same database. This is not cancellation, replay deduplication or durable settlement after restart. Unit coverage exercises normal settlement, dismissal and deletion; a real-server smoke gates a replay using a local HTTP stand-in and exercises the concurrent operator actions through the existing APIs. No schema, dependency or migration.
+
+### Phase 170-R — Atomic skill rollback
+
+The shared rollback path used by the operator API and agent tool reads the selected version, updates validated skill content while preserving current activation in SQL, and records and reads the new version inside a single write transaction. A rejected history insert therefore leaves both skill content and history unchanged. Unit and real-server regression coverage inject a failed history write before allowing a successful restore, check the disabled state and verify the exact history snapshot after restart. Other skill create/edit and standalone snapshot paths are not changed by this phase. No schema, dependency or migration.
+
+### Phase 171-R — Atomic recorded skill creates and edits
+
+The Studio create and legacy full PUT APIs, content editor, portable import and agent skill create/update use write-transaction helpers to persist validated content and history together. The standalone snapshot reads its source and resulting record within its write transaction. Agent edits preserve activation at write time; the legacy full PUT still explicitly sets its enabled field and the content-only editor still preserves activation. Low-level unrecorded registry calls remain available to internal callers. Unit coverage injects denied history writes in the agent tool path; a real-server smoke exercises failed create, failed full and content-only edits, successful retries and exact persisted snapshots after restart. No schema, dependency or migration.
