@@ -966,3 +966,5 @@ A partial replay with a known failed node now checks the original run input, sch
 
 - Phase 187-R: restore authenticated owner-only legacy skill administration, effect approval and pinned MCP fixture panels through the existing Explorer tabs. Lower Studio roles no longer initialize owner-only legacy endpoints during login. No new permission, schema or dependency.
 - Phase 188-R: existing date expression functions accept exact input-field format, calendar amount, unit and time-zone arguments, using their existing bounds and type checks. No new function, schema, route or dependency.
+
+- Phase 189-R: the existing `pluck` filter accepts one bounded exact field name from the current input, refusing sensitive names and control characters. Existing literal operands and missing-field behavior remain unchanged.
