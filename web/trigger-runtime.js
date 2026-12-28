@@ -47,6 +47,8 @@ function compactSchedule(expr) {
   if (!expr) return 'CRON'
   if (expr.startsWith('@every ')) return `CRON • ${expr.slice(7)}`
   if (expr.startsWith('interval:')) return `CRON • ${expr.slice(9)}s`
+  const once = /^(?:(?:CRON_)?TZ=\S+\s+)?at:\s*(\S+)/.exec(expr)
+  if (once) return `ONCE • ${once[1].replace('T', ' ')}`
   if (expr === '*/5 * * * *') return 'CRON • 5m'
   if (expr === '0 * * * *') return 'CRON • 1h'
   if (expr === '0 9 * * *') return 'CRON • 09:00'

@@ -5,7 +5,7 @@ use crate::permission::{PermissionMode, plan_workflow};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::workflow_nodes::{
-    TriggerBinding, TriggerType, next_fire_ms, valid_http_method, valid_webhook_path,
+    TriggerBinding, TriggerType, upcoming_fire_ms, valid_http_method, valid_webhook_path,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -716,7 +716,8 @@ fn next_due(trigger: &TriggerBinding, enabled: bool, now: i64) -> Result<Option<
         .schedule
         .as_deref()
         .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
-    Ok(Some(next_fire_ms(expression, now)?))
+    // A one-shot time that is behind leaves the routine with nothing due.
+    upcoming_fire_ms(expression, now)
 }
 
 fn memory_effects(workflow: &Workflow, steps: &[crate::model::StepView]) -> (bool, bool) {

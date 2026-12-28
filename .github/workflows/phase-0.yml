@@ -195,6 +195,7 @@ jobs:
           python3 tests/studio_phase155_http_response_file_smoke.py
           python3 tests/studio_phase156_webhook_files_smoke.py
           python3 tests/studio_phase156_held_files_smoke.py
+          python3 tests/studio_phase157_one_shot_schedule_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

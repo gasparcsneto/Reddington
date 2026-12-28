@@ -66,7 +66,8 @@ class Phase78ContractTests(unittest.TestCase):
 
     def test_every_reader_of_a_schedule_goes_through_the_one_parser(self):
         for path in ("src/studio_triggers.rs", "src/workspace_routines.rs", "src/n8n_convert.rs"):
-            self.assertRegex(read(path), r"use crate::workflow_nodes::\{[^}]*(next_fire_ms|parse_schedule)")
+            # `upcoming_fire_ms` (Phase 157) is `next_fire_ms` with a one-shot time that is behind read as none.
+            self.assertRegex(read(path), r"use crate::workflow_nodes::\{[^}]*(next_fire_ms|parse_schedule|upcoming_fire_ms)")
         converter = read("src/n8n_convert.rs")
         self.assertIn('let zone = source.pointer("/settings/timezone").and_then(Value::as_str);', converter)
         schedule = converter[converter.index("fn schedule(id: &str"):converter.index("/// The one condition of an If")]

@@ -278,6 +278,9 @@ pub fn redact_value(value: &Value) -> Value {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleSpec {
     IntervalMs(i64),
+    /// One time and no other (`at:2027-01-05T09:00:00Z`), in milliseconds
+    /// since 1970 UTC.
+    Once(i64),
     Cron(CronSpec),
 }
 
@@ -314,6 +317,9 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
         return Err(Error::Invalid(
             "a time zone applies to a cron line, not to an interval".into(),
         ));
+    }
+    if let Some(rest) = expression.strip_prefix("at:") {
+        return Ok(ScheduleSpec::Once(parse_once(rest.trim(), zone.as_ref())?));
     }
     if let Some(rest) = expression.strip_prefix("@every ") {
         return Ok(ScheduleSpec::IntervalMs(parse_interval(rest)?));
@@ -358,6 +364,66 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
 }
 
 /// `TZ=America/Sao_Paulo 0 9 * * *` (also `CRON_TZ=`): the zone and the rest.
+/// What `next_fire_ms` says of a one-shot time that is not ahead any more.
+pub const ONCE_PASSED: &str = "the one-shot time has passed";
+
+/// Whether a schedule is one time and no other. A line that does not read
+/// as a schedule is not.
+pub fn fires_once(expression: &str) -> bool {
+    matches!(parse_schedule(expression), Ok(ScheduleSpec::Once(_)))
+}
+
+/// Reads the time of `at:`: a date and a time of day, with an offset
+/// (`2027-01-05T09:00:00Z`, `2027-01-05T09:00-03:00`), or without one and
+/// then on the clock of the zone written before it (`TZ=America/Sao_Paulo
+/// at:2027-01-05T09:00`) or on UTC.
+///
+/// A local time the zone's clock skips (the hour lost when it is set
+/// forward) is read with the offset of before the change, so it lands after
+/// it; one that comes twice is the first of the two.
+fn parse_once(text: &str, zone: Option<&Zone>) -> Result<i64> {
+    let refused = || {
+        Error::Invalid(
+            "at: needs a date and a time such as 2027-01-05T09:00:00Z or 2027-01-05T09:00-03:00"
+                .into(),
+        )
+    };
+    // The date is ten characters; a time of day is at least `T09:00`.
+    let clock = text
+        .get(10..)
+        .filter(|clock| clock.len() >= 6)
+        .ok_or_else(refused)?;
+    let has_offset = clock.contains(['Z', 'z', '+', '-']);
+    let moment = crate::datetime::parse_text(text).ok_or_else(refused)?;
+    let at = match zone {
+        Some(_) if has_offset => {
+            return Err(Error::Invalid(
+                "a one-shot time is written with an offset or after a time zone, not both".into(),
+            ));
+        }
+        Some(zone) => {
+            // Read as UTC, the text gives the zone's own clock. The offset
+            // is the one of a day before or of a day after: the instant
+            // that shows this clock, the earlier one if both do, and if
+            // neither does (a skipped hour) the later one.
+            let local = moment.millis.div_euclid(1_000);
+            let tried =
+                [local - DAY_S, local + DAY_S].map(|near| local - i64::from(zone.offset_at(near)));
+            let utc = tried
+                .into_iter()
+                .filter(|at| at + i64::from(zone.offset_at(*at)) == local)
+                .min()
+                .unwrap_or(tried[0].max(tried[1]));
+            moment.millis - (local - utc) * 1_000
+        }
+        None => moment.millis,
+    };
+    if !(-MAX_INSTANT_MS..=MAX_INSTANT_MS).contains(&at) {
+        return Err(refused());
+    }
+    Ok(at)
+}
+
 fn split_zone(expression: &str) -> Result<(Option<Zone>, &str)> {
     let Some(rest) = expression
         .strip_prefix("CRON_TZ=")
@@ -604,7 +670,20 @@ const CRON_HORIZON_DAYS: i64 = 8 * 366 + 1;
 pub fn next_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
     match parse_schedule(expression)? {
         ScheduleSpec::IntervalMs(interval) => Ok(after_ms.saturating_add(interval)),
+        ScheduleSpec::Once(at) if at > after_ms => Ok(at),
+        ScheduleSpec::Once(_) => Err(Error::Invalid(ONCE_PASSED.into())),
         ScheduleSpec::Cron(spec) => next_cron_ms(&spec, after_ms),
+    }
+}
+
+/// The next time a schedule fires after `after_ms`; none for a one-shot
+/// time that is not ahead any more, which is a schedule that has nothing
+/// left to do and not a mistake.
+pub fn upcoming_fire_ms(expression: &str, after_ms: i64) -> Result<Option<i64>> {
+    match next_fire_ms(expression, after_ms) {
+        Ok(next) => Ok(Some(next)),
+        Err(_) if fires_once(expression) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -707,6 +786,96 @@ pub fn node_is_root(kind: NodeKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_one_shot_time_fires_once() {
+        let at = utc_ms(2027, 1, 5, 9, 0);
+        for written in [
+            "at:2027-01-05T09:00:00Z",
+            "at: 2027-01-05T09:00Z",
+            "at:2027-01-05 09:00",
+            "at:2027-01-05T06:00-03:00",
+            "at:2027-01-05T14:30:00.000+05:30",
+            "TZ=America/Sao_Paulo at:2027-01-05T06:00",
+            "CRON_TZ=-03:00 at:2027-01-05T06:00:00",
+            "TZ=UTC at:2027-01-05T09:00",
+        ] {
+            assert_eq!(
+                parse_schedule(written).unwrap(),
+                ScheduleSpec::Once(at),
+                "{written}"
+            );
+            assert!(fires_once(written));
+        }
+        // Ahead of it the time is next; at it and after it nothing is.
+        let line = "at:2027-01-05T09:00:00Z";
+        assert_eq!(next_fire_ms(line, 0).unwrap(), at);
+        assert_eq!(next_fire_ms(line, at - 1).unwrap(), at);
+        for after in [at, at + 1, i64::MAX] {
+            assert_eq!(
+                next_fire_ms(line, after).unwrap_err().to_string(),
+                ONCE_PASSED
+            );
+            assert_eq!(upcoming_fire_ms(line, after).unwrap(), None);
+        }
+        assert_eq!(upcoming_fire_ms(line, i64::MIN).unwrap(), Some(at));
+        // Other schedules always have a next time, and a line that is no schedule is still refused.
+        assert!(!fires_once("@every 15m") && !fires_once("0 9 * * *") && !fires_once("at:soon"));
+        assert!(upcoming_fire_ms("0 9 * * *", at).unwrap().is_some());
+        assert!(upcoming_fire_ms("at:soon", 0).is_err());
+        assert!(upcoming_fire_ms("0 0 31 2 *", 0).is_err());
+    }
+
+    #[test]
+    fn a_one_shot_time_is_a_whole_date_and_time() {
+        for refused in [
+            "at:",
+            "at:soon",
+            "at:2027-01-05",
+            "at:2027-01-05T09",
+            "at:2027-02-30T09:00:00Z",
+            "at:2027-01-05T24:00:00Z",
+            "at:2027-01-05T09:00:00+25:00",
+            "at:09:00",
+            "at:1798970400",
+            "at:2027-01-05T09:00:00Z and more",
+            "TZ=America/Sao_Paulo at:2027-01-05T06:00-03:00",
+            "TZ=America/Sao_Paulo at:2027-01-05T09:00Z",
+            "TZ=Nowhere/Missing at:2027-01-05T09:00",
+        ] {
+            assert!(parse_schedule(refused).is_err(), "{refused}");
+        }
+        assert!(
+            parse_schedule("TZ=UTC at:2027-01-05T09:00Z")
+                .unwrap_err()
+                .to_string()
+                .contains("not both")
+        );
+    }
+
+    #[test]
+    fn a_one_shot_time_on_a_clock_that_changes() {
+        let once = |written: &str| match parse_schedule(written).unwrap() {
+            ScheduleSpec::Once(at) => at,
+            other => panic!("{other:?}"),
+        };
+        // New York, 2027: forward on 14 March (02:00 is 03:00), back on 7 November.
+        let ny = |clock: &str| once(&format!("TZ=America/New_York at:{clock}"));
+        assert_eq!(ny("2027-03-14T01:30"), utc_ms(2027, 3, 14, 6, 30));
+        assert_eq!(ny("2027-03-14T03:30"), utc_ms(2027, 3, 14, 7, 30));
+        // 02:30 is skipped that day: read as before the change, it is 03:30 after it.
+        assert_eq!(ny("2027-03-14T02:30"), utc_ms(2027, 3, 14, 7, 30));
+        // 01:30 comes twice on 7 November: the first of the two.
+        assert_eq!(ny("2027-11-07T01:30"), utc_ms(2027, 11, 7, 5, 30));
+        assert_eq!(ny("2027-11-07T00:30"), utc_ms(2027, 11, 7, 4, 30));
+        assert_eq!(ny("2027-11-07T02:30"), utc_ms(2027, 11, 7, 7, 30));
+        // East of UTC the same rules hold. Sydney, 2027: forward on 3 October, back on 4 April.
+        let sydney = |clock: &str| once(&format!("TZ=Australia/Sydney at:{clock}"));
+        assert_eq!(sydney("2027-10-03T02:30"), utc_ms(2027, 10, 2, 16, 30));
+        assert_eq!(sydney("2027-10-03T01:30"), utc_ms(2027, 10, 2, 15, 30));
+        assert_eq!(sydney("2027-04-04T02:30"), utc_ms(2027, 4, 3, 15, 30));
+        assert_eq!(sydney("2027-07-01T09:00"), utc_ms(2027, 6, 30, 23, 0));
+    }
 
     #[test]
     fn parses_interval_and_cron_schedules() {
