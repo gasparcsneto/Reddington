@@ -296,9 +296,10 @@ async fn import_spec(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
-    Json(body): Json<Value>,
+    Json(raw): Json<Box<serde_json::value::RawValue>>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     operator(&access, &identity)?;
+    let body = hub::parse_unique_json(raw.get())?;
     // Where a spec that names its server as a path, or not at all, is served
     // from: the `base_url` sent with it, else the address it came from.
     let mut origin = text(&body, "base_url").map(str::to_owned);

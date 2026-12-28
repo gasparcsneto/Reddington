@@ -6,7 +6,8 @@ use crate::model::{Error, Result, valid_id, valid_text};
 use crate::model_providers::{contains_secret_material, valid_env_name};
 use crate::sqlite::SqliteStore;
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde::Serialize;
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
 pub(crate) const SCHEMA_VERSION: i64 = 55;
@@ -1024,14 +1025,101 @@ pub fn parse_yaml(text: &str) -> Result<Value> {
     Ok(value)
 }
 
+// Deserialize before any conversion to Value can discard duplicate keys.
+const DUPLICATE_JSON_KEY: &str = "duplicate JSON object key";
+
+struct UniqueJson(Value);
+
+impl<'de> Deserialize<'de> for UniqueJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct UniqueVisitor;
+        impl<'de> Visitor<'de> for UniqueVisitor {
+            type Value = UniqueJson;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("JSON with unique object keys")
+            }
+
+            fn visit_bool<E: de::Error>(self, value: bool) -> std::result::Result<UniqueJson, E> {
+                Ok(UniqueJson(Value::from(value)))
+            }
+
+            fn visit_i64<E: de::Error>(self, value: i64) -> std::result::Result<UniqueJson, E> {
+                Ok(UniqueJson(Value::from(value)))
+            }
+
+            fn visit_u64<E: de::Error>(self, value: u64) -> std::result::Result<UniqueJson, E> {
+                Ok(UniqueJson(Value::from(value)))
+            }
+
+            fn visit_f64<E: de::Error>(self, value: f64) -> std::result::Result<UniqueJson, E> {
+                Ok(UniqueJson(Value::from(value)))
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<UniqueJson, E> {
+                Ok(UniqueJson(Value::from(value)))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> std::result::Result<UniqueJson, E> {
+                Ok(UniqueJson(Value::Null))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<UniqueJson, A::Error> {
+                let mut values = Vec::new();
+                while let Some(UniqueJson(value)) = seq.next_element()? {
+                    values.push(value);
+                }
+                Ok(UniqueJson(Value::Array(values)))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut object: A,
+            ) -> std::result::Result<UniqueJson, A::Error> {
+                let mut values = Map::new();
+                while let Some(key) = object.next_key::<String>()? {
+                    if values.contains_key(&key) {
+                        return Err(de::Error::custom(DUPLICATE_JSON_KEY));
+                    }
+                    let UniqueJson(value) = object.next_value()?;
+                    values.insert(key, value);
+                }
+                Ok(UniqueJson(Value::Object(values)))
+            }
+        }
+        deserializer.deserialize_any(UniqueVisitor)
+    }
+}
+
+/// Parse the original JSON, refusing ambiguous keys even within arrays.
+/// Do not echo user-provided names or parser diagnostics.
+pub fn parse_unique_json(text: &str) -> Result<Value> {
+    serde_json::from_str::<UniqueJson>(text)
+        .map(|value| value.0)
+        .map_err(|error| {
+            Error::Invalid(
+                if error.to_string().starts_with(DUPLICATE_JSON_KEY) {
+                    DUPLICATE_JSON_KEY
+                } else {
+                    "invalid JSON document"
+                }
+                .into(),
+            )
+        })
+}
+
 /// Decodes a spec given as JSON text, YAML text, or an already parsed object.
 pub fn decode_spec(spec: &Value) -> Result<Value> {
     match spec {
         Value::Object(_) => Ok(spec.clone()),
         Value::String(text) if text.len() <= MAX_SPEC_BYTES => {
-            match serde_json::from_str::<Value>(text) {
-                Ok(value @ Value::Object(_)) => Ok(value),
-                _ => parse_yaml(text),
+            if text.trim_start().starts_with('{') {
+                parse_unique_json(text)
+            } else {
+                parse_yaml(text)
             }
         }
         _ => Err(Error::Invalid(
@@ -1590,7 +1678,7 @@ pub fn import_spec(
 /// Downloads a spec document (up to 1 MiB) through the HTTP helper and its
 /// SSRF policy. Loopback hosts need `REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT=1`.
 pub async fn fetch_spec(url: &str) -> Result<Value> {
-    fetch_document(url, "spec", MAX_SPEC_BYTES).await
+    fetch_document_with_mode(url, "spec", MAX_SPEC_BYTES, true).await
 }
 
 /// Downloads one document named by its user (`what` says which, in the
@@ -1598,6 +1686,15 @@ pub async fn fetch_spec(url: &str) -> Result<Value> {
 /// host policy is checked here and again by the helper at every redirect,
 /// and an answer larger than `max_bytes` is refused rather than cut.
 pub async fn fetch_document(url: &str, what: &str, max_bytes: usize) -> Result<Value> {
+    fetch_document_with_mode(url, what, max_bytes, false).await
+}
+
+async fn fetch_document_with_mode(
+    url: &str,
+    what: &str,
+    max_bytes: usize,
+    document_text: bool,
+) -> Result<Value> {
     use tokio::io::AsyncWriteExt;
     let allow_private = std::env::var("REDDINGTON_ALLOW_LOCAL_WEB_EXTRACT").as_deref() == Ok("1");
     if !valid_text(url, 2_048, false) || url.contains('@') || contains_secret_material(url) {
@@ -1607,6 +1704,7 @@ pub async fn fetch_document(url: &str, what: &str, max_bytes: usize) -> Result<V
     let request = json!({
         "method": "GET", "url": url, "headers": { "Accept": "application/json, application/yaml, */*" },
         "timeout_ms": 20_000, "allow_private_hosts": allow_private, "max_response": max_bytes,
+        "document_text": document_text,
     });
     let failed =
         |message: &str| Error::Invalid(format!("could not download the {what}: {message}"));
@@ -2115,6 +2213,26 @@ paths:
         assert_eq!(separate["right"]["url"], json!("second"));
         assert_eq!(separate["servers"][1]["url"], json!("fourth"));
         assert_eq!(separate["text"], json!("url: fifth\nurl: sixth"));
+    }
+
+    #[test]
+    fn json_duplicate_keys_are_refused_before_they_are_discarded() {
+        for text in [
+            r#"{"url":"first","url":"second"}"#,
+            r#"{"servers":[{"url":"first","\u0075rl":"second"}]}"#,
+            r#"{"nested":{"private-label":null,"private-label":false}}"#,
+        ] {
+            let error = parse_unique_json(text).unwrap_err().to_string();
+            assert!(error.contains(DUPLICATE_JSON_KEY), "{error}");
+            assert!(!error.contains("private-label"), "{error}");
+            assert!(decode_spec(&json!(text)).is_err());
+        }
+        let text =
+            r#"{"left":{"url":"one"},"right":{"url":"two"},"values":[null,true,-4,4,1.5,"text"]}"#;
+        let expected: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(parse_unique_json(text).unwrap(), expected);
+        assert_eq!(decode_spec(&json!(text)).unwrap(), expected);
+        assert!(parse_unique_json(r#"{"x":1} {"y":2}"#).is_err());
     }
 
     #[test]
