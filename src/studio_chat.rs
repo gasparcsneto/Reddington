@@ -1144,6 +1144,39 @@ mod tests {
     }
 
     #[test]
+    fn reading_linked_thread_keeps_its_workflow_and_title() {
+        let mut db = SqliteStore::open(":memory:").unwrap();
+        let workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "view-review", "name": "View review",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "answer", "kind": "set", "fields": {"done": true}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "answer", "to_port": "main"}]
+        }))
+        .unwrap();
+        db.publish(crate::model::Publication {
+            workflow,
+            expected_revision: None,
+            version_note: None,
+        })
+        .unwrap();
+        let thread = db
+            .create_chat_session(ChatSessionDraft {
+                workflow_id: Some("view-review".into()),
+                mode: Some("workflow".into()),
+                title: Some("View thread".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        for _ in 0..2 {
+            let loaded = db.chat_session(&thread.id).unwrap();
+            assert_eq!(loaded.workflow_id.as_deref(), Some("view-review"));
+            assert_eq!(loaded.title, "View thread");
+        }
+    }
+
+    #[test]
     fn declared_model_reply_uses_the_executed_nodes_field_not_the_prompt() {
         let workflow: crate::model::Workflow = serde_json::from_value(json!({
             "schema_version": 32, "id": "custom-answer", "name": "Custom answer",
