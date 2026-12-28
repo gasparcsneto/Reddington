@@ -352,4 +352,5 @@ jobs:
           python3 tests/studio_phase171_atomic_skill_save_smoke.py
           python3 tests/studio_phase172_atomic_dlq_admission_smoke.py
           python3 tests/studio_phase173_durable_dlq_replay_smoke.py
+          python3 tests/studio_phase174_dlq_prefix_guard_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
