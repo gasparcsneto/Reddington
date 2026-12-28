@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 92 | 20 | 57 | 12 | 3 | 0 |
+| n8n | 92 | 19 | 58 | 12 | 3 | 0 |
 | Cloudroom | 59 | 4 | 33 | 18 | 4 | 0 |
 | Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
-| Total | 241 | 43 | 131 | 57 | 9 | 1 |
+| Total | 241 | 42 | 132 | 57 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -44,7 +44,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | --- | --- | --- | --- |
 | Canvas editor, nodes panel, command bar and shortcuts | Has | `web/editor.js`, `web/node-palette.js`, `web/command-palette.js` | Auto-Layout stands in for "Tidy up" |
 | Node controls: run, pin, delete, rename, duplicate, copy, deactivate, select all | Partial | `web/n8n-shell.js`, `web/editor.js`, `src/workflow_disabled.rs`, `src/workflow_stop_after.rs` | Hover actions are run, pin, deactivate, delete; Phase 82: run and **Execute step** run up to that node (`stop_after`), the nodes after it do not run and earlier output is not reused; Phase 77: deactivate (`D`, schema 31, skipped by the run), duplicate (`Ctrl/Cmd+D`), copy and paste of one node, also across workflows; Phase 94: multi-select with modifier click, select all, group movement and undo; Phase 142 removes selected ordinary linear chains with confirmation and undo, exactly reconnecting the retained endpoints; group copy, arbitrary structural deletion, rectangle selection and group-to-subworkflow not implemented; a copy is always connected |
-| Per-node settings: Retry On Fail, On Error, Always Output Data, Execute Once, notes | Has | `src/workflow_resilience.rs`, `src/workflow_node_notes.rs`, `tests/studio_phase167_node_settings_smoke.py` | Phase 167: retry up to five attempts with up to 5000 ms between two (n8n's ranges), `on_error` fail/continue/route_error, and a note on a node that can be shown on the canvas; the converter carries all three. Always Output Data and Execute Once have nothing to switch here: a step runs once and always hands on one payload (the item model itself is the row "Item model with paired-item lineage") |
+| Per-node settings: Retry On Fail, On Error, Always Output Data, Execute Once, notes | Partial | `src/workflow_resilience.rs`, `src/workflow_node_notes.rs`, `tests/studio_phase167_node_settings_smoke.py` | Phase 167 covers three of the five: retry up to five attempts with up to 5000 ms between two (n8n's ranges), `on_error` fail/continue/route_error, and a note on a node that can be shown on the canvas. Missing: Always Output Data and Execute Once have no equivalent, because a step carries one payload and not a list of items (the row "Item model with paired-item lineage"); the converter reports Execute Once and does not imitate it, and does not turn an n8n error output (`continueErrorOutput`) into an `error` branch: the converted node stops the run until one is drawn by hand |
 | Sticky notes and canvas groups | Partial | `web/canvas-annotations.js`, `web/canvas-groups.js` | Notes: 4 fixed colours, plain text. Groups: not collapsible, no description |
 | Auto-save drafts; publish and unpublish | Partial | `src/published_apps.rs`, `src/studio_triggers.rs` | Explicit save makes a revision; no auto-save (searched `autosave`), no draft/published split for triggers |
 | Named versions `[paid in n8n]` and workflow history | Has | `src/workflow_versions.rs`, `web/workflow-history.js` | List, diff, restore, note per revision; no "clone to new workflow" |
