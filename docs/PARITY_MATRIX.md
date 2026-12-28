@@ -31,8 +31,8 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 19 | 58 | 12 | 3 | 0 |
 | Cloudroom | 59 | 4 | 33 | 18 | 4 | 0 |
-| Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
-| Total | 241 | 42 | 132 | 57 | 9 | 1 |
+| Hermes Agent | 90 | 19 | 42 | 26 | 2 | 1 |
+| Total | 241 | 42 | 133 | 56 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -297,7 +297,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Image and video generation, TTS, speech-to-text, voice mode | Missing | — | Searched `tts`, `image_gen`, `whisper` |
 | `clarify` | Partial | `src/workflow_human_input.rs` | Form node; not callable by an agent |
 | Memory and skills tools | Has | `src/agent_tools.rs`, `src/agent_memory.rs` | |
-| Other tools: cron, kanban, connections, catalog, desktop, phone, Discord admin, Home Assistant, A2A, tool search | Missing | — | |
+| Other tools: cron, kanban, connections, catalog, desktop, phone, Discord admin, Home Assistant, A2A, tool search | Partial | `src/agent_schedule.rs` | Phase 179-R offers read-only current-workflow Studio schedule discovery; no agent-managed cron or other tools in this group |
 | MCP client | Partial | `src/mcp_connectors.rs`, `src/workflow_mcp_tool.rs` | stdio and HTTP; no sampling, elicitation, resources, mTLS or spend limits |
 | MCP server | Partial | `src/mcp_server.rs` | Phase 150: published workflows as tools; the agent itself, its sessions and its skills are not exposed |
 | Nous Tool Gateway | Not planned | — | Paid subscription service |
@@ -412,7 +412,7 @@ Sizes: S = days, M = one phase, L = several phases.
 4. Editor ergonomics: selection of several nodes, run up to a node, tags and folders, convert to sub-workflow (n8n) — M. Done: deactivate, duplicate, copy/paste of one node (Phase 77), run up to node (Phase 82), multi-select and group movement (Phase 94), confirmed and undoable deletion of selected ordinary linear chains (Phase 142), bounded static chain copy/paste (Phase 164-R) direct duplication (Phase 165-R), and mouse rectangle selection (Phase 166-R)
 5. Agent loop depth: context compression, loop guardrails, queued and steered messages, todo tool (Hermes, Cloudroom) — M. Phase 111: incomplete tool loops fail honestly, bounded follow-up and no automatic re-execution after a loop stop. Phase 112: bounded attempt-local todo list/write. ACP threads: reviewed context compaction (Phase 122), queued prompt configuration fencing (Phase 123), inert crash recovery drafts (Phase 124), cumulative protocol time reservations (Phase 125). Remaining: native context steering, token/cost limits, real harness qualification.
 6. Delegation an agent can call: child agents with their own context, swarm, dispatcher for the kanban (Hermes, Cloudroom) — M. Phases 127 and 137: people can create independent ACP children, read status and explicitly dispatch one prompt to selected children; agent-driven creation, automatic parent notification and dynamic task decomposition are not implemented.
-7. Agent tools: file search and exact literal patch (Phases 133–134), bounded and scoped listing/read (Phase 138); Phase 143 adds bounded linked session title search; Phases 175-R and 176-R add bounded recursive name and literal content search; Phase 178-R adds bounded message search in the admitted workflow chat only; remaining background processes, clarify, cron, general message-content search, command blocklist (Hermes, Cloudroom) — M
+7. Agent tools: file search and exact literal patch (Phases 133–134), bounded and scoped listing/read (Phase 138); Phase 143 adds bounded linked session title search; Phases 175-R and 176-R add bounded recursive name and literal content search; Phase 178-R adds bounded message search in the admitted workflow chat only; Phase 179-R adds read-only current-workflow schedule discovery; remaining background processes, clarify, agent-managed cron, general message-content search, command blocklist (Hermes, Cloudroom) — M
 8. SKILL.md import/export, a bundled skill set, skill curator (Hermes, Cloudroom, n8n) — M. Phases 110 and 146: portable two-field SKILL.md import/export and restricted description scalars; left: richer metadata, resource files, bundled skills and curator
 9. MCP server: expose workflows and agents as MCP tools (n8n, Hermes) — M. Done: published workflows as tools at `/mcp` and `/mcp/{slug}` (Phase 150). Left: agents as tools, a stream with progress, OAuth for clients
 10. Gateway controls: allow-lists, pairing, mention rules, in-chat commands (Hermes) — M

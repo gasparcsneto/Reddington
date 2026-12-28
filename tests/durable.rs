@@ -1410,6 +1410,9 @@ mod phase177;
 #[path = "durable/phase178.rs"]
 mod phase178;
 
+#[path = "durable/phase179.rs"]
+mod phase179;
+
 /// A run that stops at a wait of one minute, armed at 10 ms.
 fn held_at_a_wait(db: &mut SqliteStore) -> i64 {
     db.publish(Publication {
