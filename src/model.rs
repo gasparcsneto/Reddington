@@ -1158,6 +1158,25 @@ mod tests {
     }
 
     #[test]
+    fn unpinned_copy_serializes_configuration_without_observed_data() {
+        let original: Node = serde_json::from_value(json!({
+            "id": "source", "kind": "set", "fields": {"a": 1},
+            "pin_enabled": true, "pinned_output": {"a": 99}
+        }))
+        .unwrap();
+        let mut copied = original.clone();
+        copied.id = "source-copy".into();
+        copied.pin_enabled = false;
+        copied.pinned_output = None;
+        let document = serde_json::to_value(copied).unwrap();
+        assert_eq!(document["fields"], json!({"a": 1}));
+        assert!(document.get("pin_enabled").is_none());
+        assert!(document.get("pinned_output").is_none());
+        assert!(original.pin_enabled);
+        assert_eq!(original.pinned_output, Some(json!({"a": 99})));
+    }
+
+    #[test]
     fn rejects_invalid_and_unreachable_edges() {
         let mut workflow = example();
         assert!(workflow.validate().is_ok());

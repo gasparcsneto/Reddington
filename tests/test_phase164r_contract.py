@@ -19,8 +19,10 @@ class Phase164ContractTests(unittest.TestCase):
         section = source[source.index("function captureLinearSelection()"):source.index("function copyLinearSelection()")]
         self.assertIn("entries.length !== 1", section)
         self.assertIn("order.length !== ids.size", section)
-        self.assertIn("delete config.pinned_output", section)
-        self.assertIn("delete config.pin_enabled", section)
+        self.assertIn("const config = copyOfNode(node)", section)
+        shared = source[source.index("function copyOfNode(node)"):source.index("function duplicateNode()")]
+        self.assertIn("delete copy.pinned_output", shared)
+        self.assertIn("delete copy.pin_enabled", shared)
         self.assertNotIn("localStorage", section)
         copy = source[source.index("function copyLinearSelection()"):source.index("function duplicateLinearSelection()")]
         self.assertIn("const held = captureLinearSelection()", copy)
