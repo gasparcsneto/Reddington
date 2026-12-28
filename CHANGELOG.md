@@ -160,6 +160,14 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### Workflows as files and the audit log, from a shell (Phase 161)
+- `reddington export <WORKFLOW_ID> [--revision N] [--out FILE]` prints the bundle the Studio's **Export JSON** gives. `reddington export --all [--workspace ID] --out DIR` writes one `<id>.json` per workflow. A file is replaced whole or not at all; a workflow whose bundle holds raw secret material is not written, is listed under `refused`, and the command ends with status 1.
+- `reddington import <FILE>... [--workspace ID] [--replace]` takes bundles, `{"workflow": ...}` and plain documents (2 MiB each, 256 files). Every file is read and checked before the first is written. Without `--replace` it is the Studio's import: an id that is taken gets another, reported as `renamed_from`. With `--replace` the document is the next revision of the workflow with its id, and an equal document writes nothing.
+- `reddington audit [--workspace ID] [--entity TYPE] [--action ACTION] [--actor ID] [--search TEXT] [--limit N] [--format json|csv]` prints the audit log, newest first.
+- What `import` writes is in the audit log under the actor `cli` (role `local`).
+- Fixed: the audit log's search (`q`, the Audit tab's search box) looked only among the newest events, four times the limit, so an older event that matched was not found. The words are now part of the query.
+- No workflow schema or SQLite change.
+
 ### The list of runs, narrowed by the database (Phase 160)
 - `GET /api/runs/history` used to read the newest runs (four times the limit) and filter those: a failed run older than that was never listed under `status=failed`. The filters are now part of the query, so a page holds the newest runs that match, however far back they are.
 - New filters: `workflow_id`, `started_after` and `started_before` (milliseconds, or text such as `2027-01-05`, `2027-01-05T09:00:00-03:00`; UTC without an offset; from included, to not), and `before` (a run id: the last run of the page before) for older pages.
