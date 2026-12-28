@@ -36,7 +36,7 @@ class Phase103ContractTests(unittest.TestCase):
         main = read("src/main.rs")
         watch = main[main.index("async fn watch_run_time(store: Store) {"):main.index("async fn work(store: Store, id: String) {")]
         self.assertIn("tokio::time::sleep(RUN_TIME_CHECK).await;", watch)
-        self.assertIn("s.stop_overdue_runs(now_ms())", watch)
+        self.assertIn("s.stop_overdue_runs_report(now_ms())", watch)
         self.assertIn("const RUN_TIME_CHECK: Duration = Duration::from_secs(1);", main)
         # The server, a separate worker and the headless run each start it.
         self.assertIn("let run_time_watch = tokio::spawn(watch_run_time(store.clone()));", main)
@@ -57,7 +57,9 @@ class Phase103ContractTests(unittest.TestCase):
                      "crate::approvals_inbox::void_gates(&tx, run, now)?;",
                      "self.capture_run_failure(run, now)"):
             self.assertIn(call, stop)
-        self.assertLess(stop.index("stop_at_limit("), stop.index("tx.commit()?;\n            self.refresh_delegation_traces"))
+        one = stop[stop.index("fn stop_one_overdue_run("):]
+        self.assertLess(one.index("stop_at_limit("), one.rindex("tx.commit()?;"))
+        self.assertLess(stop.index("Ok(true) =>"), stop.index("report.stopped.push(run)"))
         # What a revision allows is remembered, within a bound.
         self.assertIn("if self.run_time_limits.len() >= REMEMBERED {", stop)
 

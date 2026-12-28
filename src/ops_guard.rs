@@ -221,9 +221,11 @@ pub enum Counter {
     ModelCallsRefused,
     /// Runs stopped because they reached a ceiling.
     RunsStoppedByLimit,
+    /// Run-time watchdog passes/checks that could not be completed.
+    RunTimeWatchFailures,
 }
 
-const COUNTERS: usize = 14;
+const COUNTERS: usize = 15;
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 const NAMES: [&str; COUNTERS] = [
     "stale_relay_refused",
@@ -240,6 +242,7 @@ const NAMES: [&str; COUNTERS] = [
     "janitor_failures",
     "model_calls_refused",
     "runs_stopped_by_limit",
+    "run_time_watch_failures",
 ];
 
 pub fn count(counter: Counter, amount: u64) {
@@ -248,6 +251,21 @@ pub fn count(counter: Counter, amount: u64) {
 
 pub fn counted(counter: Counter) -> u64 {
     COUNTS[counter as usize].load(Ordering::Relaxed)
+}
+
+// Only the latest completed sweep in this process is represented here; the
+// cumulative counter above records transient and persistent failures.
+static RUN_TIME_WATCH_UNRESOLVED: AtomicU64 = AtomicU64::new(0);
+
+pub fn record_run_time_sweep(failures: u64) {
+    RUN_TIME_WATCH_UNRESOLVED.store(failures, Ordering::Relaxed);
+    if failures != 0 {
+        count(Counter::RunTimeWatchFailures, failures);
+    }
+}
+
+pub fn run_time_watch_unresolved() -> u64 {
+    RUN_TIME_WATCH_UNRESOLVED.load(Ordering::Relaxed)
 }
 
 /// Limits and counters for `/api/system/health`. Numbers only: no content, ids or names.
@@ -286,6 +304,7 @@ pub fn snapshot() -> Value {
             "max_seconds": limits.run_max_seconds,
         },
         "counters": counters,
+        "run_time_watch_unresolved": run_time_watch_unresolved(),
     })
 }
 

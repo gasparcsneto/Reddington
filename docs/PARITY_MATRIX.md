@@ -166,7 +166,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Backups | Has | `src/backup.rs` | `reddington backup <destination>` |
 | Environments and Git source control `[paid in n8n]` | Partial | `src/studio_packages.rs`, `src/workspace_bundle.rs` | File-based packages and bundles; no Git push/pull |
 | Embedding (OEM, iframe sign-in) | Missing | — | |
-| Monitoring, logging levels, OpenTelemetry | Partial | `src/studio_system.rs` | `/healthz` and `/api/system/health`; Phase 106: `/api/system/metrics` in the Prometheus text format (`src/metrics.rs`), without labels per workflow; no log levels or tracing (searched `otlp`) |
+| Monitoring, logging levels, OpenTelemetry | Partial | `src/studio_system.rs` | `/healthz` and `/api/system/health`; Phase 106: `/api/system/metrics` in the Prometheus text format (`src/metrics.rs`), without labels per workflow; Phase 126: independent run-time watchdog checks with incomplete-pass health/counter diagnostics; no log levels or tracing (searched `otlp`) |
 | Released versions and update path | Missing | — | `CHANGELOG.md`: 0.1.0, nothing released; needs owner approval |
 
 ## Cloudroom
