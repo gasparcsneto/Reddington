@@ -754,3 +754,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 138: bound native directory inspection, omit inaccessible paths from listings, and enforce the actual file-read byte bound. No schema/database change.
 
 - Phase 139: check opened file type and mode before native writes, enforce final text append size, and refuse credential-shaped combined text or multiply linked files. No schema/database change.
+
+- Phase 140: bound the local reads and writes of native SSH compute transfers and refuse observed non-regular, multiply linked or special-mode local files. No schema/database change.
