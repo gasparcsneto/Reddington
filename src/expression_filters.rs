@@ -45,7 +45,7 @@ pub struct Described {
     pub about: &'static str,
 }
 
-pub const CATALOG: [Described; 34] = [
+pub const CATALOG: [Described; 35] = [
     Described {
         name: "upper",
         group: "Text",
@@ -111,6 +111,12 @@ pub const CATALOG: [Described; 34] = [
         group: "Text",
         usage: "default: \"n/a\"",
         about: "The given value when the field is missing or empty",
+    },
+    Described {
+        name: "if_equal",
+        group: "Text",
+        usage: "if_equal: \"yes\", \"accepted\", \"other\"",
+        about: "Choose between two literal values using exact scalar JSON equality",
     },
     Described {
         name: "json",
@@ -554,6 +560,21 @@ fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {
             Value::String(text) if text.is_empty() => args[0].clone(),
             _ => value,
         }),
+        "if_equal" if args.len() == 3 => {
+            if value.is_array()
+                || value.is_object()
+                || args
+                    .iter()
+                    .any(|arg| arg.is_array() || arg.is_object() || holds_secret(arg))
+            {
+                return None;
+            }
+            let chosen = &args[if value == args[0] { 1 } else { 2 }];
+            match chosen {
+                Value::String(text) => bounded(text.clone()),
+                _ => Some(chosen.clone()),
+            }
+        }
         "upper" if none => bounded(text_of(&value)?.to_uppercase()),
         "lower" if none => bounded(text_of(&value)?.to_lowercase()),
         "trim" if none => Some(json!(text_of(&value)?.trim())),
@@ -723,6 +744,35 @@ mod tests {
         let token = format!("x | {functions}");
         let (_, calls) = split(&token)?.ok()?;
         apply(value, &calls)
+    }
+
+    #[test]
+    fn conditional_uses_exact_scalar_equality_and_literal_results() {
+        assert_eq!(
+            run(json!("yes"), "if_equal: 'yes', 'accepted', 'other'"),
+            Some(json!("accepted"))
+        );
+        assert_eq!(
+            run(json!("1"), "if_equal: 1, true, false"),
+            Some(json!(false))
+        );
+        assert_eq!(
+            run(json!(1), "if_equal: 1, true, false"),
+            Some(json!(true))
+        );
+        assert_eq!(
+            run(Value::Null, "if_equal: null, 7, 0 | plus: 3"),
+            Some(json!(10))
+        );
+        assert_eq!(
+            run(json!(false), "if_equal: false, null, 'other'"),
+            Some(Value::Null)
+        );
+        assert!(run(json!([1]), "if_equal: 1, 'yes', 'no'").is_none());
+        assert!(run(json!(1), "if_equal: 1, 'yes'").is_none());
+        assert!(run(json!(1), "if_equal: input.b, 'yes', 'no'").is_none());
+        let secret = format!("{}{}", "sk-", "example".repeat(4));
+        assert!(run(json!(1), &format!("if_equal: 1, 'yes', '{secret}'")).is_none());
     }
 
     #[test]
