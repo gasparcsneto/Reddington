@@ -1070,10 +1070,10 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   does not fit.
 
 ### Recorded in Phase 72 and not fixed
-- A run keeps the input it was started with as it was given, a credential typed
-  into it included (`runs.input`, `steps.output`). The checkpoint node now
-  redacts what it copies; the run's own record is not changed. Do not put keys
-  in a run's input: name an environment variable instead.
+- Phase 181-R: the new-run admission fence rejects long provider-key-shaped
+  literals in input and raw idempotency keys. Other credential formats and
+  historical run input are not addressed. The checkpoint node redacts what it
+  copies; the source run is not purged. Do not put keys in a run's input.
 - A checkpoint node at the instance's limit of 512 replaces only the oldest
   checkpoint that same node made. With none of its own, the step still fails.
 - Analytics count a compare candidate as a call whether or not its provider
@@ -1092,7 +1092,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - **Private-address checks and the connection use separate DNS lookups** in the
   HTTP and web-extract helpers, so a name that changes its answer between the
   two is not caught.
-- **Routine permission mode (A7, partial Phase 98)**: conflicting pinned workflow-level modes are refused before admission with a blocked history row. Unpinned modes still use republication; a per-run permission overlay remains unimplemented.
+- **Routine permission mode (A7, partial Phase 98)**: conflicting pinned workflow-level modes are refused before admission with a blocked history row. Phase 180-R also refuses mismatched latest-revision modes instead of implicitly republishing; a per-run permission overlay remains unimplemented.
 - **Step output limit of 64 KiB** is easy to exceed with `web_extract` on
   non-ASCII pages; the step fails instead of trimming.
 
@@ -1467,3 +1467,5 @@ Phase 178-R adds `session_message_search`, an explicitly enabled native read too
 Phase 179-R adds the opt-in native `schedule_list` read tool for graph agents and linked workflow chat. A single SQLite statement binds both schedule registrations and routines to the run's workflow and the workspace captured by the worker, rejecting stale scope. It reports at most ten rows in stable source/ID order with the stored schedule expression, enabled flag and last/next timestamps; it omits invalid historical or credential-shaped rows and reports truncation. No names, inputs, secrets, HTTP configuration, event payloads or other-workflow records are returned. It neither creates nor changes a schedule nor queues any run. This is a read-only Studio schedule view, not the operator-only lower-level scheduler or agent-managed cron. Unit and local stand-in graph/chat smoke cover scope, bounds and unchanged disabled schedules. No schema, dependency or new route.
 
 Phase 180-R removes the hidden workflow republication performed by a routine following the latest revision. Before admitting a non-plan run, both pinned and latest-revision routines must match the selected workflow's existing workflow-level permission mode. A mismatch records a blocked history row and returns a conflict without publishing, queuing or performing a write; a due schedule advances its slot as before. An operator can explicitly publish a matching revision or edit the routine mode. Matching runs keep the selected revision; plan-only previews, node overrides and child workflow modes are unchanged. This intentionally changes behavior for existing unpinned routines with mismatched modes. No new route, workflow schema, SQLite migration or dependency.
+
+Phase 182-R: the limited OpenAPI YAML reader accepts leading `*` and `&` as literal content within supported block scalars. Outside those blocks, direct unquoted anchor/alias prefixes in mapping keys, values and sequence items are refused. Block nesting is capped at 64 parser levels. The reader still does not implement general YAML semantics, full flow syntax, or exact whitespace/comment preservation in block scalars. No dependency or schema change.
