@@ -1,5 +1,6 @@
 """Literal agent file search through the visual graph and linked chat."""
 
+import io
 import json
 import os
 import threading
@@ -11,11 +12,35 @@ from server_harness import launch, test_binary
 from studio_phase53_session_sandbox_smoke import Model, SCRIPTS, call, flow, play, provider, tool
 
 
+FULL_RESULTS = []
+
+
+class SearchModel(Model):
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        request = json.loads(raw)
+        user = next(message["content"] for message in request["messages"] if message["role"] == "user")
+        user = user if isinstance(user, str) else json.dumps(user)
+        for line in user.splitlines():
+            if line.startswith("[2] fs_search ") and " -> ok " in line:
+                result = json.loads(line.split(" -> ok ", 1)[1])
+                if result.get("path") == "many.txt":
+                    FULL_RESULTS.append(result["lines"])
+        original = self.rfile
+        self.rfile = io.BytesIO(raw)
+        try:
+            super().do_POST()
+        finally:
+            self.rfile = original
+
+
 def verify(calls):
     assert len(calls) == 5, calls
     assert calls[0]["ok"] and calls[0]["result"]["lines"] == [2, 4], calls
     assert calls[0]["result"]["truncated"] is False
-    assert calls[1]["ok"] and calls[1]["result"]["lines"] == list(range(1, 101)), calls
+    # The persisted trace caps each array at 24 items. The stand-in also
+    # sees the full bounded result in its next prompt, checked below.
+    assert calls[1]["ok"] and calls[1]["result"]["lines"] == list(range(1, 25)), calls
     assert calls[1]["result"]["truncated"] is True
     assert calls[2]["ok"] and calls[2]["result"]["lines"] == [2], calls
     assert not calls[3]["ok"] and not calls[4]["ok"], calls
@@ -23,7 +48,7 @@ def verify(calls):
 
 
 def main():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SearchModel)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     previous = os.environ.get("REDDINGTON_AGENT_WORKSPACE")
     try:
@@ -67,6 +92,8 @@ def main():
                 trace = call(base, f"/api/runs/{turn['assistant']['run_id']}/agent-steps?node_id=worker")["steps"]
                 verify([step["output_summary_json"] for step in trace
                         if step["output_summary_json"].get("invoked") is True])
+                assert len(FULL_RESULTS) >= 2, FULL_RESULTS
+                assert all(lines == list(range(1, 101)) for lines in FULL_RESULTS), FULL_RESULTS
     finally:
         server.shutdown()
         server.server_close()
