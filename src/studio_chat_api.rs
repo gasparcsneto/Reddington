@@ -1058,7 +1058,7 @@ fn start_admitted(
         // The final reply is stored (or the error known) before another
         // harness turn is admitted; do not wait for a slow SSE reader.
         drop(harness);
-        let _ = sender.send(last).await;
+        token_streams::send_last(&sender, last).await;
     });
     token_streams::sse(receiver, access)
 }

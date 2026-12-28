@@ -1417,6 +1417,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_webhook_caller_who_stays_and_reads_nothing_holds_neither_run_nor_history() {
+        let _turn = STALLED_TURN.lock().await;
         let store = store();
         let (registration, prepared, run_id, started) = called(&store, "stall-hook", 21).await;
         let stalled = ops_guard::counted(Counter::StreamsStalled);
@@ -1464,6 +1465,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_webhook_caller_who_reads_gets_the_whole_answer_and_one_line_of_history() {
+        let _turn = STALLED_TURN.lock().await;
         let store = store();
         let (registration, prepared, run_id, started) = called(&store, "read-hook", 22).await;
         let (outlet, body) = Outlet::open(Duration::from_millis(250));

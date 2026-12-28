@@ -349,6 +349,38 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the reader wait on the Studio's own streams (Phase 173)
+- A reader who is connected and never reads is tested in the program's
+  own tests, with the body of the response held and a short wait, for
+  the canvas stream (run still going, run ended with more text than the
+  queue holds) and for the last event of a chat or Arena stream. It was
+  not tested over a socket, for the reason given under Phase 169: the
+  operating system takes megabytes before the server has to wait, and
+  how many depends on the host. Through the real server the smoke checks
+  readers who read, late ones too, and one who hangs up.
+- Until the queue of 64 events and the connection's own buffers are
+  full, nothing waits and nothing is given up on: a tab that stops
+  reading a short answer is not noticed at all, and holds its stream
+  until the run ends, the tab closes or the session is revoked, as
+  before. What changed is that a full queue no longer holds the task for
+  ever.
+- The wait is for the whole stream, as for published streams: a reader
+  on a link so slow that the writer waits more than that in all, over a
+  long run, is cut off and opens the stream again (it then gets the
+  text so far at once).
+- A canvas reader given up on gets no `end` event and no event that says
+  why: the connection closes after what was queued. The page reads the
+  run's state from the run itself, as it does when a connection drops.
+- Chat and Arena never waited for their reader while text is written (a
+  reader that does not keep up misses text); that is unchanged. A reader
+  given up on at the last event finds the reply in the thread, or the
+  comparison in the Arena's list.
+- One setting for every kind of stream. The streams of local inference
+  (`src/inference.rs`) were already bounded by the turn's own deadline
+  and are not changed. The event stream of a run's steps
+  (`/api/runs/{id}/events/stream`) and the harness stream were not part
+  of this change.
+
 ### Limits of the wait a model provider asks for (Phase 172)
 - Checked against a stand-in provider on this host that answers 429 and
   503 with the lines named. No real provider was called: which of them
@@ -469,14 +501,10 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The wait is for the whole stream. A reader on a link so slow that the
   writer spends more than that waiting for it, over a long answer, is cut
   off too, and reads the rest from the run.
-- The Studio's own streams were not changed. Chat and Arena never wait
-  for their reader while text is written (a reader that does not keep up
-  misses text) and store the reply or the comparison before their last
-  event. A run's tokens in the canvas (`/api/runs/{id}/tokens/stream`)
-  still waits for its reader without a limit: a signed-in operator's tab
-  that stops reading holds that stream's task, and its place among the
-  readers of the run's live text, until the tab closes or the session is
-  revoked. Nothing is recorded after that wait.
+- The Studio's own streams were not changed in Phase 169: a run's tokens
+  in the canvas (`/api/runs/{id}/tokens/stream`) and the last event of a
+  chat or Arena stream waited for their reader without a limit. They
+  have the same wait since Phase 173 (its limits are below).
 
 ### Limits of one time zone for a whole workflow (Phase 168)
 - A run reads the zone of the revision it was started with, for all of

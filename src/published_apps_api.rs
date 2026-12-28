@@ -559,8 +559,8 @@ const QUEUED_FRAMES: usize = 8;
 /// that writes the stream waits for room only so long, in all: after that
 /// the stream is over for this caller, as it is for one who hung up, and the
 /// run is followed to its end and recorded without them.
-pub(crate) struct Outlet {
-    sender: Option<tokio::sync::mpsc::Sender<Frame>>,
+pub(crate) struct Outlet<T = Frame> {
+    sender: Option<tokio::sync::mpsc::Sender<T>>,
     /// How much longer this stream may wait for its reader, in all.
     patience: Duration,
 }
@@ -569,12 +569,7 @@ impl Outlet {
     /// A stream, and what the body of its response reads. `patience` is how
     /// long the stream waits, in all, for a reader that is not reading.
     pub(crate) fn open(patience: Duration) -> (Self, tokio::sync::mpsc::Receiver<Frame>) {
-        let (sender, receiver) = tokio::sync::mpsc::channel(QUEUED_FRAMES);
-        let outlet = Self {
-            sender: Some(sender),
-            patience,
-        };
-        (outlet, receiver)
+        Self::sized(QUEUED_FRAMES, patience)
     }
 
     /// With the wait the server is set to (`REDDINGTON_STREAM_READER_WAIT_SECS`).
@@ -582,6 +577,36 @@ impl Outlet {
         Self::open(Duration::from_millis(
             ops_guard::limits().stream_reader_wait_ms,
         ))
+    }
+}
+
+impl<T> Outlet<T> {
+    /// A stream of any kind of event, with room for `queued` of them.
+    pub(crate) fn sized(
+        queued: usize,
+        patience: Duration,
+    ) -> (Self, tokio::sync::mpsc::Receiver<T>) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(queued);
+        let outlet = Self {
+            sender: Some(sender),
+            patience,
+        };
+        (outlet, receiver)
+    }
+
+    /// The same, with the wait the server is set to.
+    pub(crate) fn for_reader(queued: usize) -> (Self, tokio::sync::mpsc::Receiver<T>) {
+        Self::sized(
+            queued,
+            Duration::from_millis(ops_guard::limits().stream_reader_wait_ms),
+        )
+    }
+
+    /// Returns when the reader is gone, or was given up on.
+    pub(crate) async fn closed(&self) {
+        if let Some(sender) = self.sender.as_ref() {
+            sender.closed().await;
+        }
     }
 
     /// Whether the caller can still be written to.
@@ -595,7 +620,7 @@ impl Outlet {
     /// gone, or did not read in time. Nothing is written after that, so a
     /// stream never goes on past a hole: what was queued can still be read,
     /// and then it ends without its last event.
-    pub(crate) async fn send(&mut self, frame: Frame) -> bool {
+    pub(crate) async fn send(&mut self, frame: T) -> bool {
         use tokio::sync::mpsc::error::{SendTimeoutError, TrySendError};
         let Some(sender) = self.sender.as_ref() else {
             return false;
@@ -1041,6 +1066,12 @@ pub(crate) mod stream_fixture {
     use reddington::sqlite::SqliteStore;
     use std::sync::{Arc, Mutex};
 
+    /// The readers given up on are counted once for the whole program, and
+    /// its tests run side by side. A test that makes a stream give up on
+    /// its reader, or that says a reader was not counted, holds this for as
+    /// long as it runs, so that the count it reads is its own.
+    pub(crate) static STALLED_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     impl Frame {
         pub(crate) fn name(&self) -> Option<&'static str> {
             self.event
@@ -1193,6 +1224,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_reader_that_takes_nothing_is_waited_for_once_and_then_never_again() {
+        let _turn = STALLED_TURN.lock().await;
         let stalled = ops_guard::counted(Counter::StreamsStalled);
         let (mut outlet, body) = Outlet::open(Duration::from_millis(200));
         let begun = Instant::now();
@@ -1222,6 +1254,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn the_wait_for_a_slow_reader_is_spent_not_renewed() {
+        let _turn = STALLED_TURN.lock().await;
         let (mut outlet, mut body) = Outlet::open(Duration::from_millis(1_000));
         for _ in 0..QUEUED_FRAMES {
             assert!(send(&mut outlet).await);
@@ -1249,6 +1282,8 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_caller_who_hung_up_is_not_waited_for() {
+        let _turn = STALLED_TURN.lock().await;
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
         let (mut outlet, body) = Outlet::open(Duration::from_secs(60));
         assert!(outlet.is_open());
         drop(body);
@@ -1256,6 +1291,34 @@ mod stream_tests {
         let begun = Instant::now();
         assert!(!send(&mut outlet).await);
         assert!(begun.elapsed() < Duration::from_millis(100));
+        // Leaving is not being given up on: nothing is counted.
+        assert_eq!(ops_guard::counted(Counter::StreamsStalled), stalled);
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_hangs_up_while_waited_for_is_let_go_and_not_counted() {
+        let _turn = STALLED_TURN.lock().await;
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        // A wait far longer than this test: what ends it is the leaving.
+        let (mut outlet, body) = Outlet::open(Duration::from_secs(600));
+        for _ in 0..QUEUED_FRAMES {
+            assert!(send(&mut outlet).await);
+        }
+        // The queue is full: the next event waits for the reader.
+        let waiting = tokio::spawn(async move {
+            let begun = Instant::now();
+            (outlet.send(frame()).await, begun.elapsed())
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished());
+        drop(body);
+        let (taken, waited) = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the writer was let go when its reader left")
+            .unwrap();
+        assert!(!taken);
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
+        assert_eq!(ops_guard::counted(Counter::StreamsStalled), stalled);
     }
 
     fn app(store: &Store, slug: &str) -> PublishedApp {
@@ -1304,6 +1367,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_published_call_is_counted_while_its_caller_stays_and_reads_nothing() {
+        let _turn = STALLED_TURN.lock().await;
         let store = store();
         let app = app(&store, "stall-app");
         skip_to(&store, "stall-app", 11);
@@ -1343,6 +1407,7 @@ mod stream_tests {
 
     #[tokio::test]
     async fn a_published_caller_who_reads_gets_the_whole_answer_and_is_counted_once() {
+        let _turn = STALLED_TURN.lock().await;
         let store = store();
         let app = app(&store, "read-app");
         skip_to(&store, "read-app", 12);

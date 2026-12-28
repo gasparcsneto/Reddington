@@ -12,6 +12,7 @@
 //! server republishes them here (`bridge`), which keeps every subscriber unchanged.
 
 use crate::identity::{self, Access};
+use crate::published_apps_api::Outlet;
 use crate::{ApiResult, Store, db, now_ms};
 use axum::extract::{Path, State};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -933,60 +934,99 @@ async fn watch_run_tokens(
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     operator(&access, &identity)?;
     db(store.clone(), move |s| s.run(id)).await?;
-    let (backlog, mut tokens) = subscribe_run(id);
+    let (backlog, tokens) = subscribe_run(id);
     // Someone is watching: have the bridge look for relayed text right away.
     bridge_wake().notify_one();
-    let (sender, receiver) = mpsc::channel(64);
-    tokio::spawn(async move {
-        for (node_id, text) in backlog {
-            let snapshot = event("snapshot", json!({"node_id": node_id, "text": text}));
-            if sender.send(snapshot).await.is_err() {
+    let (outlet, receiver) = Outlet::for_reader(QUEUED_TOKEN_EVENTS);
+    tokio::spawn(follow_run_tokens(store, id, backlog, tokens, outlet));
+    Ok(sse(receiver, access))
+}
+
+/// How many events of a run's live text wait for their reader.
+const QUEUED_TOKEN_EVENTS: usize = 64;
+
+/// Writes a run's live text to one reader, until the run ends, the reader
+/// leaves, or the reader stays and does not read for as long as a stream
+/// waits for one. However it ends, this reader no longer holds the run's
+/// live text.
+async fn follow_run_tokens(
+    store: Store,
+    id: i64,
+    backlog: Vec<(String, String)>,
+    mut tokens: broadcast::Receiver<RunToken>,
+    mut outlet: Outlet<SseEvent>,
+) {
+    for (node_id, text) in backlog {
+        let snapshot = event("snapshot", json!({"node_id": node_id, "text": text}));
+        if !outlet.send(snapshot).await {
+            break;
+        }
+    }
+    loop {
+        let token = tokio::select! {
+            _ = outlet.closed() => break,
+            token = tokens.recv() => match token {
+                Ok(token) => Some(token),
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    // This reader fell behind; others are unaffected. Say so and go on.
+                    ops_guard::count(Counter::StreamReadersLagged, 1);
+                    let gap = event("gap", json!({"skipped_events": skipped}));
+                    if !outlet.send(gap).await {
+                        break;
+                    }
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            _ = tokio::time::sleep(RUN_POLL) => None,
+        };
+        if let Some(token) = token {
+            if !outlet.send(token_event(token)).await {
                 break;
             }
+            continue;
         }
-        loop {
-            let token = tokio::select! {
-                _ = sender.closed() => break,
-                token = tokens.recv() => match token {
-                    Ok(token) => Some(token),
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        // This reader fell behind; others are unaffected. Say so and go on.
-                        ops_guard::count(Counter::StreamReadersLagged, 1);
-                        let gap = event("gap", json!({"skipped_events": skipped}));
-                        if sender.send(gap).await.is_err() {
-                            break;
-                        }
-                        continue;
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                },
-                _ = tokio::time::sleep(RUN_POLL) => None,
-            };
-            if let Some(token) = token {
-                if sender.send(token_event(token)).await.is_err() {
+        let state = match db(store.clone(), move |s| s.run(id)).await {
+            Ok(view) => view.state,
+            Err(_) => break,
+        };
+        if !matches!(state.as_str(), "queued" | "running" | "waiting_human") {
+            settle_relay(store.clone(), id).await;
+            while let Ok(token) = tokens.try_recv() {
+                if !outlet.send(token_event(token)).await {
                     break;
                 }
-                continue;
             }
-            let state = match db(store.clone(), move |s| s.run(id)).await {
-                Ok(view) => view.state,
-                Err(_) => break,
-            };
-            if !matches!(state.as_str(), "queued" | "running" | "waiting_human") {
-                settle_relay(store.clone(), id).await;
-                while let Ok(token) = tokens.try_recv() {
-                    let _ = sender.send(token_event(token)).await;
-                }
-                let _ = sender
-                    .send(event("end", json!({"run_id": id, "state": state})))
-                    .await;
-                break;
-            }
+            // Not written after an event that was not taken: the outlet is
+            // shut by then, and a stream with a hole does not say it ended.
+            outlet
+                .send(event("end", json!({"run_id": id, "state": state})))
+                .await;
+            break;
         }
-        drop(tokens);
-        release_run(id);
-    });
-    Ok(sse(receiver, access))
+    }
+    drop(tokens);
+    release_run(id);
+}
+
+/// Hands a stream its last event, after everything it stands for is
+/// stored. The reader is waited for as long as a stream waits for one, and
+/// no longer: a reader who is connected and not reading does not keep the
+/// stream's task.
+pub(crate) async fn send_last<T>(sender: &mpsc::Sender<T>, last: T) -> bool {
+    let patience = Duration::from_millis(ops_guard::limits().stream_reader_wait_ms);
+    send_last_within(sender, last, patience).await
+}
+
+async fn send_last_within<T>(sender: &mpsc::Sender<T>, last: T, patience: Duration) -> bool {
+    match sender.send_timeout(last, patience).await {
+        Ok(()) => true,
+        Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
+            ops_guard::count(Counter::StreamsStalled, 1);
+            false
+        }
+        Err(mpsc::error::SendTimeoutError::Closed(_)) => false,
+    }
 }
 
 #[cfg(test)]
@@ -1345,5 +1385,232 @@ mod tests {
         let ended = tokio::time::timeout(SESSION_POLL * 4, waiting).await;
         assert_eq!(ended.unwrap().unwrap(), None);
         assert!(ops_guard::counted(Counter::StreamsRevoked) > before);
+    }
+}
+
+/// The canvas's stream of a run's live text and a reader who does not read.
+/// The body of the response is the receiver: held and never read, it is a
+/// reader who is connected and takes nothing. The test plays the worker.
+#[cfg(test)]
+mod reader_wait_tests {
+    use super::*;
+    use crate::published_apps_api::stream_fixture as fixture;
+    use reddington::model::{Payload, StartRun};
+
+    fn queued_run(store: &Store, workflow_id: &str, run_id: i64) -> i64 {
+        fixture::publish(store, workflow_id, json!({"trigger_type": "manual"}));
+        fixture::skip_to(store, workflow_id, run_id);
+        let run = store
+            .lock()
+            .unwrap()
+            .submit(
+                StartRun {
+                    stop_after: None,
+                    workflow_id: workflow_id.into(),
+                    input: Payload::new(),
+                    idempotency_key: None,
+                    revision: None,
+                },
+                now_ms(),
+            )
+            .unwrap()
+            .run_id;
+        assert_eq!(run, run_id);
+        run
+    }
+
+    /// The name an event is sent under, read from how it is written.
+    fn name(event: &SseEvent) -> String {
+        let written = format!("{event:?}");
+        let from = written.find("event: ").expect("a named event") + "event: ".len();
+        written[from..]
+            .chars()
+            .take_while(|letter| letter.is_ascii_alphanumeric() || *letter == '_')
+            .collect()
+    }
+
+    fn write_words(run: i64, words: usize) {
+        begin_run_node(run, "ask", 1);
+        for _ in 0..words {
+            publish_run(run, "ask", 1, "word ");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reader_who_does_not_read_is_given_up_on_and_holds_the_run_no_longer() {
+        let _turn = fixture::STALLED_TURN.lock().await;
+        let store = fixture::store();
+        let run = queued_run(&store, "tokens-stalled", 31);
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        let (backlog, tokens) = subscribe_run(run);
+        let (outlet, mut body) = Outlet::sized(2, Duration::from_millis(250));
+        let stream = tokio::spawn(follow_run_tokens(
+            store.clone(),
+            run,
+            backlog,
+            tokens,
+            outlet,
+        ));
+        write_words(run, 6);
+        assert_eq!(run_readers(run), Some(1));
+
+        // The run has not ended and the reader has not left: only the wait
+        // for a reader who takes nothing ends this.
+        tokio::time::timeout(Duration::from_secs(5), stream)
+            .await
+            .expect("the stream stopped waiting for its reader")
+            .unwrap();
+        assert!(ops_guard::counted(Counter::StreamsStalled) > stalled);
+        // The run's text is kept (its node is still writing), with no reader.
+        assert_eq!(run_readers(run), Some(0));
+        assert_eq!(store.lock().unwrap().run(run).unwrap().state, "queued");
+
+        // What was queued can still be read. Then the stream is over, and
+        // it does not say that the run ended.
+        let mut read = Vec::new();
+        while let Some(event) = body.recv().await {
+            read.push(name(&event));
+        }
+        assert_eq!(read, ["node_begin", "token"]);
+    }
+
+    #[tokio::test]
+    async fn a_reader_who_reads_gets_every_word_and_the_end() {
+        let _turn = fixture::STALLED_TURN.lock().await;
+        let store = fixture::store();
+        let run = queued_run(&store, "tokens-read", 32);
+        let (backlog, tokens) = subscribe_run(run);
+        // The same short wait and the same small queue: a reader who keeps
+        // reading is never the one waited for.
+        let (outlet, mut body) = Outlet::sized(2, Duration::from_millis(250));
+        let stream = tokio::spawn(follow_run_tokens(
+            store.clone(),
+            run,
+            backlog,
+            tokens,
+            outlet,
+        ));
+        let reader = tokio::spawn(async move {
+            let mut read = Vec::new();
+            while let Some(event) = body.recv().await {
+                read.push(name(&event));
+            }
+            read
+        });
+        write_words(run, 40);
+        finish_run_node(run, "ask", 1);
+        store.lock().unwrap().cancel(run, now_ms()).unwrap();
+
+        tokio::time::timeout(Duration::from_secs(10), stream)
+            .await
+            .expect("the stream ended with the run")
+            .unwrap();
+        let read = reader.await.unwrap();
+        assert_eq!(read.first().map(String::as_str), Some("node_begin"));
+        assert_eq!(read.iter().filter(|event| *event == "token").count(), 40);
+        assert_eq!(read.last().map(String::as_str), Some("end"));
+        assert_eq!(read.iter().filter(|event| *event == "end").count(), 1);
+        // Ended and read by nobody: the run's text is not kept for this reader.
+        assert_eq!(run_readers(run), None);
+    }
+
+    #[tokio::test]
+    async fn a_reader_who_leaves_a_silent_run_is_let_go_at_once() {
+        let _turn = fixture::STALLED_TURN.lock().await;
+        let store = fixture::store();
+        let run = queued_run(&store, "tokens-left", 34);
+        let (backlog, tokens) = subscribe_run(run);
+        // A wait far longer than this test: leaving is not waiting.
+        let (outlet, body) = Outlet::sized(2, Duration::from_secs(600));
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        let stream = tokio::spawn(follow_run_tokens(
+            store.clone(),
+            run,
+            backlog,
+            tokens,
+            outlet,
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(run_readers(run), Some(1));
+        // Nothing is written and the run has not ended: only the reader's leaving ends this.
+        let begun = std::time::Instant::now();
+        drop(body);
+        tokio::time::timeout(Duration::from_secs(5), stream)
+            .await
+            .expect("the stream noticed that its reader left")
+            .unwrap();
+        assert!(
+            begun.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            begun.elapsed()
+        );
+        assert_eq!(run_readers(run), None);
+        assert_eq!(ops_guard::counted(Counter::StreamsStalled), stalled);
+    }
+
+    #[tokio::test]
+    async fn a_reader_who_stops_reading_at_the_end_gets_no_end_after_a_hole() {
+        let _turn = fixture::STALLED_TURN.lock().await;
+        let store = fixture::store();
+        let run = queued_run(&store, "tokens-late", 33);
+        let (backlog, tokens) = subscribe_run(run);
+        let (outlet, mut body) = Outlet::sized(2, Duration::from_millis(250));
+        // The run is over before the stream looks, with more text than the
+        // queue holds: the last words cannot all be handed over.
+        write_words(run, 6);
+        finish_run_node(run, "ask", 1);
+        store.lock().unwrap().cancel(run, now_ms()).unwrap();
+        let stream = tokio::spawn(follow_run_tokens(
+            store.clone(),
+            run,
+            backlog,
+            tokens,
+            outlet,
+        ));
+        tokio::time::timeout(Duration::from_secs(5), stream)
+            .await
+            .expect("the stream stopped waiting for its reader")
+            .unwrap();
+        let mut read = Vec::new();
+        while let Some(event) = body.recv().await {
+            read.push(name(&event));
+        }
+        assert_eq!(read.len(), 2);
+        assert!(!read.iter().any(|event| event == "end"), "{read:?}");
+        assert_eq!(run_readers(run), None);
+    }
+
+    #[tokio::test]
+    async fn the_last_event_of_a_stream_waits_for_its_reader_only_so_long() {
+        let _turn = fixture::STALLED_TURN.lock().await;
+        // Room in the queue: handed over at once.
+        let (sender, mut body) = mpsc::channel::<u8>(1);
+        assert!(send_last_within(&sender, 1, Duration::from_millis(250)).await);
+
+        // The queue is full and nobody reads: given up on, and counted.
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        let begun = std::time::Instant::now();
+        let sent = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_last_within(&sender, 2, Duration::from_millis(250)),
+        )
+        .await
+        .expect("the last event stopped waiting for its reader");
+        assert!(!sent);
+        assert!(begun.elapsed() >= Duration::from_millis(250));
+        assert!(ops_guard::counted(Counter::StreamsStalled) > stalled);
+
+        // A reader who takes what is queued gets the next one.
+        assert_eq!(body.recv().await, Some(1));
+        assert!(send_last_within(&sender, 3, Duration::from_millis(250)).await);
+        assert_eq!(body.recv().await, Some(3));
+
+        // A reader who left is not waited for at all, and is not counted.
+        drop(body);
+        let stalled = ops_guard::counted(Counter::StreamsStalled);
+        let begun = std::time::Instant::now();
+        assert!(!send_last_within(&sender, 4, Duration::from_secs(30)).await);
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        assert_eq!(ops_guard::counted(Counter::StreamsStalled), stalled);
     }
 }

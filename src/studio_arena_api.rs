@@ -195,7 +195,7 @@ async fn run_arena_stream(
             Ok(run) => token_streams::event("done", json!({"run": run, "cancelled": cancelled})),
             Err(error) => token_streams::event("error", json!({"message": error.0.to_string()})),
         };
-        let _ = sender.send(last).await;
+        token_streams::send_last(&sender, last).await;
     });
     Ok(token_streams::sse(receiver, access))
 }

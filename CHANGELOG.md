@@ -169,6 +169,13 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### The Studio's own streams wait for their reader only so long (Phase 173)
+- The stream that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`) waits for a reader who is connected and not reading for `REDDINGTON_STREAM_READER_WAIT_SECS` in all (30 by default), as the streams of published workflows and webhooks have since Phase 169. After that the stream is over for that reader: what was queued can still be read, no `end` event follows, and the reader no longer holds the stream's task or its place among the readers of the run's live text. The run is not affected, and its text can be read again from a new stream.
+- The last event of a chat stream (`done` or `error`) and of an Arena stream is handed over within the same wait. The reply or the comparison is stored before it, as before.
+- Each reader given up on is counted in `streams_stalled` (`GET /api/system/health`, under `protection`). One who hangs up is not counted.
+- Changed: before, these three waited for their reader without a limit. A reader who reads, however late, gets what it got before while there is room for what is written.
+- No workflow schema or SQLite change.
+
 ### A step waits as long as its model provider asked (Phase 172)
 - A model provider that answers 429 or 503 and names a wait (`Retry-After` in seconds or as a date, or `retry-after-ms`) is not asked again before that time: the step's retry waits for it, in whole seconds rounded up. Until now every retry came 100 or 200 ms after the failure, whatever the provider said.
 - A wait is kept whole or not begun, never cut short. Five minutes is the longest a step waits because a provider asked: a provider that asks for more (301 s, a quarter of an hour, a day) is not called again by that step, which fails at once with `…, longer than the 300 s a step waits; not tried again`. The same when the run has a time ceiling (`limits.max_seconds`) and the wait would not end before it: `…, and the run's time ends before that; not tried again`. The failed step takes its `on_error` path if it has one; otherwise the run is in the dead-letter queue, where it can be started again by hand.

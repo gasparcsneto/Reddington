@@ -24,7 +24,7 @@ class Phase114Contract(unittest.TestCase):
         self.assertIn("crate::spawn_as_caller", stream)
         self.assertLess(stream.index("admit_user_message"), stream.index("spawn_as_caller"))
         self.assertLess(stream.index("store.finish_harness_turn_with_reply"), stream.index("drop(harness)"))
-        self.assertLess(stream.index("drop(harness)"), stream.index("sender.send(last)"))
+        self.assertLess(stream.index("drop(harness)"), stream.index("token_streams::send_last(&sender, last)"))
         harness = body(read("src/harness_api.rs"), "pub(crate) async fn stream_turn", "async fn list")
         self.assertNotIn("Turn::claim(", harness)
         self.assertIn("reservation.matches", harness)

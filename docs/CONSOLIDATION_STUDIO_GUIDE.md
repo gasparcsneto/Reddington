@@ -848,6 +848,20 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 173: the Studio's own streams wait for their reader only so long
+
+Three streams of the Studio waited for their reader without a limit: the one that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`), and the last event of a chat stream and of an Arena stream. A tab that stays connected and stops reading held the task that writes its stream, and for the canvas its place among the readers of the run's live text, for as long as it stayed. They now wait as the streams of published workflows and webhooks do (Phase 169).
+
+| Stream | While text is written | Its last event |
+| --- | --- | --- |
+| A run's text on the canvas | waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all | `end`, within what is left of that wait; not sent after an event that was not taken |
+| Chat (`/api/chat/sessions/{id}/messages/stream`) | never waits (as before: a reader that does not keep up misses text) | `done` or `error`, within the wait; the reply is stored first |
+| Arena (`/api/arena/run/stream`) | never waits (as before) | `done` or `error`, within the wait; the comparison is stored first |
+
+A reader given up on can still read what was queued for it, and then the connection ends. The run goes on, and a new stream of the same run starts with its text so far. `GET /api/system/health` counts each reader given up on under `protection.counters.streams_stalled`; a reader who hangs up is not one.
+
+Nothing waits while there is room for what is written: a reader who opens a stream and reads it a minute later gets all of it. The wait is spent only while the queue is full, and is not renewed by a reader who takes an event now and then.
+
 ## Phase 172: a step waits as long as its model provider asked
 
 `asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_plan` and `planned_label` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
