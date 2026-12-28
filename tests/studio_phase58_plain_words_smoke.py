@@ -145,7 +145,7 @@ def workflows(base):
     # A key in the data still stops the step, and never reaches the stored output.
     run = run_to_end(base, "p58-shape", {"text": "ok"})
     assert run["state"] == "succeeded"
-    run = run_to_end(base, "p58-shape", {"text": KEY})
+    run = run_to_end(base, "p58-shape", {"text": "sk-example"})
     assert run["state"] == "dead_letter" and not output(run, "label"), run
 
     # The guardrail node leaves the words alone and still replaces a key.
