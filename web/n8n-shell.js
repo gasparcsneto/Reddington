@@ -2,6 +2,7 @@ import { FIELD_IDS } from './expression-picker.js'
 
 const INPUT_TOKEN_MIME = 'application/x-reddington-input-token'
 const MAX_INPUT_PREVIEW_ROWS = 250
+const PREVIEW_HINT = 'Result preview appears when a parameter uses {{ ... }}.'
 
 const KIND_ICON = {
   trigger: '▶', manual: '▶', llm: '✦', agent: '☺', crew: '☰', router: '⇄', compare: '⚖',
@@ -56,6 +57,8 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   const state = { connectFrom: null, pane: 'parameters', inputPane: 'schema' }
   let inputCatalog = null
   let inputDrag = null
+  let previewPending = null
+  let previewShown = null
 
   function setPanel(panel) {
     if (!layout) return
@@ -110,6 +113,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     if (!inspector) return
     inspector.hidden = false
     inspector.dataset.open = 'true'
+    clearExpressionPreview()
     clearInputDrag()
     lastField = null
     inputCatalog = null
@@ -129,6 +133,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       return false
     }
     inspector.dataset.open = 'false'
+    clearExpressionPreview()
     clearInputDrag()
     lastField = null
     inputCatalog = null
@@ -362,26 +367,51 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     previewActiveExpression()
   }
 
+  function clearExpressionPreview() {
+    previewPending = null
+    previewShown = null
+    const preview = byId('node-editor-expression-preview')
+    if (preview) preview.textContent = PREVIEW_HINT
+  }
+
+  function samePreview(left, right) {
+    return left?.key === right.key && left.field === right.field && left.template === right.template
+  }
+
   async function previewActiveExpression() {
     const preview = byId('node-editor-expression-preview')
     const field = activeField()
     const workflow = getWorkflow?.()
     const node = getSelected?.()
+    const key = inputContext()
     if (!preview) return
-    if (!field || !workflow || !String(field.value || '').includes('{{')) {
-      preview.textContent = 'Result preview appears when a parameter uses {{ ... }}.'
+    if (inspector?.dataset.open !== 'true' || !key || !field ||
+        !String(field.value || '').includes('{{')) {
+      clearExpressionPreview()
       return
     }
+    const view = { key, field, template: field.value }
+    if (samePreview(previewPending, view)) return
+    if (!samePreview(previewShown, view)) {
+      previewShown = view
+      preview.textContent = 'Loading expression preview…'
+    }
+    previewPending = view
+    const current = () => previewPending === view && inspector?.dataset.open === 'true' &&
+      inputContext() === view.key && field.isConnected && activeField() === field &&
+      field.value === view.template
     try {
       const result = await request?.('/api/expressions/preview', {
-        template: field.value,
+        template: view.template,
         workflow_id: workflow.id,
         node_id: node?.id,
         workspace_id: getWorkspaceId?.() ?? 'default',
       })
-      preview.textContent = result?.rendered || 'Preview appears here.'
+      if (current()) preview.textContent = result?.rendered || 'Preview appears here.'
     } catch (error) {
-      preview.textContent = error.message
+      if (current()) preview.textContent = error.message
+    } finally {
+      if (previewPending === view) previewPending = null
     }
   }
 
