@@ -654,3 +654,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - New members are created with the CLI on the server's machine (no token travels over HTTP); roles are per instance, not per workspace.
 
 - Phase 127: explicit independent ACP child threads, bounded to eight per root; no permission or transcript inheritance and no automatic turns (existing schema and SQLite version unchanged).
+
+- Phase 128: `if_equal` conditional template function with strict scalar equality and two literal outcomes; available in workflow and linked chat; no schema or SQLite change.

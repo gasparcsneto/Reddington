@@ -876,3 +876,5 @@ The latest completed sweep's failed-check count appears in `protection.run_time_
 A Rust test and real Studio smoke deliberately corrupt a revision in a disposable test database, show that another overdue run is still settled, and restore the document to demonstrate recovery of the degraded health state. This addresses a confirmed failure-isolation weakness; it does not claim to explain or fix the intermittent older Phase 103 separate-worker timing failure. No workflow or SQLite schema change, no dependency.
 
 Phase 127: explicit user-created child ACP threads are supported; agent-driven delegation and parent notification are still missing. Fake ACP only, not real provider qualification.
+
+Phase 128: one strict scalar conditional in expressions. No compound or JavaScript expressions; conditional arguments are literals only.

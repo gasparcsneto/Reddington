@@ -40,9 +40,9 @@ class Phase62ContractTests(unittest.TestCase):
         code = functions[:functions.index("#[cfg(test)]")]
         listed = re.findall(r'Described \{\s+name: "([a-z_]+)"', code)
         # 33 in Phase 62; `date_in` came with Phase 83.
-        self.assertEqual(len(listed), 34)
-        self.assertEqual(len(set(listed)), 34)
-        self.assertIn("pub const CATALOG: [Described; 34]", code)
+        self.assertEqual(len(listed), 35)
+        self.assertEqual(len(set(listed)), 35)
+        self.assertIn("pub const CATALOG: [Described; 35]", code)
         dispatch = body_of(code, "fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {")
         for name in listed:
             self.assertIn(f'"{name}"', dispatch, name)
