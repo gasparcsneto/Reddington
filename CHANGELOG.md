@@ -1031,3 +1031,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 201-R: bound the workspace and workflow breadcrumb to its header column, with compact caption behavior and a shrinkable revision label. The actual names and existing actions are unchanged. No schema, route or dependency change.
 
 - Phase 202-R: the published chat runner holds selected files in browser memory until send, and token-protected chat publications accept bounded multipart text attachments in their workflow workspace. The generic administrative upload is not exposed. Existing held-file receipts and memory admission protect failed calls; plain JSON invocation stays compatible. No schema or dependency change.
+
+- Phase 203-R: stdio MCP helper normal close sends a bounded TERM/KILL sequence to its process group before reaping the leader, instead of treating a prompt leader exit as proof all descendants stopped. The fixture checks success, timeout and a TERM-resistant child; graph/chat/check smoke registered. No cgroup or helper-SIGKILL guarantee, schema or dependency change.
