@@ -1094,6 +1094,27 @@ impl SqliteStore {
         node: &Node,
         input: &Payload,
     ) -> Result<PreparedHttp> {
+        let scoped = self.scoped_input_for_workflow(workflow_id, input);
+        self.prepare_http_scoped(workflow_id, node, &scoped)
+    }
+
+    pub fn prepare_http_for_run(
+        &self,
+        run_id: i64,
+        node: &Node,
+        input: &Payload,
+    ) -> Result<PreparedHttp> {
+        let view = ExecutionQueue::run(self, run_id)?;
+        let scoped = self.scoped_input_for_run(run_id, input);
+        self.prepare_http_scoped(&view.workflow_id, node, &scoped)
+    }
+
+    fn prepare_http_scoped(
+        &self,
+        workflow_id: &str,
+        node: &Node,
+        scoped: &Payload,
+    ) -> Result<PreparedHttp> {
         if node.kind != NodeKind::Http {
             return Err(Error::Invalid("expected an HTTP node".into()));
         }
@@ -1102,8 +1123,7 @@ impl SqliteStore {
             .as_ref()
             .ok_or_else(|| Error::Invalid("HTTP nodes require an HTTP binding".into()))?;
         let vars = self.vars_for_workflow(workflow_id)?;
-        let scoped = self.scoped_input_for_workflow(workflow_id, input);
-        let mut prepared = resolve_request(binding, &vars, &scoped)?;
+        let mut prepared = resolve_request(binding, &vars, scoped)?;
         if let Some(profile_id) = binding.credential_profile_id.as_deref() {
             prepared.credential_auth =
                 Some(self.credential_auth_for_workflow(workflow_id, profile_id)?);
@@ -1376,6 +1396,86 @@ mod tests {
     use super::*;
     use crate::file_receipts::testing::{Home, bytes_on_disk, files, leased, publish, store};
     use serde_json::json;
+
+    fn binding() -> HttpBinding {
+        serde_json::from_value(json!({
+            "method": "GET",
+            "url": "{{vars.API_BASE}}/status",
+            "allow_private_hosts": true
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn network_preparation_uses_run_scope_not_preview_history() {
+        use crate::ports::WorkflowStore;
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let workflow: crate::model::Workflow = serde_json::from_value(json!({
+            "schema_version":25,"id":"network-scope","name":"Network scope",
+            "permission_mode":"full_access",
+            "nodes":[
+                {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"}},
+                {"id":"http","kind":"http","http":{
+                    "method":"POST","url":"http://127.0.0.1:9/test","allow_private_hosts":true,
+                    "body_json":{"later":"{{later.marker}}","prompt":"{{trigger.prompt}}"}
+                }},
+                {"id":"extract","kind":"web_extract","web_extract":{
+                    "html_input":"<p>{{later.marker}} / {{trigger.prompt}}</p>","mode":"text"
+                }},
+                {"id":"later","kind":"set","fields":{"marker":"from-previous-run"}}
+            ],
+            "edges":[
+                {"from":"start","from_port":"main","to":"http","to_port":"main"},
+                {"from":"http","from_port":"main","to":"extract","to_port":"main"},
+                {"from":"extract","from_port":"main","to":"later","to_port":"main"}
+            ]
+        }))
+        .unwrap();
+        store
+            .publish(crate::model::Publication {
+                workflow: workflow.clone(),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        let start = |prompt: &str| crate::model::StartRun {
+            workflow_id: "network-scope".into(),
+            input: Payload::from_iter([("prompt".into(), json!(prompt))]),
+            idempotency_key: None,
+            revision: None,
+            stop_after: None,
+        };
+        let first = store.submit(start("old"), 1).unwrap();
+        for now in 2..20 {
+            let Some(claim) = store.claim("network-scope-worker", now).unwrap() else {
+                break;
+            };
+            let mut output = claim.input.clone();
+            if claim.node.id == "later" {
+                output.insert("marker".into(), json!("from-previous-run"));
+            }
+            store.finish(&claim, &output, now).unwrap();
+        }
+        assert_eq!(store.run(first.run_id).unwrap().state, "succeeded");
+        let second = store.submit(start("new"), 30).unwrap();
+        let input = start("new").input;
+        let http = workflow.node("http").unwrap();
+        let prepared = store
+            .prepare_http_for_run(second.run_id, http, &input)
+            .unwrap();
+        let body: Value = serde_json::from_str(prepared.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body, json!({"later":"{{later.marker}}","prompt":"new"}));
+        let extract = store
+            .prepare_web_extract_for_run(second.run_id, workflow.node("extract").unwrap(), &input)
+            .unwrap();
+        assert_eq!(
+            extract.html_input.as_deref(),
+            Some("<p>{{later.marker}} / new</p>")
+        );
+        // The editor's explicit preview retains its useful historical fallback.
+        let preview = store.prepare_http("network-scope", http, &input).unwrap();
+        assert!(preview.body.unwrap().contains("from-previous-run"));
+    }
 
     fn binding() -> HttpBinding {
         serde_json::from_value(json!({
