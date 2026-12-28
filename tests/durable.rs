@@ -1281,6 +1281,56 @@ fn partial_dlq_replay_admission_rolls_back_if_restoration_fails() {
     assert_eq!(resumed.node.id, "set");
 }
 
+#[test]
+fn linked_dlq_success_is_repaired_after_reopening_without_reexecuting() {
+    use reddington::studio_dlq::ReplayRequest;
+
+    let database = Database::new();
+    let mut store = database.open();
+    publish(&mut store, 7, None);
+    let first = store.submit(admission(None), 10).unwrap().run_id;
+    assert!(tick(&mut store, &PureExecutor, "initial", || 11).unwrap());
+    let claim = store.claim("initial", 12).unwrap().unwrap();
+    store.fail(&claim, Failure::Stopped, 13).unwrap();
+    let id = format!("dlq-{first}");
+    assert_eq!(store.get_dlq(&id, 14).unwrap().status, "open");
+
+    let ordinary = store.replay(first, 15).unwrap().run_id;
+    assert!(tick(&mut store, &PureExecutor, "ordinary", || 16).unwrap());
+    assert!(tick(&mut store, &PureExecutor, "ordinary", || 17).unwrap());
+    assert_eq!(store.run(ordinary).unwrap().state, "succeeded");
+    assert_eq!(store.get_dlq(&id, 18).unwrap().status, "open");
+
+    let (_, older) = store.replay_dlq(&id, ReplayRequest::default(), 19).unwrap();
+    let (_, newer) = store.replay_dlq(&id, ReplayRequest::default(), 20).unwrap();
+    let control = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    control
+        .execute_batch(
+            "CREATE TRIGGER refuse_dlq_projection BEFORE UPDATE ON dlq_entries
+             BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+        )
+        .unwrap();
+    for now in 21..25 {
+        assert!(tick(&mut store, &PureExecutor, "linked", || now).unwrap());
+    }
+    assert_eq!(store.run(older).unwrap().state, "succeeded");
+    assert_eq!(store.run(newer).unwrap().state, "succeeded");
+    drop(store);
+    control
+        .execute_batch("DROP TRIGGER refuse_dlq_projection")
+        .unwrap();
+    let mut store = database.open();
+    let repaired = store.get_dlq(&id, 30).unwrap();
+    assert_eq!(repaired.status, "replayed");
+    assert_eq!(repaired.replayed_run_id, Some(newer));
+    assert!(store.settle_dlq_replay(&id, older, 31).unwrap().ok);
+    assert_eq!(store.get_dlq(&id, 32).unwrap().replayed_run_id, Some(newer));
+    let count: i64 = control
+        .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 4);
+}
+
 /// A run that stops at a wait of one minute, armed at 10 ms.
 fn held_at_a_wait(db: &mut SqliteStore) -> i64 {
     db.publish(Publication {
