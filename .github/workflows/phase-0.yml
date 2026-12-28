@@ -347,4 +347,5 @@ jobs:
           python3 tests/studio_phase165_duplicate_selection_smoke.py
           python3 tests/studio_phase166_marquee_selection_smoke.py
           python3 tests/studio_phase168_clipboard_privacy_smoke.py
+          python3 tests/studio_phase169_dlq_replay_decision_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
