@@ -606,22 +606,51 @@ pub fn hand_over(session: &Session, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a path the session's user does not own, and a file with a second
-/// name. The server's file tools run as root: a hard link planted in the
-/// session must not make them read or write a file that belongs to someone else.
+/// Refuses foreign-owned paths and multiply linked files, checking both the
+/// lexical and resolved ancestors before the server accesses or takes ownership
+/// of a path. The session's user must own the target, not just a link to it.
 #[cfg(unix)]
 pub fn owned(session: &Session, path: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let Some(uid) = session.uid else {
         return Ok(());
     };
-    let Ok(meta) = path.symlink_metadata() else {
-        return Ok(());
+    let denied = || Error::Invalid("path does not belong to this sandbox".into());
+    let check = |meta: &fs::Metadata| {
+        if meta.uid() != uid || (meta.is_file() && meta.nlink() > 1) {
+            Err(denied())
+        } else {
+            Ok(())
+        }
     };
-    if meta.uid() != uid || (meta.is_file() && meta.nlink() > 1) {
-        return Err(Error::Invalid(
-            "path does not belong to this sandbox".into(),
-        ));
+    if !path.starts_with(&session.dir) {
+        return Err(denied());
+    }
+    let mut resolved = None;
+    for ancestor in path
+        .ancestors()
+        .take_while(|ancestor| ancestor.starts_with(&session.dir))
+    {
+        match ancestor.symlink_metadata() {
+            Ok(meta) => {
+                check(&meta)?;
+                if resolved.is_none() {
+                    resolved = Some(ancestor.canonicalize().map_err(|_| denied())?);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(denied()),
+        }
+    }
+    let resolved = resolved.ok_or_else(denied)?;
+    if !resolved.starts_with(&session.dir) {
+        return Err(denied());
+    }
+    for ancestor in resolved
+        .ancestors()
+        .take_while(|ancestor| ancestor.starts_with(&session.dir))
+    {
+        check(&ancestor.symlink_metadata().map_err(|_| denied())?)?;
     }
     Ok(())
 }
@@ -881,6 +910,39 @@ mod tests {
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| (*value).to_owned())
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_checks_the_resolved_file_and_all_existing_ancestors() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let root = std::env::temp_dir().join(format!(
+            "reddington-owned-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("folder")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let uid = root.metadata().unwrap().uid();
+        let session = Session {
+            key: "test-owned".into(),
+            dir: root.clone(),
+            level: Level::User,
+            uid: Some(uid),
+        };
+        fs::write(root.join("folder/normal"), "ok").unwrap();
+        symlink(root.join("folder"), root.join("alias")).unwrap();
+        assert!(owned(&session, &root.join("alias/normal")).is_ok());
+        assert!(owned(&session, &root.join("alias/new/file")).is_ok());
+        fs::hard_link(root.join("folder/normal"), root.join("second")).unwrap();
+        symlink(root.join("second"), root.join("alias-file")).unwrap();
+        assert!(owned(&session, &root.join("alias-file")).is_err());
+        assert!(owned(&session, &root.join("alias/normal")).is_err());
+        symlink(root.join("missing"), root.join("dangling")).unwrap();
+        assert!(owned(&session, &root.join("dangling")).is_err());
+        assert!(owned(&session, root.parent().unwrap()).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
