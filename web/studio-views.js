@@ -4,9 +4,11 @@ export function studioViews() {
   const workspace = document.getElementById('workspace')
   const buttons = [...document.querySelectorAll('[data-studio-view]')]
   const state = { mode: 'canvas' }
+  const listeners = new Set()
 
   function apply(mode) {
     if (!modes.includes(mode)) return
+    const changed = state.mode !== mode
     state.mode = mode
     workspace.dataset.view = mode
     const workbench = document.querySelector('.workbench')
@@ -18,6 +20,7 @@ export function studioViews() {
     const chat = document.getElementById('studio-chat')
     if (canvas) canvas.hidden = mode === 'chat'
     if (chat) chat.hidden = mode === 'canvas'
+    if (changed) for (const listener of listeners) listener(mode)
   }
 
   for (const button of buttons) {
@@ -28,5 +31,6 @@ export function studioViews() {
   return {
     mode: () => state.mode,
     apply,
+    onChange: listener => listeners.add(listener),
   }
 }
