@@ -1,4 +1,4 @@
-const FIELD_IDS = [
+export const FIELD_IDS = [
   'llm-prompt',
   'agent-node-prompt',
   'agent-node-instructions',
@@ -71,7 +71,7 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
   const search = byId('expression-picker-search')
   const groups = byId('expression-picker-groups')
   const preview = byId('expression-picker-preview')
-  const state = { field: null, catalog: null, functions: null, context: null, generation: 0, previewGeneration: 0, drag: null }
+  const state = { field: null, catalog: null, functions: null, context: null, generation: 0, previewGeneration: 0, pending: null, drag: null }
 
   function contextKey() {
     const workflow = getWorkflow?.()
@@ -87,7 +87,18 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
     document.querySelectorAll('[data-expression-drop]').forEach(field => field.removeAttribute('data-expression-drop'))
   }
 
+  let typed = null
+
+  function clearPreview() {
+    clearTimeout(typed)
+    typed = null
+    state.previewGeneration++
+    state.pending = null
+    renderPreview(null)
+  }
+
   function close() {
+    clearPreview()
     clearDrag()
     state.generation++
     if (popover) popover.hidden = true
@@ -138,12 +149,18 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
     const workflow = getWorkflow?.()
     const node = getSelected?.()
     if (!field || !workflow || !current()) return
+    const template = field.value
     const generation = state.generation
-    const previewGeneration = ++state.previewGeneration
-    const stillCurrent = () => current() && state.generation === generation && state.previewGeneration === previewGeneration
+    if (state.pending?.field === field && state.pending?.template === template &&
+        state.pending?.generation === generation) return
+    clearPreview()
+    const pending = { field, template, generation, version: state.previewGeneration }
+    state.pending = pending
+    const stillCurrent = () => current() && state.field === field && field.value === template &&
+      state.generation === generation && state.previewGeneration === pending.version && state.pending === pending
     try {
       const result = await request('/api/expressions/preview', {
-        template: field.value,
+        template,
         workflow_id: workflow.id,
         node_id: node?.id,
         workspace_id: getWorkspaceId?.() ?? 'default',
@@ -152,6 +169,8 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
       if (stillCurrent()) renderPreview(result)
     } catch (error) {
       if (stillCurrent()) renderPreview({ rendered: error.message, unresolved_tokens: [] })
+    } finally {
+      if (state.pending === pending) state.pending = null
     }
   }
 
@@ -243,6 +262,7 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
       message?.('Select a node before mapping data.', true)
       return
     }
+    clearPreview()
     clearDrag()
     state.field = field
     state.context = contextKey()
@@ -326,10 +346,9 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
 
   search?.addEventListener('input', renderCatalog)
   // The preview follows what is typed in the field while the picker is open for it.
-  let typed = null
   document.addEventListener('input', (event) => {
-    if (!state.field || event.target !== state.field) return
-    clearTimeout(typed)
+    if (!current() || event.target !== state.field) return
+    clearPreview()
     typed = setTimeout(refreshPreview, 250)
   })
   byId('expression-picker-close')?.addEventListener('click', close)

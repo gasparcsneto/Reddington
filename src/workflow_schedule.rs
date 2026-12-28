@@ -285,6 +285,10 @@ fn process_due(
     );
     let outcome = if schedule.publication_revoked {
         WorkflowScheduleOutcome::Revoked
+    } else if crate::workspace_vars::has_long_provider_key(&schedule.key) {
+        // Historical registrations may embed a credential-shaped key in the
+        // trigger payload. Do not admit that payload or starve the batch.
+        WorkflowScheduleOutcome::Skipped
     } else {
         match window.disposition {
             RoutineDisposition::Scheduled => WorkflowScheduleOutcome::Scheduled,
@@ -358,6 +362,11 @@ impl SqliteStore {
     ) -> Result<WorkflowSchedule> {
         let actor = access.operator()?;
         validate_key(key)?;
+        if crate::workspace_vars::has_long_provider_key(key) {
+            return Err(Error::Invalid(
+                "workflow schedule key cannot contain credential-shaped provider keys".into(),
+            ));
+        }
         let cadence = definition.schedule;
         cadence.validate()?;
         let tx = self.write()?;
@@ -553,7 +562,11 @@ impl SqliteStore {
             let outcome = process_due(&tx, id, &schedule, now, open)?;
             open += u32::from(outcome.admitted());
             outcomes.push(WorkflowScheduleResult {
-                key: schedule.key,
+                key: if crate::workspace_vars::has_long_provider_key(&schedule.key) {
+                    "[redacted]".into()
+                } else {
+                    schedule.key
+                },
                 outcome,
             });
         }

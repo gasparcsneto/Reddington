@@ -171,6 +171,12 @@ async fn file_tool(
                 "fs_list" => agent_tools::fs_list_scoped(root, &arguments, |entry| {
                     sandbox::owned(&session, entry).is_ok()
                 })?,
+                "fs_find" => agent_tools::fs_find_scoped(root, &arguments, |entry| {
+                    sandbox::owned(&session, entry).is_ok()
+                })?,
+                "fs_grep" => agent_tools::fs_grep_scoped(root, &arguments, |entry| {
+                    sandbox::owned(&session, entry).is_ok()
+                })?,
                 "fs_read" => agent_tools::fs_read(root, &arguments)?,
                 "fs_search" => agent_tools::fs_search(root, &arguments)?,
                 "fs_write" | "fs_patch" => {
@@ -572,7 +578,7 @@ async fn execute(
         "todo_list" if arguments.is_empty() => Ok(todo.read()),
         "todo_list" => Err(Error::Invalid("todo_list does not accept arguments".into())),
         "todo_write" => todo.replace(arguments),
-        "fs_list" | "fs_read" | "fs_search" | "fs_write" | "fs_patch" => {
+        "fs_list" | "fs_find" | "fs_grep" | "fs_read" | "fs_search" | "fs_write" | "fs_patch" => {
             file_tool(store, context, tool.to_owned(), arguments_owned).await
         }
         "shell_run" => shell_tool(store, context, arguments).await,
@@ -603,6 +609,51 @@ async fn execute(
             let run_id = context.run_id;
             stored(store, move |store| {
                 store.search_linked_chat_titles(run_id, &query, limit)
+            })
+            .await
+        }
+        "session_message_search" => {
+            if arguments
+                .keys()
+                .any(|key| !matches!(key.as_str(), "query" | "limit"))
+            {
+                return Err(Error::Invalid(
+                    "message search accepts only query and limit".into(),
+                ));
+            }
+            let query = text(arguments, "query")?.to_owned();
+            let limit = match arguments.get("limit") {
+                None => 3,
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| {
+                        Error::Invalid("message search limit must be an integer".into())
+                    })?,
+            };
+            let run_id = context.run_id;
+            stored(store, move |store| {
+                store.search_chat_messages(run_id, &query, limit)
+            })
+            .await
+        }
+        "schedule_list" => {
+            if arguments.keys().any(|key| key != "limit") {
+                return Err(Error::Invalid("schedule list accepts only limit".into()));
+            }
+            let limit = match arguments.get("limit") {
+                None => 5,
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| {
+                        Error::Invalid("schedule list limit must be an integer".into())
+                    })?,
+            };
+            let run_id = context.run_id;
+            let workspace = context.workspace_id.clone();
+            stored(store, move |store| {
+                store.agent_schedule_list(run_id, &workspace, limit)
             })
             .await
         }

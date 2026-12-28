@@ -13,6 +13,7 @@ const _: () = assert!(SCHEMA_VERSION > crate::workspace_tables::SCHEMA_VERSION);
 const MAX_LIST: u32 = 200;
 const DEFAULT_LIST: u32 = 50;
 pub const ERROR_HANDLER_FLAG: &str = "_reddington_error_handler";
+const REPLAY_EVENT: &str = "run.dlq_replay";
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dlq_entries (
@@ -192,6 +193,7 @@ impl SqliteStore {
 
     pub fn list_dlq(&mut self, query: &DlqListQuery, now: i64) -> Result<Vec<DlqEntry>> {
         self.capture_open_failures(now)?;
+        self.reconcile_dlq_replays(None, now)?;
         let workspace = query
             .workspace_id
             .as_deref()
@@ -231,6 +233,7 @@ impl SqliteStore {
 
     pub fn get_dlq(&mut self, id: &str, now: i64) -> Result<DlqEntry> {
         self.capture_open_failures(now)?;
+        self.reconcile_dlq_replays(Some(id), now)?;
         self.dlq_entry(id)
     }
 
@@ -310,21 +313,8 @@ impl SqliteStore {
         };
         validate_payload(&input)?;
         let stop_after = self.replayed_stop(&entry)?;
-        let admission = if request.from_failed_node {
-            self.submit_from_failed_node(&entry, input, stop_after, now)?
-        } else {
-            ExecutionQueue::submit(
-                self,
-                StartRun {
-                    stop_after,
-                    workflow_id: entry.workflow_id.clone(),
-                    input,
-                    idempotency_key: None,
-                    revision: None,
-                },
-                now,
-            )?
-        };
+        let admission =
+            self.submit_linked_replay(&entry, input, stop_after, request.from_failed_node, now)?;
         self.try_record_audit(
             crate::studio_audit::AuditDraft {
                 workspace_id: &entry.workspace_id,
@@ -356,12 +346,14 @@ impl SqliteStore {
     pub fn settle_dlq_replay(&mut self, id: &str, run_id: i64, now: i64) -> Result<ReplayResponse> {
         let view = self.run(run_id)?;
         if view.state == "succeeded" {
-            let entry = self.dlq_entry(id)?;
+            // A successful replay does not undo a later operator dismissal
+            // or deletion. The run result is independent of the entry state.
             self.connection.execute(
                 "UPDATE dlq_entries
-                 SET status='replayed', replayed_run_id=?2, updated_at=?3
-                 WHERE id=?1",
-                params![id, run_id, now.max(entry.created_at)],
+                 SET status='replayed', replayed_run_id=?2, updated_at=MAX(updated_at,?3)
+                 WHERE id=?1 AND status!='dismissed'
+                   AND (replayed_run_id IS NULL OR replayed_run_id<?2)",
+                params![id, run_id, now],
             )?;
             return Ok(ReplayResponse {
                 ok: true,
@@ -404,6 +396,54 @@ impl SqliteStore {
         })
     }
 
+    /// Best-effort projection after a worker has committed a step. The
+    /// run's durable link is the authority, not the HTTP request or watcher.
+    pub(crate) fn settle_linked_replay_success(&mut self, run_id: i64, now: i64) -> Result<()> {
+        let source: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT replay_of FROM runs WHERE id=?1 AND state='succeeded'
+                   AND replay_of IS NOT NULL
+                   AND EXISTS(SELECT 1 FROM events WHERE run_id=?1 AND kind=?2)",
+                params![run_id, REPLAY_EVENT],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(source) = source {
+            self.connection.execute(
+                "UPDATE dlq_entries
+                 SET status='replayed', replayed_run_id=?2, updated_at=MAX(updated_at,?3)
+                 WHERE run_id=?1 AND status!='dismissed'
+                   AND (replayed_run_id IS NULL OR replayed_run_id<?2)",
+                params![source, run_id, now],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Repair a missed projection on the next entry/list read, including
+    /// after restart. Ordinary run replays lack the explicit DLQ marker.
+    fn reconcile_dlq_replays(&mut self, id: Option<&str>, now: i64) -> Result<()> {
+        self.connection.execute(
+            "WITH latest AS MATERIALIZED (
+                SELECT r.replay_of AS source, MAX(r.id) AS replay
+                FROM runs r JOIN dlq_entries d ON d.run_id=r.replay_of
+                WHERE r.state='succeeded' AND d.status!='dismissed'
+                  AND (?1 IS NULL OR d.id=?1)
+                  AND (d.replayed_run_id IS NULL OR r.id>d.replayed_run_id)
+                  AND EXISTS(SELECT 1 FROM events e WHERE e.run_id=r.id AND e.kind=?2)
+                GROUP BY r.replay_of
+             )
+             UPDATE dlq_entries
+             SET status='replayed',
+                 replayed_run_id=(SELECT replay FROM latest WHERE source=dlq_entries.run_id),
+                 updated_at=MAX(updated_at,?3)
+             WHERE status!='dismissed' AND run_id IN (SELECT source FROM latest)",
+            params![id, REPLAY_EVENT, now],
+        )?;
+        Ok(())
+    }
+
     /// A replay runs no more than the failed run was asked for: one that
     /// stopped after a node stops after it again. The replay uses the
     /// workflow as it is now, so the node has to be in it still.
@@ -420,65 +460,112 @@ impl SqliteStore {
         Ok(Some(node))
     }
 
-    fn submit_from_failed_node(
+    fn submit_linked_replay(
         &mut self,
         entry: &DlqEntry,
         input: Payload,
         stop_after: Option<String>,
+        from_failed_node: bool,
         now: i64,
     ) -> Result<crate::model::Admission> {
-        let admission = ExecutionQueue::submit(
-            self,
-            StartRun {
-                stop_after,
-                workflow_id: entry.workflow_id.clone(),
-                input,
-                idempotency_key: None,
-                revision: None,
-            },
-            now,
-        )?;
-        let Some(failed_node_id) = entry.failed_node_id.as_deref() else {
-            return Ok(admission);
-        };
-        let original = self.run(entry.run_id)?;
-        let workflow =
-            WorkflowStore::revision(self, &original.workflow_id, Some(original.revision))?.workflow;
-        let skip = downstream_inclusive(&workflow, failed_node_id);
-        let tx = self.write()?;
-        for _ in 0..workflow.nodes.len().saturating_mul(2).max(1) {
-            let ready = {
-                let mut statement = tx.prepare(
-                    "SELECT node_id FROM steps WHERE run_id=?1 AND state='ready' ORDER BY node_id",
-                )?;
-                let rows =
-                    statement.query_map([admission.run_id], |row| row.get::<_, String>(0))?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
+        let restoration =
+            if from_failed_node && let Some(failed_node_id) = entry.failed_node_id.as_deref() {
+                let original = self.run(entry.run_id)?;
+                let pinned =
+                    WorkflowStore::revision(self, &original.workflow_id, Some(original.revision))?;
+                let workflow = pinned.workflow;
+                let skip = downstream_inclusive(&workflow, failed_node_id);
+                Some((original, workflow, skip))
+            } else {
+                None
             };
-            let mut progressed = false;
-            for node_id in ready {
-                if skip.contains(&node_id) {
-                    continue;
-                }
-                let Some(step) = original.steps.iter().find(|step| step.node_id == node_id) else {
-                    continue;
+        let request = StartRun {
+            stop_after,
+            workflow_id: entry.workflow_id.clone(),
+            input,
+            idempotency_key: None,
+            revision: None,
+        };
+        let encoded = encode(&request.input)?;
+        let tx = self.write()?;
+        // An external worker cannot claim a partially restored run. The
+        // admission and every restored ready step commit together.
+        let available: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dlq_entries WHERE id=?1 AND run_id=?2 AND status!='dismissed')",
+            params![entry.id, entry.run_id],
+            |row| row.get(0),
+        )?;
+        if !available {
+            return Err(Error::Conflict(
+                "DLQ entry is no longer available for replay".into(),
+            ));
+        }
+        let selected = crate::sqlite::check_new_run(&tx, &request, None)?;
+        if let Some((original, previous, skip)) = &restoration {
+            crate::run_expiry::require_content(
+                &tx,
+                original.id,
+                "start a full replay instead of restoring removed outputs",
+            )?;
+            validate_replay_prefix(
+                original,
+                previous,
+                &selected.workflow,
+                skip,
+                &request.input,
+                entry.failed_node_id.as_deref().ok_or(Error::NotFound)?,
+            )?;
+        }
+        let run_id = crate::sqlite::enqueue_run(
+            &tx,
+            &request,
+            &selected,
+            &encoded,
+            now,
+            Some(entry.run_id),
+        )?;
+        crate::sqlite::event(&tx, run_id, None, REPLAY_EVENT, now)?;
+        if let Some((original, workflow, skip)) = restoration {
+            for _ in 0..workflow.nodes.len().saturating_mul(2).max(1) {
+                let ready = {
+                    let mut statement = tx.prepare(
+                        "SELECT node_id FROM steps WHERE run_id=?1 AND state='ready' ORDER BY node_id",
+                    )?;
+                    let rows = statement.query_map([run_id], |row| row.get::<_, String>(0))?;
+                    rows.collect::<rusqlite::Result<Vec<_>>>()?
                 };
-                if step.state != "succeeded" {
-                    continue;
+                let mut progressed = false;
+                for node_id in ready {
+                    if skip.contains(&node_id) {
+                        continue;
+                    }
+                    let Some(step) = original.steps.iter().find(|step| step.node_id == node_id)
+                    else {
+                        continue;
+                    };
+                    if step.state != "succeeded" {
+                        continue;
+                    }
+                    let Some(output) = &step.output else {
+                        continue;
+                    };
+                    finish_step(&tx, run_id, &node_id, output, now)?;
+                    progressed = true;
+                    break;
                 }
-                let Some(output) = &step.output else {
-                    continue;
-                };
-                finish_step(&tx, admission.run_id, &node_id, output, now)?;
-                progressed = true;
-                break;
-            }
-            if !progressed {
-                break;
+                if !progressed {
+                    break;
+                }
             }
         }
         tx.commit()?;
-        Ok(admission)
+        self.refresh_delegation_traces(run_id, now)?;
+        let _ = self.settle_linked_replay_success(run_id, now);
+        Ok(crate::model::Admission {
+            run_id,
+            revision: selected.revision,
+            reused: false,
+        })
     }
 
     fn maybe_trigger_error_workflow(
@@ -586,6 +673,54 @@ impl SqliteStore {
             )
             .optional()?)
     }
+}
+
+/// Reusing a saved prefix with changed document inputs or node bindings
+/// would silently inject stale results. Require an explicit full replay.
+fn validate_replay_prefix(
+    original: &crate::model::RunView,
+    previous: &crate::model::Workflow,
+    selected: &crate::model::Workflow,
+    skip: &BTreeSet<String>,
+    input: &Payload,
+    failed_node: &str,
+) -> Result<()> {
+    let refuse = || {
+        Error::Conflict(
+            "partial replay cannot restore a changed input or prefix; start a full replay instead"
+                .into(),
+        )
+    };
+    if &original.input != input
+        || previous.schema_version != selected.schema_version
+        || previous.permission_mode != selected.permission_mode
+        || selected.node(failed_node).is_none()
+    {
+        return Err(refuse());
+    }
+    for step in &original.steps {
+        if step.state != "succeeded" || step.output.is_none() || skip.contains(&step.node_id) {
+            continue;
+        }
+        let id = &step.node_id;
+        if previous.node(id) != selected.node(id) {
+            return Err(refuse());
+        }
+        let before: Vec<_> = previous
+            .edges
+            .iter()
+            .filter(|edge| &edge.to == id)
+            .collect();
+        let after: Vec<_> = selected
+            .edges
+            .iter()
+            .filter(|edge| &edge.to == id)
+            .collect();
+        if before.len() != after.len() || before.iter().any(|edge| !after.contains(edge)) {
+            return Err(refuse());
+        }
+    }
+    Ok(())
 }
 
 fn downstream_inclusive(workflow: &crate::model::Workflow, node_id: &str) -> BTreeSet<String> {

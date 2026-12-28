@@ -109,10 +109,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 - **Panels the node editor hides.** The redesign hides every panel of the older
   layout that sat in the inspector, and nothing else shows these yet: profile
-  goals, kanban and routines, the local agent panel with profile memory, skill
-  administration (saved revisions), the effect panel, the MCP catalog and the MCP
-  preview. Their APIs work and have smokes; in the Studio they cannot be reached.
-  Where they should live is a design decision.
+  goals, kanban and routines and the local agent panel with profile memory (fixed for private profiles in Phase 186-R), skill administration (saved revisions), the effect panel, the MCP catalog and the MCP preview (restored for authenticated owners in the Explorer in Phase 187-R). The legacy route permissions and fixture restrictions are unchanged.
 - **Chat while a reply streams.** A refresh of the thread list redraws the open
   thread, which detaches the reply being written and a pending permission card;
   a send that fails loses the typed text; searching threads can change which
@@ -126,8 +123,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   reset a form somebody is filling in.
 
 ### Recorded in Phase 71 and not fixed
-- A dead-letter replay that outlasts its request is watched until its run ends,
-  but not across a server restart: the entry then stays open.
+- Phase 173-R supersedes the earlier process-only DLQ replay watcher: new linked replays reconcile on worker completion or the next DLQ read across restart. Earlier unlinked attempts may still stay open.
 - The public page of a published app uploads attachments to a protected
   endpoint: with sign-in on, the upload fails; without it, the file lands in
   the Default workspace. A public upload endpoint with a quota is a design
@@ -1068,7 +1064,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 ### Recorded in Phase 75 and not fixed
 - More than a thousand agent runs going at the same moment, each with a
   sandbox of its own, are still refused a sandbox: only ended runs make room.
-- An unpinned routine's permission mode is still applied by publishing its workflow again. Phase 98 blocks admission of a pinned non-plan routine when the pinned workflow-level mode differs, and records a blocked history row. Node overrides and child workflow modes remain unchanged.
+- Phase 98 blocks mismatched pinned routine admissions. Phase 180-R applies the same guard to latest-revision routines and removes implicit republication; node overrides and child workflow modes remain unchanged.
 - An OpenAPI document in YAML with a line starting `*` or `&` inside a block of
   text is refused; convert it to JSON first.
 
@@ -1099,10 +1095,10 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   does not fit.
 
 ### Recorded in Phase 72 and not fixed
-- A run keeps the input it was started with as it was given, a credential typed
-  into it included (`runs.input`, `steps.output`). The checkpoint node now
-  redacts what it copies; the run's own record is not changed. Do not put keys
-  in a run's input: name an environment variable instead.
+- Phase 181-R: the new-run admission fence rejects long provider-key-shaped
+  literals in input and raw idempotency keys. Other credential formats and
+  historical run input are not addressed. The checkpoint node redacts what it
+  copies; the source run is not purged. Do not put keys in a run's input.
 - A checkpoint node at the instance's limit of 512 replaces only the oldest
   checkpoint that same node made. With none of its own, the step still fails.
 - Analytics count a compare candidate as a call whether or not its provider
@@ -1121,7 +1117,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - **Private-address checks and the connection use separate DNS lookups** in the
   HTTP and web-extract helpers, so a name that changes its answer between the
   two is not caught.
-- **Routine permission mode (A7, partial Phase 98)**: conflicting pinned workflow-level modes are refused before admission with a blocked history row. Unpinned modes still use republication; a per-run permission overlay remains unimplemented.
+- **Routine permission mode (A7, partial Phase 98)**: conflicting pinned workflow-level modes are refused before admission with a blocked history row. Phase 180-R also refuses mismatched latest-revision modes instead of implicitly republishing; a per-run permission overlay remains unimplemented.
 - **Step output limit of 64 KiB** is easy to exceed with `web_extract` on
   non-ASCII pages; the step fails instead of trimming.
 
@@ -1442,3 +1438,93 @@ Phase 159-R: implicit knowledge ingest content is data, not a template. Explicit
 Phase 160-R: the permission-mode smoke now uses a bounded elapsed-time wait rather than 40 tight requests; terminal states and timeout remain failures. This is a test reliability correction, not a change in the permission gate itself.
 
 Phase 161-R: an explicit node reference with a present node map cannot resolve a missing node or field from a same-named incoming data field. Standalone template callers without the map retain their historic fallback.
+
+Phase 162-R: editor expression preview and upstream fields reject an explicit workflow/workspace mismatch and infer the saved workflow's workspace if omitted. Unsaved workflow preview stays available without history. This is context isolation, not per-workspace authorization.
+
+Phase 163-R: `if_equal` accepts scalar input fields as comparison and result operands, with exact types and one-pass resolution. All three operands must exist and be safe, even an unchosen result; input references with sensitive key names are refused. No JavaScript, generalized expressions or compound conditions.
+
+Phase 164-R: bounded in-memory clipboard for a connected static Set/Wait chain, same workspace only, two to sixteen nodes, 128 KiB. Paste checks capacity, creates a separate branch with fresh IDs, excludes pinned data, and is undoable as one edit. Arbitrary group copy, routing and reference remapping remain unimplemented. No new runtime, schema or dependency.
+
+Phase 165-R: Ctrl/Cmd+D duplicates a connected static Set/Wait chain using the same validation, bounds and pin removal as Phase 164-R. It leaves both clipboards unchanged and one undo removes the added group; repeated duplicates reserve distinct IDs. This is not arbitrary group duplication, and overlapping new group positions can require manual movement. Real browser and linked workflow/chat smoke are provided; no external integration is exercised.
+
+Phase 166-R: Shift+mouse-drag on blank canvas supports a clipped, center-based rectangle selection, with Escape and pointer cancellation, and no document mutation. The gesture uses existing group actions afterward; it is not a touch marquee or arbitrary structural edit. The previous pan and zoom behaviors are retained.
+
+Phase 167-R: the common new-workflow-revision gate rejects long provider-key-shaped `sk-` literals in strings and object keys, including direct Set fields and direct model prompts. Short examples and authorization documentation remain acceptable under this narrow gate. Matching is heuristic, not exhaustive: other formats, historical revisions, encoded/split credentials and raw run-input storage are unchanged. The parity matrix now limits the no-secret-storage claim to configured credential values.
+
+Phase 168-R: all canvas copy paths keep static configuration without observed pins, and refuse long provider-key-shaped literals within a 128 KiB node clipboard bound. Accessed legacy clipboard data is cleaned or discarded before paste. The original pinned node remains unchanged and single-node cross-workflow browser clipboard use is preserved. This is not a general browser-storage purge or a universal credential detector.
+
+### Phase 169-R — Preserve operator DLQ decisions during replay settlement
+
+Successful replay settlement now conditionally updates only an existing non-dismissed entry. A later operator dismissal (including its timestamp) or deletion remains authoritative, while the successful run itself still returns success. The SQLite update is conditional at write time, including when another process operates on the same database. This is not cancellation, replay deduplication or durable settlement after restart. Unit coverage exercises normal settlement, dismissal and deletion; a real-server smoke gates a replay using a local HTTP stand-in and exercises the concurrent operator actions through the existing APIs. No schema, dependency or migration.
+
+### Phase 170-R — Atomic skill rollback
+
+The shared rollback path used by the operator API and agent tool reads the selected version, updates validated skill content while preserving current activation in SQL, and records and reads the new version inside a single write transaction. A rejected history insert therefore leaves both skill content and history unchanged. Unit and real-server regression coverage inject a failed history write before allowing a successful restore, check the disabled state and verify the exact history snapshot after restart. Other skill create/edit and standalone snapshot paths are not changed by this phase. No schema, dependency or migration.
+
+### Phase 171-R — Atomic recorded skill creates and edits
+
+The Studio create and legacy full PUT APIs, content editor, portable import and agent skill create/update use write-transaction helpers to persist validated content and history together. The standalone snapshot reads its source and resulting record within its write transaction. Agent edits preserve activation at write time; the legacy full PUT still explicitly sets its enabled field and the content-only editor still preserves activation. Low-level unrecorded registry calls remain available to internal callers. Unit coverage injects denied history writes in the agent tool path; a real-server smoke exercises failed create, failed full and content-only edits, successful retries and exact persisted snapshots after restart. No schema, dependency or migration.
+
+### Phase 172-R — Atomic admission of partial DLQ replays
+
+A replay from the failed node with a known failed step now checks that the entry still exists and is not dismissed inside its admission transaction, applies the same workflow admission checks as a normal run (schema/fixture, plan mode, stop target, queue capacity), and restores ready prefix outputs before committing. A failed restoration no longer leaves a newly queued run that another worker can claim. Rust coverage injects a restoration failure and then uses an independent SQLite connection to claim only the failed step after a successful retry; a real-server smoke checks the same failure against a revision with a repaired target, verifies that the prefix retained its saved output and was not attempted, and checks the run count. The existing partial replay selection and current-revision semantics are unchanged, including their limits with changed graph structure. Full replay admission and restart-safe settlement are not changed. No schema, dependency or migration.
+
+### Phase 173-R — Restart-safe DLQ replay settlement
+
+Both full and partial DLQ admissions retain their source run in `runs.replay_of` and emit an explicit `run.dlq_replay` event in their admission transaction. The marker distinguishes ordinary run replays, which must not close DLQ entries. Worker completion attempts a separate best-effort projection of a successful replay; reading an entry or listing the DLQ repairs missed projections, including after restart. The greatest successful linked run ID wins, so an older completion cannot replace a newer successful replay. Dismissed and deleted entries remain authoritative. A failed projection never causes the workflow to execute again. Unit coverage distinguishes ordinary replay from two linked successes and injects a projection failure; a real-server smoke admits a replay with external workers absent, restarts with a local worker, injects and repairs projection failure, and verifies exact run count and persisted entry. Historical unmarked replay attempts cannot be inferred; no new retry/deduplication guarantee, migration or dependency. No performance benchmark or claim.
+
+### Phase 174-R — Reject stale partial DLQ prefixes
+
+A partial replay with a known failed node now checks the original run input, schema and workflow permission mode, continued existence of the failed node, and exact saved candidate node bindings and incoming edges, before any admission. Expired source content is refused. Changed inputs or saved prefixes require an explicit full replay (409); a repaired failed node or downstream configuration can still be used with an unchanged prefix. This deliberately replaces the former partial replay with a changed override input, which could silently substitute the old trigger output. The earlier Phase 31 smoke now verifies rejection and explicitly requests a full replay with its new input. The new Rust and real-server tests check rejection without a new run, explicit fresh execution and successful partial reuse of the unchanged prefix. External data, credentials, runtime variable values and provider state are not proven unchanged; this is a conservative document/input fence, not a claim of deterministic replay. No schema, dependency or migration.
+
+### Phase 175-R — Bounded recursive workspace name search
+
+`fs_find` is an opt-in native read tool, available through the existing catalog and permission checks to graph agents and workflow-linked chat. It searches literal case-sensitive file and directory names (not contents) below an optional relative directory. The walk does not follow symlinks, checks workspace path and dedicated sandbox ownership at each hop, excludes private sessions, nonregular entries and credential-shaped/control-character paths, and caps inspection at 1,000 entries, depth eight, 100 matches and 4,000 encoded match bytes. Returned paths are workspace-relative and sorted; a traversal/output limit or unreadable subtree is reported as truncated. There is no claim of completeness past limits, kernel-level race protection in shared mode, or recursive full-text search. Unit coverage tests filters and bounds; local stand-in smoke exercises both graph and linked chat, plus an operator-owned subtree and alias under the dedicated UID sandbox when run as root. No schema, dependency or migration.
+
+### Phase 176-R — Bounded recursive workspace text search
+
+`fs_grep` is an opt-in native read tool for graph agents and workflow-linked chat. The same bounded traversal as `fs_find` checks relative paths, excludes private sessions and symbolic aliases, and applies dedicated sandbox ownership before descending and reading. It returns only relative file paths and one-based line numbers for a literal case-sensitive single-line query, never excerpts. Text reads are limited to 64 regular UTF-8 files, 256 KiB per file, 1 MiB total, 1,000 directory entries, depth eight, 100 locations and 4,000 encoded match bytes. Oversized, unreadable, linked or non-text files and incomplete traversal are reported as truncated; paths and line numbers are sorted. Opened files are checked again, including inode and hard-link checks on Unix. Linux verifies the opened file's path through `/proc/self/fd` before reading, and Linux x86-64 uses nonblocking, no-follow open flags. This is not a race-free filesystem sandbox in shared mode or a full indexing/regular-expression engine. The native unit covers limits, private paths, multiline rejection, hard links, case and locations; the stand-in smoke exercises graph and linked chat plus the dedicated UID sandbox as root. No schema, dependency or migration.
+
+Phase 177-R: trusted, atomic workflow-chat provenance (SQLite user_version 73) is groundwork for a scoped message search, not message search itself. An admission failure leaves no queued run or origin; the already-admitted user message can remain. Historic transcript links, forks and replay do not supply authority. The store rechecks live workflow/session/workspace scope, and deleting a source message or session cascades the origin. No message-content access or public endpoint added.
+
+Phase 178-R adds `session_message_search`, an explicitly enabled native read tool for workflow-linked chat agents. The run's trusted origin is revalidated in the same SQLite statement that selects at most 100 prior user/assistant messages from that one thread, plus a truncation sentinel. The origin message and later inserts are excluded by the message rowid fence; graph, replay, and subworkflow runs without an origin refuse the tool. Literal ASCII case-insensitive queries return at most five bounded UTF-8 snippets (320 bytes each); credential-shaped messages are skipped and other text is scrubbed before matching. No arbitrary thread/workspace input, attachments, whole transcripts, or cross-workflow content access. The existing title search is unchanged. No new route, dependency or schema. Unit and local stand-in smoke exercise grants, literal matching, bounds, later-message exclusion, denial and redaction. No general conversation indexing, arbitrary message search or real provider run.
+
+Phase 179-R adds the opt-in native `schedule_list` read tool for graph agents and linked workflow chat. A single SQLite statement binds both schedule registrations and routines to the run's workflow and the workspace captured by the worker, rejecting stale scope. It reports at most ten rows in stable source/ID order with the stored schedule expression, enabled flag and last/next timestamps; it omits invalid historical or credential-shaped rows and reports truncation. No names, inputs, secrets, HTTP configuration, event payloads or other-workflow records are returned. It neither creates nor changes a schedule nor queues any run. This is a read-only Studio schedule view, not the operator-only lower-level scheduler or agent-managed cron. Unit and local stand-in graph/chat smoke cover scope, bounds and unchanged disabled schedules. No schema, dependency or new route.
+
+Phase 180-R removes the hidden workflow republication performed by a routine following the latest revision. Before admitting a non-plan run, both pinned and latest-revision routines must match the selected workflow's existing workflow-level permission mode. A mismatch records a blocked history row and returns a conflict without publishing, queuing or performing a write; a due schedule advances its slot as before. An operator can explicitly publish a matching revision or edit the routine mode. Matching runs keep the selected revision; plan-only previews, node overrides and child workflow modes are unchanged. This intentionally changes behavior for existing unpinned routines with mismatched modes. No new route, workflow schema, SQLite migration or dependency.
+
+Phase 182-R: the limited OpenAPI YAML reader accepts leading `*` and `&` as literal content within supported block scalars. Outside those blocks, direct unquoted anchor/alias prefixes in mapping keys, values and sequence items are refused. Block nesting is capped at 64 parser levels. The reader still does not implement general YAML semantics, full flow syntax, or exact whitespace/comment preservation in block scalars. No dependency or schema change.
+
+Phase 184-R: signed 64-bit integer division rejects the overflow of the minimum integer divided by -1, instead of returning a floating-point approximation. Unresolved-token handling is unchanged; no arbitrary-precision guarantee or change to mixed/fractional arithmetic. Tests cover the shared preview, graph and linked-chat renderer.
+
+Phase 185-R adds bounded scalar fallback references and exact integer size references in four existing expression functions. No arbitrary evaluation, numeric-string coercion, fallback arrays or objects, or recursive expansion. The missing-input, sensitive-name and credential-shape refusals are preserved; preview, graph and linked chat share the renderer. No schema or dependency change.
+
+Phase 186-R restores the existing private-profile goals, Kanban, routines and local-agent panels after they were hidden by the redesign. The authenticated profile view has no workflow canvas/header/rail or workflow keyboard shortcuts. Existing server scope is unchanged; the owner/editor/viewer Studio shell is unaffected. Desktop/mobile browser coverage is added for profile panel access, a goal mutation and cross-profile sign-out/sign-in. Operator-only skill/effect/MCP legacy panels remain a separate UI issue.
+
+Phase 187-R mounts legacy owner panels only for an authenticated Studio owner. The MCP discovery and preview panels appear only with configured pinned fixtures; the effect panel only when enabled. No broader MCP dispatch, effect permission, real external service, or new server role is introduced.
+
+Phase 188-R adds exact input-field operands to the three existing date functions. Their existing date semantics and bounds still apply; reference strings are limited to 64 bytes, and integer amounts are not coerced from strings or floats. The same sensitive-name, secret-shape and unresolved-token rules govern the preview, graph and linked chat. No arbitrary operand evaluation, new function, schema, dependency or real external service.
+
+Phase 189-R adds a bounded, exact dynamic field selector to existing `pluck`. It cannot traverse a selected dotted name, read sensitive reference paths or target credential-like key names; literal operands keep their existing behavior. Dynamic selection is limited to 1,000 list items and 256-byte nonempty names without control characters. This is not arbitrary expression evaluation or a global guarantee against opaque credentials stored under unusual names. No schema, dependency, route or external service.
+
+Phase 190-R applies the existing sensitive-path name heuristic to numeric second-operand references before lookup. A previously accepted numeric field whose name matches that heuristic (including `token_count`) now leaves the token unresolved. Ordinary numeric references and literals remain unchanged. This is a narrow consistency fix, not a guarantee about input head values, all payload data or opaque credentials. Unit and shared-renderer smoke registered; no schema, route or dependency change.
+
+Phase 191-R adds three deterministic boolean functions. Both binary operands must be exact JSON booleans; there is no short circuit of missing or invalid reference validation, string/number coercion or nested arbitrary condition evaluation. The existing maximum of eight calls and secret-shape/name guardrails remain. The catalog count is 38; older literal functions and documents remain valid. Unit, shared-renderer smoke and catalog contracts registered. No new schema, route, dependency or services.
+
+Phase 192-R restores real field tokens to the existing input pane (with previous context shortcuts retained). It uses the same saved workflow/workspace catalog as Map Data, displays no data previews, and ignores stale-scope responses. On the same selected node, close/reopen to refresh after a new run/pin; unsaved nodes may have no catalog. Search and click insertion are covered by browser smoke plus graph and linked chat execution. Table/JSON tabs still do not implement separate data views, and drag from this pane is a later phase. No route, dependency or schema change.
+
+Phase 193-R adds native drag from actual fields in the separate input pane. Only visible supported editable mapping fields accept a token from the same still-open catalog and connected source, with matching custom transfer payload. Generic shortcuts remain click-only; the last edited field preserves its selection, a different field appends. Registered browser regression exercises native drag and rejects a foreign custom payload, then verifies saved graph and linked chat. No drag from table/JSON views, no schema, routes or dependency change.
+
+Phase 194-R adds explicit nested object/index paths to the upstream catalog only (up to 256 added descendants per upstream, six levels, 16 items per array, 512-byte paths). Additional previews are empty and explicit suggestions omit unaddressable/credential-shaped path segments. This does not cap the historical catalog or change template resolution, does not make dotted field names addressable, and does not guarantee discovery of every nested field. Unit and live API/graph/chat smoke registered; no schema, route or dependency change.
+
+Phase 195-R masks passive catalog values when the field path or contained object/array key matches the conservative sensitive-name heuristic, including credential/credentials. This is additional to existing recognizable secret-shape masking. It can hide ordinary fields such as token_count and does not detect arbitrary opaque values under unrelated names. No changes to runtime expressions, persisted inputs, or authorization. The shared catalog API/graph/chat smoke uses ordinary synthetic words as fixtures, not real credentials. No schema, route or dependency change.
+
+Phase 196-R wires the existing input tabs to distinct views of the same scoped field catalog. Table/JSON show masked preview strings (or empty marker/null) up to 250 matching references, not raw typed payloads, item streams or a complete table of execution records. Table reference buttons retain mapping; JSON is read-only. Search/reopen and scope rules remain unchanged. Registered browser test checks the tabs, filtering, masked synthetic value and saved graph/linked chat. New display uses textContent and minimal scoped CSS. No schema, route or dependency change.
+
+Phase 197-R fences the inline expression preview against late responses for an older parameter, template, node, workflow or workspace. Identical in-flight requests are coalesced, changed targets clear their old text, and a closed inspector cannot receive a late response. The browser regression holds an older response and exercises actual preview, save, graph and linked chat; delayed-response fixtures are synthetic. This is a UI race fix, not cancellation of server work or a new security boundary for explicit expression evaluation. No route, schema or dependency change.
+
+Phase 198-R extends stale-response fencing to the separate Map Data picker, including immediate invalidation during input debounce and closing/resetting the picker on node-editor or document changes. Registered browser regression holds synthetic preview responses and tests current/closed UI, saved graph and linked chat. This does not cancel already-sent requests or change expression evaluation, authorization or persistence. No route, schema or dependency change.
+
+Phase 199-R addresses the Phase 82 observation that Fit may place nodes under the zoom controls in Split view. Fit measures the visible overlay rectangles and node bounds, then chooses a clear area without changing the design or saved positions. At the existing 40% minimum zoom an oversized graph may still require panning. Registered browser and graph/chat regression; no route, schema or dependencies.
+
+Phase 200-R: the primary Workflows/Explorer rail drawer is dismissed when switching Studio views, so a panel from the preceding view no longer carries over to cover thread controls or Execute workflow. The rail can still be explicitly opened over the current view. Independently opened manager drawers remain open (potential unsaved form data), and the long header label issue remains. Registered graph/chat browser regression. No redesign or persistence change.

@@ -1091,6 +1091,99 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_static_chain_can_be_a_separate_branch() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "copied-chain", "name": "Copied chain",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "entry", "kind": "set", "fields": {"entry": true}},
+                {"id": "alpha", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta", "kind": "wait", "wait_ms": 1},
+                {"id": "alpha-copy", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta-copy", "kind": "wait", "wait_ms": 1}
+            ],
+            "edges": [
+                {"from": "start", "from_port": "main", "to": "entry", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha", "to_port": "main"},
+                {"from": "alpha", "from_port": "main", "to": "beta", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha-copy", "to_port": "main"},
+                {"from": "alpha-copy", "from_port": "main", "to": "beta-copy", "to_port": "main"}
+            ]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut broken = workflow.clone();
+        broken.nodes[4].id = "alpha".into();
+        assert!(broken.validate_manual().is_err());
+        let mut broken = workflow;
+        broken.edges.pop();
+        assert!(broken.validate_manual().is_err());
+    }
+
+    #[test]
+    fn repeated_static_chain_copies_need_unique_ids_and_can_be_removed() {
+        let mut workflow: Workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "duplicate-chain", "name": "Duplicate chain",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "entry", "kind": "set", "fields": {"entry": true}},
+                {"id": "alpha", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta", "kind": "wait", "wait_ms": 1},
+                {"id": "alpha-copy", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta-copy", "kind": "wait", "wait_ms": 1},
+                {"id": "alpha-copy-2", "kind": "set", "fields": {"a": 1}},
+                {"id": "beta-copy-2", "kind": "wait", "wait_ms": 1}
+            ],
+            "edges": [
+                {"from": "start", "from_port": "main", "to": "entry", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha", "to_port": "main"},
+                {"from": "alpha", "from_port": "main", "to": "beta", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha-copy", "to_port": "main"},
+                {"from": "alpha-copy", "from_port": "main", "to": "beta-copy", "to_port": "main"},
+                {"from": "entry", "from_port": "main", "to": "alpha-copy-2", "to_port": "main"},
+                {"from": "alpha-copy-2", "from_port": "main", "to": "beta-copy-2", "to_port": "main"}
+            ]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut broken = workflow.clone();
+        broken.nodes[6].id = "alpha-copy".into();
+        assert!(broken.validate_manual().is_err());
+        workflow.nodes.truncate(6);
+        workflow.edges.truncate(5);
+        workflow.validate_manual().unwrap();
+    }
+
+    #[test]
+    fn canvas_selection_remains_outside_the_workflow_document() {
+        let mut serialized = serde_json::to_value(example()).unwrap();
+        assert!(serialized.get("selection").is_none());
+        serialized["selection"] = json!(["start", "set"]);
+        assert!(serde_json::from_value::<Workflow>(serialized).is_err());
+    }
+
+    #[test]
+    fn unpinned_copy_serializes_configuration_without_observed_data() {
+        let original: Node = serde_json::from_value(json!({
+            "id": "source", "kind": "set", "fields": {"a": 1},
+            "pin_enabled": true, "pinned_output": {"a": 99}
+        }))
+        .unwrap();
+        let mut copied = original.clone();
+        copied.id = "source-copy".into();
+        copied.pin_enabled = false;
+        copied.pinned_output = None;
+        let document = serde_json::to_value(copied).unwrap();
+        assert_eq!(document["fields"], json!({"a": 1}));
+        assert!(document.get("pin_enabled").is_none());
+        assert!(document.get("pinned_output").is_none());
+        assert!(original.pin_enabled);
+        assert_eq!(original.pinned_output, Some(json!({"a": 99})));
+    }
+
+    #[test]
     fn rejects_invalid_and_unreachable_edges() {
         let mut workflow = example();
         assert!(workflow.validate().is_ok());
@@ -1502,6 +1595,19 @@ mod tests {
         workflow.nodes[1].position = Some(Position { x: -20, y: 42 });
         assert!(workflow.validate().is_ok());
         assert_eq!(workflow.nodes[1].fields.as_ref().unwrap()["x"], json!(1));
+    }
+
+    #[test]
+    fn graph_positions_round_trip_independently_of_step_bindings() {
+        let mut workflow = example();
+        workflow.nodes[0].position = Some(Position { x: -80, y: 160 });
+        workflow.nodes[1].position = Some(Position { x: 80, y: 480 });
+        let encoded = serde_json::to_value(&workflow).unwrap();
+        let restored: Workflow = serde_json::from_value(encoded).unwrap();
+        assert_eq!(restored.nodes[0].position, workflow.nodes[0].position);
+        assert_eq!(restored.nodes[1].position, workflow.nodes[1].position);
+        assert_eq!(restored.nodes[1].fields, workflow.nodes[1].fields);
+        assert!(restored.validate().is_ok());
     }
 
     #[test]
