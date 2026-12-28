@@ -1037,3 +1037,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 204-R: MCP stdio writes use a nonblocking pipe and the same absolute protocol deadline as reads. A peer that does not read a large request is reported as a timeout by the helper itself, allowing its normal group cleanup rather than waiting for the outer runtime kill. Local 4 KiB pipe fixture, graph and linked chat smoke; no new dependency, schema or API.
 
 - Phase 205-R: a stdio MCP guardian supervises the same process group through abrupt helper loss (private control pipe EOF). It preserves the authorized peer environment, closes its copies of protocol pipes and does not pass control descriptors to the peer. Linux fixture tests, graph/chat smoke; not cgroup isolation and not a guarantee against guardian loss or group escape.
+
+- Phase 206-R: OpenAPI YAML subset refuses duplicate mapping keys before preview/save instead of silently overwriting values. Generic error without echoing key data; separate mappings and literal description lines unaffected. Rust unit and graph/linked-chat smoke registered; JSON behavior unchanged.
