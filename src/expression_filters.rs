@@ -675,7 +675,9 @@ fn holds_secret(value: &Value) -> bool {
     match value {
         Value::String(text) => contains_secret_material(text),
         Value::Array(items) => items.iter().any(holds_secret),
-        Value::Object(fields) => fields.values().any(holds_secret),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| contains_secret_material(key) || holds_secret(value)),
         _ => false,
     }
 }
@@ -715,7 +717,11 @@ pub fn apply_with(
                 Argument::NumericInput(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
-        call(value, &current.name, &args)
+        if args.iter().any(holds_secret) {
+            return None;
+        }
+        let result = call(value, &current.name, &args)?;
+        (!holds_secret(&result)).then_some(result)
     })
 }
 
@@ -744,6 +750,21 @@ mod tests {
         let token = format!("x | {functions}");
         let (_, calls) = split(&token)?.ok()?;
         apply(value, &calls)
+    }
+
+    #[test]
+    fn every_argument_and_intermediate_result_is_checked_for_secret_shapes() {
+        let secret = format!("{}{}", "sk-", "example".repeat(4));
+        assert!(run(Value::Null, &format!("default: '{secret}' | slice: 3")).is_none());
+        assert!(
+            run(
+                json!("prefix"),
+                "replace: 'prefix', 'sk-' | replace: '-', '-example' | slice: 3"
+            )
+            .is_none()
+        );
+        let key = serde_json::Map::from_iter([(secret, json!("value"))]);
+        assert!(run(Value::Object(key), "keys | first | slice: 3").is_none());
     }
 
     #[test]
