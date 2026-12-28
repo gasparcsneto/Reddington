@@ -848,6 +848,31 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 166: a webhook whose callers sign the time with the body
+
+`src/webhook_options.rs` (`SignedTime`, `timed_signature_matches`, `SIGNED_TIME_TOLERANCE_S`), `authorize_webhook` in `src/studio_triggers.rs`.
+
+```json
+{"trigger_type": "webhook", "path": "payments", "method": "POST", "secret_env": "PAYMENTS_SIGNING_SECRET",
+ "options": {"auth": "signature", "signature_time": "stripe"}}
+```
+
+| `signature_time` | Headers | What is signed |
+| --- | --- | --- |
+| (unset) | `X-Hub-Signature-256`, or `signature_header` | the body (Phase 164) |
+| `stripe` | `Stripe-Signature: t=<seconds>,v1=<hex>` | `<t>.<body>` |
+| `slack` | `X-Slack-Request-Timestamp: <seconds>` and `X-Slack-Signature: v0=<hex>` | `v0:<t>:<body>` |
+
+```bash
+BODY='{"id":"evt_1"}'
+T=$(date +%s)
+SIG=$(printf '%s.%s' "$T" "$BODY" | openssl dgst -sha256 -hmac "$PAYMENTS_SIGNING_SECRET" | sed 's/^.* //')
+curl -X POST "$BASE/api/webhooks/payments" -H 'Content-Type: application/json' \
+  -H "Stripe-Signature: t=$T,v1=$SIG" -d "$BODY"
+```
+
+The call is let in when the time is within 300 seconds of the server's clock, either way, and the signature is the HMAC-SHA256 of the time and the body under the value of `secret_env`. Which form a trigger takes is the trigger's to say: a call cannot choose the body-only check by sending the other header. Within the five minutes the same call is let in again if it is sent again; a workflow that must act once per event still has to refuse an event id it has seen. The server's clock has to be right: a clock more than five minutes off refuses every call.
+
 ## Phase 164: a webhook whose callers sign the body
 
 `src/webhook_options.rs` (`WebhookAuth::Signature`, `signature_matches`), `authorize_webhook` in `src/studio_triggers.rs`, and the handler in `src/studio_triggers_api.rs`.
@@ -870,7 +895,7 @@ curl -X POST "$BASE/api/webhooks/orders" -H 'Content-Type: application/json' \
 | Shopify | `X-Shopify-Hmac-Sha256` | base64 |
 | anything that signs the body with HMAC-SHA256 | its header | hex or base64, with or without `sha256=` |
 
-What is signed is the body as it was sent, byte for byte: a sender that signs something else (a time and the body, as Stripe and Slack do, or the URL, as Twilio does) is not covered, and neither is SHA-1. Nothing ties a signature to a time, so a call that was let in is let in again if it is sent again unchanged; where that matters, add `allowed_ips`, or have the workflow refuse an event id it has seen. A webhook that takes files cannot use this sign-in, because such a body is read only once the caller is known.
+What is signed is the body as it was sent, byte for byte: a sender that signs the URL (as Twilio does) is not covered, and neither is SHA-1; for a time signed with the body, as Stripe and Slack do, see Phase 166. Without that, nothing ties a signature to a time, so a call that was let in is let in again if it is sent again unchanged; where that matters, add `allowed_ips`, or have the workflow refuse an event id it has seen. A webhook that takes files cannot use this sign-in, because such a body is read only once the caller is known.
 
 ## Phase 163: a published request that is safe to send again
 

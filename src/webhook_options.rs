@@ -24,6 +24,16 @@ const CLOCK_LEEWAY_S: i64 = 60;
 /// The header a signed call carries its signature in unless the trigger
 /// names another: the one GitHub and services that follow it send.
 pub const DEFAULT_SIGNATURE_HEADER: &str = "x-hub-signature-256";
+/// The headers of the two forms that sign the time with the body.
+pub const STRIPE_SIGNATURE_HEADER: &str = "stripe-signature";
+pub const SLACK_SIGNATURE_HEADER: &str = "x-slack-signature";
+pub const SLACK_TIME_HEADER: &str = "x-slack-request-timestamp";
+/// How far from this server's clock a signed time may be, either way: what
+/// both services tell receivers to allow.
+pub const SIGNED_TIME_TOLERANCE_S: i64 = 300;
+/// How many signatures one header may offer (a secret being replaced is
+/// signed with the old and the new).
+const MAX_SIGNATURES_OFFERED: usize = 8;
 const MAX_SIGNATURE_HEADER_CHARS: usize = 64;
 const MAX_SIGNATURE_CHARS: usize = 200;
 
@@ -51,6 +61,19 @@ impl WebhookAuth {
     }
 }
 
+/// A form in which a caller signs the time of the call together with the
+/// body, so that a call caught on its way is of no use once the time has
+/// passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignedTime {
+    /// `Stripe-Signature: t=<seconds>,v1=<hex>`, signed over `<t>.<body>`.
+    Stripe,
+    /// `X-Slack-Signature: v0=<hex>` with `X-Slack-Request-Timestamp`,
+    /// signed over `v0:<t>:<body>`.
+    Slack,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebhookOptions {
@@ -60,6 +83,10 @@ pub struct WebhookOptions {
     /// `X-Hub-Signature-256`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature_header: Option<String>,
+    /// With `auth: signature`, the form in which the caller signs the time
+    /// with the body. Unset: the body alone is signed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_time: Option<SignedTime>,
     /// Addresses or networks (`203.0.113.7`, `10.0.0.0/8`, `2001:db8::/32`)
     /// the call may come from. Empty: any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -97,6 +124,19 @@ impl WebhookOptions {
             (Some(_), _) => {
                 return Err(Error::Invalid(
                     "signature_header goes with auth: signature".into(),
+                ));
+            }
+        }
+        if self.signature_time.is_some() {
+            if self.auth != WebhookAuth::Signature {
+                return Err(Error::Invalid(
+                    "signature_time goes with auth: signature".into(),
+                ));
+            }
+            // Each form has its own headers; a trigger does not rename them.
+            if self.signature_header.is_some() {
+                return Err(Error::Invalid(
+                    "signature_time names its own headers: leave signature_header out".into(),
                 ));
             }
         }
@@ -153,7 +193,11 @@ impl WebhookOptions {
     pub fn signature_header(&self) -> String {
         self.signature_header
             .as_deref()
-            .unwrap_or(DEFAULT_SIGNATURE_HEADER)
+            .unwrap_or(match self.signature_time {
+                None => DEFAULT_SIGNATURE_HEADER,
+                Some(SignedTime::Stripe) => STRIPE_SIGNATURE_HEADER,
+                Some(SignedTime::Slack) => SLACK_SIGNATURE_HEADER,
+            })
             .to_ascii_lowercase()
     }
 
@@ -291,6 +335,82 @@ pub fn signature_matches(key: &[u8], sent: Option<&str>, body: &[u8]) -> bool {
     };
     let expected = crate::channel_gateways::hmac_sha256(key, body);
     bool::from(expected.as_slice().ct_eq(&sent))
+}
+
+/// Whether a call that signs its time is let in: the time is within
+/// `SIGNED_TIME_TOLERANCE_S` of `now_s`, and a signature offered is the
+/// HMAC-SHA256, under `key`, of the time and the body joined as the form
+/// says. `sent` is the signature header and `time_header` the separate
+/// header the Slack form carries the time in.
+pub fn timed_signature_matches(
+    form: SignedTime,
+    key: &[u8],
+    sent: Option<&str>,
+    time_header: Option<&str>,
+    body: &[u8],
+    now_s: i64,
+) -> bool {
+    let Some(sent) = sent.map(str::trim) else {
+        return false;
+    };
+    if key.is_empty() || sent.is_empty() || sent.len() > MAX_SIGNATURE_CHARS * 4 {
+        return false;
+    }
+    // The time as it was written, and the signatures offered for it.
+    let (time, offered): (&str, Vec<&str>) = match form {
+        SignedTime::Stripe => {
+            let mut time = None;
+            let mut offered = Vec::new();
+            for part in sent.split(',') {
+                match part.trim().split_once('=') {
+                    // A second time in one header is not a header this form writes.
+                    Some(("t", _)) if time.is_some() => return false,
+                    Some(("t", value)) => time = Some(value),
+                    Some(("v1", value)) => offered.push(value),
+                    // Other schemes (`v0`) are not this one.
+                    _ => {}
+                }
+            }
+            match time {
+                Some(time) => (time, offered),
+                None => return false,
+            }
+        }
+        SignedTime::Slack => {
+            let Some(time) = time_header.map(str::trim) else {
+                return false;
+            };
+            match sent.strip_prefix("v0=") {
+                Some(signature) => (time, vec![signature]),
+                None => return false,
+            }
+        }
+    };
+    if offered.is_empty() || offered.len() > MAX_SIGNATURES_OFFERED {
+        return false;
+    }
+    // Seconds, in digits only: no sign, no fraction, nothing a parser would guess at.
+    if time.is_empty() || time.len() > 12 || !time.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(seconds) = time.parse::<i64>() else {
+        return false;
+    };
+    if (now_s - seconds).abs() > SIGNED_TIME_TOLERANCE_S {
+        return false;
+    }
+    let mut signed = match form {
+        SignedTime::Stripe => format!("{time}.").into_bytes(),
+        SignedTime::Slack => format!("v0:{time}:").into_bytes(),
+    };
+    signed.extend_from_slice(body);
+    let expected = crate::channel_gateways::hmac_sha256(key, &signed);
+    // Every signature offered is compared, whether or not an earlier one matched.
+    offered.iter().fold(false, |found, signature| {
+        let matches =
+            unhex(signature).is_some_and(|sent| bool::from(expected.as_slice().ct_eq(&sent)));
+        found | matches
+    })
 }
 
 /// The bytes of exactly 64 hex digits.
@@ -604,6 +724,175 @@ mod tests {
         let keyless = crate::channel_gateways::hmac_sha256(b"", BODY);
         let keyless: String = keyless.iter().map(|byte| format!("{byte:02x}")).collect();
         assert!(!signature_matches(b"", Some(&keyless), BODY));
+    }
+
+    /// Made with Python's `hmac` over `1800000000.<BODY>` and
+    /// `v0:1800000000:<BODY>` under `KEY`, and the first under another key:
+    /// signatures this code did not make.
+    const AT: i64 = 1_800_000_000;
+    const STRIPE_HEX: &str = "ab5a2e6f7ddd4f6783bae7a65618acf1b188b4ca973bbebbbdeb60024ee0f3f3";
+    const SLACK_HEX: &str = "c11dec1d6fb106168e382b6708873d9e7435fef2ef08cc65fd6e303792231611";
+    const OTHER_KEY_HEX: &str = "1085fdd22e55ae39ec13a326d42bcbf3da5247f08abe730be711cc044745f594";
+
+    fn stripe(header: &str, now: i64) -> bool {
+        timed_signature_matches(SignedTime::Stripe, KEY, Some(header), None, BODY, now)
+    }
+
+    fn slack(signature: &str, time: Option<&str>, now: i64) -> bool {
+        timed_signature_matches(SignedTime::Slack, KEY, Some(signature), time, BODY, now)
+    }
+
+    #[test]
+    fn a_time_signed_with_the_body_is_let_in_only_near_that_time() {
+        let header = format!("t={AT},v1={STRIPE_HEX}");
+        assert!(stripe(&header, AT));
+        // Up to five minutes either way, and not a second more.
+        assert!(stripe(&header, AT + SIGNED_TIME_TOLERANCE_S));
+        assert!(stripe(&header, AT - SIGNED_TIME_TOLERANCE_S));
+        assert!(!stripe(&header, AT + SIGNED_TIME_TOLERANCE_S + 1));
+        assert!(!stripe(&header, AT - SIGNED_TIME_TOLERANCE_S - 1));
+        assert!(!stripe(&header, AT + 86_400));
+        // The same for the other form, whose time comes in a header of its own.
+        let signature = format!("v0={SLACK_HEX}");
+        let at = AT.to_string();
+        assert!(slack(&signature, Some(&at), AT));
+        assert!(slack(&signature, Some(&at), AT + SIGNED_TIME_TOLERANCE_S));
+        assert!(!slack(
+            &signature,
+            Some(&at),
+            AT + SIGNED_TIME_TOLERANCE_S + 1
+        ));
+        assert!(!slack(&signature, None, AT));
+    }
+
+    #[test]
+    fn the_time_cannot_be_changed_without_the_signature_failing() {
+        // A caught call sent again later with a fresh time: the signature was made for the old one.
+        let later = AT + 3_600;
+        assert!(!stripe(&format!("t={later},v1={STRIPE_HEX}"), later));
+        assert!(!slack(
+            &format!("v0={SLACK_HEX}"),
+            Some(&later.to_string()),
+            later
+        ));
+        // A time that is not plain seconds is not guessed at.
+        for time in [
+            "",
+            " ",
+            "+1800000000",
+            "-1800000000",
+            "1800000000.0",
+            "1.8e9",
+            "0x6b49d200",
+            "18000000000000",
+        ] {
+            assert!(
+                !stripe(&format!("t={time},v1={STRIPE_HEX}"), AT),
+                "{time:?}"
+            );
+        }
+        for time in ["", "+1800000000", "1800000000.0", "now"] {
+            assert!(
+                !slack(&format!("v0={SLACK_HEX}"), Some(time), AT),
+                "{time:?}"
+            );
+        }
+        // Two times in one header, or none.
+        assert!(!stripe(&format!("t={AT},t={AT},v1={STRIPE_HEX}"), AT));
+        assert!(!stripe(&format!("v1={STRIPE_HEX}"), AT));
+    }
+
+    #[test]
+    fn a_timed_signature_is_the_forms_own_and_of_this_body_and_key() {
+        let header = format!("t={AT},v1={STRIPE_HEX}");
+        let check = |key: &[u8], header: &str, body: &[u8]| {
+            timed_signature_matches(SignedTime::Stripe, key, Some(header), None, body, AT)
+        };
+        assert!(check(KEY, &header, BODY));
+        assert!(!check(KEY, &header, b"what do ya want for nothing"));
+        assert!(!check(b"jefe", &header, BODY));
+        assert!(!check(b"", &header, BODY));
+        // An empty key signs nothing: not even with the signature it would make.
+        let mut text = format!("{AT}.").into_bytes();
+        text.extend_from_slice(BODY);
+        let keyless: String = crate::channel_gateways::hmac_sha256(b"", &text)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert!(!check(b"", &format!("t={AT},v1={keyless}"), BODY));
+        // While a secret is replaced, the old and the new signature come together: either lets in.
+        assert!(stripe(
+            &format!("t={AT},v1={OTHER_KEY_HEX},v1={STRIPE_HEX}"),
+            AT
+        ));
+        assert!(stripe(&format!("t={AT}, v1={STRIPE_HEX} ,v0=ignored"), AT));
+        assert!(!stripe(&format!("t={AT},v1={OTHER_KEY_HEX}"), AT));
+        // Another scheme's field, no signature, too many, cut short, the body-only signature.
+        assert!(!stripe(&format!("t={AT},v0={STRIPE_HEX}"), AT));
+        assert!(!stripe(&format!("t={AT}"), AT));
+        let many = format!("t={AT}{}", format!(",v1={STRIPE_HEX}").repeat(9));
+        assert!(!stripe(&many, AT));
+        assert!(!stripe(&format!("t={AT},v1={}", &STRIPE_HEX[..62]), AT));
+        assert!(!stripe(&format!("t={AT},v1={HEX}"), AT));
+        assert!(!stripe(STRIPE_HEX, AT));
+        assert!(!stripe("", AT));
+        // One form's signature is not the other's.
+        let at = AT.to_string();
+        assert!(!slack(&format!("v0={STRIPE_HEX}"), Some(&at), AT));
+        assert!(!stripe(&format!("t={AT},v1={SLACK_HEX}"), AT));
+        // The Slack form wants its prefix, and hex.
+        assert!(!slack(SLACK_HEX, Some(&at), AT));
+        assert!(!slack(&format!("v1={SLACK_HEX}"), Some(&at), AT));
+        assert!(!slack("v0=", Some(&at), AT));
+        // A signed time does not make the body-only check pass, nor the reverse.
+        assert!(!signature_matches(KEY, Some(STRIPE_HEX), BODY));
+        assert!(!signature_matches(KEY, Some(&header), BODY));
+    }
+
+    #[test]
+    fn a_signed_time_goes_with_signature_sign_in_and_names_its_own_headers() {
+        let timed = |form| WebhookOptions {
+            auth: WebhookAuth::Signature,
+            signature_time: Some(form),
+            ..Default::default()
+        };
+        assert!(timed(SignedTime::Stripe).validate(true).is_ok());
+        assert!(timed(SignedTime::Stripe).validate(false).is_err());
+        assert_eq!(
+            timed(SignedTime::Stripe).signature_header(),
+            "stripe-signature"
+        );
+        assert_eq!(
+            timed(SignedTime::Slack).signature_header(),
+            "x-slack-signature"
+        );
+        let renamed = WebhookOptions {
+            signature_header: Some("X-Signature".into()),
+            ..timed(SignedTime::Stripe)
+        };
+        assert!(renamed.validate(true).is_err());
+        let stray = WebhookOptions {
+            auth: WebhookAuth::Jwt,
+            signature_time: Some(SignedTime::Slack),
+            ..Default::default()
+        };
+        assert!(stray.validate(true).is_err());
+        let files = WebhookOptions {
+            files: true,
+            ..timed(SignedTime::Slack)
+        };
+        assert!(files.validate(true).is_err());
+        // Written by name, and left out when the body alone is signed.
+        assert_eq!(
+            serde_json::to_string(&timed(SignedTime::Stripe)).unwrap(),
+            r#"{"auth":"signature","signature_time":"stripe"}"#
+        );
+        assert!(
+            serde_json::from_str::<WebhookOptions>(
+                r#"{"auth":"signature","signature_time":"github"}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

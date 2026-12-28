@@ -2746,6 +2746,13 @@
               <option value="signature">Signature of the body (HMAC-SHA256 with the secret)</option>
             </select>
           </label>
+          <label for="trigger-signature-time" id="trigger-signature-time-label" hidden>What the caller signs
+            <select id="trigger-signature-time">
+              <option value="">The body (GitHub, Shopify and others)</option>
+              <option value="stripe">The time and the body, as Stripe does</option>
+              <option value="slack">The time and the body, as Slack does</option>
+            </select>
+          </label>
           <label for="trigger-signature-header" id="trigger-signature-header-label" hidden>Signature header
             <input id="trigger-signature-header" maxlength="64" spellcheck="false" placeholder="X-Hub-Signature-256">
           </label>

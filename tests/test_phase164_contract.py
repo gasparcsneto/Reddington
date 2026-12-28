@@ -36,7 +36,7 @@ class Phase164ContractTests(unittest.TestCase):
 
     def test_no_signature_is_checked_before_the_body_is_read(self):
         triggers = squash(read("src/studio_triggers.rs"))
-        self.assertIn("WebhookAuth::Signature=>signed.is_some_and(|(sent,body)|{crate::webhook_options::signature_matches(expected.as_bytes(),sent,body)})", triggers)
+        self.assertIn("WebhookAuth::Signature=>signed.is_some_and(|(sent,body)|matchoptions.signature_time{None=>crate::webhook_options::signature_matches(expected.as_bytes(),sent,body),", triggers)
         api = squash(read("src/studio_triggers_api.rs"))
         early = api[api.index("fnwould_admit("):api.index("asyncfnread_body(")]
         self.assertIn("signed:None,", early)

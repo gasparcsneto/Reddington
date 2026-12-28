@@ -1565,7 +1565,10 @@ function renderInspector() {
     byId('trigger-webhook-options').hidden = binding.trigger_type !== 'webhook'
     byId('trigger-auth').value = binding.options?.auth ?? ''
     byId('trigger-signature-header').value = binding.options?.signature_header ?? ''
-    byId('trigger-signature-header-label').hidden = binding.options?.auth !== 'signature'
+    byId('trigger-signature-time').value = binding.options?.signature_time ?? ''
+    byId('trigger-signature-time-label').hidden = binding.options?.auth !== 'signature'
+    // A form that signs the time has headers of its own: there is none to name.
+    byId('trigger-signature-header-label').hidden = binding.options?.auth !== 'signature' || Boolean(binding.options?.signature_time)
     byId('trigger-allowed-ips').value = (binding.options?.allowed_ips ?? []).join(', ')
     byId('trigger-allowed-origins').value = (binding.options?.allowed_origins ?? []).join(', ')
     byId('trigger-raw-body').checked = binding.options?.raw_body === true
@@ -2702,7 +2705,9 @@ function storeTrigger() {
     }
     // The header is named only for the sign-in that reads it; left empty, the usual one is read.
     const signatureHeader = byId('trigger-signature-header').value.trim()
-    if (auth === 'signature' && signatureHeader) options.signature_header = signatureHeader
+    const signatureTime = byId('trigger-signature-time').value
+    if (auth === 'signature' && signatureTime) options.signature_time = signatureTime
+    else if (auth === 'signature' && signatureHeader) options.signature_header = signatureHeader
     if (listed('trigger-allowed-ips').length) options.allowed_ips = listed('trigger-allowed-ips')
     if (listed('trigger-allowed-origins').length) options.allowed_origins = listed('trigger-allowed-origins')
     if (byId('trigger-raw-body').checked) options.raw_body = true
@@ -4676,7 +4681,7 @@ for (const id of ['code-timeout', 'code-script']) {
     draw()
   }))
 }
-for (const id of ['trigger-type', 'trigger-schedule', 'trigger-timezone', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode', 'trigger-auth', 'trigger-signature-header', 'trigger-allowed-ips', 'trigger-allowed-origins', 'trigger-raw-body']) {
+for (const id of ['trigger-type', 'trigger-schedule', 'trigger-timezone', 'trigger-path', 'trigger-method', 'trigger-secret', 'trigger-response-mode', 'trigger-auth', 'trigger-signature-time', 'trigger-signature-header', 'trigger-allowed-ips', 'trigger-allowed-origins', 'trigger-raw-body']) {
   byId(id)?.addEventListener('change', action(() => {
     storeTrigger()
     triggerNode?.fillInspector(selectedNode())

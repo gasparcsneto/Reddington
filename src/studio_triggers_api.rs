@@ -632,12 +632,13 @@ fn would_admit(
                 .is_some_and(|address| options.allows_address(address)))
         && authorize_webhook(
             registration,
-            options.auth,
+            options,
             WebhookProof {
                 secret_header: text("x-reddington-secret"),
                 authorization: text(header::AUTHORIZATION.as_str()),
                 // The body is not read yet: a signature cannot be checked.
                 signed: None,
+                signed_time: None,
             },
             now_ms(),
         )
@@ -735,8 +736,11 @@ async fn deliver_admitted(
                 .and_then(|value| value.to_str().ok()),
             &body,
         )),
+        signed_time: headers
+            .get(reddington::webhook_options::SLACK_TIME_HEADER)
+            .and_then(|value| value.to_str().ok()),
     };
-    let claims = match authorize_webhook(&registration, options.auth, proof, now_ms()) {
+    let claims = match authorize_webhook(&registration, &options, proof, now_ms()) {
         Ok(claims) => claims,
         Err(_) => {
             let _ = record_rejected(store, registration, "unauthorized", None).await;

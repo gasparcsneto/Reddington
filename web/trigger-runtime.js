@@ -30,9 +30,22 @@ export function listenLine(shown, now = Date.now()) {
   return ''
 }
 
-function curlSnippet(path, method, authEnv, auth, signatureHeader) {
+function curlSnippet(path, method, authEnv, auth, signatureHeader, signatureTime) {
   const url = webhookUrl(path)
   const verb = method || 'POST'
+  if (authEnv && auth === 'signature' && signatureTime) {
+    // The caller signs the time with the bytes it sends; a call caught on its way is refused once the time has passed.
+    const body = verb === 'GET' ? '' : '{"prompt":"triage this inbound event"}'
+    const signed = signatureTime === 'slack' ? `printf 'v0:%s:%s' "$T" "$BODY"` : `printf '%s.%s' "$T" "$BODY"`
+    const sign = `T=$(date +%s)\nSIG=$(${signed} | openssl dgst -sha256 -hmac "$${authEnv}" | sed 's/^.* //')`
+    const headers = signatureTime === 'slack'
+      ? `  -H "X-Slack-Request-Timestamp: $T" \\\n  -H "X-Slack-Signature: v0=$SIG"`
+      : `  -H "Stripe-Signature: t=$T,v1=$SIG"`
+    const send = verb === 'GET'
+      ? `curl -X GET "${url}" \\\n${headers}`
+      : `curl -X ${verb} "${url}" \\\n  -H "Content-Type: application/json" \\\n${headers} \\\n  -d "$BODY"`
+    return `BODY='${body}'\n${sign}\n${send}`
+  }
   if (authEnv && auth === 'signature') {
     // The caller signs the bytes it sends; the secret itself is not sent.
     const header = signatureHeader || 'X-Hub-Signature-256'
@@ -152,7 +165,7 @@ export function triggerRuntime({
     const method = binding.method ?? 'POST'
     const auth = binding.secret_env ?? ''
     if (byId('trigger-webhook-url')) byId('trigger-webhook-url').value = path ? webhookUrl(path) : ''
-    if (byId('trigger-curl-snippet')) byId('trigger-curl-snippet').value = path ? curlSnippet(path, method, auth, binding.options?.auth, binding.options?.signature_header) : ''
+    if (byId('trigger-curl-snippet')) byId('trigger-curl-snippet').value = path ? curlSnippet(path, method, auth, binding.options?.auth, binding.options?.signature_header, binding.options?.signature_time) : ''
     if (byId('trigger-next-run')) {
       byId('trigger-next-run').textContent = registration?.next_run_preview
         || (binding.schedule ? `Next run after register · ${binding.schedule}` : 'Register a schedule to preview the next run.')
