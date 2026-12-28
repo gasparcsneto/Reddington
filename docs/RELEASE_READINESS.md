@@ -884,3 +884,5 @@ Phase 129: expression arguments and intermediate values are checked for credenti
 Phase 130: new direct workflow revisions containing credential-shaped expression tokens are refused before persistence. Other literal strings and historical documents are not retroactively scanned; raw run-input storage is unchanged.
 
 Phase 131: private session directories are refused after canonical path resolution, including symbolic aliases and new writes below them. This does not close races with concurrent filesystem mutation or change the isolation guarantees of shell commands.
+
+Phase 132: sandbox file access validates ownership of lexical and resolved ancestors and refuses multiply linked regular file targets even through aliases, including writes into missing descendants of foreign-owned directories. Dedicated UID is required for these ownership checks. Concurrent replacement between checking and opening remains a separate known limitation.

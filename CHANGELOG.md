@@ -662,3 +662,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 130: refuse credential-shaped expression tokens before persisting a new SQLite workflow revision; existing document reads and schemas unchanged.
 
 - Phase 131: refuse symbolic aliases to private session directories in agent file-tool path resolution; ordinary aliases inside the workspace remain supported. No schema/database change.
+
+- Phase 132: check ownership of both lexical and resolved path chains for dedicated-UID sandboxes and refuse alias targets with multiple hard links; allow new paths only below owned ancestors. No schema/database change.
