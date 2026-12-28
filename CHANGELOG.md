@@ -1010,3 +1010,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 196-R: the existing INPUT Table and JSON tabs now display the same scoped searchable field catalog with bounded masked previews, not the original payload. Table references can be clicked or dragged; JSON is read-only. No runtime, schema or dependency.
 
 - Phase 197-R: inline expression preview in the node editor discards late responses after field/template/context changes or closure, clears stale text immediately when changing the preview and coalesces identical in-flight requests. No runtime, schema or dependency.
+
+- Phase 198-R: the Map Data picker clears its preview on input before debouncing, fences late replies against the field/template and generation, and closes when the node editor is left or reopened. No runtime, schema or dependency.
