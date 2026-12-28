@@ -245,22 +245,30 @@ pub fn redact_output(value: Value) -> Value {
             Value::String(crate::workspace_knowledge::redact_secrets(&text))
         }
         Value::Array(items) => Value::Array(items.into_iter().map(redact_output).collect()),
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(key, item)| {
-                    let named = matches!(
-                        key.to_ascii_lowercase().as_str(),
-                        "api_key" | "secret" | "token" | "password" | "authorization"
-                    );
-                    let item = if named {
-                        Value::String("[redacted]".into())
-                    } else {
-                        redact_output(item)
-                    };
-                    (key, item)
-                })
-                .collect(),
-        ),
+        Value::Object(map) => {
+            let mut clean = Payload::new();
+            let mut removed = false;
+            for (key, item) in map {
+                if contains_secret_material(&key) {
+                    removed = true;
+                    continue;
+                }
+                let named = matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "api_key" | "secret" | "token" | "password" | "authorization"
+                );
+                let item = if named {
+                    Value::String("[redacted]".into())
+                } else {
+                    redact_output(item)
+                };
+                clean.insert(key, item);
+            }
+            if removed {
+                crate::workflow_nodes::mark_redacted_keys(&mut clean);
+            }
+            Value::Object(clean)
+        }
         other => other,
     }
 }
