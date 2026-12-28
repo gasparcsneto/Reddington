@@ -1059,6 +1059,24 @@ mod tests {
     }
 
     #[test]
+    fn a_contracted_linear_chain_preserves_a_valid_workflow() {
+        let workflow: Workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "contracted", "name": "Contracted",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "omega", "kind": "set", "fields": {"kept": true}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "omega", "to_port": "main"}]
+        }))
+        .unwrap();
+        workflow.validate_manual().unwrap();
+        let mut broken = workflow;
+        broken.edges.clear();
+        assert!(broken.validate_manual().is_err());
+    }
+
+    #[test]
     fn rejects_invalid_and_unreachable_edges() {
         let mut workflow = example();
         assert!(workflow.validate().is_ok());

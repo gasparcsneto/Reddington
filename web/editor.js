@@ -1025,6 +1025,64 @@ function selectAllNodes() {
   message(`${state.selection.size} node(s) selected. Drag to move them together.`)
 }
 
+// Only contract ordinary linear chains. Do not guess how to remove a
+// routing, join or root node, nor how to rewire a selected fan-out.
+function deleteSelectedLinearNodes() {
+  if (!state.doc || state.selection.size < 2) throw new Error('Select at least two linear nodes.')
+  const ids = new Set(state.selection)
+  const chosen = state.doc.nodes.filter(node => ids.has(node.id))
+  const forbidden = new Set(['manual', 'trigger', 'condition', 'switch', 'join', 'mcp_pure'])
+  if (chosen.length !== ids.size || chosen.some(node => forbidden.has(node.kind))) {
+    throw new Error('A selected root or routing node cannot be removed as part of a group.')
+  }
+  const incoming = new Map()
+  const outgoing = new Map()
+  for (const node of chosen) {
+    const ins = state.doc.edges.filter(edge => edge.to === node.id)
+    const outs = state.doc.edges.filter(edge => edge.from === node.id)
+    if (ins.length !== 1 || outs.length > 1) {
+      throw new Error('Every selected node must have one input and at most one output.')
+    }
+    incoming.set(node.id, ins[0])
+    outgoing.set(node.id, outs[0])
+  }
+  const visited = new Set()
+  const replacements = new Map()
+  const parents = new Map(state.doc.nodes.map(node => [node.id, node]))
+  let firstSource = null
+  for (const node of chosen) {
+    const entry = incoming.get(node.id)
+    if (ids.has(entry.from)) continue
+    firstSource ??= entry.from
+    let cursor = node.id
+    let exit
+    while (ids.has(cursor)) {
+      if (visited.has(cursor)) throw new Error('The selected nodes are not independent linear chains.')
+      visited.add(cursor)
+      exit = outgoing.get(cursor)
+      if (!exit) break
+      cursor = exit.to
+    }
+    if (exit) {
+      replacements.set(entry, edgeFrom(entry.from, exit.to, entry.from_port, exit.to_port))
+    } else if (['condition', 'switch'].includes(parents.get(entry.from)?.kind)) {
+      throw new Error('Removing this chain would leave a routing output without its destination.')
+    }
+  }
+  if (visited.size !== ids.size) throw new Error('The selected nodes are not independent linear chains.')
+  if (!window.confirm(`Delete ${chosen.length} selected linear nodes? Expression references to them will not be rewritten. You can undo this edit before saving.`)) return
+  ergonomics?.record()
+  state.doc.nodes = state.doc.nodes.filter(node => !ids.has(node.id))
+  state.doc.edges = state.doc.edges.flatMap(edge => {
+    if (replacements.has(edge)) return [replacements.get(edge)]
+    return ids.has(edge.from) || ids.has(edge.to) ? [] : [edge]
+  })
+  selectOnlyId(firstSource ?? state.doc.nodes[0]?.id ?? null)
+  markDirty()
+  draw()
+  message(`Deleted ${chosen.length} selected nodes. Undo is available.`)
+}
+
 function singleNodeAction() {
   if (state.selection.size > 1) throw new Error('Select one node for this action. Multiple selection is for moving nodes together.')
 }
@@ -3809,6 +3867,9 @@ window.addEventListener('keydown', (event) => {
   } else if (withCommand && !event.shiftKey && key === 'a' && viewport.contains(event.target)) {
     event.preventDefault()
     selectAllNodes()
+  } else if (!withCommand && !event.shiftKey && key === 'delete' && state.selection.size > 1 && viewport.contains(event.target)) {
+    event.preventDefault()
+    action(deleteSelectedLinearNodes)()
   } else if (withCommand && !event.shiftKey && key === 'd') {
     event.preventDefault()
     action(duplicateNode)()
@@ -4039,6 +4100,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Deactivate or Activate Selected Node', hint: 'A run skips a deactivated node and hands on what it received (D)', keywords: ['deactivate', 'disable', 'activate', 'enable', 'skip', 'off'], run: action(toggleDeactivated) },
     { group: 'Actions', title: 'Select All Nodes', hint: 'Move all nodes together; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
+    { group: 'Actions', title: 'Delete Selected Linear Nodes', hint: 'Remove selected linear chains with confirmation and undo', keywords: ['delete', 'remove', 'selection'], run: action(deleteSelectedLinearNodes) },
     { group: 'Actions', title: 'Duplicate Selected Node', hint: 'A copy on a branch of its own (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
     { group: 'Actions', title: 'Copy Selected Node', hint: 'Keep the node to paste here or in another workflow (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
     { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add the copied node after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
