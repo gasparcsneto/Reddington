@@ -893,7 +893,9 @@ const MAX_YAML_BLOCK_DEPTH: usize = 64;
 
 fn yaml_block_depth(depth: usize) -> Result<()> {
     if depth >= MAX_YAML_BLOCK_DEPTH {
-        return Err(Error::Invalid("unsupported YAML: block nesting too deep".into()));
+        return Err(Error::Invalid(
+            "unsupported YAML: block nesting too deep".into(),
+        ));
     }
     Ok(())
 }
@@ -2075,7 +2077,12 @@ paths:
         let nested: String = (0..MAX_YAML_BLOCK_DEPTH + 2)
             .map(|depth| format!("{}child:\n", "  ".repeat(depth)))
             .collect();
-        assert!(parse_yaml(&nested).unwrap_err().to_string().contains("nesting"));
+        assert!(
+            parse_yaml(&nested)
+                .unwrap_err()
+                .to_string()
+                .contains("nesting")
+        );
     }
 
     #[test]
