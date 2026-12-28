@@ -78,17 +78,23 @@ def a_database_that_is_not_there(binary, tmp):
     check(checks["database_file"]["level"] == "warning" and "there is no database at" in checks["database_file"]["detail"])
     check("start the server once" in checks["database_file"]["fix"])
     check(checks["studio_self_check"]["level"] == "skipped")
-    check((found["failed"], found["warnings"], found["skipped"]) == (0, 1, 1), found)
+    # Whether this process can keep a session apart depends on who runs the
+    # smoke: as root it can, and as anyone else that check is a warning too.
+    check(checks["session_isolation"]["level"] in ("ok", "warning"), checks["session_isolation"])
+    apart = int(checks["session_isolation"]["level"] == "warning")
+    check(("fix" in checks["session_isolation"]) is bool(apart), checks["session_isolation"])
+    check((found["failed"], found["warnings"], found["skipped"]) == (0, 1 + apart, 1), found)
     # Nothing was created: a doctor looks, it does not set up.
     check(list(folder.iterdir()) == [], list(folder.iterdir()))
     # As lines: one per check, the fix under its check, the count last.
     out, err = doctor(binary, database)
     lines = out.splitlines()
-    check(err == "" and len(lines) == len(checks) + 2, out)
+    check(err == "" and len(lines) == len(checks) + 2 + apart, out)
     check(lines[0].startswith("ok       listen_address ") and "127.0.0.1:3217; nothing answers there now" in lines[0], lines[0])
     check(lines[-4].startswith("WARNING  database_file ") and lines[-3].strip().startswith("fix: start the server once"), lines)
     check(lines[-2].startswith("skipped  studio_self_check "), lines)
-    check(lines[-1] == f"{len(checks)} checks: {len(checks) - 2} ok, 1 warnings, 0 failed, 1 skipped", lines[-1])
+    check(lines[-1] == f"{len(checks)} checks: {len(checks) - 2 - apart} ok, {1 + apart} warnings, 0 failed, 1 skipped",
+          lines[-1])
     check(list(folder.iterdir()) == [])
 
 
