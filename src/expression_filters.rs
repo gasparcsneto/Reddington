@@ -739,6 +739,12 @@ pub fn apply_with(
             .map(|argument| match argument {
                 Argument::Literal(value) => Some(value.clone()),
                 Argument::NumericInput(path) if binary_arithmetic(&current.name) => {
+                    if path
+                        .split('.')
+                        .any(crate::workspace_vars::looks_like_secret_key)
+                    {
+                        return None;
+                    }
                     let number = lookup(path)?;
                     float_of(&number)?;
                     Some(number)
@@ -965,6 +971,24 @@ mod tests {
         assert!(apply_with(json!(3), &zero, |_| Some(json!(0))).is_none());
         let (_, overflow) = split("input.a | plus: input.b").unwrap().unwrap();
         assert!(apply_with(json!(i64::MAX), &overflow, |_| Some(json!(1))).is_none());
+    }
+
+    #[test]
+    fn numeric_arguments_refuse_sensitive_path_segments_before_lookup() {
+        for name in ["plus", "minus", "times", "divided_by", "modulo"] {
+            for path in ["auth.password", "API_KEY", "rows.0.token_count"] {
+                let token = format!("input.a | {name}: input.{path}");
+                let (_, calls) = split(&token).unwrap().unwrap();
+                assert!(apply_with(json!(7), &calls, |_| panic!("must not read")).is_none());
+            }
+        }
+        let (_, safe) = split("input.a | plus: input.rows.0.quantity")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            apply_with(json!(7), &safe, |_| Some(json!(2))),
+            Some(json!(9))
+        );
     }
 
     #[test]
