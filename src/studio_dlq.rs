@@ -428,32 +428,52 @@ impl SqliteStore {
         stop_after: Option<String>,
         now: i64,
     ) -> Result<crate::model::Admission> {
-        let admission = ExecutionQueue::submit(
-            self,
-            StartRun {
-                stop_after,
-                workflow_id: entry.workflow_id.clone(),
-                input,
-                idempotency_key: None,
-                revision: None,
-            },
-            now,
-        )?;
         let Some(failed_node_id) = entry.failed_node_id.as_deref() else {
-            return Ok(admission);
+            return ExecutionQueue::submit(
+                self,
+                StartRun {
+                    stop_after,
+                    workflow_id: entry.workflow_id.clone(),
+                    input,
+                    idempotency_key: None,
+                    revision: None,
+                },
+                now,
+            );
         };
         let original = self.run(entry.run_id)?;
         let workflow =
             WorkflowStore::revision(self, &original.workflow_id, Some(original.revision))?.workflow;
         let skip = downstream_inclusive(&workflow, failed_node_id);
+        let request = StartRun {
+            stop_after,
+            workflow_id: entry.workflow_id.clone(),
+            input,
+            idempotency_key: None,
+            revision: None,
+        };
+        let encoded = encode(&request.input)?;
         let tx = self.write()?;
+        // An external worker cannot claim a partially restored run. The
+        // admission and every restored ready step commit together.
+        let available: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dlq_entries WHERE id=?1 AND run_id=?2 AND status!='dismissed')",
+            params![entry.id, entry.run_id],
+            |row| row.get(0),
+        )?;
+        if !available {
+            return Err(Error::Conflict(
+                "DLQ entry is no longer available for replay".into(),
+            ));
+        }
+        let selected = crate::sqlite::check_new_run(&tx, &request, None)?;
+        let run_id = crate::sqlite::enqueue_run(&tx, &request, &selected, &encoded, now, None)?;
         for _ in 0..workflow.nodes.len().saturating_mul(2).max(1) {
             let ready = {
                 let mut statement = tx.prepare(
                     "SELECT node_id FROM steps WHERE run_id=?1 AND state='ready' ORDER BY node_id",
                 )?;
-                let rows =
-                    statement.query_map([admission.run_id], |row| row.get::<_, String>(0))?;
+                let rows = statement.query_map([run_id], |row| row.get::<_, String>(0))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };
             let mut progressed = false;
@@ -470,7 +490,7 @@ impl SqliteStore {
                 let Some(output) = &step.output else {
                     continue;
                 };
-                finish_step(&tx, admission.run_id, &node_id, output, now)?;
+                finish_step(&tx, run_id, &node_id, output, now)?;
                 progressed = true;
                 break;
             }
@@ -479,7 +499,12 @@ impl SqliteStore {
             }
         }
         tx.commit()?;
-        Ok(admission)
+        self.refresh_delegation_traces(run_id, now)?;
+        Ok(crate::model::Admission {
+            run_id,
+            revision: selected.revision,
+            reused: false,
+        })
     }
 
     fn maybe_trigger_error_workflow(
