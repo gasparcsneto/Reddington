@@ -311,6 +311,10 @@ fn parse_cached_value(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }
 
+fn cache_value_has_secret(raw: &str, value: &Value) -> bool {
+    contains_secret_material(raw) || contains_secret_material(&value.to_string())
+}
+
 fn preview_value(value: &Value) -> String {
     let text = match value {
         Value::String(text) => text.clone(),
@@ -345,15 +349,27 @@ fn ttl_remaining(expires_at: Option<i64>, ttl_seconds: i64, now: i64) -> Option<
 
 fn entry_from_row(row: &Row<'_>, now: i64) -> rusqlite::Result<CacheEntry> {
     let value_json: String = row.get(5)?;
-    let value = serde_json::from_str(&value_json).unwrap_or(Value::String(value_json));
+    let value = parse_cached_value(&value_json);
+    // Historical rows can predate the content check; do not disclose them.
+    let value = if cache_value_has_secret(&value_json, &value) {
+        json!("***")
+    } else {
+        value
+    };
+    let cache_key: String = row.get(3)?;
+    let (cache_key, key_hash) = if contains_secret_material(&cache_key) {
+        ("***".into(), "***".into())
+    } else {
+        (cache_key, row.get(4)?)
+    };
     let ttl_seconds: i64 = row.get(6)?;
     let expires_at: Option<i64> = row.get(7)?;
     Ok(CacheEntry {
         id: row.get(0)?,
         workspace_id: row.get(1)?,
         namespace: row.get(2)?,
-        cache_key: row.get(3)?,
-        key_hash: row.get(4)?,
+        cache_key,
+        key_hash,
         value_preview: preview_value(&value),
         value,
         ttl_seconds,
@@ -526,6 +542,11 @@ impl SqliteStore {
                 "cache key resolved to an empty value".into(),
             ));
         }
+        if contains_secret_material(&cache_key) {
+            return Err(Error::Invalid(
+                "cache keys cannot include secret material".into(),
+            ));
+        }
         let hash = key_hash(&cache_key);
         let mut extra = Payload::new();
         extra.insert("cache_key".into(), json!(cache_key));
@@ -534,12 +555,17 @@ impl SqliteStore {
         extra.insert("cost_usd".into(), json!(0.0));
         match self.lookup_cache_row(workspace_id, &binding.namespace, &hash)? {
             Some(row) if is_live(row.expires_at, row.ttl_seconds, now) => {
+                let value = parse_cached_value(&row.value_json);
+                if cache_value_has_secret(&row.value_json, &value) {
+                    return Err(Error::Invalid(
+                        "cached value contains secret material".into(),
+                    ));
+                }
                 let next_hits = row.hit_count.saturating_add(1);
                 self.connection.execute(
                     "UPDATE workspace_cache SET hit_count=?2, updated_at=?3 WHERE id=?1",
                     params![row.id, next_hits, now],
                 )?;
-                let value = parse_cached_value(&row.value_json);
                 extra.insert("hit".into(), Value::Bool(true));
                 extra.insert("status".into(), json!("hit"));
                 extra.insert("value".into(), value.clone());
@@ -589,6 +615,11 @@ impl SqliteStore {
         };
         let value_json = serde_json::to_string(&value)
             .map_err(|_| Error::Invalid("invalid cache value".into()))?;
+        if cache_value_has_secret(&value_json, &value) {
+            return Err(Error::Invalid(
+                "cache entries cannot include secret material".into(),
+            ));
+        }
         if value_json.len() > crate::model::MAX_PAYLOAD_BYTES {
             return Err(Error::Invalid("cache value exceeds 64 KiB".into()));
         }
@@ -657,6 +688,11 @@ impl SqliteStore {
             )?
         } else {
             let cache_key = interpolate_cache(&binding.key_template, vars, scoped)?;
+            if contains_secret_material(&cache_key) {
+                return Err(Error::Invalid(
+                    "cache keys cannot include secret material".into(),
+                ));
+            }
             let hash = key_hash(&cache_key);
             self.connection.execute(
                 "DELETE FROM workspace_cache WHERE workspace_id=?1 AND namespace=?2 AND key_hash=?3",
@@ -919,6 +955,22 @@ mod tests {
         let mut secret = binding.clone();
         secret.key_template = "sk-secretvalue".into();
         assert!(secret.validate().is_err());
+    }
+
+    #[test]
+    fn cache_secret_check_covers_serialized_values_and_object_keys() {
+        let secret = format!("{}{}", "sk-", "example".repeat(4));
+        let key = Value::Object(serde_json::Map::from_iter([(
+            secret.clone(),
+            json!("value"),
+        )]));
+        let nested = json!({"items":[{"note":secret}]});
+        assert!(cache_value_has_secret(&key.to_string(), &key));
+        assert!(cache_value_has_secret(&nested.to_string(), &nested));
+        assert!(!cache_value_has_secret(
+            r#"{"task":"risk-assessment"}"#,
+            &json!({"task":"risk-assessment"})
+        ));
     }
 
     #[test]

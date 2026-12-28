@@ -964,3 +964,5 @@ Phase 133: allow-listed read-only literal search returns line numbers in one bou
 Phase 134: one unambiguous literal file patch is available through the native agent write-tool gate. Replacement uses an exclusive temporary file in the destination directory, but the observed-content check and rename are not an atomic compare-and-swap. ACLs/extended attributes and arbitrary unified diffs are not supported.
 
 Phase 135: cache template trigger aliases resolve in the common single-pass renderer; trigger data is not re-evaluated as an expression. The existing `get` and `get_or_pass` miss behavior remains compatible and equivalent. Historical cache rows are unchanged.
+
+Phase 136: new cache writes check the final serialized value including fallback input; cache reads refuse credential-shaped values and resolved keys, and list/delete responses mask matching historical values, keys and key hashes. Stored historical rows are not automatically removed; the operator can delete them. Other stores and raw run inputs remain out of scope.
