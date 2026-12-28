@@ -24,6 +24,44 @@ pub fn routes() -> Router<Store> {
             "/api/workflows/import",
             post(import_workflow).layer(DefaultBodyLimit::max(256 * 1024)),
         )
+        .route(
+            "/api/workflows/fetch-url",
+            post(fetch_workflow_url).layer(DefaultBodyLimit::max(8 * 1024)),
+        )
+}
+
+/// What `import` takes, so that what is fetched can be imported.
+const MAX_FETCHED_WORKFLOW_BYTES: usize = 256 * 1024;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FetchUrl {
+    url: String,
+}
+
+#[derive(serde::Serialize)]
+struct FetchedWorkflow {
+    bundle: WorkflowBundle,
+}
+
+/// Fetches a workflow document from an address its user names and hands it
+/// back as a bundle. Nothing is written: importing it is the caller's next
+/// call, after reading it. The download goes through the HTTP helper and its
+/// host policy, with no credential.
+async fn fetch_workflow_url(
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Json(request): Json<FetchUrl>,
+) -> ApiResult<Json<FetchedWorkflow>> {
+    operator(&access, &identity)?;
+    let answer = reddington::integrations_hub::fetch_document(
+        request.url.trim(),
+        "workflow",
+        MAX_FETCHED_WORKFLOW_BYTES,
+    )
+    .await?;
+    let bundle = reddington::workflow_resilience::bundle_from_fetched(answer)?;
+    Ok(Json(FetchedWorkflow { bundle }))
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<String, Error> {

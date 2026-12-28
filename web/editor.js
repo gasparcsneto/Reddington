@@ -4108,6 +4108,7 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
     { group: 'Actions', title: 'Copy Headless CLI Command', hint: 'reddington run --workflow for terminals and CI', keywords: ['cli', 'headless', 'terminal', 'run'], run: () => byId('copy-cli-command')?.click() },
     { group: 'Actions', title: 'Import Workflow JSON', hint: 'Import the bundle in the JSON field', keywords: ['import'], run: () => byId('import-workflow')?.click() },
+    { group: 'Actions', title: 'Import Workflow from Address', hint: 'Fetch a workflow JSON file to read, then import it', keywords: ['import', 'url', 'link', 'fetch'], run: () => openWorkflowIo('Type the address of a workflow JSON file, then press Fetch from address.', 'workflow-import-url') },
   ]
   for (const node of NODE_KINDS) {
     items.push({
@@ -4969,6 +4970,30 @@ async function importWorkflowJson() {
 }
 byId('run-input-open').onclick = () => openWorkflowIo('Execute workflow sends this object to the trigger.', 'input')
 byId('workflow-io-close').onclick = () => byId('workflow-io-dialog').close()
+byId('workflow-io-fetch').onclick = async () => {
+  const status = byId('workflow-io-status')
+  const button = byId('workflow-io-fetch')
+  const url = byId('workflow-import-url').value.trim()
+  status.dataset.error = 'false'
+  if (!url) {
+    status.textContent = 'Type the address of a workflow JSON file first.'
+    status.dataset.error = 'true'
+    return
+  }
+  button.disabled = true
+  status.textContent = 'Fetching…'
+  try {
+    const fetched = await templates.fetchFromUrl(url)
+    byId('workflow-import-json').value = JSON.stringify(fetched.bundle, null, 2)
+    const found = fetched.bundle.workflow
+    status.textContent = `Fetched "${found.name}" (${found.nodes.length} nodes). Nothing is imported yet: read it above, then press Import this bundle.`
+  } catch (error) {
+    status.textContent = error.message
+    status.dataset.error = 'true'
+  } finally {
+    button.disabled = false
+  }
+}
 byId('workflow-io-import').onclick = async () => {
   try {
     await importWorkflowJson()

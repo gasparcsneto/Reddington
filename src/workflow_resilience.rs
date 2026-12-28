@@ -183,6 +183,54 @@ pub fn check_import(workflow: &Workflow) -> Result<()> {
     workflow.validate_manual()
 }
 
+/// Reads what an address answered as a workflow to import: an export
+/// bundle, a `{"workflow": ...}` publication or a bare document, as JSON or
+/// as JSON served as text. It is checked as every import is and handed back
+/// as a bundle, written nowhere: the caller reads it and imports it, or not.
+///
+/// The refusals say what the answer was not; they do not repeat it.
+pub fn bundle_from_fetched(answer: Value) -> Result<WorkflowBundle> {
+    let not_a_workflow =
+        || Error::Invalid("the address did not answer with a workflow document".into());
+    let mut value = match answer {
+        Value::String(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|_| not_a_workflow())?,
+        other => other,
+    };
+    if !value.is_object() {
+        return Err(not_a_workflow());
+    }
+    // An n8n export has its own shape and its own way in.
+    if value.get("schema_version").is_none()
+        && value.get("workflow").is_none()
+        && value.get("nodes").is_some_and(Value::is_array)
+        && value.get("connections").is_some_and(Value::is_object)
+    {
+        return Err(Error::Invalid(
+            "the address answered with an n8n workflow export: convert it under Integrations, \"Convert an n8n workflow\"".into(),
+        ));
+    }
+    if value
+        .get("format")
+        .is_some_and(|format| format.as_str() != Some(BUNDLE_KIND))
+    {
+        return Err(Error::Invalid("unsupported workflow bundle format".into()));
+    }
+    if let Some(nested) = value
+        .get_mut("workflow")
+        .filter(|nested| nested.is_object())
+    {
+        value = nested.take();
+    }
+    let workflow: Workflow = serde_json::from_value(value).map_err(|_| not_a_workflow())?;
+    check_import(&workflow)?;
+    Ok(WorkflowBundle {
+        format: BUNDLE_KIND.into(),
+        workflow,
+        revision: None,
+    })
+}
+
 pub fn validate_node(node: &Node, schema_version: u32) -> Result<()> {
     if node.retry.is_none() && node.on_error.is_none() {
         return Ok(());
@@ -1041,5 +1089,100 @@ impl SqliteStore {
             workflow: published,
             supporting,
         })
+    }
+}
+
+#[cfg(test)]
+mod fetched_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn document() -> Value {
+        json!({
+            "schema_version": 26, "id": "fetched", "name": "Fetched", "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "keep", "kind": "set", "fields": {"kept": true}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "keep", "to_port": "main"}]
+        })
+    }
+
+    fn refused(answer: Value) -> String {
+        match bundle_from_fetched(answer) {
+            Err(Error::Invalid(message)) => message,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_three_forms_a_workflow_is_shared_in_become_one_bundle() {
+        let plain = bundle_from_fetched(document()).unwrap();
+        assert_eq!((plain.format.as_str(), plain.revision), (BUNDLE_KIND, None));
+        assert_eq!(plain.workflow.id, "fetched");
+        let wrapped = bundle_from_fetched(json!({ "workflow": document() })).unwrap();
+        let bundle = bundle_from_fetched(
+            json!({ "format": BUNDLE_KIND, "workflow": document(), "revision": 7 }),
+        )
+        .unwrap();
+        assert_eq!(wrapped, plain);
+        // The revision an export carried says nothing about this store.
+        assert_eq!(bundle, plain);
+        // Served as text (a raw file host), with or without a byte-order mark.
+        let text = serde_json::to_string_pretty(&document()).unwrap();
+        assert_eq!(
+            bundle_from_fetched(Value::String(text.clone())).unwrap(),
+            plain
+        );
+        assert_eq!(
+            bundle_from_fetched(Value::String(format!("\u{feff}{text}"))).unwrap(),
+            plain
+        );
+        // What comes back is what the import takes.
+        let request: ImportRequest = serde_json::from_value(json!({ "bundle": plain })).unwrap();
+        assert_eq!(request.bundle.workflow.id, "fetched");
+    }
+
+    #[test]
+    fn what_is_not_a_workflow_is_refused_without_being_repeated() {
+        let page = "<!doctype html><title>private-marker</title>";
+        for answer in [
+            Value::String(page.into()),
+            Value::Null,
+            json!([document()]),
+            json!({ "private-marker": true }),
+            json!({ "workflow": { "private-marker": true } }),
+            json!("{\"half\": "),
+        ] {
+            let message = refused(answer);
+            assert_eq!(
+                message,
+                "the address did not answer with a workflow document"
+            );
+            assert!(!message.contains("private-marker"));
+        }
+        assert_eq!(
+            refused(json!({ "format": "another.bundle", "workflow": document() })),
+            "unsupported workflow bundle format"
+        );
+        assert!(
+            refused(json!({ "name": "From n8n", "nodes": [], "connections": {} }))
+                .contains("n8n workflow export")
+        );
+    }
+
+    #[test]
+    fn a_fetched_document_passes_the_checks_of_every_import() {
+        // Raw secret material is refused, as it is in a pasted bundle.
+        let mut leaking = document();
+        leaking["nodes"][1]["fields"]["kept"] = json!(format!(
+            "{}{}",
+            "sk-", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKL"
+        ));
+        assert!(refused(leaking).contains("secret"));
+        // And so is a document that is not a valid workflow.
+        let mut broken = document();
+        broken["edges"][0]["to"] = json!("nowhere");
+        assert!(bundle_from_fetched(broken).is_err());
     }
 }
