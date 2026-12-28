@@ -1061,3 +1061,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 206-R: OpenAPI YAML subset refuses duplicate mapping keys before preview/save instead of silently overwriting values. Generic error without echoing key data; separate mappings and literal description lines unaffected. Rust unit and graph/linked-chat smoke registered; JSON behavior unchanged.
 
 - Phase 207-R: `shell_run` owns stdout/stderr readers with abort-on-drop guards, aborts and joins timed-out collection tasks concurrently, preserving normal bounded-tail behavior. Linux graph/chat pipe regression and Rust cancellation tests; shared-mode background process isolation remains out of scope.
+
+- Phase 208-R: sandbox UID scans fail closed on unreadable or incomplete visible process evidence; agent sandbox shell reports conflict if cleanup is unconfirmed instead of ignoring the final boolean. Conservative zombie policy retained. Synthetic proc unit test and root-runner graph/chat smoke; no new isolation guarantee, schema or dependency.
