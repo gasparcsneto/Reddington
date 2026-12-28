@@ -7,8 +7,8 @@ use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::resolve_workspace_id;
 use crate::webhook_options::{WebhookAuth, WebhookOptions};
 use crate::workflow_nodes::{
-    ScheduleSpec, fires_once, next_fire_ms, parse_schedule, upcoming_fire_ms, valid_http_method,
-    valid_webhook_path,
+    ScheduleSpec, fires_once, next_fire_ms, one_shot_due, parse_schedule, upcoming_fire_ms,
+    valid_http_method, valid_webhook_path,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -368,6 +368,9 @@ fn human_schedule(expression: &str) -> String {
     }
     if let Ok(ScheduleSpec::Once(at)) = parse_schedule(expression) {
         return format!("once at {}", iso_utc(at));
+    }
+    if let Some(rest) = expression.strip_prefix("in:") {
+        return format!("once, {} after it was set", rest.trim());
     }
     // `TZ=America/Sao_Paulo 0 9 * * *` reads better with the zone last.
     let zoned = expression
@@ -952,20 +955,23 @@ impl SqliteStore {
         let next_run = match (&schedule, enabled) {
             // A one-shot time that is behind has nothing ahead. If it is
             // still waiting to fire (the server was down at its time), the
-            // same line saved again leaves it waiting.
+            // same line saved again leaves it waiting. `in:` counts from when
+            // the line is first set here, not from each save of it.
             (Some(expr), true) => match upcoming_trigger_fire_ms(expr, now)? {
                 Some(next) => Some(next),
-                None => self
-                    .connection
-                    .query_row(
-                        "SELECT next_run_at FROM trigger_registrations
-                         WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3
-                           AND enabled=1 AND trigger_type='schedule' AND schedule_expr=?4",
-                        params![workspace_id, workflow.id, node_id, expr],
-                        |row| row.get::<_, Option<i64>>(0),
-                    )
-                    .optional()?
-                    .flatten(),
+                None => {
+                    let kept = self
+                        .connection
+                        .query_row(
+                            "SELECT next_run_at FROM trigger_registrations
+                             WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3
+                               AND enabled=1 AND trigger_type='schedule' AND schedule_expr=?4",
+                            params![workspace_id, workflow.id, node_id, expr],
+                            |row| row.get::<_, Option<i64>>(0),
+                        )
+                        .optional()?;
+                    one_shot_due(expr, kept, now)
+                }
             },
             _ => None,
         };
@@ -1113,13 +1119,14 @@ impl SqliteStore {
         let next_run = match (&schedule, enabled) {
             (Some(expr), true) => match upcoming_trigger_fire_ms(expr, now)? {
                 Some(next) => Some(next),
-                // As when it is saved again: a one-shot time still waiting stays so.
-                None if current.enabled
-                    && current.schedule_expr.as_deref() == Some(expr.as_str()) =>
-                {
-                    current.next_run_at
+                // As when it is saved again: a one-shot time still waiting
+                // stays so, and `in:` counts anew only for a line that is
+                // new here or was off.
+                None => {
+                    let same =
+                        current.enabled && current.schedule_expr.as_deref() == Some(expr.as_str());
+                    one_shot_due(expr, same.then_some(current.next_run_at), now)
                 }
-                None => None,
             },
             _ => None,
         };
@@ -1910,6 +1917,133 @@ mod history_tests {
             }
         }
         (home, store, runs)
+    }
+
+    #[test]
+    fn a_trigger_set_for_a_length_of_time_counts_from_when_its_line_is_set() {
+        const MINUTE: i64 = 60_000;
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let graph = |line: &str| -> Workflow {
+            serde_json::from_value(json!({
+                "id":"later", "name":"Later", "schema_version":26,
+                "permission_mode":"full_access",
+                "nodes":[{"id":"start", "kind":"trigger",
+                          "trigger":{"trigger_type":"schedule","schedule":line}},
+                    {"id":"last", "kind":"set", "fields":{"done":true}}],
+                "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+            }))
+            .unwrap()
+        };
+        store
+            .publish(crate::model::Publication {
+                workflow: graph("in:30m"),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        let sync = |store: &mut SqliteStore, line: &str, now: i64| {
+            store
+                .sync_workflow_triggers("default", &graph(line), now)
+                .unwrap()
+                .remove(0)
+        };
+        let patch = |store: &mut SqliteStore, id: &str, change: serde_json::Value, now: i64| {
+            store
+                .patch_trigger(id, serde_json::from_value(change).unwrap(), now)
+                .unwrap()
+        };
+
+        // Thirty minutes from when the line is first set.
+        let first = sync(&mut store, "in:30m", 1_000);
+        let id = first.id.clone();
+        assert_eq!(first.next_run_at, Some(1_000 + 30 * MINUTE));
+        // Saved again, and changed without changing the line: as it stands.
+        assert_eq!(
+            sync(&mut store, "in:30m", 5_000).next_run_at,
+            first.next_run_at
+        );
+        for change in [json!({"enabled": true}), json!({"schedule_expr": "in:30m"})] {
+            assert_eq!(
+                patch(&mut store, &id, change, 9_000).next_run_at,
+                first.next_run_at
+            );
+        }
+        // Not due a moment before; due at its time; used up by its fire.
+        let due = 1_000 + 30 * MINUTE;
+        assert!(store.due_schedule_triggers(due - 1).unwrap().is_empty());
+        assert_eq!(store.due_schedule_triggers(due).unwrap().len(), 1);
+        assert!(store.advance_schedule_trigger(&id, due, due).unwrap());
+        assert_eq!(store.trigger_registration(&id).unwrap().next_run_at, None);
+        assert!(
+            store
+                .due_schedule_triggers(due + 365 * 24 * 60 * MINUTE)
+                .unwrap()
+                .is_empty()
+        );
+        // Fired, the same line saved again stays fired.
+        assert_eq!(sync(&mut store, "in:30m", due + 1).next_run_at, None);
+        assert_eq!(
+            patch(&mut store, &id, json!({"schedule_expr": "in:30m"}), due + 2).next_run_at,
+            None
+        );
+        assert_eq!(
+            patch(&mut store, &id, json!({"enabled": true}), due + 3).next_run_at,
+            None
+        );
+        // Another length is a new line, and counts from when it is set.
+        let moved = sync(&mut store, "in:2h", due + 10);
+        assert_eq!(moved.id, id);
+        assert_eq!(moved.next_run_at, Some(due + 10 + 120 * MINUTE));
+        // Off, nothing is ahead; on again, it counts from then.
+        assert_eq!(
+            patch(&mut store, &id, json!({"enabled": false}), due + 20).next_run_at,
+            None
+        );
+        assert_eq!(
+            patch(&mut store, &id, json!({"schedule_expr": "in:2h"}), due + 25).next_run_at,
+            None
+        );
+        assert_eq!(
+            patch(&mut store, &id, json!({"enabled": true}), due + 30).next_run_at,
+            Some(due + 30 + 120 * MINUTE)
+        );
+        // A change by hand from one line to another, and back.
+        assert_eq!(
+            patch(
+                &mut store,
+                &id,
+                json!({"schedule_expr": "in:45s"}),
+                due + 40
+            )
+            .next_run_at,
+            Some(due + 40 + 45_000)
+        );
+        assert_eq!(
+            patch(
+                &mut store,
+                &id,
+                json!({"schedule_expr": "@every 1m"}),
+                due + 50
+            )
+            .next_run_at,
+            Some(due + 50 + MINUTE)
+        );
+        assert_eq!(
+            patch(
+                &mut store,
+                &id,
+                json!({"schedule_expr": "in:45s"}),
+                due + 60
+            )
+            .next_run_at,
+            Some(due + 60 + 45_000)
+        );
+        // What the line reads as.
+        assert_eq!(human_schedule("in:45s"), "once, 45s after it was set");
+        assert_eq!(
+            schedule_preview("in: 2h", Some(0)),
+            "once, 2h after it was set · next 1970-01-01T00:00:00Z"
+        );
     }
 
     #[test]
