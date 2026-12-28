@@ -3997,6 +3997,7 @@ viewport.addEventListener('auxclick', (event) => {
 })
 
 window.addEventListener('keydown', (event) => {
+  if (document.body.dataset.role === 'profile') return
   if (event.key === 'Escape' && marquee) {
     event.preventDefault()
     finishMarquee(null, false)
@@ -7079,7 +7080,14 @@ async function startWorkspace() {
   byId('memory-share-panel').hidden = !session?.memory_sharing
   byId('workflow-actions').hidden = profileOnly
   if (profileOnly) {
+    document.body.dataset.role = 'profile'
     byId('workspace').dataset.role = 'profile'
+    const profileWorkspace = byId('profile-workspace')
+    byId('profile-workspace-title').textContent = `Profile ${session.principal.profile}`
+    for (const id of ['profile-goals', 'profile-kanban', 'profile-routines', 'profile-local-agent']) {
+      profileWorkspace.append(byId(id))
+    }
+    profileWorkspace.hidden = false
     document.querySelector('.workbench').hidden = true
     document.querySelector('.library').hidden = true
     byId('node-controls').hidden = true
