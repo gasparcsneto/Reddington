@@ -1,6 +1,7 @@
 """Exercise Studio permission-mode, plan, and navigator endpoints."""
 
 import json
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -22,6 +23,21 @@ def call(base, path, *, method="GET", payload=None, status=200):
         if not raw or response.headers.get_content_type() != "application/json":
             return raw
         return json.loads(raw)
+
+
+def wait_for_approval(base, run_id, timeout_s=10):
+    """Wait for the real worker gate; fast HTTP polling is not a time budget."""
+    deadline = time.monotonic() + timeout_s
+    run = None
+    while time.monotonic() < deadline:
+        run = call(base, f"/api/runs/{run_id}")
+        if run["state"] in {"succeeded", "dead_letter", "cancelled", "failed"}:
+            raise AssertionError(run)
+        states = {step["node_id"]: step["state"] for step in run["steps"]}
+        if states.get("ask") == "awaiting_approval":
+            return run
+        time.sleep(0.025)
+    raise AssertionError(run)
 
 
 def workflow(mode):
@@ -99,14 +115,7 @@ def main():
                 status=202,
                 payload={"workflow_id": "studio-modes", "input": {"text": "hello"}},
             )
-            run = None
-            for _ in range(40):
-                run = call(base, f"/api/runs/{queued['run_id']}")
-                states = {step["node_id"]: step["state"] for step in run["steps"]}
-                if states.get("ask") == "awaiting_approval":
-                    break
-            else:
-                raise AssertionError(run)
+            wait_for_approval(base, queued["run_id"])
             gates = call(base, f"/api/runs/{queued['run_id']}/permission-gates")
             assert gates[0]["node_id"] == "ask"
             approved = call(
