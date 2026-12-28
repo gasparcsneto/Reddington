@@ -832,10 +832,7 @@ mod tests {
             apply_with(json!(1), &calls, answer),
             Some(json!("{{input.other}}"))
         );
-        assert_eq!(
-            apply_with(json!("1"), &calls, answer),
-            Some(json!(false))
-        );
+        assert_eq!(apply_with(json!("1"), &calls, answer), Some(json!(false)));
         assert!(apply(json!(1), &calls).is_none());
         assert!(
             apply_with(json!(1), &calls, |path| {
