@@ -349,6 +349,33 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of schedule jitter (Phase 179)
+- `jitter:` only moves a time later, never earlier, and at most 1 hour.
+  The amount is whole seconds.
+- The amount is not random in the sense of unpredictable: it is worked out
+  from where the trigger is (workspace, workflow, node) or from the
+  routine's id, and from the time. Anyone who can read those can work out
+  when it runs. It spreads load; it hides nothing.
+- A trigger whose workflow or node is renamed, and a workflow imported
+  under another id, draws other amounts.
+- With a jitter longer than the gap between two of a cron line's times
+  (`* * * * * jitter:5m`), times run out of their order, and two that land
+  on the same second are one run.
+- On an interval (`@every 15m jitter:30s`) each wait is lengthened, so
+  the runs drift later than the interval alone would put them; as before,
+  saving the workflow starts the wait anew.
+- A time found due long after it (the server was down) runs once, and the
+  next is the first still ahead: the hours missed are not made up, as
+  without a jitter.
+- A tick asked for a time ahead (`/api/triggers/tick` with `now_ms`) fires
+  what is due by then and moves each trigger on by one time, as without a
+  jitter.
+- Not on `at:` or `in:`, which fire once. The older schedules of a
+  workflow (`/api/schedules`) and the routines of an agent profile keep
+  their own forms and do not read `jitter:`.
+- The spread over many triggers was checked on twenty triggers and
+  thirteen routines written alike, not measured on a loaded server.
+
 ### Limits of the doctor command (Phase 178)
 - It reads the environment of the process it is run in, not the server's.
   Run it from the same shell, unit or container, with the same variables;
@@ -393,7 +420,8 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - A trigger that is deleted and registered anew counts anew, also when the
   first one had already fired.
 - One unit per line (`in:90m`, not `in:1h30m`), whole numbers, from 1 second
-  to 365 days. No time zone goes before it. No jitter.
+  to 365 days. No time zone goes before it, and no `jitter:` after it
+  (Phase 179 spreads schedules that repeat).
 - As with `at:`, the server's scheduler looks once a second, and a time
   that passed while the server was down fires late.
 - The older schedules of a workflow (`/api/schedules`) and the routines of

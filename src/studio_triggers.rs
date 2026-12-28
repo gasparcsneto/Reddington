@@ -7,8 +7,8 @@ use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::resolve_workspace_id;
 use crate::webhook_options::{WebhookAuth, WebhookOptions};
 use crate::workflow_nodes::{
-    ScheduleSpec, fires_once, next_fire_ms, one_shot_due, parse_schedule, upcoming_fire_ms,
-    valid_http_method, valid_webhook_path,
+    ScheduleSpec, fires_once, jitter_ms, next_due_ms, next_fire_ms, one_shot_due, parse_schedule,
+    split_jitter, upcoming_fire_ms, valid_http_method, valid_webhook_path,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -309,7 +309,8 @@ fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
 
 pub fn parse_trigger_schedule(expression: &str) -> Result<i64> {
     let expression = expression.trim();
-    if let Some(rest) = expression.strip_prefix("interval:") {
+    let (line, _) = split_jitter(expression)?;
+    if let Some(rest) = line.strip_prefix("interval:") {
         let seconds: i64 = rest
             .trim()
             .parse()
@@ -347,6 +348,30 @@ pub fn upcoming_trigger_fire_ms(expression: &str, after_ms: i64) -> Result<Optio
     upcoming_fire_ms(expression, after_ms)
 }
 
+/// What a trigger's jitter is drawn from: the place of its node, which a
+/// save of the workflow does not change.
+fn jitter_key(workspace_id: &str, workflow_id: &str, node_id: &str) -> String {
+    format!("trigger\n{workspace_id}\n{workflow_id}\n{node_id}")
+}
+
+/// When the trigger kept under `key` is next due after `after_ms`: its
+/// schedule's next time, moved later by its `jitter:` if it has one.
+fn next_trigger_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<i64> {
+    match jitter_ms(expression) {
+        Some(_) => next_due_ms(key, expression, after_ms),
+        None => next_trigger_fire_ms(expression, after_ms),
+    }
+}
+
+/// `next_trigger_due_ms`, with none for a one-shot time that is not ahead
+/// any more.
+fn upcoming_trigger_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<Option<i64>> {
+    match jitter_ms(expression) {
+        Some(_) => next_due_ms(key, expression, after_ms).map(Some),
+        None => upcoming_trigger_fire_ms(expression, after_ms),
+    }
+}
+
 pub fn schedule_preview(expression: &str, next_run_at: Option<i64>) -> String {
     let human = human_schedule(expression);
     match next_run_at {
@@ -357,6 +382,10 @@ pub fn schedule_preview(expression: &str, next_run_at: Option<i64>) -> String {
 
 fn human_schedule(expression: &str) -> String {
     let expression = expression.trim();
+    if let Ok((line, Some(_))) = split_jitter(expression) {
+        let length = expression.rsplit("jitter:").next().unwrap_or_default();
+        return format!("{}, each time up to {length} later", human_schedule(line));
+    }
     if let Some(rest) = expression.strip_prefix("@every ") {
         return format!("every {rest}");
     }
@@ -957,7 +986,11 @@ impl SqliteStore {
             // still waiting to fire (the server was down at its time), the
             // same line saved again leaves it waiting. `in:` counts from when
             // the line is first set here, not from each save of it.
-            (Some(expr), true) => match upcoming_trigger_fire_ms(expr, now)? {
+            (Some(expr), true) => match upcoming_trigger_due_ms(
+                &jitter_key(workspace_id, &workflow.id, node_id),
+                expr,
+                now,
+            )? {
                 Some(next) => Some(next),
                 None => {
                     let kept = self
@@ -1117,7 +1150,15 @@ impl SqliteStore {
             }
         }
         let next_run = match (&schedule, enabled) {
-            (Some(expr), true) => match upcoming_trigger_fire_ms(expr, now)? {
+            (Some(expr), true) => match upcoming_trigger_due_ms(
+                &jitter_key(
+                    &current.workspace_id,
+                    &current.workflow_id,
+                    &current.node_id,
+                ),
+                expr,
+                now,
+            )? {
                 Some(next) => Some(next),
                 // As when it is saved again: a one-shot time still waiting
                 // stays so, and `in:` counts anew only for a line that is
@@ -1396,21 +1437,23 @@ impl SqliteStore {
     /// moved it.
     pub fn advance_schedule_trigger(&mut self, id: &str, due_at: i64, now: i64) -> Result<bool> {
         let tx = self.write()?;
-        let expression: Option<String> = tx
+        let kept: Option<(Option<String>, String)> = tx
             .query_row(
-                "SELECT schedule_expr FROM trigger_registrations
+                "SELECT schedule_expr, workspace_id, workflow_id, node_id FROM trigger_registrations
                  WHERE id=?1 AND enabled=1 AND trigger_type='schedule' AND next_run_at=?2",
                 params![id, due_at],
-                |row| row.get(0),
+                |row| {
+                    let place: [String; 3] = [row.get(1)?, row.get(2)?, row.get(3)?];
+                    Ok((row.get(0)?, jitter_key(&place[0], &place[1], &place[2])))
+                },
             )
-            .optional()?
-            .flatten();
-        let Some(expression) = expression else {
+            .optional()?;
+        let Some((Some(expression), key)) = kept else {
             return Ok(false);
         };
         // Counted from the slot itself when the clock is still before it, as
         // when a tick is asked for a time ahead: the slot used is never the next one.
-        let next = next_trigger_fire_ms(&expression, now.max(due_at)).ok();
+        let next = next_trigger_due_ms(&key, &expression, now.max(due_at)).ok();
         tx.execute(
             "UPDATE trigger_registrations SET next_run_at=?2, updated_at=MAX(updated_at, ?3)
              WHERE id=?1",
@@ -1478,10 +1521,15 @@ impl SqliteStore {
         // A schedule with no further fire time stops: it is never left due,
         // which would fire it again every second.
         let advance = advance_schedule && registration.trigger_type == "schedule";
+        let key = jitter_key(
+            &registration.workspace_id,
+            &registration.workflow_id,
+            &registration.node_id,
+        );
         let next_run = registration
             .schedule_expr
             .as_deref()
-            .and_then(|expr| next_trigger_fire_ms(expr, now).ok());
+            .and_then(|expr| next_trigger_due_ms(&key, expr, now).ok());
         let tx = self.write()?;
         tx.execute(
             "INSERT INTO trigger_events(
@@ -1917,6 +1965,161 @@ mod history_tests {
             }
         }
         (home, store, runs)
+    }
+
+    #[test]
+    fn a_trigger_with_a_jitter_keeps_its_time_through_saves_and_fires_each_time_once() {
+        const MINUTE: i64 = 60_000;
+        const HOUR: i64 = 60 * MINUTE;
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let graph = |id: &str, line: &str| -> Workflow {
+            serde_json::from_value(json!({
+                "id":id, "name":"Spread", "schema_version":26,
+                "permission_mode":"full_access",
+                "nodes":[{"id":"start", "kind":"trigger",
+                          "trigger":{"trigger_type":"schedule","schedule":line}},
+                    {"id":"last", "kind":"set", "fields":{"done":true}}],
+                "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+            }))
+            .unwrap()
+        };
+        let line = "0 * * * * jitter:10m";
+        for id in ["spread", "spread-too"] {
+            store
+                .publish(crate::model::Publication {
+                    workflow: graph(id, line),
+                    expected_revision: None,
+                    version_note: None,
+                })
+                .unwrap();
+        }
+        let sync = |store: &mut SqliteStore, id: &str, line: &str, now: i64| {
+            store
+                .sync_workflow_triggers("default", &graph(id, line), now)
+                .unwrap()
+                .remove(0)
+        };
+        // 2027-06-01T00:30:00Z; the line's next time is 01:00.
+        let start = 1_811_809_800_000;
+        let slot = start + 30 * MINUTE;
+        let first = sync(&mut store, "spread", line, start);
+        let id = first.id.clone();
+        let due = first.next_run_at.unwrap();
+        assert!((slot..=slot + 10 * MINUTE).contains(&due), "{due}");
+        assert_eq!(
+            first.next_run_preview,
+            Some(format!(
+                "cron 0 * * * *, each time up to 10m later · next {}",
+                iso_utc(due)
+            ))
+        );
+        // Another trigger written alike runs at another moment of the same ten minutes.
+        let other = sync(&mut store, "spread-too", line, start)
+            .next_run_at
+            .unwrap();
+        assert!(
+            (slot..=slot + 10 * MINUTE).contains(&other) && other != due,
+            "{other}"
+        );
+        // Saved again and changed without a new line, also after the line's
+        // own time has passed: the time stands, and that hour is not lost.
+        assert!(due > slot + 2, "pick a trigger whose first time is moved");
+        for now in [start + 5_000, slot - 1, slot, slot + 1, due - 1] {
+            assert_eq!(sync(&mut store, "spread", line, now).next_run_at, Some(due));
+            for change in [json!({"enabled": true}), json!({"schedule_expr": line})] {
+                let patched = store
+                    .patch_trigger(&id, serde_json::from_value(change).unwrap(), now)
+                    .unwrap();
+                assert_eq!(patched.next_run_at, Some(due), "{now}");
+            }
+        }
+        // Not due a moment before; due at its time; then the next hour's.
+        assert!(
+            store
+                .due_schedule_triggers(due - 1)
+                .unwrap()
+                .iter()
+                .all(|trigger| trigger.id != id)
+        );
+        assert!(
+            store
+                .due_schedule_triggers(due)
+                .unwrap()
+                .iter()
+                .any(|trigger| trigger.id == id)
+        );
+        assert!(store.advance_schedule_trigger(&id, due, due).unwrap());
+        assert!(!store.advance_schedule_trigger(&id, due, due).unwrap());
+        let second = store
+            .trigger_registration(&id)
+            .unwrap()
+            .next_run_at
+            .unwrap();
+        assert!(
+            (slot + HOUR..=slot + HOUR + 10 * MINUTE).contains(&second),
+            "{second}"
+        );
+        // Found due long after its time (the server was down): the first one still ahead.
+        let late = second + 5 * HOUR + 20 * MINUTE;
+        assert!(store.advance_schedule_trigger(&id, second, late).unwrap());
+        let third = store
+            .trigger_registration(&id)
+            .unwrap()
+            .next_run_at
+            .unwrap();
+        assert!(
+            third > late && third <= late + HOUR + 10 * MINUTE,
+            "{third}"
+        );
+
+        // An interval's wait is lengthened; without a jitter it is as it was.
+        let every = sync(&mut store, "spread", "interval:60 jitter:10s", start);
+        let wait = every.next_run_at.unwrap() - start;
+        assert!((60_000..=70_000).contains(&wait), "{wait}");
+        assert_eq!(
+            every
+                .next_run_preview
+                .as_deref()
+                .and_then(|preview| preview.split(" · ").next()),
+            Some("every 60s, each time up to 10s later")
+        );
+        let plain = sync(&mut store, "spread", "0 * * * *", start);
+        assert_eq!(plain.next_run_at, Some(slot));
+
+        // What is refused, when saved and when changed on the trigger.
+        for (refused, reason) in [
+            ("0 * * * * jitter:2h", crate::workflow_nodes::JITTER_FORM),
+            ("jitter:5m 0 * * * *", crate::workflow_nodes::JITTER_FORM),
+            ("in:30m jitter:5m", crate::workflow_nodes::JITTER_ONCE),
+            (
+                "at:2031-03-10T12:00:00Z jitter:5m",
+                crate::workflow_nodes::JITTER_ONCE,
+            ),
+        ] {
+            let change = serde_json::from_value(json!({"schedule_expr": refused})).unwrap();
+            let told = store.patch_trigger(&id, change, start).unwrap_err();
+            assert_eq!(
+                told.to_string(),
+                Error::Invalid(reason.into()).to_string(),
+                "{refused}"
+            );
+            assert!(
+                serde_json::from_value::<Workflow>(json!({
+                    "id":"refused", "name":"Refused", "schema_version":26,
+                    "permission_mode":"full_access",
+                    "nodes":[{"id":"start", "kind":"trigger",
+                              "trigger":{"trigger_type":"schedule","schedule":refused}}],
+                    "edges":[]
+                }))
+                .map_err(|error| error.to_string())
+                .and_then(|workflow| workflow.validate().map_err(|error| error.to_string()))
+                .is_err()
+            );
+        }
+        assert_eq!(
+            store.trigger_registration(&id).unwrap().next_run_at,
+            Some(slot)
+        );
     }
 
     #[test]

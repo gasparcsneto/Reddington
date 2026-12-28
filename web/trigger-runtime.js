@@ -68,6 +68,9 @@ function curlSnippet(path, method, authEnv, auth, signatureHeader, signatureTime
 
 function compactSchedule(expr) {
   if (!expr) return 'CRON'
+  // "0 9 * * * jitter:5m": the line's own label, and how much later it may run.
+  const jitter = /\s+jitter:(\S+)$/.exec(expr)
+  if (jitter) return `${compactSchedule(expr.slice(0, jitter.index))} +≤${jitter[1]}`
   if (expr.startsWith('@every ')) return `CRON • ${expr.slice(7)}`
   if (expr.startsWith('interval:')) return `CRON • ${expr.slice(9)}s`
   const once = /^(?:(?:CRON_)?TZ=\S+\s+)?at:\s*(\S+)/.exec(expr)
