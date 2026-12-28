@@ -825,6 +825,30 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 164: a webhook whose callers sign the body
+
+`src/webhook_options.rs` (`WebhookAuth::Signature`, `signature_matches`), `authorize_webhook` in `src/studio_triggers.rs`, and the handler in `src/studio_triggers_api.rs`.
+
+```json
+{"trigger_type": "webhook", "path": "orders", "method": "POST", "secret_env": "ORDERS_SIGNING_SECRET",
+ "options": {"auth": "signature", "signature_header": "X-Shopify-Hmac-Sha256"}}
+```
+
+```bash
+BODY='{"order":7}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$ORDERS_SIGNING_SECRET" | sed 's/^.* //')
+curl -X POST "$BASE/api/webhooks/orders" -H 'Content-Type: application/json' \
+  -H "X-Hub-Signature-256: sha256=$SIG" -d "$BODY"
+```
+
+| Sender | `signature_header` | What it sends |
+| --- | --- | --- |
+| GitHub, and services that follow it | (leave empty) | `X-Hub-Signature-256: sha256=<hex>` |
+| Shopify | `X-Shopify-Hmac-Sha256` | base64 |
+| anything that signs the body with HMAC-SHA256 | its header | hex or base64, with or without `sha256=` |
+
+What is signed is the body as it was sent, byte for byte: a sender that signs something else (a time and the body, as Stripe and Slack do, or the URL, as Twilio does) is not covered, and neither is SHA-1. Nothing ties a signature to a time, so a call that was let in is let in again if it is sent again unchanged; where that matters, add `allowed_ips`, or have the workflow refuse an event id it has seen. A webhook that takes files cannot use this sign-in, because such a body is read only once the caller is known.
+
 ## Phase 163: a published request that is safe to send again
 
 `src/published_apps.rs` (`submit_published_request`, `published_idempotency_key`), `src/published_apps_api.rs`, and the `submit` handler in `src/main.rs`.

@@ -2739,7 +2739,11 @@
               <option value="">the secret itself (X-Reddington-Secret or Bearer)</option>
               <option value="basic">Basic: the variable holds user:password</option>
               <option value="jwt">JWT signed with the secret (HS256)</option>
+              <option value="signature">Signature of the body (HMAC-SHA256 with the secret)</option>
             </select>
+          </label>
+          <label for="trigger-signature-header" id="trigger-signature-header-label" hidden>Signature header
+            <input id="trigger-signature-header" maxlength="64" spellcheck="false" placeholder="X-Hub-Signature-256">
           </label>
           <label for="trigger-allowed-ips">Allowed addresses
             <input id="trigger-allowed-ips" maxlength="900" spellcheck="false" placeholder="any; or 203.0.113.7, 10.0.0.0/8">
