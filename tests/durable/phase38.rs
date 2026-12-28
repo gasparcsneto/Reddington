@@ -257,3 +257,52 @@ fn explicit_skill_toggles_are_idempotent_and_recorded_atomically() {
     assert_eq!(versions[1].note.as_deref(), Some("rollback to v1"));
     assert_eq!(versions[1].snapshot["enabled"], json!(false));
 }
+
+#[test]
+fn skill_rollback_content_and_history_commit_together() {
+    let database = Database::new();
+    let mut store = database.open();
+    for (create, prompt, now) in [
+        (true, "First instructions.", 10),
+        (false, "New instructions.", 20),
+    ] {
+        let arguments = json!({
+            "id": "atomic-restore",
+            "name": "Atomic restore",
+            "prompt_template": prompt
+        });
+        store
+            .agent_skill_save(arguments.as_object().unwrap(), create, "writer", now)
+            .unwrap();
+    }
+    let current = store
+        .set_studio_skill_enabled_recorded("atomic-restore", false, "operator", 30)
+        .unwrap();
+    let history = store.list_skill_versions("atomic-restore").unwrap();
+    let control = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    control
+        .execute_batch(
+            "CREATE TRIGGER refuse_rollback_history BEFORE INSERT ON studio_skill_versions
+             BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+        )
+        .unwrap();
+    assert!(
+        store
+            .rollback_skill("atomic-restore", 1, "operator", 40)
+            .is_err()
+    );
+    assert_eq!(store.studio_skill("atomic-restore").unwrap(), current);
+    assert_eq!(store.list_skill_versions("atomic-restore").unwrap(), history);
+    control
+        .execute_batch("DROP TRIGGER refuse_rollback_history")
+        .unwrap();
+    let (restored, record) = store
+        .rollback_skill("atomic-restore", 1, "operator", 50)
+        .unwrap();
+    assert!(!restored.enabled);
+    assert_eq!(restored.prompt_template, "First instructions.");
+    assert_eq!(record.version, 4);
+    assert_eq!(record.note.as_deref(), Some("rollback to v1"));
+    assert_eq!(record.snapshot, serde_json::to_value(&restored).unwrap());
+    assert_eq!(store.studio_skill("atomic-restore").unwrap(), restored);
+}
