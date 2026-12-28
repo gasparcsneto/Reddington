@@ -214,8 +214,8 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   methods other than PLAIN and LOGIN, and providers that want OAuth2
   (Gmail and Microsoft 365 for most accounts), were not exercised and
   OAuth2 is not there.
-- Plain text only. No HTML, attachments, Cc, Bcc, Reply-To or display
-  names; addresses are ASCII.
+- Plain text only. No HTML, attachments or display names; addresses are
+  ASCII. (Cc, Bcc and Reply-To: since Phase 171.)
 - "Delivered" means the mail server took the message. Bounces, spam
   filtering and whether the sender's domain is allowed to send from that
   server (SPF, DKIM) are outside what the step sees.
@@ -348,6 +348,25 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The retry timing was checked against a local stand-in that hangs up
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
+
+### Limits of copies on an e-mail and of the converted Send Email node (Phase 171)
+- Checked against the stand-in mail servers of the Phase 158 smoke, in
+  the clear. No real mail server was used: whether a given provider
+  accepts a message with hidden copies as written here was not seen.
+- A hidden copy is hidden from the other readers of the message. It is
+  not hidden here: every address a message went to, hidden ones too, is
+  kept in the clear in the step's output and in the notifications, and
+  shown to anyone who may read the run.
+- Ten addresses in all, not ten a line. Where the lines come from a run's
+  input, whoever starts the run chooses who gets the text, as before.
+- Still plain text only: no HTML, no attachments, no display names, ASCII
+  addresses, no OAuth2 sign-in to the mail server.
+- The converter's names for the Send Email node's settings come from the
+  shape of n8n exports as known to its author; no n8n was run and none of
+  its source was read. A node in a shape not foreseen is converted as far
+  as it is understood, and the report says what was not.
+- A converted node never sends on its own: it is a dry run that reads
+  `N8N_SMTP_URL`. "Send and wait for response" is not converted.
 
 ### Limits of an OpenAI-shaped request sent again (Phase 170)
 - The limits of Phase 163 hold here too: the key makes the start of a run

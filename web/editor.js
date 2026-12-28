@@ -4794,7 +4794,7 @@ for (const id of ['trigger-type', 'trigger-schedule', 'trigger-timezone', 'trigg
 byId('guardrail-test-policy')?.addEventListener('click', action(() => guardrailNode.testPolicy()))
 byId('media-test-extract')?.addEventListener('click', action(() => mediaNode.testExtract()))
 byId('notify-test-payload')?.addEventListener('click', action(() => notifyNode.testPayload()))
-for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-message', 'notify-webhook-env', 'notify-bot-token-env', 'notify-chat-id', 'notify-dry-run', 'notify-credential-profile', 'notify-smtp-env', 'notify-email-from', 'notify-email-to']) {
+for (const id of ['notify-channel', 'notify-severity', 'notify-title', 'notify-message', 'notify-webhook-env', 'notify-bot-token-env', 'notify-chat-id', 'notify-dry-run', 'notify-credential-profile', 'notify-email-cc', 'notify-email-bcc', 'notify-email-reply-to', 'notify-smtp-env', 'notify-email-from', 'notify-email-to']) {
   byId(id)?.addEventListener('change', action(() => {
     storeNotify()
     notifyNode?.fillInspector(selectedNode())

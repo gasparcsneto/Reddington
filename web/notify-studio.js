@@ -47,6 +47,9 @@ export function notifyStudio({ request, scoped, message }) {
     if (byId('notify-smtp-env')) byId('notify-smtp-env').value = binding.smtp_url_env ?? ''
     if (byId('notify-email-from')) byId('notify-email-from').value = binding.email_from ?? ''
     if (byId('notify-email-to')) byId('notify-email-to').value = binding.email_to ?? ''
+    if (byId('notify-email-cc')) byId('notify-email-cc').value = binding.email_cc ?? ''
+    if (byId('notify-email-bcc')) byId('notify-email-bcc').value = binding.email_bcc ?? ''
+    if (byId('notify-email-reply-to')) byId('notify-email-reply-to').value = binding.email_reply_to ?? ''
     byId('notify-dry-run').checked = binding.dry_run !== false
     if (byId('notify-credential-profile')) byId('notify-credential-profile').value = binding.credential_profile_id ?? ''
     syncCredentialFields()
@@ -75,10 +78,24 @@ export function notifyStudio({ request, scoped, message }) {
       if (smtp) next.smtp_url_env = smtp
       if (from) next.email_from = from
       if (to) next.email_to = to
+      // An empty line is left out: the node then names nobody there.
+      for (const [id, field] of [['notify-email-cc', 'email_cc'], ['notify-email-bcc', 'email_bcc'], ['notify-email-reply-to', 'email_reply_to']]) {
+        const line = byId(id)?.value.trim()
+        if (line) next[field] = line
+      }
     }
     const credential = byId('notify-credential-profile')?.value.trim()
     if (credential) next.credential_profile_id = credential
     return next
+  }
+
+  // Who else a message would go to, as the preview card says it.
+  function copies(payload) {
+    const parts = []
+    if (payload.cc?.length) parts.push(`cc ${payload.cc.join(', ')}`)
+    if (payload.bcc?.length) parts.push(`bcc ${payload.bcc.join(', ')}`)
+    if (payload.reply_to) parts.push(`answers to ${payload.reply_to}`)
+    return parts.length ? ` (${parts.join('; ')})` : ''
   }
 
   function renderPreview(result) {
@@ -89,7 +106,7 @@ export function notifyStudio({ request, scoped, message }) {
     const payload = result.payload ?? {}
     const email = payload.channel === 'email'
     const title = email
-      ? `${payload.subject} → ${(payload.to ?? []).join(', ')}`
+      ? `${payload.subject} → ${(payload.to ?? []).join(', ')}${copies(payload)}`
       : payload.title || payload.text || payload.content || result.channel || 'Notify preview'
     const message = (email && payload.text) || payload.message || payload.description || payload.embeds?.[0]?.description || payload.blocks?.[1]?.text?.text || ''
     card.hidden = false

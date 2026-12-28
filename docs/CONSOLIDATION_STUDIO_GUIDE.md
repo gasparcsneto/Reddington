@@ -848,6 +848,38 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 171: copies and a reply address on an e-mail; n8n's Send Email node
+
+`src/notify_email.rs` (`addresses`, `everyone`, `reply_address`), `src/workflow_notify.rs` (`email_envelope`), `integrations/smtp_send.py`, and `send_email` in `src/n8n_convert.rs`. No workflow schema change.
+
+```json
+{ "id": "tell", "kind": "notify", "notify": {
+    "channel": "email", "title": "Order {{input.order}} paid", "message": "Hello {{input.name}}.",
+    "email_from": "shop@example.com", "email_to": "{{input.email}}",
+    "email_cc": "team@example.com", "email_bcc": "audit@example.com",
+    "email_reply_to": "help@example.com",
+    "smtp_url_env": "SMTP_URL", "dry_run": false } }
+```
+
+| Line | Who | In the message |
+| --- | --- | --- |
+| `email_to` | at least one address | `To` |
+| `email_cc` | none or more | `Cc` |
+| `email_bcc` | none or more | nowhere: only the mail server is told |
+| `email_reply_to` | none or one | `Reply-To` |
+
+To, Cc and Bcc together name ten addresses at most. An address named twice gets one copy, under the first line that names it: one named in To and in Bcc is not hidden. A line whose `{{...}}` come out empty names nobody. What a run's input puts into a line must be plain addresses, and cannot add a header.
+
+An n8n export with a Send Email node converts to such a node:
+
+| In n8n | Here |
+| --- | --- |
+| From, To, Cc, Bcc, Reply To | the lines above; names beside addresses (`Ana <ana@example.com>`) are left out and the report says so |
+| Subject, Text | title, message |
+| HTML, attachments | not carried; named in the report |
+| the SMTP credential | not in the export: the node reads `N8N_SMTP_URL` and is a dry run until the operator sets it |
+| "Send and wait for response" | not converted: a pass-through node, named in the report |
+
 ## Phase 170: an OpenAI-shaped request that is safe to send again
 
 `src/published_apps_api.rs` (`admit_openai`, `mark_replayed`); the storage is Phase 163's (`submit_published_request` in `src/published_apps.rs`).

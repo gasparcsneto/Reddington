@@ -2398,7 +2398,16 @@
           <label for="notify-email-to">To (up to 10 addresses, separated by commas)
             <input id="notify-email-to" maxlength="512" spellcheck="false" placeholder="ops@example.com, {{input.email}}">
           </label>
-          <span class="field-hint">The title is the subject and the message is the text. Plain text only.</span>
+          <label for="notify-email-cc">Cc (optional)
+            <input id="notify-email-cc" maxlength="512" spellcheck="false" placeholder="team@example.com">
+          </label>
+          <label for="notify-email-bcc">Bcc (optional; named nowhere in the message)
+            <input id="notify-email-bcc" maxlength="512" spellcheck="false" placeholder="audit@example.com">
+          </label>
+          <label for="notify-email-reply-to">Reply-To (optional; one address)
+            <input id="notify-email-reply-to" maxlength="512" spellcheck="false" placeholder="help@example.com">
+          </label>
+          <span class="field-hint">The title is the subject and the message is the text. Plain text only. To, Cc and Bcc together name ten addresses at most.</span>
         </div>
         <label for="notify-credential-profile">Credential Profile
           <select id="notify-credential-profile"></select>

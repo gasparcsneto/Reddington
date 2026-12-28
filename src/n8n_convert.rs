@@ -29,6 +29,9 @@ const MAX_PATH: usize = 8;
 /// The variable an HMAC step reads; the export's secret is never copied.
 const HMAC_KEY_ENV: &str = "N8N_HMAC_KEY";
 
+/// The variable a converted Send Email node reads its server from.
+const SMTP_URL_ENV: &str = "N8N_SMTP_URL";
+
 const ITEMS_NOTE: &str = "n8n ran this on the items flowing through the node; here a list lives in one field of the payload. `items` was written as its place: point List path at the field that holds your list";
 const ZONE_NOTE: &str =
     "n8n used the workflow's time zone; no time zone is applied here, check the offset";
@@ -1366,6 +1369,147 @@ fn stop(parameters: &Value, notes: &mut Notes) -> Value {
     json!({ "operation": "stop_error", "template": message })
 }
 
+/// A line of addresses as n8n writes one: `Ana <ana@example.com>, bo@example.com`.
+/// The names are left out, for a notify node takes plain addresses; the second
+/// value says whether any was. A line with `{{...}}` is kept as it is written.
+fn address_line(value: &Value) -> Option<(String, bool)> {
+    let line = read_expression(value).template()?;
+    if line.contains("{{") {
+        return Some((line, false));
+    }
+    let mut named = false;
+    let mut found = Vec::new();
+    for part in line.split([',', ';']) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let address = match part.rsplit_once('<') {
+            Some((_, rest)) => {
+                named = true;
+                rest.strip_suffix('>')?.trim()
+            }
+            None => part,
+        };
+        if !crate::notify_email::valid_address(address) {
+            return None;
+        }
+        found.push(address.to_owned());
+    }
+    Some((found.join(", "), named))
+}
+
+/// n8n's Send Email node as a notify node on the email channel. The account is
+/// a credential in n8n and is in no export: the server is the variable
+/// `SMTP_URL_ENV`, for the operator to set, and until then nothing is sent.
+fn send_email(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
+    if text(parameters, "operation") == Some("sendAndWait") {
+        notes.add("n8n sent a message and waited for an answer by e-mail; that is not converted: use a human_input node, or the Approvals Inbox");
+        return keep_placeholder(id, "emailSend");
+    }
+    let options = parameters.get("options").unwrap_or(&Value::Null);
+    // Older versions of the node kept copies beside the other fields.
+    let option = |key: &str| options.get(key).or_else(|| parameters.get(key));
+    let filled = |value: &&Value| value.as_str().is_some_and(|text| !text.trim().is_empty());
+    let mut notify = json!({
+        "channel": "email", "severity": "info", "dry_run": true, "smtp_url_env": SMTP_URL_ENV,
+    });
+    let mut names_left_out = false;
+    for (key, field, needed) in [
+        ("toEmail", "email_to", true),
+        ("ccEmail", "email_cc", false),
+        ("bccEmail", "email_bcc", false),
+    ] {
+        let Some(value) = option(key).filter(filled) else {
+            if needed {
+                notes.add("no address to send to was found; write it in the node editor");
+            }
+            continue;
+        };
+        match address_line(value) {
+            Some((line, named)) if !line.is_empty() && line.len() <= crate::notify_email::MAX_TO_LINE => {
+                names_left_out |= named;
+                notify[field] = json!(line);
+            }
+            _ => notes.add(&format!("the addresses of `{key}` could not be converted; write them in the node editor (`{field}`)")),
+        }
+    }
+    // One fixed address each: the sender, and where an answer goes.
+    for (key, field) in [("fromEmail", "email_from"), ("replyTo", "email_reply_to")] {
+        let Some(value) = option(key).filter(filled) else {
+            if key == "fromEmail" {
+                notes.add("no sender address was found; write it in the node editor");
+            }
+            continue;
+        };
+        match address_line(value) {
+            Some((line, named))
+                if !line.contains(',')
+                    && (field == "email_reply_to" || !line.contains("{{"))
+                    && !line.is_empty() =>
+            {
+                names_left_out |= named;
+                notify[field] = json!(line);
+            }
+            _ => notes.add(&format!(
+                "`{key}` is not one plain address; write it in the node editor (`{field}`)"
+            )),
+        }
+    }
+    if names_left_out {
+        notes.add("names written beside addresses (`Ana <ana@example.com>`) were left out: a message here names plain addresses only");
+    }
+    let subject = parameters
+        .get("subject")
+        .map(read_expression)
+        .and_then(|subject| subject.template())
+        .map(|subject| subject.trim().chars().take(160).collect::<String>())
+        .filter(|subject| !subject.is_empty());
+    notify["title"] = json!(subject.unwrap_or_else(|| {
+        notes.add("the subject could not be converted; write it in the node editor (the title)");
+        notes.name.chars().take(160).collect()
+    }));
+    // Since version 2 the node sends HTML unless told otherwise.
+    let format = text(parameters, "emailFormat")
+        .or_else(|| text(options, "emailFormat"))
+        .unwrap_or(
+            if parameters.get("html").is_some() && parameters.get("text").is_none() {
+                "html"
+            } else {
+                "text"
+            },
+        );
+    let body = (format != "html")
+        .then(|| parameters.get("text"))
+        .flatten()
+        .map(read_expression)
+        .and_then(|body| body.template())
+        .filter(|body| !body.trim().is_empty() && body.chars().count() <= 4_096);
+    if format != "text" {
+        notes.add("the HTML form of the message is not converted: a message here is plain text");
+    }
+    notify["message"] = json!(body.unwrap_or_else(|| {
+        notes.add("the text of the message could not be converted; write it in the node editor (the message)");
+        "Write this message.".into()
+    }));
+    if option("attachments").is_some_and(|value| filled(&value)) {
+        notes.add("attachments are not converted: a message here carries no file");
+    }
+    if option("allowUnauthorizedCerts") == Some(&json!(true)) {
+        notes.add("n8n accepted any certificate from the mail server; here the certificate is always checked");
+    }
+    notes.add(&format!("the mail account is a credential in n8n and is not in an export: set the variable {SMTP_URL_ENV} (smtps://user:password@host) and switch Dry run off; until then the message is shown and not sent"));
+    let node = json!({ "id": id, "kind": "notify", "notify": notify });
+    if fits(&node) {
+        Piece::one(node)
+    } else {
+        notes.add(
+            "the message's settings were not accepted as converted; rebuild it on a notify node",
+        );
+        keep_placeholder(id, "emailSend")
+    }
+}
+
 fn respond(parameters: &Value, notes: &mut Notes) -> Value {
     let mut binding = json!({ "operation": "respond" });
     let options = parameters.get("options").unwrap_or(&Value::Null);
@@ -1533,6 +1677,7 @@ fn convert_node(
             Piece::one(manual())
         }
         "httpRequest" => http(id, parameters, &mut notes),
+        "emailSend" => send_email(id, parameters, &mut notes),
         "set" | "editFields" => set(id, parameters, &mut notes),
         "wait" => Piece::one(wait(id, parameters, &mut notes)),
         "if" => condition(id, parameters, &mut notes),
@@ -3149,6 +3294,140 @@ mod tests {
             converted["report"]
         );
         assert!(reasons(&converted).contains("MD5 is not available here"));
+    }
+
+    #[test]
+    fn a_send_email_node_becomes_a_message_that_is_shown_until_the_server_is_named() {
+        let mail = n8n(
+            "emailSend",
+            "Tell the client",
+            json!({
+                "fromEmail": "Shop <shop@example.com>", "toEmail": "=ops@example.com, {{ $json.client.email }}",
+                "subject": "=Order {{ $json.order.id }} paid", "emailFormat": "both",
+                "text": "=Hello {{ $json.client.name }},\nyour order is paid.", "html": "<b>paid</b>",
+                "options": {"ccEmail": "Ana Boss <boss@example.com>; second@example.com", "bccEmail": "audit@example.com",
+                            "replyTo": "help@example.com", "attachments": "invoice", "allowUnauthorizedCerts": true,
+                            "appendAttribution": false}}),
+        );
+        let converted = convert_n8n(&export(vec![mail], vec![])).unwrap();
+        assert_eq!(
+            converted["report"]["valid"],
+            json!(true),
+            "{}",
+            converted["report"]
+        );
+        let node = find(&converted, "tell-the-client");
+        assert_eq!(
+            node["notify"],
+            json!({"channel": "email", "severity": "info", "dry_run": true, "smtp_url_env": "N8N_SMTP_URL",
+                   "email_from": "shop@example.com", "email_to": "ops@example.com, {{input.client.email}}",
+                   "email_cc": "boss@example.com, second@example.com", "email_bcc": "audit@example.com",
+                   "email_reply_to": "help@example.com", "title": "Order {{input.order.id}} paid",
+                   "message": "Hello {{input.client.name}},\nyour order is paid."})
+        );
+        let said = reasons(&converted);
+        for part in [
+            "names written beside addresses",
+            "HTML form of the message is not converted",
+            "attachments are not converted",
+            "the certificate is always checked",
+            "set the variable N8N_SMTP_URL",
+            "shown and not sent",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        // Nothing of the export's account is in what was converted.
+        assert!(
+            !converted.to_string().contains("credentials"),
+            "{converted}"
+        );
+
+        // The older shape (copies beside the other fields, text only) and a plain one say less.
+        let old = n8n(
+            "emailSend",
+            "Old",
+            json!({"fromEmail": "shop@example.com", "toEmail": "ops@example.com",
+            "ccEmail": "boss@example.com", "subject": "Hi", "text": "Paid."}),
+        );
+        let converted = convert_n8n(&export(vec![old], vec![])).unwrap();
+        let node = find(&converted, "old");
+        assert_eq!(node["notify"]["email_cc"], json!("boss@example.com"));
+        assert_eq!(node["notify"]["message"], json!("Paid."));
+        assert!(
+            node["notify"].get("email_bcc").is_none()
+                && node["notify"].get("email_reply_to").is_none()
+        );
+        let said = reasons(&converted);
+        assert!(
+            !said.contains("HTML")
+                && !said.contains("names written")
+                && said.contains("N8N_SMTP_URL"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn what_a_send_email_node_cannot_carry_is_named_and_never_guessed() {
+        // HTML only, a sender read from the item, an address that is none, no subject.
+        let html = n8n(
+            "emailSend",
+            "Fancy",
+            json!({"fromEmail": "={{ $json.sender }}", "toEmail": "not an address",
+            "emailFormat": "html", "html": "<h1>Paid</h1>", "options": {"replyTo": "a@example.com, b@example.com"}}),
+        );
+        let converted = convert_n8n(&export(vec![html], vec![])).unwrap();
+        let node = find(&converted, "fancy");
+        assert_eq!(node["kind"], json!("notify"));
+        for absent in ["email_from", "email_to", "email_reply_to"] {
+            assert!(node["notify"].get(absent).is_none(), "{absent}: {node}");
+        }
+        assert_eq!(node["notify"]["title"], json!("Fancy"));
+        assert_eq!(node["notify"]["message"], json!("Write this message."));
+        assert!(!node.to_string().contains("<h1>"), "{node}");
+        let said = reasons(&converted);
+        for part in [
+            "`fromEmail` is not one plain address",
+            "addresses of `toEmail` could not be converted",
+            "`replyTo` is not one plain address",
+            "the subject could not be converted",
+            "HTML form of the message is not converted",
+            "the text of the message could not be converted",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        // Since version 2 a node that names no format sends HTML.
+        let bare = n8n(
+            "emailSend",
+            "Bare",
+            json!({"fromEmail": "shop@example.com", "toEmail": "ops@example.com",
+            "subject": "Hi", "html": "<p>Paid</p>"}),
+        );
+        let converted = convert_n8n(&export(vec![bare], vec![])).unwrap();
+        assert_eq!(
+            find(&converted, "bare")["notify"]["message"],
+            json!("Write this message.")
+        );
+        assert!(reasons(&converted).contains("HTML form"));
+        // A written credential is not carried into an address line.
+        let key = format!("sk-{}", "c3D4".repeat(6));
+        let leaky = n8n(
+            "emailSend",
+            "Leaky",
+            json!({"fromEmail": "shop@example.com", "toEmail": "ops@example.com",
+            "subject": format!("key {key}"), "text": format!("the key is {key}")}),
+        );
+        let converted = convert_n8n(&export(vec![leaky], vec![])).unwrap();
+        assert!(!converted.to_string().contains(&key), "{converted}");
+        // Send and wait for an answer is another feature, and is not turned into a plain message.
+        let wait = n8n(
+            "emailSend",
+            "Ask",
+            json!({"operation": "sendAndWait", "fromEmail": "shop@example.com",
+            "toEmail": "ops@example.com", "subject": "Approve?", "message": "ok?"}),
+        );
+        let converted = convert_n8n(&export(vec![wait], vec![])).unwrap();
+        assert_eq!(find(&converted, "ask")["kind"], json!("set"));
+        assert!(reasons(&converted).contains("waited for an answer by e-mail"));
     }
 
     #[test]

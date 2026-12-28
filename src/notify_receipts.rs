@@ -421,14 +421,55 @@ mod tests {
         );
     }
 
+    fn id_of(envelope: &Envelope) -> String {
+        message_id(42, "mail", envelope, "paid")
+    }
+
     #[test]
     fn every_attempt_of_a_step_names_the_same_message() {
         let envelope = Envelope {
             url_env: Some("MAIL_URL".into()),
             from: "shop@example.com".into(),
             to: vec!["a@example.org".into(), "b@example.org".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            reply_to: None,
             subject: "Order 7".into(),
         };
+        // The id a message had before copies and a reply address existed.
+        assert_eq!(
+            id_of(&envelope),
+            "<reddington.42.mail.c2542d27f992ce34@example.com>"
+        );
+        // Who else gets it, and where an answer goes, make it another message.
+        let mut seen = vec![id_of(&envelope)];
+        for other in [
+            Envelope {
+                cc: vec!["c@example.org".into()],
+                ..envelope.clone()
+            },
+            Envelope {
+                bcc: vec!["c@example.org".into()],
+                ..envelope.clone()
+            },
+            Envelope {
+                reply_to: Some("c@example.org".into()),
+                ..envelope.clone()
+            },
+            Envelope {
+                cc: vec!["c@example.org".into()],
+                bcc: vec!["d@example.org".into()],
+                ..envelope.clone()
+            },
+            Envelope {
+                cc: vec!["c@example.org".into(), "d@example.org".into()],
+                ..envelope.clone()
+            },
+        ] {
+            let id = id_of(&other);
+            assert!(!seen.contains(&id), "{id}");
+            seen.push(id);
+        }
         let id = message_id(42, "mail", &envelope, "paid");
         assert_eq!(id, message_id(42, "mail", &envelope, "paid"));
         assert!(
