@@ -191,6 +191,7 @@ Each phase landed as one pull request with its own smoke test in
 - When the Studio has members, the call takes an editor's or the owner's sign-in or API key, like cancelling a run. The address holds no secret of its own: it is not a link to hand to an outside service as it is.
 - In the Studio, a sleeping step listed under **Sleeping steps** has a **Resume now** button.
 - The n8n converter turns a Wait node that resumed on a webhook call into a wait that such a call ends, as long as n8n's own limit when that was a length of time up to 24 hours, and 24 hours otherwise. It used to become a 1 second wait. The report says the address is not n8n's resume URL.
+- The wait's own time comes first. A call is taken only while the server's clock is before the wait's time; from that instant on it answers 409 (`this wait's time has come: it carries on by itself, and a call no longer ends it`) and changes nothing, also when the worker is late or stopped and has not ended the wait yet. The wait then ends by its time when a worker comes, once, without `resumed`.
 - A wait still ends by itself: there is no wait without an end, and none longer than 24 hours. A key-shaped text in the body is blanked before it is kept.
 - New event kind `step.wait_resumed`. The route is in the API description (`resumeWait`). No workflow schema or SQLite change.
 

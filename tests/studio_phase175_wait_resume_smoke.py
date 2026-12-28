@@ -393,6 +393,53 @@ def a_separate_worker_carries_on_after_the_call(binary, tmp):
             check(kinds(base, run_id, "after") == ["step.claimed", "step.succeeded"])
 
 
+def a_call_after_the_waits_time_is_refused_while_no_worker_runs(binary, tmp):
+    """The worker is gone when the wait's time comes. A call then finds the
+    timer still pending, and is refused all the same: the time wins, and the
+    wait ends by it, once, when a worker is back."""
+    database = Path(tmp) / "late.sqlite"
+    with launch(binary, database, worker_mode="external") as base:
+        save(base, chain("p175-late", [pause(wait_ms=6000), after()]))
+        run_id = start(base, "p175-late", {"order": 9})
+        with launch(binary, database, command=("worker",), worker_mode="external"):
+            held = sleeping(base, run_id)
+        wake = step(held, "pause")["wake_ms"]
+        # The worker stopped before the wait's time: nothing ends the wait now.
+        check(time.time() * 1000 < wake - 500, ("the worker took too long to stop", wake))
+        time.sleep(max(0.0, wake / 1000 - time.time()) + 0.4)
+        late = call(base, f"/api/runs/{run_id}")
+        check(late["state"] == "running" and step(late, "pause")["state"] == "sleeping"
+              and step(late, "pause")["timer_state"] == "pending", late)
+        events = call(base, f"/api/runs/{run_id}/events")
+        for body in ({"came_after": True}, None, {"came_after": "again"}):
+            status, refused = resume(base, run_id, payload=body) if body is not None else resume(base, run_id)
+            check(status == 409 and refused == {
+                "error": "conflict",
+                "message": "this wait's time has come: it carries on by itself, and a call no longer ends it",
+            }, (status, refused))
+        # Nothing changed.
+        check(call(base, f"/api/runs/{run_id}") == late)
+        check(call(base, f"/api/runs/{run_id}/events") == events)
+        check(kinds(base, run_id, "pause") == ["step.claimed", "step.wait_armed"], kinds(base, run_id, "pause"))
+        with launch(binary, database, command=("worker",), worker_mode="external"):
+            run = ended(base, run_id)
+            check(run["state"] == "succeeded", run)
+            waited = step(run, "pause")
+            check(waited["timer_state"] == "resumed" and "resumed" not in waited["output"] and waited["output"]["order"] == 9, waited)
+            check("resumed" not in step(run, "after")["output"] and step(run, "after")["output"]["after"] is True, run)
+            check("came_after" not in json.dumps(run), run)
+            check("came_after" not in json.dumps(call(base, f"/api/runs/{run_id}/events")))
+            check(kinds(base, run_id, "pause") == ["step.claimed", "step.wait_armed", "step.wait_elapsed", "step.succeeded"],
+                  kinds(base, run_id, "pause"))
+            check(kinds(base, run_id, "after") == ["step.claimed", "step.succeeded"])
+            # Over, it is refused as any wait that ended.
+            status, refused = resume(base, run_id, payload={"came_after": True})
+            check(status == 409 and refused["message"] == "this step is not waiting, or its run is not running", (status, refused))
+    # Nor is it anywhere in the database's files.
+    for file in Path(tmp).glob("late.sqlite*"):
+        check(b"came_after" not in file.read_bytes(), file.name)
+
+
 def only_an_editor_ends_a_wait(binary, tmp):
     auth = Path(tmp) / "members.json"
     previous = os.environ.get("REDDINGTON_AUTH_FILE")
@@ -443,6 +490,7 @@ def main():
         with closing(sqlite3.connect(database)) as connection:
             check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
         a_separate_worker_carries_on_after_the_call(binary, tmp)
+        a_call_after_the_waits_time_is_refused_while_no_worker_runs(binary, tmp)
         only_an_editor_ends_a_wait(binary, tmp)
     print(f"phase 175 wait resume smoke passed ({CHECKS} checks)")
 
