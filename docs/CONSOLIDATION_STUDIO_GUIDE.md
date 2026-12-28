@@ -2866,3 +2866,7 @@ The claimed LLM node renders only the configured prompt and published skill inst
 ### Phase 159-R — Knowledge ingest preserves received text as data
 
 The knowledge ingest node no longer interprets template delimiters in the content received from earlier steps when `content_template` is absent. This applies to the actual write and to a node in plan mode. Explicitly configured content templates retain their existing one-pass interpolation and content redaction/chunking is unchanged. The graph and linked workflow chat smoke checks two writes and a no-write preview per run, and retrieves the actual stored documents. Implementation: `src/workflow_knowledge.rs`; smoke: `tests/studio_phase159_knowledge_literal_content_smoke.py`. No schema, migration, dependency or UI change.
+
+### Phase 160-R — Permission smoke waits for the worker gate by elapsed time
+
+A Phase 134 CI attempt failed while the run was still progressing: its start step was leased and the model step was waiting. The existing permission smoke made 40 HTTP requests with no delay, which was not a stable bound on worker scheduling. The test now waits against a monotonic 10-second polling deadline, sleeping 25 ms between checks, still requires the actual `awaiting_approval` state, and fails immediately for terminal runs. Unit tests simulate a gate appearing after more than 40 polls, a terminal run and an elapsed deadline. The existing real-server smoke remains in Phase 0. No production code, workflow behavior or parity status changes.
