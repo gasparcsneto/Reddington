@@ -82,6 +82,12 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
         effect: Effect::Read,
     },
     ToolSpec {
+        id: "fs_grep",
+        description: "Search bounded UTF-8 workspace files recursively for literal case-sensitive text; return only paths and line numbers.",
+        arguments: r#"{"path": "relative dir, default .", "query": "literal text"}"#,
+        effect: Effect::Read,
+    },
+    ToolSpec {
         id: "fs_patch",
         description: "Replace exactly one literal occurrence in an existing UTF-8 workspace file, refusing missing or ambiguous matches.",
         arguments: r#"{"path": "relative file", "old": "exact text", "new": "replacement"}"#,
@@ -487,6 +493,24 @@ pub fn fs_find_scoped(
     arguments: &Map<String, Value>,
     permitted: impl Fn(&Path) -> bool,
 ) -> Result<Value> {
+    walk_search(root, arguments, permitted, false)
+}
+
+/// Recursive text lookup shares the same path and traversal policy as name lookup.
+pub fn fs_grep_scoped(
+    root: &Path,
+    arguments: &Map<String, Value>,
+    permitted: impl Fn(&Path) -> bool,
+) -> Result<Value> {
+    walk_search(root, arguments, permitted, true)
+}
+
+fn walk_search(
+    root: &Path,
+    arguments: &Map<String, Value>,
+    permitted: impl Fn(&Path) -> bool,
+    content: bool,
+) -> Result<Value> {
     const MAX_SCAN: usize = 1000;
     const MAX_DEPTH: usize = 8;
     const MAX_MATCHES: usize = 100;
@@ -511,8 +535,12 @@ pub fn fs_find_scoped(
         || !safe(relative)
     {
         return Err(Error::Invalid(
-            "find requires a non-secret literal name of 1–256 bytes and an optional directory"
-                .into(),
+            if content {
+                "search requires a non-secret single-line literal of 1–256 bytes and an optional directory"
+            } else {
+                "find requires a non-secret literal name of 1–256 bytes and an optional directory"
+            }
+            .into(),
         ));
     }
     let directory = resolve_path(root, relative)?;
@@ -528,8 +556,10 @@ pub fn fs_find_scoped(
     }
     let start = directory.strip_prefix(root).map_err(|_| denied())?;
     let mut pending = vec![(start.to_path_buf(), 0_usize)];
-    let mut matches = Vec::<String>::new();
+    let mut matches = Vec::<Value>::new();
     let mut bytes = 0;
+    let mut remaining = 1_048_576;
+    let mut files = 0;
     let mut scanned = 0;
     let mut truncated = false;
     'walk: while let Some((path, depth)) = pending.pop() {
@@ -587,14 +617,35 @@ pub fn fs_find_scoped(
             if !metadata.is_dir() && !metadata.is_file() {
                 continue;
             }
-            if name.contains(query) {
-                let cost = json!(relative).to_string().len() + 1;
+            let found = if content && metadata.is_file() {
+                if files == 64 || remaining == 0 {
+                    truncated = true;
+                    break 'walk;
+                }
+                files += 1;
+                match search_text_file(&target, &metadata, &permitted, query, &mut remaining) {
+                    Some(lines) => lines
+                        .into_iter()
+                        .map(|line| json!({ "path": relative, "line": line }))
+                        .collect(),
+                    None => {
+                        truncated = true;
+                        Vec::new()
+                    }
+                }
+            } else if !content && name.contains(query) {
+                vec![json!(relative)]
+            } else {
+                Vec::new()
+            };
+            for result in found {
+                let cost = result.to_string().len() + 1;
                 if matches.len() == MAX_MATCHES || bytes + cost > MAX_MATCH_BYTES {
                     truncated = true;
                     break 'walk;
                 }
                 bytes += cost;
-                matches.push(relative.to_owned());
+                matches.push(result);
             }
             if metadata.is_dir() {
                 if depth + 1 < MAX_DEPTH {
@@ -605,8 +656,82 @@ pub fn fs_find_scoped(
             }
         }
     }
-    matches.sort();
+    if content {
+        matches.sort_by(|a, b| {
+            a["path"]
+                .as_str()
+                .cmp(&b["path"].as_str())
+                .then_with(|| a["line"].as_u64().cmp(&b["line"].as_u64()))
+        });
+    } else {
+        matches.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    }
     Ok(json!({ "path": relative, "matches": matches, "truncated": truncated }))
+}
+
+/// Limit actual bytes, including failed reads. The opened object must still
+/// match the checked regular file. On Linux x86-64, do not follow a
+/// swapped final symlink or block on a swapped FIFO.
+fn search_text_file(
+    path: &Path,
+    before: &std::fs::Metadata,
+    permitted: &impl Fn(&Path) -> bool,
+    query: &str,
+    remaining: &mut usize,
+) -> Option<Vec<usize>> {
+    use std::io::Read;
+    if before.len() > MAX_FILE_BYTES || before.len() >= *remaining as u64 {
+        return None;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Linux O_NOFOLLOW and O_NONBLOCK (asm-generic fcntl ABI).
+        options.custom_flags(0o400000 | 0o4000);
+    }
+    let file = options.open(path).ok()?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // Verify the object the kernel actually opened, not only the earlier
+        // path resolution. A changed ancestor can otherwise escape the walk.
+        let actual = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+        if actual.as_path() != path || !permitted(&actual) {
+            return None;
+        }
+    }
+    let opened = file.metadata().ok()?;
+    if !opened.is_file() || opened.len() > MAX_FILE_BYTES || !permitted(path) {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != opened.dev() || before.ino() != opened.ino() || opened.nlink() != 1 {
+            return None;
+        }
+    }
+    let cap = (*remaining).min(MAX_FILE_BYTES as usize + 1);
+    let mut data = Vec::new();
+    let read = file.take(cap as u64).read_to_end(&mut data);
+    *remaining -= data.len();
+    read.ok()?;
+    if data.len() == cap || data.len() as u64 > MAX_FILE_BYTES {
+        return None;
+    }
+    let text = std::str::from_utf8(&data).ok()?;
+    if text.contains('\0') {
+        return None;
+    }
+    Some(
+        text.lines()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains(query).then_some(index + 1))
+            .take(101)
+            .collect(),
+    )
 }
 
 pub fn fs_read(root: &Path, arguments: &Map<String, Value>) -> Result<Value> {
@@ -1464,5 +1589,77 @@ mod tests {
         arguments.insert("path".into(), json!("notes/a.txt"));
         assert!(fs_write(&root, &arguments).is_ok());
         let _ = std::fs::remove_dir_all(&outer);
+    }
+
+    #[test]
+    fn recursive_content_search_returns_only_bounded_locations() {
+        let root = workspace();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(root.join(".sessions")).unwrap();
+        std::fs::create_dir_all(root.join("hidden")).unwrap();
+        std::fs::write(root.join("a.txt"), "needle private\nother\nneedle").unwrap();
+        std::fs::write(root.join("sub/b.txt"), "NEEDLE\nneedle private").unwrap();
+        std::fs::write(root.join(".sessions/private.txt"), "needle").unwrap();
+        std::fs::write(root.join("hidden/private.txt"), "needle").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("sub"), root.join("alias")).unwrap();
+            std::fs::hard_link(root.join("a.txt"), root.join("hard.txt")).unwrap();
+            let query = args(json!({"query":"needle"}));
+            let linked = fs_grep_scoped(&root, &query, |_| true).unwrap();
+            assert!(linked["truncated"].as_bool().unwrap());
+            assert!(!linked["matches"].to_string().contains("a.txt"));
+            std::fs::remove_file(root.join("hard.txt")).unwrap();
+        }
+        let found = fs_grep_scoped(&root, &args(json!({"query":"needle"})), |entry| {
+            !entry.starts_with(root.join("hidden"))
+        })
+        .unwrap();
+        assert_eq!(
+            found["matches"],
+            json!([
+                {"path":"a.txt","line":1},
+                {"path":"a.txt","line":3},
+                {"path":"sub/b.txt","line":2}
+            ])
+        );
+        assert_eq!(found["truncated"], false);
+        assert!(!found.to_string().contains("private"));
+        #[cfg(target_os = "linux")]
+        {
+            // A symlinked ancestor after the walk must not let the reader
+            // consume even a regular file with matching metadata.
+            let alias = root.join("alias/b.txt");
+            let before = std::fs::metadata(&alias).unwrap();
+            let mut remaining = 100;
+            assert!(
+                search_text_file(&alias, &before, &|_| true, "needle", &mut remaining)
+                    .is_none()
+            );
+            assert_eq!(remaining, 100);
+        }
+        let multiline = args(json!({"query":"a\nb"}));
+        assert!(fs_grep_scoped(&root, &multiline, |_| true).is_err());
+        std::fs::write(root.join("binary"), [0, 255]).unwrap();
+        std::fs::write(root.join("large"), "x".repeat(MAX_FILE_BYTES as usize + 1)).unwrap();
+        std::fs::write(root.join("many"), "needle\n".repeat(200)).unwrap();
+        let bounded = fs_grep_scoped(&root, &args(json!({"query":"needle"})), |_| true).unwrap();
+        assert_eq!(bounded["truncated"], true);
+        assert!(bounded["matches"].as_array().unwrap().len() <= 100);
+        assert!(bounded["matches"].to_string().len() <= 4002);
+        let size = MAX_FILE_BYTES as usize;
+        std::fs::create_dir_all(root.join("budget")).unwrap();
+        for index in 0..6 {
+            std::fs::write(root.join(format!("budget/{index}")), "x".repeat(size)).unwrap();
+        }
+        let limited = fs_grep_scoped(
+            &root,
+            &args(json!({"path":"budget","query":"needle"})),
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(limited["truncated"], true);
+        assert_eq!(limited["matches"], json!([]));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
