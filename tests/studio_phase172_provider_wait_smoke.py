@@ -59,6 +59,7 @@ SCRIPT = {
     "P172-ALWAYS": (FOREVER, 429, lambda: {"Retry-After": "1"}),
     "P172-ONCE": (FOREVER, 429, lambda: {"Retry-After": "1"}),
     "P172-CEILING": (FOREVER, 429, lambda: {"Retry-After": "30"}),
+    "P172-ROUTED": (FOREVER, 429, lambda: {"Retry-After": "30"}),
 }
 
 
@@ -72,12 +73,14 @@ class Throttling(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         prompt = json.dumps(request.get("messages", []))
         tag = next((word for word in SCRIPT if word in prompt), None)
+        # The same model under a second address, where nothing is refused.
+        calm = self.path.startswith("/calm/")
         with LOCK:
-            seen = CALLS.setdefault(tag, [])
+            seen = CALLS.setdefault(f"calm {tag}" if calm else tag, [])
             earlier = len(seen)
             seen.append((time.monotonic(), time.time()))
         refused, status, headers = SCRIPT.get(tag, (0, 0, dict))
-        if earlier < refused:
+        if earlier < refused and not calm:
             raw = json.dumps({"error": {"message": f"slow down, {PRIVATE}"}}).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -300,6 +303,32 @@ def the_runs_time_ceiling_still_ends_it(base):
     check(len(calls("P172-CEILING")) == 1, calls("P172-CEILING"))
 
 
+def a_router_does_not_wait_for_a_provider_that_asks_to(base, peer_url):
+    # Thirty seconds asked by the first provider of the chain: the next one is asked at once.
+    call(base, "/api/model-providers", method="POST", status=201, payload={
+        "id": "p172-calm", "name": "Phase 172 calm model", "kind": "openai_compatible",
+        "classification": "standard", "locality": "local", "model_id": "stand-in",
+        "base_url": f"{peer_url}/calm/v1", "enabled": True})
+    route = {"id": "route", "kind": "router", "router": {
+        "strategy": "fallback_chain", "fallback_on_refusal": True,
+        "provider_chain": ["p172-model", "p172-calm"], "default_provider_id": "p172-model",
+        "prompt": "{{input.prompt}}", "rules": []}}
+    save(base, chain("p172-routed", [route]))
+    began = time.monotonic()
+    run_id = start(base, "p172-routed", "P172-ROUTED")
+    run = ended(base, run_id, within=15)
+    took = time.monotonic() - began
+    check(run["state"] == "succeeded" and took <= 6.0, (run["state"], took))
+    routed = step(run, "route")["output"]
+    routed = routed if "attempts" in routed else next(value for value in routed.values() if isinstance(value, dict) and "attempts" in value)
+    check(routed["routed_to"] == "p172-calm", routed)
+    # The provider that asked for time reads as it did before this phase: tried once, and passed over.
+    check([attempt["status"] for attempt in routed["attempts"]] == ["timeout", "ok"], routed["attempts"])
+    check(len(calls("P172-ROUTED")) == 1 and len(calls("calm P172-ROUTED")) == 1, (calls("P172-ROUTED"), calls("calm P172-ROUTED")))
+    check(retries(base, run_id) == [], retries(base, run_id))
+    nothing_private(base, run_id)
+
+
 def main():
     peer = ThreadingHTTPServer(("127.0.0.1", 0), Throttling)
     threading.Thread(target=peer.serve_forever, daemon=True).start()
@@ -319,6 +348,7 @@ def main():
                 a_long_wait_is_five_minutes_and_the_run_can_be_cancelled(base)
                 a_provider_that_never_lets_up(base)
                 the_runs_time_ceiling_still_ends_it(base)
+                a_router_does_not_wait_for_a_provider_that_asks_to(base, peer_url)
     finally:
         peer.shutdown()
     print(f"phase 172 provider wait smoke passed ({CHECKS} checks)")
