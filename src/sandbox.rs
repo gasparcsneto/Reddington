@@ -720,32 +720,63 @@ fn drop_arguments(uid: u32) -> Vec<String> {
     ]
 }
 
-/// Whether any process runs as `uid`, read from each process's own status.
-fn uid_is_running(uid: u32) -> bool {
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return false;
+/// Whether any visible process may still belong to the UID. Errors other
+/// than a process disappearing during the scan are uncertainty, not proof
+/// that the UID is free. A zombie still occupies this UID until reaped.
+fn uid_may_be_running(proc_root: &Path, uid: u32) -> bool {
+    let Ok(entries) = fs::read_dir(proc_root) else {
+        return true;
     };
     let wanted = uid.to_string();
-    entries.flatten().any(|entry| {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return true;
+        };
         if !entry
             .file_name()
             .to_string_lossy()
             .bytes()
             .all(|byte| byte.is_ascii_digit())
         {
-            return false;
+            continue;
         }
-        fs::read_to_string(entry.path().join("status")).is_ok_and(|status| {
-            status
-                .lines()
-                .find(|line| line.starts_with("Uid:"))
-                .is_some_and(|line| line.split_whitespace().skip(1).any(|field| field == wanted))
-        })
-    })
+        let status = match fs::read(entry.path().join("status")) {
+            Ok(status) => status,
+            // A PID may have exited between enumeration and reading.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return true,
+        };
+        let Some(line) = status
+            .split(|byte| *byte == b'\n')
+            .find(|line| line.starts_with(b"Uid:"))
+        else {
+            return true;
+        };
+        let mut fields = line[4..]
+            .split(|byte| byte.is_ascii_whitespace())
+            .filter(|field| !field.is_empty());
+        for _ in 0..4 {
+            let Some(field) = fields.next() else {
+                return true;
+            };
+            if !field.iter().all(|byte| byte.is_ascii_digit()) || field == wanted.as_bytes() {
+                return true;
+            }
+        }
+        if fields.next().is_some() {
+            return true;
+        }
+    }
+    false
 }
 
-/// Kills everything the session's user still runs. After it returns `true`
-/// nothing of the session is alive, whatever it forked or detached.
+fn uid_is_running(uid: u32) -> bool {
+    uid_may_be_running(Path::new("/proc"), uid)
+}
+
+/// Attempts to kill every process of the session's UID. Returns true only
+/// when the visible process scan no longer finds that UID or uncertainty.
+/// With no dedicated UID this is not a process-cleanup guarantee.
 pub fn stop_processes(session: &Session) -> bool {
     let Some(uid) = session.uid else { return true };
     for _ in 0..40 {
@@ -943,6 +974,33 @@ mod tests {
         assert!(owned(&session, &root.join("dangling")).is_err());
         assert!(owned(&session, root.parent().unwrap()).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn process_scan_is_conservative_about_unreadable_or_incomplete_status() {
+        let root = std::env::temp_dir().join(format!(
+            "reddington-proc-scan-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let wanted = 61_234;
+        assert!(uid_may_be_running(&root, wanted));
+        fs::create_dir_all(root.join("12")).unwrap();
+        fs::create_dir_all(root.join("self")).unwrap();
+        // A disappeared PID and non-numeric entries cannot be live evidence.
+        assert!(!uid_may_be_running(&root, wanted));
+        let status = root.join("12/status");
+        fs::write(&status, b"Name:\t\xff\nUid:\t1000\t1001\t1002\t1003\n").unwrap();
+        assert!(!uid_may_be_running(&root, wanted));
+        fs::write(&status, b"State:\tZ\nUid:\t1000\t61234\t1000\t1000\n").unwrap();
+        assert!(uid_may_be_running(&root, wanted));
+        fs::write(&status, b"Uid:\t1000\t1001\n").unwrap();
+        assert!(uid_may_be_running(&root, wanted));
+        fs::remove_file(&status).unwrap();
+        fs::create_dir(&status).unwrap();
+        assert!(uid_may_be_running(&root, wanted));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
