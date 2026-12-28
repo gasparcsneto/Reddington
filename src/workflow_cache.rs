@@ -290,15 +290,16 @@ fn interpolate_cache(
     // Resolve cache-specific trigger aliases in the same pass as ordinary
     // tokens; returned data must never be scanned for another expression.
     interpolate_with(template, vars, input, |raw| {
-        let path = raw.strip_prefix("trigger.").filter(|_| !raw.contains('|'))?;
+        let path = raw
+            .strip_prefix("trigger.")
+            .filter(|_| !raw.contains('|'))?;
         Some(
             payload_lookup(input, &format!("trigger.{path}"))
                 .or_else(|| payload_lookup(input, &format!("webhook.{path}")))
                 .or_else(|| payload_lookup(input, path))
                 .or_else(|| {
-                    path.strip_prefix("body.").and_then(|body| {
-                        payload_lookup(input, body).or_else(|| input.get(body))
-                    })
+                    path.strip_prefix("body.")
+                        .and_then(|body| payload_lookup(input, body).or_else(|| input.get(body)))
                 })
                 .map(stringify)
                 .unwrap_or_default(),
@@ -932,7 +933,10 @@ mod tests {
     #[test]
     fn cache_trigger_data_is_never_interpreted_as_a_second_template() {
         let input = Payload::from_iter([
-            ("webhook".into(), json!({"body":{"topic":"{{input.marker}}"}})),
+            (
+                "webhook".into(),
+                json!({"body":{"topic":"{{input.marker}}"}}),
+            ),
             ("marker".into(), json!("actual")),
         ]);
         let vars = BTreeMap::new();

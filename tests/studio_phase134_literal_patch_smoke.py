@@ -17,7 +17,9 @@ def check(calls, root, run_id):
     assert not calls[1]["ok"] and not calls[2]["ok"], calls
     assert calls[3]["ok"] and calls[3]["result"]["replacements"] == 1, calls
     assert not calls[4]["ok"] and calls[5]["ok"], calls
-    assert calls[5]["result"]["content"] == "aaa\nsafe\n", calls
+    # The stored agent trace trims surrounding whitespace; the file itself
+    # must retain the exact newline, checked independently below.
+    assert calls[5]["result"]["content"] == "aaa\nsafe", calls
     folder = root / ".sessions" / f"run-{run_id}"
     path = folder / "notes.txt"
     assert path.read_text() == "aaa\nsafe\n"
