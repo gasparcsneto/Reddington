@@ -172,6 +172,8 @@ h1 { font-size: 1rem; }
 .system-health-check { margin: 0 0 8px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; }
 .system-health-check[data-ok="true"] { background: #dcead8; }
 .system-health-check[data-ok="false"] { background: #f3d0cb; }
+.system-health-check[data-level="warning"] { background: #f4e6c3; }
+.system-health-fix { margin: 4px 0 0; font-style: italic; }
 #system-health-status[data-error="true"] { color: #8a2b1d; }
 .node-palette button[data-kind="set"] { border-left: 3px solid var(--node-set); }
 .node-palette button[data-kind="condition"] { border-left: 3px solid var(--node-condition); }

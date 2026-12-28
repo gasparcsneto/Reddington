@@ -139,11 +139,20 @@ export function systemHealth({ request, message }) {
       const item = document.createElement('li')
       item.className = 'system-health-check'
       item.dataset.ok = check.ok ? 'true' : 'false'
+      // A warning works but is worth knowing: it is not a failure.
+      const warned = check.ok && check.level === 'warning'
+      if (warned) item.dataset.level = 'warning'
       const heading = document.createElement('strong')
-      heading.textContent = `${check.ok ? 'PASS' : 'FAIL'} · ${check.name}`
+      heading.textContent = `${warned ? 'WARN' : check.ok ? 'PASS' : 'FAIL'} · ${check.name}`
       const body = document.createElement('p')
       body.textContent = `${check.detail} · ${check.duration_ms} ms`
       item.append(heading, body)
+      if (check.fix) {
+        const fix = document.createElement('p')
+        fix.className = 'system-health-fix'
+        fix.textContent = `Fix: ${check.fix}`
+        item.append(fix)
+      }
       checks.append(item)
     }
   }
@@ -162,7 +171,9 @@ export function systemHealth({ request, message }) {
     const report = await request('/api/system/self-check', {})
     if (secretLeak(report)) throw new Error('Self-check payload leaked secret material.')
     renderChecks(report)
-    setStatus(report.ok ? 'Self-check passed.' : 'Self-check found issues.', !report.ok)
+    const warnings = (report.checks ?? []).filter(check => check.ok && check.level === 'warning').length
+    const passed = warnings ? `Self-check passed with ${warnings} warning${warnings === 1 ? '' : 's'}.` : 'Self-check passed.'
+    setStatus(report.ok ? passed : 'Self-check found issues.', !report.ok)
     return report
   }
 

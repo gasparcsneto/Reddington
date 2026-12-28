@@ -124,9 +124,62 @@ pub struct SystemHealth {
 #[derive(Clone, Debug, Serialize)]
 pub struct SelfCheckItem {
     pub name: String,
+    /// Whether the check did not fail. A warning is still `ok`.
     pub ok: bool,
+    pub level: Level,
     pub detail: String,
+    /// What to do about it, where the check has something to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
     pub duration_ms: u64,
+}
+
+/// How a check came out. `Failed` is something that does not work;
+/// `Warning` is something that works but that the operator will want to
+/// know; `Skipped` is a check that could not be made because an earlier one
+/// failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Ok,
+    Warning,
+    Failed,
+    Skipped,
+}
+
+impl SelfCheckItem {
+    pub fn new(name: &str, level: Level, detail: impl Into<String>, fix: Option<&str>) -> Self {
+        Self {
+            name: name.into(),
+            ok: level != Level::Failed,
+            level,
+            detail: detail.into(),
+            fix: fix.map(str::to_owned),
+            duration_ms: 0,
+        }
+    }
+}
+
+/// What a check that did not fail found: `fix` set makes it a warning.
+struct Seen {
+    detail: String,
+    fix: Option<&'static str>,
+}
+
+impl Seen {
+    fn fine(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+            fix: None,
+        }
+    }
+
+    fn warned(detail: impl Into<String>, fix: &'static str) -> Self {
+        Self {
+            detail: detail.into(),
+            fix: Some(fix),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -237,12 +290,17 @@ pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {
     let templates_check = timed("starter_templates", validate_templates);
     let registry_check = timed("node_registry", validate_node_registry);
     let helpers_check = timed("helper_scripts", validate_helpers);
+    let integrity_check = timed("database_integrity", || database_integrity(store));
     let checks = vec![
         database_read_check,
         database_write_check,
+        integrity_check,
         templates_check,
         registry_check,
         helpers_check,
+        judged("model_providers", || model_providers(store)),
+        judged("credential_profiles", || credential_profiles(store)),
+        judged("dead_letters", || dead_letters(store)),
     ];
     let ok = checks.iter().all(|check| check.ok);
     let report = SelfCheckReport { ok, checks };
@@ -251,17 +309,163 @@ pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {
 }
 
 fn timed(name: &str, check: impl FnOnce() -> Result<String>) -> SelfCheckItem {
+    judged(name, || check().map(Seen::fine))
+}
+
+/// A check that may also end in a warning.
+fn judged(name: &str, check: impl FnOnce() -> Result<Seen>) -> SelfCheckItem {
     let started = Instant::now();
-    let (ok, detail) = match check() {
-        Ok(detail) => (true, detail),
-        Err(error) => (false, error.to_string()),
+    let mut item = match check() {
+        Ok(Seen { detail, fix: None }) => SelfCheckItem::new(name, Level::Ok, detail, None),
+        Ok(Seen { detail, fix }) => SelfCheckItem::new(name, Level::Warning, detail, fix),
+        Err(error) => SelfCheckItem::new(name, Level::Failed, error.to_string(), fix_for(name)),
     };
-    SelfCheckItem {
-        name: name.into(),
-        ok,
-        detail,
-        duration_ms: started.elapsed().as_millis() as u64,
+    item.duration_ms = started.elapsed().as_millis() as u64;
+    item
+}
+
+/// What to do when a check fails, by its name.
+fn fix_for(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "database_read" | "database_integrity" => {
+            "restore the database from a backup (reddington verify-backup PATH tells whether one is whole)"
+        }
+        "database_write" => {
+            "check that the database file and its folder can be written by this user and that the disk is not full"
+        }
+        "helper_scripts" => {
+            "start Reddington from the folder that holds integrations/, and install python3"
+        }
+        "starter_templates" | "node_registry" => {
+            "this binary is not whole: build it again from an unchanged checkout"
+        }
+        _ => return None,
+    })
+}
+
+/// SQLite's own look at the file: pages, indexes and rows that do not fit.
+fn database_integrity(store: &SqliteStore) -> Result<String> {
+    let found: String = store
+        .connection
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if found != "ok" {
+        return Err(Error::Storage(format!(
+            "the database file is damaged: {found}"
+        )));
     }
+    Ok("sqlite found the database file whole".into())
+}
+
+/// The most names one finding lists.
+const NAMED: usize = 8;
+
+fn listed(names: &[String]) -> String {
+    let shown = names.iter().take(NAMED).cloned().collect::<Vec<_>>();
+    match names.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+fn unset(name: &str) -> bool {
+    std::env::var_os(name).is_none_or(|value| value.is_empty())
+}
+
+/// Whether anything can answer a model step, and whether the keys the
+/// enabled providers name are there. Only the names of variables are read
+/// and shown, never what they hold.
+fn model_providers(store: &SqliteStore) -> Result<Seen> {
+    let providers = store.list_model_providers()?;
+    let enabled: Vec<_> = providers.iter().filter(|item| item.enabled).collect();
+    if enabled.is_empty() {
+        return Ok(Seen::warned(
+            format!(
+                "no model provider is enabled ({} registered): llm, agent and chat steps have nothing to call",
+                providers.len()
+            ),
+            "enable or add a provider in Explorer > Models",
+        ));
+    }
+    let keyless: Vec<String> = enabled
+        .iter()
+        .filter_map(|item| {
+            let variable = item.api_key_env.as_deref()?;
+            unset(variable).then(|| format!("{} ({variable})", item.id))
+        })
+        .collect();
+    if !keyless.is_empty() {
+        return Ok(Seen::warned(
+            format!(
+                "{} of {} enabled providers name a key variable that is not set here: {}",
+                keyless.len(),
+                enabled.len(),
+                listed(&keyless)
+            ),
+            "set the variable in the environment the server starts with, and start it again",
+        ));
+    }
+    Ok(Seen::fine(format!(
+        "{} of {} providers enabled, every key variable they name is set",
+        enabled.len(),
+        providers.len()
+    )))
+}
+
+/// Credential profiles whose variable is not set: the steps that use them
+/// send no credential.
+fn credential_profiles(store: &SqliteStore) -> Result<Seen> {
+    let mut statement = store.connection.prepare(
+        "SELECT id, env_var_name, secondary_env_var_name FROM credential_profiles ORDER BY id",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let total = rows.len();
+    let missing: Vec<String> = rows
+        .into_iter()
+        .flat_map(|(id, first, second)| {
+            [Some(first), second]
+                .into_iter()
+                .flatten()
+                .filter(|variable| !variable.is_empty() && unset(variable))
+                .map(move |variable| format!("{id} ({variable})"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Ok(Seen::warned(
+            format!(
+                "{} variables named by credential profiles are not set here: {}",
+                missing.len(),
+                listed(&missing)
+            ),
+            "set the variable in the environment the server starts with, and start it again",
+        ));
+    }
+    Ok(Seen::fine(format!(
+        "{total} credential profiles, every variable they name is set"
+    )))
+}
+
+/// Runs that failed for good and that nobody has looked at yet.
+fn dead_letters(store: &SqliteStore) -> Result<Seen> {
+    let open = count(
+        store,
+        "SELECT COUNT(*) FROM dlq_entries WHERE status='open'",
+    )?;
+    if open > 0 {
+        return Ok(Seen::warned(
+            format!("{open} failed runs wait in the dead-letter queue"),
+            "open Explorer > DLQ: replay them or dismiss them",
+        ));
+    }
+    Ok(Seen::fine("no failed run waits in the dead-letter queue"))
 }
 
 fn database_read(store: &SqliteStore) -> Result<String> {

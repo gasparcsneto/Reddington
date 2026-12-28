@@ -169,6 +169,14 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### `reddington doctor` says whether an installation is in order (Phase 178)
+- New command `reddington doctor [--json]`. Without a server, from the environment and the database the server would start with, it makes a list of checks and says for each whether it is `ok`, a `WARNING`, `FAILED` or `skipped`, with what to do about it. Exit code 0 when nothing failed (warnings included), 1 when something did, 64 for a wrong flag.
+- The settings a start refuses are read as the server reads them, and every wrong one is reported in the same run (the server stops at the first): the address (`REDDINGTON_ADDR`, and whether anything answers there now), the members file (`REDDINGTON_AUTH_FILE`), workers (`REDDINGTON_WORKER`, `REDDINGTON_WORKERS`), the sandbox, the harnesses and the limits. It also says when the isolation this process can give a session is less than the settings ask for.
+- The database file: missing (a warning; it is not created), not a database, written by a newer Reddington (failed), or of an older layout (a warning: it is not opened, because opening is what brings it up to date, and a backup comes first). A database of this binary's layout is opened and checked.
+- The Studio's self-check has four more checks, used by the command and by **Run Self-Check** in System Health alike: SQLite's own integrity check of the file, enabled model providers whose key variable is not set (or no enabled provider at all), credential profiles whose variable is not set, and failed runs waiting in the dead-letter queue. The last three are warnings.
+- `POST /api/system/self-check`: each check now has a `level` (`ok`, `warning`, `failed`) and, where there is one, a `fix`. `ok` keeps its meaning: a warning does not make a check or the report not ok. System Health shows a warning as `WARN` with its fix under it.
+- Only the names of variables are read and shown, never what they hold. No SQLite change and no workflow schema change.
+
 ### A schedule that fires once, a length of time after it is set (Phase 177)
 - A schedule line `in:30m` (also `in:90s`, `in:2h`, `in:1d`; one unit, from 1 second to 365 days) fires once, that long after the line is set, and never again. It is read where `at:` is: on a schedule trigger and on a routine.
 - The time counts from when the line is first set there: when the workflow's triggers are registered with it, when the line is changed to it, or when the trigger or routine is turned on again. Saving the same line again leaves the time where it stands, waiting or fired; a run by hand of a routine leaves it waiting.

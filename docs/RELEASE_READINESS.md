@@ -349,6 +349,37 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the doctor command (Phase 178)
+- It reads the environment of the process it is run in, not the server's.
+  Run it from the same shell, unit or container, with the same variables;
+  a variable that is set for the server and not where the doctor runs is
+  reported as not set.
+- Six start-up settings are covered: address, members file, workers,
+  sandbox, harnesses, limits. A start can still stop on one it does not
+  read: public hosts, routine profiles, the schedule and webhook settings,
+  the local model, embeddings, delegations, the MCP catalog and preview, and
+  the effects policy.
+- It mends nothing. There is no setup wizard.
+- No call is made to any provider or outside service: a key variable that
+  is set but holds a wrong or expired key is reported as set. The only
+  connection it opens is to the server's own address, to say whether
+  something answers there. ACP and harness providers are not checked
+  beyond the harness settings being read.
+- A database of an older layout is not checked further, because the doctor
+  does not bring it up to date. Reading its layout changes nothing in the
+  database file; SQLite may leave its `-shm` and `-wal` companions beside it.
+- A database of this layout is opened as the server opens it (the file is
+  made owner-only, as the server makes it) and one scratch table is written
+  and removed. Beside a running server this is safe; it waits up to three
+  seconds for the database when the server is writing.
+- SQLite's integrity check reads the whole file: on a large database the
+  command, and **Run Self-Check** in the Studio, take as long as that read,
+  and the Studio answers nothing else meanwhile.
+- A damaged database may fail at the open, the read, the write or the
+  integrity check, whichever meets the damage first; the fix is the same.
+- The four new checks appear in `POST /api/system/self-check` for every
+  caller of it: a client that expected exactly five checks sees nine.
+
 ### Limits of a schedule counted from when it is set (Phase 177)
 - `in:30m` counts from when the line is first set on a trigger or a
   routine: when the workflow's triggers are registered with it, when the

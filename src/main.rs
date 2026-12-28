@@ -7,6 +7,7 @@ mod compute_api;
 mod compute_rental_api;
 mod credential_profiles_api;
 mod delegation_api;
+mod doctor_cli;
 mod eval_suites_api;
 mod harness_api;
 mod identity;
@@ -3712,9 +3713,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = database_path();
     let mut headless = None;
     let mut admin = None;
+    let mut doctor = None;
     let worker_only = match arguments.as_slice() {
         [] => false,
         [command] if command == "worker" => true,
+        [command, rest @ ..] if command == "doctor" => {
+            doctor =
+                Some(doctor_cli::parse(rest).unwrap_or_else(|message| doctor_cli::abort(&message)));
+            false
+        }
         [command, rest @ ..] if command == "run" => {
             headless = Some(run_cli::parse(rest).unwrap_or_else(|error| run_cli::abort(&error)));
             false
@@ -3800,8 +3807,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string(&report)?);
             return Ok(());
         }
-        _ => return Err("usage: reddington [worker|run --workflow FILE_OR_ID|export WORKFLOW_ID|import FILE...|audit|backup PATH|verify-backup PATH|hermes-handshake request|response]".into()),
+        _ => return Err("usage: reddington [worker|doctor [--json]|run --workflow FILE_OR_ID|export WORKFLOW_ID|import FILE...|audit|backup PATH|verify-backup PATH|hermes-handshake request|response]".into()),
     };
+    // Before anything is read that can stop a start: the doctor reports
+    // such things instead of stopping at the first.
+    if let Some(json) = doctor {
+        std::process::exit(doctor_cli::run(&path, json));
+    }
     let address: SocketAddr = std::env::var("REDDINGTON_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:3217".into())
         .parse()?;

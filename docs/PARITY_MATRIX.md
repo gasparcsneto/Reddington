@@ -345,7 +345,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Scheduling by the agent in natural language | Partial | `src/workflow_generate.rs` | Generator sets a schedule trigger from a prompt; no agent tool |
 | Script-only jobs and event-triggered jobs | Has | `src/studio_triggers.rs` | A workflow without model nodes; webhook triggers |
 | Delivery targets | Partial | `src/profile_routine_delivery.rs`, `src/channel_gateways.rs` | Local inbox and one chat per rule |
-| Failure handling | Partial | `src/studio_dlq.rs` | Dead-letter queue with manual replay, paused triggers; no automatic re-run, reminders or doctor command |
+| Failure handling | Partial | `src/studio_dlq.rs`, `src/studio_doctor.rs` | Dead-letter queue with manual replay, paused triggers; Phase 178: `reddington doctor` and the Studio's self-check say how many failed runs wait in the queue, among the checks of the installation; no automatic re-run and no reminders |
 
 ### 8. Models and providers
 
@@ -376,7 +376,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| Configuration, setup wizard, doctor | Partial | `src/studio_system.rs` | Env vars and a self-check; no wizard |
+| Configuration, setup wizard, doctor | Partial | `src/studio_system.rs`, `src/studio_doctor.rs`, `src/doctor_cli.rs` | Env vars and a self-check; Phase 178: `reddington doctor [--json]` checks, without a server, the settings a start refuses, the database file and its layout, and the self-check on it, each with a level and a fix (the self-check in System Health shows the same levels and fixes); it mends nothing itself, covers six of the start-up settings, and makes no call to a provider; no setup wizard |
 | Profiles | Has | `src/agent_profiles.rs` | |
 | Agent distributions and backup | Partial | `src/workspace_bundle.rs` | Bundles carry workflows, prompts, skills; not agent profiles |
 | Personality | Partial | `src/studio_chat.rs` | Persona per thread; no presets |
