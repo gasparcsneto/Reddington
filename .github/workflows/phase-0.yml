@@ -213,6 +213,7 @@ jobs:
           python3 tests/studio_phase124_harness_queue_recovery_smoke.py
           python3 tests/studio_phase125_harness_time_budget_smoke.py
           python3 tests/studio_phase126_run_time_watchdog_smoke.py
+          python3 tests/studio_phase127_harness_children_smoke.py
           python3 tests/studio_phase57_list_operations_smoke.py
           python3 tests/studio_phase58_plain_words_smoke.py
           python3 tests/studio_phase59_dates_hash_lists_smoke.py
@@ -285,5 +286,6 @@ jobs:
       - name: Audit the Studio's critical flows in a browser
         run: |
           python3 tests/studio_release_e2e.py
+          python3 tests/studio_phase127_harness_children_smoke.py --browser
           python3 tests/studio_phase94_multi_selection_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
