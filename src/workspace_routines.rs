@@ -1000,7 +1000,10 @@ mod tests {
         );
         let latest = store.revision("latest-mode", None).unwrap();
         assert_eq!(latest.revision, revision);
-        assert_eq!(latest.workflow.permission_mode, Some(PermissionMode::Manual));
+        assert_eq!(
+            latest.workflow.permission_mode,
+            Some(PermissionMode::Manual)
+        );
         assert!(store.claim("test-worker", due).unwrap().is_none());
         let mut revised = graph;
         revised.permission_mode = Some(PermissionMode::FullAccess);
