@@ -174,6 +174,7 @@ Each phase landed as one pull request with its own smoke test in
 - Retry: `retry.max_retries` goes up to 4 (five attempts; it was 3) and `retry.backoff_ms` up to 5000 (it was 250), the ranges n8n's Retry On Fail offers. Workflows that set neither are unchanged.
 - The n8n converter carries a node's Retry On Fail (`retryOnFail`, `maxTries`, `waitBetweenTries`, with n8n's own defaults of three tries a second apart), On Error (`continueRegularOutput`, and the older `continueOnFail`) and its note (`notes`, `notesInFlow`). The report names what is not carried as it was: tries or waits above the ranges here, an error output (`continueErrorOutput`), Execute Once, a note cut to length or left out because it looks like a credential.
 - In the Studio: **Notes** and **Show the note under the node's name on the canvas** in the node's editor; the retry fields take the new ranges.
+- The parity matrix keeps the row "Per-node settings" as `Partial` (it was first written as `Has`, and corrected after review): Always Output Data and Execute Once have no equivalent without an item model, and an n8n error output is not converted into an `error` branch. The summary table is the count of the rows, and a test now counts them.
 - No SQLite change.
 
 ### A webhook whose callers sign the time with the body (Phase 166)

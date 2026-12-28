@@ -73,8 +73,35 @@ class Phase167ContractTests(unittest.TestCase):
         self.assertIn("## Phase 167: what a node has under its settings", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
         self.assertIn("### Limits of what a node has under its settings (Phase 167)", read("docs/RELEASE_READINESS.md"))
         matrix = read("docs/PARITY_MATRIX.md")
-        self.assertIn("| Per-node settings: Retry On Fail, On Error, Always Output Data, Execute Once, notes | Has |", matrix)
-        self.assertIn("| n8n | 92 | 20 | 57 | 12 | 3 | 0 |", matrix)
+        # Three of the five are here; the row is not `Has` while two have no equivalent.
+        row = next(line for line in matrix.splitlines() if line.startswith("| Per-node settings: Retry On Fail,"))
+        self.assertIn("Always Output Data, Execute Once, notes | Partial |", row)
+        for gap in ("Always Output Data and Execute Once have no equivalent", "continueErrorOutput"):
+            self.assertIn(gap, row)
+
+    def test_the_summary_of_the_matrix_is_the_count_of_its_rows(self):
+        matrix = read("docs/PARITY_MATRIX.md")
+        statuses = ("Has", "Partial", "Missing", "Not planned", "Unverified")
+        counted, product = {}, None
+        for line in matrix.splitlines():
+            if line.startswith("## "):
+                product = line[3:].strip()
+            cells = [cell.strip() for cell in line.split("|")]
+            if product and len(cells) >= 6 and cells[2] in statuses:
+                counted.setdefault(product, dict.fromkeys(statuses, 0))[cells[2]] += 1
+        summary = {}
+        for line in matrix.splitlines():
+            cells = [cell.strip() for cell in line.split("|")]
+            if len(cells) == 9 and cells[2].isdigit():
+                summary[cells[1]] = [int(cell) for cell in cells[2:8]]
+        self.assertEqual(set(summary), {"n8n", "Cloudroom", "Hermes Agent", "Total"})
+        total = [0] * 6
+        for name in ("n8n", "Cloudroom", "Hermes Agent"):
+            rows = next(found for heading, found in counted.items() if name.split()[0].lower() in heading.lower())
+            line = [sum(rows.values())] + [rows[status] for status in statuses]
+            self.assertEqual(summary[name], line, name)
+            total = [a + b for a, b in zip(total, line)]
+        self.assertEqual(summary["Total"], total)
 
 
 if __name__ == "__main__":
