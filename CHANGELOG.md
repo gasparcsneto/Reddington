@@ -742,3 +742,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 158-R: separate configured LLM prompt expressions from received data and use the executing run for actual claims. No schema/database change.
 
 - Phase 159-R: preserve received knowledge document content literally unless an explicit content template is configured; apply the same rule to plan mode. No schema/database change.
+
+- Phase 160-R: fix timing sensitivity in the existing permission-mode smoke and add Python regressions for its polling deadline and terminal failure. No product or schema change.
