@@ -3374,3 +3374,8 @@ All stdio calls already pass through `integrations/mcp_call.py`, including conne
 ### Phase 204-R — MCP stdio write deadline
 
 The same absolute deadline covers writing initialize, notifications and tool requests to a nonblocking stdin pipe and reading the answers. If a peer stops reading, the helper returns `timeout` and its `finally` runs the normal group teardown from Phase 203-R. The Rust outer timeout remains a last-resort bound, not a process-isolation guarantee. Tested locally with a 4 KiB pipe and a 30,000-character argument; the previous helper blocked past its 300 ms deadline and the enclosing subprocess limit, whereas the corrected helper returned a timeout and the fixture's group stopped executing. No benchmark or external provider test; direct helper SIGKILL and detached child limits remain.
+
+
+### Phase 205-R — MCP stdio helper-loss guardian
+
+The stdio helper starts a separate group leader (`integrations/mcp_stdio_guard.py`) and sends bounded configuration through a private control pipe; the guarded peer receives the same authorized environment and protocol pipes, not the control or readiness descriptors. Loss of the helper closes the sole writer, so the guardian kills its own group while its PID reserves the group ID. Normal close and the phase 204 deadline are retained. Direct Linux fixture tests cover normal/timeout/blocked write and abrupt helper SIGKILL, as well as executable failure; the real-server graph/chat smoke kills only the identified transport helper. This does not confine a malicious peer or cover a killed guardian or escaped descendants. No new dependency, schema, paid service or change to Hermes qualification.
