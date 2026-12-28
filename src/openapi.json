@@ -555,6 +555,91 @@
         }
       }
     },
+    "/api/runs/{id}/waits/{node_id}/resume": {
+      "post": {
+        "operationId": "resumeWait",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "studio": []
+          }
+        ],
+        "summary": "End a wait before its time",
+        "description": "A wait step that is waiting carries on now instead of when its time comes. It hands on what it was given and, beside it, `resumed`: that a call ended the wait, when, and the body of this call. The wait's own time comes first: the call is taken only while the server's clock is before that time (`wake_ms` of the step). From that instant on the answer is 409 and nothing changes, also when no worker has ended the wait yet; the wait then ends by its time, without `resumed`. Editor or owner.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The run's number."
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The wait step's id in the workflow."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "Any JSON, at most 64 KiB, or nothing. It is handed on as `resumed.body`.",
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The run, with the wait over.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not JSON, or the step id is not an id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The step is not waiting, its run is not running, or the wait's time has come (the server's clock is at or past the step's `wake_ms`): nothing changed, and no body is handed on. A second call for the same wait ends here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInNeeded"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/runs/{id}/replay": {
       "post": {
         "operationId": "replayRun",

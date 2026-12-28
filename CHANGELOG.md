@@ -169,6 +169,16 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A wait is ended before its time by a call (Phase 175)
+- `POST /api/runs/{id}/waits/{node_id}/resume` ends a `wait` step that is waiting: the run carries on now instead of when the wait's time comes. The step hands on what it was given and, beside it, `resumed`: `by` (`"call"`), `at_ms` and `body`, the JSON the call sent (any JSON up to 64 KiB, or nothing, which is kept as `null`). The steps that follow see it.
+- Only a wait that is waiting is ended, and only once: a step that is not a wait, a wait not yet reached, one whose time has come, one already ended by a call, and a wait of a run that is cancelled or over all answer 409 and change nothing. Of several calls at the same moment one is taken. An unknown run answers 404; a body that is not JSON answers 400 and the wait goes on waiting.
+- When the Studio has members, the call takes an editor's or the owner's sign-in or API key, like cancelling a run. The address holds no secret of its own: it is not a link to hand to an outside service as it is.
+- In the Studio, a sleeping step listed under **Sleeping steps** has a **Resume now** button.
+- The n8n converter turns a Wait node that resumed on a webhook call into a wait that such a call ends, as long as n8n's own limit when that was a length of time up to 24 hours, and 24 hours otherwise. It used to become a 1 second wait. The report says the address is not n8n's resume URL.
+- The wait's own time comes first. A call is taken only while the server's clock is before the wait's time; from that instant on it answers 409 (`this wait's time has come: it carries on by itself, and a call no longer ends it`) and changes nothing, also when the worker is late or stopped and has not ended the wait yet. The wait then ends by its time when a worker comes, once, without `resumed`.
+- A wait still ends by itself: there is no wait without an end, and none longer than 24 hours. A key-shaped text in the body is blanked before it is kept.
+- New event kind `step.wait_resumed`. The route is in the API description (`resumeWait`). No workflow schema or SQLite change.
+
 ### A form asks for a number, a date and an e-mail address; n8n's form pages converted (Phase 174)
 - The in-run form (`human_input`) takes three more field types. `number` keeps a number: `12`, `-0.5` and `1e3` typed into it, or sent as text, are handed on as numbers, and a whole number stays whole. `date` takes a day that exists, written `YYYY-MM-DD`. `email` takes one address, `name@domain`. The server checks each answer whoever sends it and names the field it refuses; the page uses the browser's own number, date and address fields.
 - A typed field that is left empty is missing when it is required. When it is not, a number is handed on as `null` and a date or address as an empty text. A value given beforehand (`default_value`) has to be of the field's type, or the workflow is not saved.

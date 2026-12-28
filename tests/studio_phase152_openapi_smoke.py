@@ -256,6 +256,30 @@ def every_operation(api, base, peer_url):
     assert over["error"] == "conflict", over
     assert finished(api, base, admitted["run_id"])["state"] == "succeeded"
     api.call(base, "cancelRun", path={"id": 987654}, expect=404)
+    # A wait is ended before its time by a call, once, and hands the call's body on.
+    pause = {"schema_version": 29, "id": "p152-pause", "name": "Pause", "permission_mode": "full_access", "nodes": [
+        {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+        {"id": "pause", "kind": "wait", "wait_ms": 600_000},
+        {"id": "after", "kind": "set", "fields": {"went_on": True}},
+    ], "edges": [{"from": "start", "from_port": "main", "to": "pause", "to_port": "main"},
+                 {"from": "pause", "from_port": "main", "to": "after", "to_port": "main"}]}
+    api.call(base, "saveWorkflow", body={"workflow": pause, "expected_revision": None}, expect=201)
+    _, held = api.call(base, "startRun", body={"workflow_id": "p152-pause", "input": {"n": 1}}, expect=202)
+    waiting = {"id": held["run_id"], "node_id": "pause"}
+    deadline = time.monotonic() + 30
+    while True:
+        _, run = api.call(base, "getRun", path={"id": held["run_id"]}, expect=200)
+        if any(step["node_id"] == "pause" and step["state"] == "sleeping" for step in run["steps"]):
+            break
+        assert time.monotonic() < deadline, run
+        time.sleep(0.05)
+    api.call(base, "resumeWait", path=waiting, raw=b"{", expect=400)
+    api.call(base, "resumeWait", path={"id": 987654, "node_id": "pause"}, body={}, expect=404)
+    api.call(base, "resumeWait", path=waiting, body={"from": "caller"}, expect=200)
+    went = finished(api, base, held["run_id"])
+    assert went["state"] == "succeeded" and went["output"]["after"]["resumed"]["body"] == {"from": "caller"}, went
+    _, twice = api.call(base, "resumeWait", path=waiting, body={}, expect=409)
+    assert twice["error"] == "conflict", twice
 
     # ---- Publications ----
     api.call(base, "getPublication", path={"id": "p152-desk"}, expect=404)
@@ -353,6 +377,8 @@ def with_sign_in(api, binary, tmp, peer_url):
             for name in studio:
                 method, template, operation = api.operations[name]
                 path = {"id": 1 if "/api/runs/" in template else "p152-desk"} if "{id}" in template else None
+                if path is not None and "{node_id}" in template:
+                    path["node_id"] = "pause"
                 body = {} if "requestBody" in operation else None
                 api.call(base, name, path=path, body=body, expect=401)
                 api.call(base, name, path=path, body=body, token="not-a-token", expect=401)
@@ -379,6 +405,7 @@ def with_sign_in(api, binary, tmp, peer_url):
             _, admitted = api.call(base, "startRun", token=builder, body={"workflow_id": "p152-desk", "input": {"prompt": "x"}}, expect=202)
             api.call(base, "getRun", path={"id": admitted["run_id"]}, token=reader, expect=200)
             api.call(base, "cancelRun", path={"id": admitted["run_id"]}, token=reader, expect=403)
+            api.call(base, "resumeWait", path={"id": admitted["run_id"], "node_id": "ask"}, token=reader, body={}, expect=403)
             api.call(base, "cancelRun", path={"id": admitted["run_id"]}, token=builder, expect=200)
             # Publishing is the owner's: it opens the workflow to callers outside the Studio.
             for token in (reader, builder):
