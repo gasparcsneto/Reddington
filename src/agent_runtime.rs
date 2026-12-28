@@ -732,7 +732,7 @@ where
         .await
         .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())));
         let (ok, result) = match outcome {
-            Ok(value) => (true, agent_tools::clip(&value)),
+            Ok(value) => (true, agent_tools::clip(&reddington::workflow_nodes::redact_value(&value))),
             Err(error) => (false, json!({ "error": message(error) })),
         };
         calls.push(Invocation {
