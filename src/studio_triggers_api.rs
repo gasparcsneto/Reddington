@@ -275,18 +275,9 @@ async fn run_history(
     RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Vec<RunHistoryItem>>> {
     operator(&access, &identity)?;
-    let (workspace_id, status, trigger_type, limit) =
-        history_filters(query.as_deref()).map_err(crate::ApiError::from)?;
+    let filters = history_filters(query.as_deref()).map_err(crate::ApiError::from)?;
     Ok(Json(
-        db(store, move |store| {
-            store.run_history(
-                workspace_id.as_deref(),
-                status.as_deref(),
-                trigger_type.as_deref(),
-                limit,
-            )
-        })
-        .await?,
+        db(store, move |store| store.run_history(&filters)).await?,
     ))
 }
 

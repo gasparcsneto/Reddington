@@ -199,6 +199,7 @@ jobs:
           python3 tests/studio_phase158_notify_email_smoke.py
           python3 tests/studio_phase158_email_uncertain_smoke.py
           python3 tests/studio_phase159_workspace_or_none_smoke.py
+          python3 tests/studio_phase160_run_history_filters_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
           # Compute hosts are tested against a real SSH server on this runner.

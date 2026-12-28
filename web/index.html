@@ -384,10 +384,29 @@
       <button type="button" data-history-filter="schedule" aria-pressed="false">Schedule</button>
       <button type="button" data-history-filter="api" aria-pressed="false">API</button>
     </div>
+    <div id="history-more-filters" class="history-filters history-more-filters" role="group" aria-label="Run history filters">
+      <label>Status
+        <select id="history-status">
+          <option value="all">All</option>
+          <option value="succeeded">Succeeded</option>
+          <option value="failed">Failed</option>
+          <option value="running">Running</option>
+          <option value="queued">Queued</option>
+          <option value="waiting_human">Waiting for a person</option>
+        </select>
+      </label>
+      <label>Started from (your time) <input id="history-from" type="datetime-local"></label>
+      <label>to (your time) <input id="history-to" type="datetime-local"></label>
+      <label class="checkbox-row"><input id="history-this-workflow" type="checkbox"> This workflow only</label>
+      <button id="history-clear" type="button">Clear</button>
+    </div>
     <div class="chat-actions">
       <button id="compare-runs" type="button" disabled>Compare Runs</button>
     </div>
     <div id="triggers-history-list" class="triggers-history-list" aria-label="Recent workflow runs"></div>
+    <div class="chat-actions">
+      <button id="history-older" type="button" hidden>Load older runs</button>
+    </div>
   </aside>
   <aside id="notifications-drawer" class="triggers-drawer" hidden aria-label="Notifications feed">
     <div class="output-header">
