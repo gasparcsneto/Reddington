@@ -938,3 +938,45 @@ fn dlq_successful_replay_respects_a_later_operator_decision() {
         }
     }
 }
+
+#[test]
+fn partial_dlq_replay_admission_rolls_back_if_restoration_fails() {
+    use reddington::studio_dlq::ReplayRequest;
+
+    let database = Database::new();
+    let mut store = database.open();
+    publish(&mut store, 7, None);
+    let first = store.submit(admission(None), 10).unwrap().run_id;
+    assert!(tick(&mut store, &PureExecutor, "initial", || 11).unwrap());
+    let claim = store.claim("initial", 12).unwrap().unwrap();
+    assert_eq!(claim.node.id, "set");
+    store.fail(&claim, Failure::Stopped, 13).unwrap();
+    let id = format!("dlq-{first}");
+    assert_eq!(store.get_dlq(&id, 14).unwrap().status, "open");
+    let control = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
+    control
+        .execute_batch(
+            "CREATE TRIGGER refuse_restore BEFORE UPDATE OF state ON steps
+             WHEN NEW.state='succeeded' AND NEW.node_id='start'
+             BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+        )
+        .unwrap();
+    let request = ReplayRequest {
+        from_failed_node: true,
+        ..Default::default()
+    };
+    assert!(store.replay_dlq(&id, request.clone(), 15).is_err());
+    let count: i64 = control
+        .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    let mut independent = database.open();
+    assert!(independent.claim("external", 16).unwrap().is_none());
+    control
+        .execute_batch("DROP TRIGGER refuse_restore")
+        .unwrap();
+    let (_, replay) = store.replay_dlq(&id, request, 17).unwrap();
+    let resumed = independent.claim("external", 18).unwrap().unwrap();
+    assert_eq!(resumed.run_id, replay);
+    assert_eq!(resumed.node.id, "set");
+}
