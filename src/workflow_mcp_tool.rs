@@ -313,6 +313,26 @@ mod tests {
     use super::*;
     use crate::mcp_connectors::HealthStatus;
 
+    // The runtime invokes the Python helper; exercise its real process group,
+    // not a simulated connector. Linux process state distinguishes stopped
+    // execution from a zombie awaiting the host's reaper.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stdio_helper_cleans_group_after_leader_exit() {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/test_mcp_stdio_cleanup.py");
+        let output = std::process::Command::new("/usr/bin/python3")
+            .arg("-I")
+            .arg(script)
+            .output()
+            .expect("run stdio process cleanup fixture");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     fn connector(transport: ConnectorTransport) -> McpConnector {
         McpConnector {
             id: "files".into(),
