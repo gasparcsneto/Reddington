@@ -12,7 +12,8 @@ async function run() {
     const section = page.locator('details.hub-section').filter({ has: page.locator('summary', { hasText: /^Packages \(/ }) })
     await section.locator('summary').click()
     const send = async (button, path, source, status) => {
-      await section.locator('textarea').fill(source)
+      const input = section.locator('textarea')
+      if (await input.inputValue() !== source) await input.fill(source)
       const result = page.waitForResponse(item => item.request().method() === 'POST' &&
         new URL(item.url()).pathname === path)
       await section.getByRole('button', { name: button, exact: true }).click()
