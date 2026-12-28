@@ -127,7 +127,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Credential types (324 documented) | Partial | `src/integrations_hub.rs` | 36 header/base-URL templates, none verified against the vendor; configuration check explicitly reports no remote authentication (Phase 91, `src/credential_profiles.rs`) |
-| Encrypted credential store, secrets entered in the product | Partial | `src/credential_profiles.rs` | By design only env-var names are stored; no in-product entry; encryption at rest is open (`docs/OPERATIONAL_PROTECTION.md` §7) |
+| Encrypted credential store, secrets entered in the product | Partial | `src/credential_profiles.rs`, `src/workspace_vars.rs` | Configured credentials store env-var names; Phase 167-R refuses long provider-key-shaped literals on new workflow revisions; no generic detection of all input or historical secrets; no in-product credential entry; encryption at rest is open (`docs/OPERATIONAL_PROTECTION.md` §7) |
 | OAuth1 and OAuth2 | Partial | `src/oauth_connections.rs` | OAuth2 code+PKCE, client credentials, refresh; tokens in memory only; no OAuth1 |
 | User management (owner setup, e-mail invitations) | Partial | `src/identity.rs` | Members created with a CLI-issued token; no invitations |
 | Instance roles | Has | `src/access_roles.rs` | owner, editor, viewer; no custom roles |
@@ -441,7 +441,7 @@ Only items shown in Reddington's code and not shown in the three inventories.
 
 | Item | Evidence | What the inventories show instead |
 | --- | --- | --- |
-| Secrets are stored only as environment-variable names; values never reach SQLite, exports or traces | `src/credential_profiles.rs`, `src/model_providers.rs` | n8n keeps encrypted values; Hermes keeps keys in `.env` and `auth.json`. The cost: no secret can be entered in the Studio |
+| Configured credentials store environment-variable names, not their resolved values | `src/credential_profiles.rs`, `src/model_providers.rs`, `src/workspace_vars.rs` | n8n keeps encrypted values; Hermes keeps keys in `.env` and `auth.json`. No in-product credential entry. Phase 167-R adds a narrow new-revision provider-key fence; arbitrary user-supplied data and historical documents may still contain secret material, so this is not a global no-secret-storage claim |
 | Ceilings per run on model tokens, estimated cost and steps, for any workflow and its sub-workflows, checked before a call is sent | `src/run_limits.rs` | Nearest: n8n agent cost caps (Preview) and periodic execution caps `[paid]`; Hermes turn and time budgets; Cloudroom per-workflow call caps |
 | Published endpoints serve only a revision whose whole test suite passed | `src/release_gate.rs` | n8n has human reviews `[paid]` and evaluations, not a test-gated endpoint |
 | Streamed text from worker processes is fenced by attempt, so a worker that lost its lease cannot write into the retry | `src/run_token_relay.rs` | Not described in any inventory |
