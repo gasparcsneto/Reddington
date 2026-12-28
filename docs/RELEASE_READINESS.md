@@ -1063,3 +1063,5 @@ Phase 144: refuse cross-workspace linked workflow chats at create, update, fork 
 Phase 145: routine workflow links are checked against the routine's workspace on create, update, preview and execution. Historical mismatches block scheduled, manual and webhook dispatch without a run. Unpinned mode republication is unchanged.
 
 Phase 146: the text-only SKILL.md importer accepts narrow single-quoted and uniform two-space-indented literal/folded descriptions. No arbitrary YAML, metadata, resource loading, activation or tool grants are added.
+
+Phase 147: cache claims now use the executing run's expression scope instead of the preview fallback to other runs. Historical cache rows are not rewritten, and the editor preview remains separate.
