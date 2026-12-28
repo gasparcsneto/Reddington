@@ -309,7 +309,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Built-in memory with tool and prompt injection | Has | `src/agent_memory.rs` | 256 entries per agent; no separate user profile file |
 | Write approval and scanning of entries | Partial | `src/agent_tools.rs`, `src/agent_memory.rs` | Tools follow the node's permission mode, no staged review; secret material is refused, no injection or Unicode scan |
 | Background review; user modelling; external providers | Missing | — | |
-| Session search | Partial | `src/studio_chat.rs` | Thread search with `LIKE`; not an agent tool |
+| Session search | Partial | `src/studio_chat.rs`, `src/agent_runtime.rs` | Thread search in Studio; Phase 143 adds explicit native `session_search` for literal title matches in up to 500 recent workflow-linked threads of the current run and workspace; no agent message-content or cross-workflow search |
 | Learning journey | Partial | `src/agent_memory.rs` | List and delete memories, skill version list including explicit activation changes (Phase 106); no broader timeline |
 | Isolation per agent | Has | `src/profile_scope.rs`, `src/agent_memory.rs` | |
 
