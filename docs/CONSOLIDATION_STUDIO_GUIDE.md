@@ -848,6 +848,45 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 173: the Studio's own streams wait for their reader only so long
+
+Three streams of the Studio waited for their reader without a limit: the one that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`), and the last event of a chat stream and of an Arena stream. A tab that stays connected and stops reading held the task that writes its stream, and for the canvas its place among the readers of the run's live text, for as long as it stayed. They now wait as the streams of published workflows and webhooks do (Phase 169).
+
+| Stream | While text is written | Its last event |
+| --- | --- | --- |
+| A run's text on the canvas | waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all | `end`, within what is left of that wait; not sent after an event that was not taken |
+| Chat (`/api/chat/sessions/{id}/messages/stream`) | never waits (as before: a reader that does not keep up misses text) | `done` or `error`, within the wait; the reply is stored first |
+| Arena (`/api/arena/run/stream`) | never waits (as before) | `done` or `error`, within the wait; the comparison is stored first |
+
+A reader given up on can still read what was queued for it, and then the connection ends. The run goes on, and a new stream of the same run starts with its text so far. `GET /api/system/health` counts each reader given up on under `protection.counters.streams_stalled`; a reader who hangs up is not one.
+
+Nothing waits while there is room for what is written: a reader who opens a stream and reads it a minute later gets all of it. The wait is spent only while the queue is full, and is not renewed by a reader who takes an event now and then.
+
+## Phase 172: a step waits as long as its model provider asked
+
+`asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_plan` and `planned_label` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
+
+A provider that is over its limit says so with status 429 (or 503) and usually says how long to wait. The step that made the call is retried as any failed step is, and now not before that time:
+
+| The provider's answer | The step is tried again |
+| --- | --- |
+| 429 or 503 with `Retry-After: 20` | 20 s after the failure |
+| 429 or 503 with `retry-after-ms: 1500` (it wins over `Retry-After` beside it) | 2 s after: whole seconds, rounded up |
+| 429 or 503 with `Retry-After:` a date | at that date |
+| a wait of five minutes (300 s) | 300 s after: the longest a step waits |
+| a wait longer than five minutes (301 s, 900 s, a day) | never: the step fails at once and says so |
+| a wait that would not end before the run's `limits.max_seconds` | never: the step fails at once and says so |
+| 429 or 503 with no such line, or one that cannot be read, or a date already past | after the node's own delay (100 ms, then 200 ms, or `retry.backoff_ms`) |
+| any other status, whatever it says about waiting | after the node's own delay |
+
+The wait is never shorter than the node's own delay and never shorter than what the provider asked: it is kept whole, or the step is not tried again. It adds no attempt: a node with `"retry": {"max_retries": 0}` is not retried, and the third attempt of a node without `retry` is the last.
+
+A step that is not tried again has failed as any step does after its last attempt: it takes its `on_error` path if the node has one, and otherwise the run ends in the dead-letter queue, from where a person can start it again once the provider's time has passed. Nothing starts it again by itself. Its failure reads `transient: the provider asked for 900 s before another call, longer than the 300 s a step waits; not tried again`, or `transient: the provider asked for 30 s before another call, and the run's time ends before that; not tried again`. A wait of more than 4294967295 s is shown as that number.
+
+While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call; scheduled 20 s after this one"` (what was received, then what was scheduled: the two differ when the node's own delay is the longer), and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
+
+What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
+
 ## Phase 171: copies and a reply address on an e-mail; n8n's Send Email node
 
 `src/notify_email.rs` (`addresses`, `everyone`, `reply_address`), `src/workflow_notify.rs` (`email_envelope`), `integrations/smtp_send.py`, and `send_email` in `src/n8n_convert.rs`. No workflow schema change.
@@ -2926,42 +2965,6 @@ The claimed LLM node renders only the configured prompt and published skill inst
 
 The knowledge ingest node no longer interprets template delimiters in the content received from earlier steps when `content_template` is absent. This applies to the actual write and to a node in plan mode. Explicitly configured content templates retain their existing one-pass interpolation and content redaction/chunking is unchanged. The graph and linked workflow chat smoke checks two writes and a no-write preview per run, and retrieves the actual stored documents. Implementation: `src/workflow_knowledge.rs`; smoke: `tests/studio_phase159_knowledge_literal_content_smoke.py`. No schema, migration, dependency or UI change.
 
-## Phase 172: a step waits as long as its model provider asked
+### Phase 160-R — Permission smoke waits for the worker gate by elapsed time
 
-`asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_plan` and `planned_label` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
-
-A provider that is over its limit says so with status 429 (or 503) and usually says how long to wait. The step that made the call is retried as any failed step is, and now not before that time:
-
-| The provider's answer | The step is tried again |
-| --- | --- |
-| 429 or 503 with `Retry-After: 20` | 20 s after the failure |
-| 429 or 503 with `retry-after-ms: 1500` (it wins over `Retry-After` beside it) | 2 s after: whole seconds, rounded up |
-| 429 or 503 with `Retry-After:` a date | at that date |
-| a wait of five minutes (300 s) | 300 s after: the longest a step waits |
-| a wait longer than five minutes (301 s, 900 s, a day) | never: the step fails at once and says so |
-| a wait that would not end before the run's `limits.max_seconds` | never: the step fails at once and says so |
-| 429 or 503 with no such line, or one that cannot be read, or a date already past | after the node's own delay (100 ms, then 200 ms, or `retry.backoff_ms`) |
-| any other status, whatever it says about waiting | after the node's own delay |
-
-The wait is never shorter than the node's own delay and never shorter than what the provider asked: it is kept whole, or the step is not tried again. It adds no attempt: a node with `"retry": {"max_retries": 0}` is not retried, and the third attempt of a node without `retry` is the last.
-
-A step that is not tried again has failed as any step does after its last attempt: it takes its `on_error` path if the node has one, and otherwise the run ends in the dead-letter queue, from where a person can start it again once the provider's time has passed. Nothing starts it again by itself. Its failure reads `transient: the provider asked for 900 s before another call, longer than the 300 s a step waits; not tried again`, or `transient: the provider asked for 30 s before another call, and the run's time ends before that; not tried again`. A wait of more than 4294967295 s is shown as that number.
-
-While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call; scheduled 20 s after this one"` (what was received, then what was scheduled: the two differ when the node's own delay is the longer), and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
-
-What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
-
-## Phase 173: the Studio's own streams wait for their reader only so long
-
-Three streams of the Studio waited for their reader without a limit: the one that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`), and the last event of a chat stream and of an Arena stream. A tab that stays connected and stops reading held the task that writes its stream, and for the canvas its place among the readers of the run's live text, for as long as it stayed. They now wait as the streams of published workflows and webhooks do (Phase 169).
-
-| Stream | While text is written | Its last event |
-| --- | --- | --- |
-| A run's text on the canvas | waits for room, `REDDINGTON_STREAM_READER_WAIT_SECS` in all | `end`, within what is left of that wait; not sent after an event that was not taken |
-| Chat (`/api/chat/sessions/{id}/messages/stream`) | never waits (as before: a reader that does not keep up misses text) | `done` or `error`, within the wait; the reply is stored first |
-| Arena (`/api/arena/run/stream`) | never waits (as before) | `done` or `error`, within the wait; the comparison is stored first |
-
-A reader given up on can still read what was queued for it, and then the connection ends. The run goes on, and a new stream of the same run starts with its text so far. `GET /api/system/health` counts each reader given up on under `protection.counters.streams_stalled`; a reader who hangs up is not one.
-
-Nothing waits while there is room for what is written: a reader who opens a stream and reads it a minute later gets all of it. The wait is spent only while the queue is full, and is not renewed by a reader who takes an event now and then.
-
+A Phase 134 CI attempt failed while the run was still progressing: its start step was leased and the model step was waiting. The existing permission smoke made 40 HTTP requests with no delay, which was not a stable bound on worker scheduling. The test now waits against a monotonic 10-second polling deadline, sleeping 25 ms between checks, still requires the actual `awaiting_approval` state, and fails immediately for terminal runs. Unit tests simulate a gate appearing after more than 40 polls, a terminal run and an elapsed deadline. The existing real-server smoke remains in Phase 0. No production code, workflow behavior or parity status changes.
