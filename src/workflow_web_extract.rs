@@ -590,6 +590,27 @@ impl SqliteStore {
         node: &Node,
         input: &Payload,
     ) -> Result<PreparedExtract> {
+        let scoped = self.scoped_input_for_workflow(workflow_id, input);
+        self.prepare_web_extract_scoped(workflow_id, node, &scoped)
+    }
+
+    pub fn prepare_web_extract_for_run(
+        &self,
+        run_id: i64,
+        node: &Node,
+        input: &Payload,
+    ) -> Result<PreparedExtract> {
+        let view = ExecutionQueue::run(self, run_id)?;
+        let scoped = self.scoped_input_for_run(run_id, input);
+        self.prepare_web_extract_scoped(&view.workflow_id, node, &scoped)
+    }
+
+    fn prepare_web_extract_scoped(
+        &self,
+        workflow_id: &str,
+        node: &Node,
+        scoped: &Payload,
+    ) -> Result<PreparedExtract> {
         if node.kind != NodeKind::WebExtract {
             return Err(Error::Invalid("expected a web_extract node".into()));
         }
@@ -598,8 +619,7 @@ impl SqliteStore {
             .as_ref()
             .ok_or_else(|| Error::Invalid("web_extract nodes require a binding".into()))?;
         let vars = self.vars_for_workflow(workflow_id)?;
-        let scoped = self.scoped_input_for_workflow(workflow_id, input);
-        let mut prepared = resolve_binding(binding, &vars, &scoped)?;
+        let mut prepared = resolve_binding(binding, &vars, scoped)?;
         if let Some(profile_id) = binding.credential_profile_id.as_deref() {
             prepared.credential_auth =
                 Some(self.credential_auth_for_workflow(workflow_id, profile_id)?);
@@ -613,16 +633,27 @@ impl SqliteStore {
         extracted: &Value,
         now: i64,
     ) -> Result<()> {
+        let prepared = self.prepare_web_extract_for_run(claim.run_id, &claim.node, &claim.input)?;
+        self.settle_web_extract_prepared_claim(claim, &prepared, extracted, now)
+    }
+
+    /// Preserve exactly the prepared request that produced the response.
+    pub fn settle_web_extract_prepared_claim(
+        &mut self,
+        claim: &crate::model::Claim,
+        prepared: &PreparedExtract,
+        extracted: &Value,
+        now: i64,
+    ) -> Result<()> {
         let view = ExecutionQueue::run(self, claim.run_id)?;
         let workflow =
             WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
         let dry_run =
             crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
-        let prepared = self.prepare_web_extract(&view.workflow_id, &claim.node, &claim.input)?;
         let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         match apply_extract(
             self,
-            &prepared,
+            prepared,
             extracted,
             &claim.input,
             &workspace_id,

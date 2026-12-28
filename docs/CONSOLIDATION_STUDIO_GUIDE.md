@@ -2900,6 +2900,14 @@ The existing text-only importer accepts single-quoted scalars (doubled quotes es
 
 Runtime cache set/get/get-or-pass/invalidate interpolation now uses the same run-and-pinned-revision scope as ordinary workflow expressions. The earlier implementation called the editor preview scope, which may include a different run's outputs, including a later node's output from a previous run. The original input is still forwarded without adding scope fields; workspace variables, inspector previews, TTL and mode semantics are unchanged. The Rust test runs a cache step before a later node twice, and the server smoke executes the same workflow twice directly and once in linked chat, checking actual current trigger/upstream values and absence of the earlier output in stored cache keys and values. Missing ordinary dotted tokens retain their existing unresolved literal behaviour. Historical entries are not rewritten. No schema or dependency change.
 
+### Phase 148 — Run-local HTTP and web extraction preparation
+
+Worker HTTP and web_extract preparation now uses the same pinned-revision, run-local expression scope as ordinary workflow execution rather than the editor preview's historical fallback. This covers templated URLs, query values, headers, bodies, multipart fields and inline HTML. The web extraction settlement reuses the actual prepared request sent to the helper instead of interpolating it a second time after the response. Explicit preview preparation, SSRF guards, workspace selection, credential handling and other HTTP semantics remain unchanged. The Rust store test forces a completed older run and checks that both preparations ignore its later node output while preview still sees it. The real Studio smoke executes the graph twice and via linked chat, checks the captured request at a local HTTP stand-in and verifies the inline extractor output. No internet destination or real account was used; no schema or dependency change.
+
+### Phase 149 — Isolate router and crew prompts by run
+
+The worker calls run-scoped preparation for router prompts and crew tasks. Workspace variables and the pinned workflow revision are read as before, but the runtime no longer uses the preview fallback to other runs. Explicit editor previews still use their existing scope. The crew trace receives the actual task prepared before model calls rather than rebuilding the task during settlement. The shared Rust regression checks a real old run and a new run with a later node that has not executed. The server smoke uses a local model stand-in to capture actual router and two member requests for two graph runs and linked chat. This phase does not change provider selection, permissions or the agent/compare preparation paths; no schema or dependency change.
+
 ## Phase 172: a step waits as long as its model provider asked
 
 `asked_wait_ms` in `integrations/openai_chat.py`, `refusal` in `src/workflow_model.rs`, `Failure::Throttled` in `src/ports.rs`, `retry_wait_ms` in `src/workflow_resilience.rs`, and the retry in `fail_as` (`src/sqlite.rs`). No workflow schema change and nothing to set on a node.
@@ -2920,4 +2928,3 @@ The wait is never shorter than the node's own delay, and it changes how long a r
 While a step waits, `GET /api/runs/{id}` shows it `ready` with `failure: "transient: the provider asked for 20 s before another call"`, and `GET /api/runs/{id}/events` has a `step.retry_scheduled` event whose `wake_ms` is the time the step is due again (every retry's event carries it, whoever asked for the wait). The run's event list in the Studio shows that time as **Next try**. Cancelling the run ends the wait.
 
 What waits is the step, not a worker: the step goes back to the queue with the time it is due, and workers go on with other steps and other runs meanwhile. Another step or another run that calls the same provider is not held back by this; it finds out for itself.
-
