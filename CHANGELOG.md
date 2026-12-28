@@ -1095,3 +1095,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 223-R: response-only variable views mask legacy sensitive values and matching descriptions/keys; new writes refuse known sensitive values and explicit credential-shaped descriptions. Masked rows are not editable from the Studio form. No storage rewrite, schema or dependency change.
 
 - Phase 224-R: workspace bundle and package exports refuse selected legacy sensitive variable rows and known literal copies anywhere in the exported JSON; safe packages remain exportable. No schema or dependency change.
+
+- Phase 225-R: individual workflow bundle export (API and CLI) refuses known literal sensitive workspace values, including historical revisions. Other workspaces remain scoped independently. No migration or dependency.
