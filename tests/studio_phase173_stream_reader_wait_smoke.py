@@ -216,7 +216,7 @@ def main():
                 # Nobody who read, late or not, was given up on.
                 check(protection(base)["counters"]["streams_stalled"] == 0, protection(base)["counters"])
             with sqlite3.connect(database) as connection:
-                check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+                check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
     finally:
         peer.shutdown()
     print(json.dumps({"studio_phase173_stream_reader_wait": "passed", "checks": CHECKS}))
