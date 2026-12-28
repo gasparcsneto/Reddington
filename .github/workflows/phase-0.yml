@@ -378,4 +378,5 @@ jobs:
           python3 tests/studio_phase188_date_field_operands_smoke.py
           python3 tests/studio_phase189_pluck_field_operand_smoke.py
           python3 tests/studio_phase190_numeric_sensitive_operands_smoke.py
+          python3 tests/studio_phase191_boolean_expressions_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
