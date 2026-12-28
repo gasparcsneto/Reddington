@@ -1111,6 +1111,23 @@ pub fn parse_unique_json(text: &str) -> Result<Value> {
         })
 }
 
+/// Keep the converter's existing object input and also accept the unparsed
+/// export from the Studio, so duplicate keys survive until validation.
+pub fn decode_n8n_source(source: &Value) -> Result<std::borrow::Cow<'_, Value>> {
+    use std::borrow::Cow;
+    match source {
+        Value::Object(_) => Ok(Cow::Borrowed(source)),
+        Value::String(text) => {
+            let decoded = parse_unique_json(text)?;
+            if !decoded.is_object() {
+                return Err(Error::Invalid("n8n export must be a JSON object".into()));
+            }
+            Ok(Cow::Owned(decoded))
+        }
+        _ => Err(Error::Invalid("n8n export must be a JSON object".into())),
+    }
+}
+
 /// Decodes a spec given as JSON text, YAML text, or an already parsed object.
 pub fn decode_spec(spec: &Value) -> Result<Value> {
     match spec {
@@ -2233,6 +2250,17 @@ paths:
         assert_eq!(parse_unique_json(text).unwrap(), expected);
         assert_eq!(decode_spec(&json!(text)).unwrap(), expected);
         assert!(parse_unique_json(r#"{"x":1} {"y":2}"#).is_err());
+    }
+
+    #[test]
+    fn n8n_export_text_is_checked_before_conversion() {
+        let valid = json!({"name": "test", "nodes": [], "connections": {}});
+        assert_eq!(decode_n8n_source(&valid).unwrap().as_ref(), &valid);
+        let text = json!(valid.to_string());
+        assert_eq!(decode_n8n_source(&text).unwrap().as_ref(), &valid);
+        let duplicate = json!(r#"{"nodes":[{"name":"one","name":"two"}]}"#);
+        assert!(decode_n8n_source(&duplicate).is_err());
+        assert!(decode_n8n_source(&json!("[]")).is_err());
     }
 
     #[test]

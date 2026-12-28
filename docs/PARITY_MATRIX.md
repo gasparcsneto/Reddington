@@ -263,7 +263,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Gateway: one process for channels, schedules and API | Has | `src/main.rs`, `src/channel_gateways.rs` | No service installer |
 | Install methods and platforms | Partial | `Dockerfile` | cargo and Docker; no install script, Nix, Windows or Termux packages |
 | Hermes Cloud | Not planned | — | |
-| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer (Phase 61: triggers, conditions, expressions that read one field, list, date, hash, stop and respond nodes; Phase 80: If nodes with several tests; Phase 81: Merge as a join; Phase 84: AI Agent, Basic LLM Chain and OpenAI message nodes become `llm` nodes; Phase 97: AI Agent with enabled Calculator becomes `agent` with the native calculator only, `src/n8n_convert_ai.rs`; other integrations remain partial); UI is English |
+| Import from other agents; 17 UI languages | Missing | — | The n8n converter is the only importer (Phase 61: triggers, conditions, expressions that read one field, list, date, hash, stop and respond nodes; Phase 80: If nodes with several tests; Phase 81: Merge as a join; Phase 84: AI Agent, Basic LLM Chain and OpenAI message nodes become `llm` nodes; Phase 97: AI Agent with enabled Calculator becomes `agent` with the native calculator only, `src/n8n_convert_ai.rs`; other integrations remain partial); Phase 211-R preserves the converter input JSON from the Studio and refuses duplicate object keys before preview/save (`src/integrations_hub_api.rs`, `web/integrations-hub.js`); UI is English |
 
 ### 2. Agent loop
 
