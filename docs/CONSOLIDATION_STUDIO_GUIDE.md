@@ -333,7 +333,7 @@ Open **Export Bundle** / **Import Bundle** from the Workspace Switcher topbar, C
 
 ## Human-in-the-loop form and approval gate
 
-A schema-18 `human_input` node pauses a live run until an operator submits a form. Config fields: `title`, `instructions` (`{{input}}`, `{{vars.*}}`, and upstream outputs), `fields` (`key`, `label`, `field_type` `text` / `textarea` / `select` / `boolean`, `required`, `default_value`, `options` for select), `require_decision` (Approve / Reject / Submit), and `on_reject` (`continue` or `cancel`).
+A schema-18 `human_input` node pauses a live run until an operator submits a form. Config fields: `title`, `instructions` (`{{input}}`, `{{vars.*}}`, and upstream outputs), `fields` (`key`, `label`, `field_type` `text` / `textarea` / `select` / `boolean`, and since Phase 174 `number` / `date` / `email`, `required`, `default_value`, `options` for select), `require_decision` (Approve / Reject / Submit), and `on_reject` (`continue` or `cancel`).
 
 Pending work lives in SQLite `human_tasks`. The paused run and step use `waiting_human`.
 
@@ -2956,4 +2956,3 @@ Three streams of the Studio waited for their reader without a limit: the one tha
 A reader given up on can still read what was queued for it, and then the connection ends. The run goes on, and a new stream of the same run starts with its text so far. `GET /api/system/health` counts each reader given up on under `protection.counters.streams_stalled`; a reader who hangs up is not one.
 
 Nothing waits while there is room for what is written: a reader who opens a stream and reads it a minute later gets all of it. The wait is spent only while the queue is full, and is not renewed by a reader who takes an event now and then.
-

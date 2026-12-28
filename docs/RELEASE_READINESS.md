@@ -349,6 +349,40 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of typed form fields and of converted n8n form pages (Phase 174)
+- Three types only: a number, a day, one e-mail address. There is no
+  password field, on purpose: an answer is kept in the run's steps as it
+  was typed. There is no file field, no time of day, no date with a time,
+  no list of addresses, and no lowest, highest or step for a number.
+- A number is read as a decimal number with an optional sign, fraction
+  and exponent. `1,5`, `1 000` and digits of other scripts are refused,
+  whatever the browser's language shows. A whole number beyond 64 bits is
+  kept as a floating-point number and loses its last digits.
+- A condition node compares whole numbers only: `12.5` typed into a
+  number field is handed on as 12.5 and a `gt` test on it is false.
+- A date is checked as a day of the calendar and nothing more: it is not
+  checked against today, and it carries no time zone.
+- An e-mail address is checked by its shape only (ASCII, `name@domain`,
+  no display name). Nothing is sent to it to see that it exists.
+- A converted n8n form page is answered in the Studio by someone who can
+  open the workspace, not on a public page by whoever has the link. The
+  converter does not publish anything. For a Form Trigger it gives an
+  input schema in its report and publishes nothing either.
+- n8n names an answer by its label; here it has a key made from the
+  label, under `values`. Expressions further on that read the answers by
+  their labels are not rewritten: the report lists the keys.
+- The names of n8n's form parameters (`formFields.values[].fieldLabel`,
+  `fieldType`, `requiredField`, `fieldOptions.values[].option`,
+  `multiselect`, `formTitle`, `formDescription`) are those of n8n's
+  exports as known when this was written. No n8n was run, and a form
+  defined as JSON (`defineForm: json`) is not read.
+- A title or description of a form that was an expression is replaced by
+  the node's name and a fixed sentence.
+- The published form's page was checked in a headless browser by hand,
+  not in CI. Its fields are checked by the browser only: the server does
+  not check a published form's answers against its input schema, as
+  before.
+
 ### Limits of the reader wait on the Studio's own streams (Phase 173)
 - A reader who is connected and never reads is tested in the program's
   own tests, with the body of the response held and a short wait, for

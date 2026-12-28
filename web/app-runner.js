@@ -58,10 +58,16 @@ function schemaFields() {
     if (Array.isArray(schema.fields)) return schema.fields
     if (Array.isArray(schema)) return schema
     if (schema.properties && typeof schema.properties === 'object') {
+      // A JSON Schema: `format` and `enum` say more than `type`, and `required` lists what must be filled.
+      const needed = Array.isArray(schema.required) ? schema.required : null
       return Object.entries(schema.properties).map(([name, spec]) => ({
         name,
         label: spec?.title || name,
-        type: spec?.type || 'string',
+        type: Array.isArray(spec?.enum) ? 'select'
+          : ['date', 'email'].includes(spec?.format) ? spec.format
+          : spec?.type || 'string',
+        ...(Array.isArray(spec?.enum) ? { options: spec.enum } : {}),
+        ...(needed ? { required: needed.includes(name) } : {}),
       }))
     }
   } catch {
@@ -220,9 +226,20 @@ function setupForm() {
   for (const field of schemaFields()) {
     const label = document.createElement('label')
     label.textContent = field.label || field.name
-    const input = field.type === 'boolean' ? document.createElement('input') : document.createElement(field.type === 'number' ? 'input' : 'textarea')
-    if (input.tagName === 'INPUT') input.type = field.type === 'boolean' ? 'checkbox' : field.type === 'number' ? 'number' : 'text'
+    // What the browser has a field of its own for gets it; any other type is a text box.
+    const kinds = new Map([['boolean', 'checkbox'], ['number', 'number'], ['integer', 'number'], ['date', 'date'], ['email', 'email']])
+    const choices = field.type === 'select' && Array.isArray(field.options) ? field.options : null
+    const input = document.createElement(choices ? 'select' : kinds.has(field.type) ? 'input' : 'textarea')
+    if (input.tagName === 'INPUT') input.type = kinds.get(field.type)
+    if (field.type === 'number') input.step = 'any'
     if (input.tagName === 'TEXTAREA') input.rows = 3
+    if (choices && field.required === false) input.append(document.createElement('option'))
+    for (const choice of choices ?? []) {
+      const option = document.createElement('option')
+      option.value = String(choice)
+      option.textContent = String(choice)
+      input.append(option)
+    }
     input.name = field.name
     input.required = field.required !== false && field.type !== 'boolean'
     label.append(input)
@@ -238,7 +255,10 @@ function setupForm() {
     const payload = {}
     for (const field of schemaFields()) {
       const input = form.elements[field.name]
-      payload[field.name] = field.type === 'boolean' ? Boolean(input.checked) : field.type === 'number' ? Number(input.value) : input.value
+      // A number left empty is no number, not zero.
+      payload[field.name] = field.type === 'boolean' ? Boolean(input.checked)
+        : field.type === 'number' || field.type === 'integer' ? (input.value === '' ? null : Number(input.value))
+        : input.value
     }
     if (payload.prompt && !payload.input) payload.input = payload.prompt
     try {
