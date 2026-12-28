@@ -323,4 +323,5 @@ jobs:
           python3 tests/studio_phase127_harness_children_smoke.py --browser
           python3 tests/studio_phase137_child_send_smoke.py --browser
           python3 tests/studio_phase94_multi_selection_smoke.py
+          python3 tests/studio_phase142_delete_selection_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py

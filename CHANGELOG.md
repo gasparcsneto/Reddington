@@ -194,7 +194,9 @@ Each phase landed as one pull request with its own smoke test in
 
 ### A published request that is safe to send again (Phase 163)
 - `POST /api/run/{slug}` reads an `Idempotency-Key` header (1 to 255 visible ASCII characters). The same key with the same input answers with the run the first request started, with the header `Idempotent-Replayed: true`, and starts nothing; with another input it is refused (409). Two requests at once with one key are one run. Without the header nothing changes: each request is a run.
-- The caller's key is not stored: the run keeps a hash of the publication's slug and the key, so keys of a publication are apart from the run API's keys and from other publications'.
+- The caller's key is not stored. The run keeps a hash, of a shape no other key can have (`p:` and hex; every other key is an id, which holds no colon), and in a new column `runs.idempotency_domain` the publication that admitted it. A key is answered only with a run that publication admitted under it: the run API cannot name a published request's run, a published request cannot name a run of the run API, and a row that holds the same text without being the publication's is refused (409), never reused.
+- A key belongs to the publication (the same one through a new slug, or switched off and on) and to the sign-in it asks for: after the endpoint asks for another sign-in, or none, a key used before names nothing there.
+- The column is added when the database is opened; the version number does not change. Rows written before have no domain: they are the run API's.
 - A request sent again is the run it was, on the revision it ran, also after a publication held to its tests has moved to a newer revision.
 - `POST /api/runs` takes its existing `idempotency_key` as an `Idempotency-Key` header too; if both are sent they must be equal (400 otherwise).
 - The OpenAPI document names the header on both operations, and the Studio's copyable `curl` for a publication sends one.
@@ -806,3 +808,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 140: bound the local reads and writes of native SSH compute transfers and refuse observed non-regular, multiply linked or special-mode local files. No schema/database change.
 
 - Phase 141: remove credential-shaped JSON keys and their values from shared redaction paths; preserve clean keys and redact native agent tool results before clipping. No schema/database change.
+
+- Phase 142: confirmed, undoable deletion of selected ordinary linear chains in the existing canvas, with port-preserving reconnection. No schema/database change.

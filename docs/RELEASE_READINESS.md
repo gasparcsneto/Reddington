@@ -401,7 +401,18 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - A request sent again does not go through the release gate or the queue's
   capacity check again, and is counted as an invocation.
 - Two requests at once were tried with two connections on one machine, not
-  under load.
+  under load; twelve at once, half of them through the run API with the
+  same text, with one connection each to one file.
+- The key's space follows the *name* of the variable the publication's
+  sign-in reads. Changing the token in that variable does not change it: a
+  key used with the old token is still answered to whoever has the new one.
+- A client that sends a request again across a change of the
+  publication's sign-in starts a second run.
+- The two other internal uses of a run's key are as they were, ids in the
+  run API's space: a checkpoint continuation (`resume-<checkpoint>`, which
+  refuses a key held by a run that is not its own) and an MCP tool call's
+  run reference (looked up together with where the run came from). An
+  operator who may start runs can still pick those texts as keys.
 
 ### Limits of the monthly limit that stops model calls (Phase 162)
 - It holds workflow steps only. The direct chat, the Arena, the side chat,
@@ -1214,3 +1225,5 @@ Phase 139: native text writes refuse observed non-regular, hard-linked and speci
 Phase 140: native SSH compute transfers bound the actual local read and received bytes and refuse observed non-regular, multiply linked or special-mode local files before replacing them. Loopback SSH and a scripted model only; no real GPU or paid provider. Concurrent filesystem replacement and remote filesystem isolation remain outside this guarantee.
 
 Phase 141: shared output redactors remove credential-shaped object keys rather than leaking the key name. The marker avoids ordinary-key collisions. HTTP header redaction and native agent transcript clipping use the same protection; raw historical data and other stores are not retroactively purged.
+
+Phase 142: explicit confirmed removal of selected ordinary linear chains in the canvas, with undo and port-preserving reconnection. Structural nodes and unsafe branch removals are refused; expression references are not rewritten. Browser tests exercise actual selection, confirmation, undo and save; the resulting graph is executed directly and in linked chat.

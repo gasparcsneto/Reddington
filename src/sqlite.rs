@@ -377,6 +377,7 @@ impl SqliteStore {
         crate::run_token_relay::migrate(&tx)?;
         crate::run_limits::migrate(&tx)?;
         crate::release_gate::migrate(&tx)?;
+        crate::published_apps::migrate_idempotency(&tx)?;
         crate::sandbox::migrate(&tx)?;
         crate::compute::migrate(&tx)?;
         crate::compute_rental::migrate(&tx)?;
@@ -767,24 +768,36 @@ impl SqliteStore {
         now: i64,
         replay_of: Option<i64>,
         fixture: Option<&str>,
+        domain: Option<&str>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
-        if request
-            .idempotency_key
-            .as_deref()
-            .is_some_and(|key| !valid_id(key))
-        {
+        // A key is an id, except a publication's, which has a shape no id
+        // has: the two kinds of key are never the same text.
+        let shaped = match (request.idempotency_key.as_deref(), domain) {
+            (None, None) => true,
+            (None, Some(_)) => false,
+            (Some(key), None) => valid_id(key),
+            (Some(key), Some(_)) => crate::published_apps::is_published_key(key),
+        };
+        if !shaped {
             return Err(Error::Invalid("invalid idempotency key".into()));
         }
         let input = encode(&request.input)?;
         let tx = self.write()?;
         if let Some(key) = &request.idempotency_key {
             let prior = tx.query_row(
-                "SELECT id,revision,input FROM runs WHERE workflow_id=?1 AND idempotency_key=?2",
+                "SELECT id,revision,input,idempotency_domain FROM runs WHERE workflow_id=?1 AND idempotency_key=?2",
                 params![request.workflow_id,key],
-                |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)),
+                |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?)),
             ).optional()?;
-            if let Some((run_id, revision, previous_input)) = prior {
+            if let Some((run_id, revision, previous_input, held)) = prior {
+                // A run is the answer to a key only for the way of starting
+                // runs that admitted it under that key.
+                if held.as_deref() != domain {
+                    return Err(Error::Conflict(
+                        "idempotency key is held by a run started another way".into(),
+                    ));
+                }
                 // Whether this is the same request can no longer be told.
                 crate::run_expiry::require_content(
                     &tx,
@@ -824,6 +837,12 @@ impl SqliteStore {
             return Err(Error::Capacity);
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
+        if let Some(domain) = domain {
+            tx.execute(
+                "UPDATE runs SET idempotency_domain=?2 WHERE id=?1",
+                params![run_id, domain],
+            )?;
+        }
         tx.commit()?;
         self.refresh_delegation_traces(run_id, now)?;
         Ok(Admission {
@@ -834,7 +853,7 @@ impl SqliteStore {
     }
 
     pub fn submit_mcp(&mut self, request: StartRun, fixture: &str, now: i64) -> Result<Admission> {
-        self.submit_run(request, now, None, Some(fixture))
+        self.submit_run(request, now, None, Some(fixture), None)
     }
 
     pub fn replay_mcp(&mut self, id: i64, fixture: &str, now: i64) -> Result<Admission> {
@@ -868,7 +887,20 @@ impl SqliteStore {
             now,
             Some(id),
             fixture,
+            None,
         )
+    }
+
+    /// Admits a run whose idempotency key belongs to `domain` and to no
+    /// other way of starting runs: the key is answered only with a run this
+    /// domain admitted under it.
+    pub(crate) fn submit_in_domain(
+        &mut self,
+        request: StartRun,
+        domain: &str,
+        now: i64,
+    ) -> Result<Admission> {
+        self.submit_run(request, now, None, None, Some(domain))
     }
 }
 
@@ -882,7 +914,7 @@ pub(crate) fn check_admission(selected: &Revision, fixture: Option<&str>) -> Res
 
 impl ExecutionQueue for SqliteStore {
     fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission> {
-        self.submit_run(request, now, None, None)
+        self.submit_run(request, now, None, None, None)
     }
 
     fn replay(&mut self, id: i64, now: i64) -> Result<Admission> {
