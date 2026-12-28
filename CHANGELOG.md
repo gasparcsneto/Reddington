@@ -770,3 +770,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 146: allow single-quoted and restricted literal/folded SKILL.md description scalars while preserving preview, disabled import and tool isolation. No schema/database change.
 
 - Phase 147: scope all runtime cache key/value templates to the executing run instead of the editor preview's historical fallback. No schema/database change.
+
+- Phase 148: restrict HTTP and web extraction templates to their executing run; settle extraction using the request actually prepared. No schema/database change.
