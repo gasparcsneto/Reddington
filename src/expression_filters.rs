@@ -755,12 +755,13 @@ mod tests {
     #[test]
     fn every_argument_and_intermediate_result_is_checked_for_secret_shapes() {
         let secret = format!("{}{}", "sk-", "example".repeat(4));
+        assert!(run(Value::Null, &format!("default: '{secret}' | slice: 3")).is_none());
         assert!(
-            run(Value::Null, &format!("default: '{secret}' | slice: 3")).is_none()
-        );
-        assert!(
-            run(json!("prefix"), "replace: 'prefix', 'sk-' | replace: '-', '-example' | slice: 3")
-                .is_none()
+            run(
+                json!("prefix"),
+                "replace: 'prefix', 'sk-' | replace: '-', '-example' | slice: 3"
+            )
+            .is_none()
         );
         let key = serde_json::Map::from_iter([(secret, json!("value"))]);
         assert!(run(Value::Object(key), "keys | first | slice: 3").is_none());
