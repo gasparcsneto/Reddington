@@ -59,9 +59,7 @@ pub async fn prepare(
                 None => Vec::new(),
             },
         };
-        let workspace_id = store
-            .workflow_workspace_id(&workflow_id)
-            .unwrap_or_else(|_| reddington::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = store.workspace_for_workflow(&workflow_id)?;
         let memories = if allowed.iter().any(|tool| tool.starts_with("memory_")) {
             store.agent_memory_context(&workspace_id, &lookup)?
         } else {

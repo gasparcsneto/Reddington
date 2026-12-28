@@ -2537,11 +2537,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                     let dispatched = reddington::workflow_notify::dispatch_live(&prepared).await;
                     let finished = db(store.clone(), move |s| {
                         let view = s.run(claim.run_id)?;
-                        let workspace_id = s
-                            .workflow_workspace_id(&view.workflow_id)
-                            .unwrap_or_else(|_| {
-                                reddington::studio_workspaces::DEFAULT_WORKSPACE.to_owned()
-                            });
+                        let workspace_id = s.workspace_for_workflow(&view.workflow_id)?;
                         match dispatched {
                             Ok(code) if (200..300).contains(&code) => {
                                 let output = s.settle_notify(

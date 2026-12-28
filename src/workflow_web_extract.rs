@@ -619,9 +619,7 @@ impl SqliteStore {
         let dry_run =
             crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
         let prepared = self.prepare_web_extract(&view.workflow_id, &claim.node, &claim.input)?;
-        let workspace_id = self
-            .workflow_workspace_id(&view.workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         match apply_extract(
             self,
             &prepared,

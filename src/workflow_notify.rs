@@ -914,9 +914,7 @@ impl SqliteStore {
         match self.prepare_notify_claim(claim) {
             Ok(prepared) if !prepared.live => {
                 let view = ExecutionQueue::run(self, claim.run_id)?;
-                let workspace_id = self
-                    .workflow_workspace_id(&view.workflow_id)
-                    .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+                let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
                 match self.settle_notify(
                     &workspace_id,
                     claim.run_id,
@@ -1005,9 +1003,7 @@ impl SqliteStore {
     ) -> Result<()> {
         if let Some(prepared) = prepared {
             let view = ExecutionQueue::run(self, claim.run_id)?;
-            let workspace_id = self
-                .workflow_workspace_id(&view.workflow_id)
-                .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+            let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
             let _ = self.insert_notification(NotificationDraft {
                 workspace_id: &workspace_id,
                 run_id: claim.run_id,

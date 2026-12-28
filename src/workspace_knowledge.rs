@@ -777,9 +777,7 @@ impl SqliteStore {
             [run_id],
             |row| row.get(0),
         )?;
-        Ok(self
-            .workflow_workspace_id(&workflow_id)
-            .unwrap_or_else(|_| DEFAULT_WORKSPACE.to_owned()))
+        self.workspace_for_workflow(&workflow_id)
     }
 }
 

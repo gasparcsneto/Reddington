@@ -245,9 +245,7 @@ impl SqliteStore {
             })?;
         let vars = self.vars_for_workflow(&view.workflow_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
-        let workspace_id = self
-            .workflow_workspace_id(&view.workflow_id)
-            .unwrap_or_else(|_| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
+        let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         let outcome = match binding.operation {
             KnowledgeOp::Search => {
                 let query = interpolate_knowledge(

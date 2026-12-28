@@ -160,6 +160,15 @@ Each phase landed as one pull request with its own smoke test in
 - **Behaviour change:** a stream used to give up 20 seconds after the request; it now gives up after 20 seconds without text, so a long answer is no longer cut off. The answer without `stream` is unchanged.
 - Works with a separate worker process too. No schema or SQLite change.
 
+### A workflow's steps read its own workspace, or none (Phase 159)
+- Variables, credential profiles, files, data tables, the cache, knowledge, notifications, agent memory, the dead-letter queue and the audit trail belong to a workspace, and a step finds its workspace through its workflow. Where that lookup failed, the `default` workspace stood in: eighteen places said `unwrap_or_else(|_| DEFAULT_WORKSPACE…)`. None does now.
+- One lookup decides, `workspace_for_workflow`. A workflow that was never saved (no row, no revision: a draft previewed in the editor) is in the default workspace, as before. A workflow that has revisions is in the workspace its row names, and when that row cannot be read the error is returned.
+- Shown before it was changed: with a workflow in another workspace and its row removed from outside while its run waited, the next step filled `{{vars.…}}` from the default workspace's variable. Now the step is not run: it is retried as a step that could not be settled and the run ends in the dead-letter queue (`lease_attempt_limit`), with nothing of the default workspace in it.
+- A model step used to read the files its input names from every workspace when its run's workspace could not be read ("no workspace" meant "any"). It now reads none.
+- The expression preview of a draft uses the variables of the workspace it is previewed in; it used those of the default workspace whichever workspace was asked for. A saved workflow is previewed with its own workspace's variables.
+- Three callers that turned a failed variable lookup into "no variables" (an MCP tool step, the cache and data-table previews) now return the error.
+- Nothing in the product removes a workflow's row, so no workflow that worked before behaves differently. No schema or SQLite change, no new dependency.
+
 ### Email from a notify node (Phase 158)
 - A notify node has a sixth channel, `email`: one plain-text message through an SMTP server. The title is the subject and the message is the text; `email_from` is the sender and `email_to` up to ten addresses separated by commas, which may hold `{{...}}`.
 - The server and the account come from one environment variable, named in `smtp_url_env`, that holds `smtps://user:password@host` (TLS from the first byte, port 465) or `smtp://user:password@host` (STARTTLS, port 587). Only the variable's name is stored. The value is read by the helper process that sends the message; it is not in a run, a notification, an answer or the database.
@@ -206,7 +215,7 @@ What review of the two changes above asked for, before the second was merged.
 - **Only so many bodies with files in memory.** `REDDINGTON_WEBHOOK_FILES_AT_ONCE` (1 to 64, default 4) calls are read at once; one more is answered `429 busy` with `Retry-After: 1`, unread. Only a caller who would be let in takes room.
 - `GET /api/system/health` shows `protection.held_files`: files waiting for a run, and calls with files in memory.
 - The table is made where it is missing and SQLite `user_version` stays 72. No workflow schema change, no new dependency.
-- Not changed: a step whose lease is lost is run again by the queue, as every step is, so its request is sent again; the file of the lost attempt is not kept. Other nodes (variables, credential profiles, cache, data tables, knowledge, media, notify, web extract) still read the `default` workspace when the workflow's cannot be read; that is its own change.
+- Not changed: a step whose lease is lost is run again by the queue, as every step is, so its request is sent again; the file of the lost attempt is not kept. Other nodes (variables, credential profiles, cache, data tables, knowledge, media, notify, web extract) still read the `default` workspace when the workflow's cannot be read; that is its own change (Phase 159, above).
 
 ### A response kept as a file (Phase 155)
 - The HTTP node can keep what it downloads. With `response_file` the response is not read into the step's output (32 KiB of text): it becomes a file of the File Vault, in the workflow's own workspace, and the step hands on `file_id` and `file` (`filename`, `mime_type`, `size_bytes`, `sha256`, `kind`). Up to 10 MiB, the size of a File Vault file.

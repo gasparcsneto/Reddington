@@ -825,6 +825,14 @@ A client of `POST /v1/chat/completions` that sends `stream: true` reads the answ
 
 The object returned without `stream` is unchanged. Compared with n8n: n8n streams an AI Agent's answer from a Webhook or Chat Trigger whose response mode is streaming; here the stream is in the OpenAI chat-completions format, from any published workflow of the shape above.
 
+## Phase 159: a workflow's steps read its own workspace, or none
+
+Nothing to set. A step reads variables, credential profiles, files, tables, the cache and knowledge of the workspace its workflow is saved in.
+
+- **A draft** that was never saved is previewed with the workspace the editor is showing; if none is named, the default workspace.
+- **A saved workflow** is previewed and run with its own workspace, whichever workspace the editor is showing.
+- **A workflow whose workspace cannot be read** (a damaged database) is not run with the default workspace in its place: its step is not settled, and the run ends in the dead-letter queue. The server's log says `worker could not settle a … step`.
+
 ## Phase 158: email from a notify node
 
 No workflow schema change. The channel is in `src/workflow_notify.rs`, the envelope in `src/notify_email.rs`, and the message is handed over by `integrations/smtp_send.py`.
