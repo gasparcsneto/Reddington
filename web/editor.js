@@ -4422,6 +4422,7 @@ const CANNOT_DEACTIVATE = ['manual', 'trigger', 'condition', 'switch', 'join', '
 // A copy needs one node before it: a root has none, a join has several.
 const CANNOT_COPY = ['manual', 'trigger', 'join', 'mcp_pure']
 const NODE_CLIPBOARD = 'reddington.node-clipboard'
+const MAX_NODE_COPY_BYTES = 128 * 1024
 const GROUP_COPY_KINDS = new Set(['set', 'wait'])
 const MAX_GROUP_COPY = 16
 const MAX_GROUP_COPY_BYTES = 128 * 1024
@@ -4458,12 +4459,42 @@ function freeNodeId(wanted) {
 
 // What of a node is carried to its copy: everything but where it sits and
 // what ties it to edges the copy does not have.
+// Match the narrow long-provider-key shape of the new revision gate in
+// Phase 167-R, including object keys. Do not inspect or keep observed pins.
+function hasClipboardProviderKey(value) {
+  const pending = [value]
+  while (pending.length) {
+    const item = pending.pop()
+    if (typeof item === 'string') {
+      for (const match of item.matchAll(/(^|[^A-Za-z0-9])sk-([A-Za-z0-9_-]+)/g)) {
+        let count = 0
+        for (const char of match[2]) {
+          if (/[A-Za-z0-9]/.test(char) && ++count >= 20) return true
+        }
+      }
+    } else if (Array.isArray(item)) {
+      for (const entry of item) pending.push(entry)
+    } else if (item && typeof item === 'object') {
+      for (const [key, entry] of Object.entries(item)) pending.push(key, entry)
+    }
+  }
+  return false
+}
+
 function copyOfNode(node) {
   const copy = structuredClone(node)
   delete copy.id
   delete copy.position
+  delete copy.pinned_output
+  delete copy.pin_enabled
   // Routing failures to an error output needs that output connected.
   if (copy.on_error === 'route_error') delete copy.on_error
+  if (new TextEncoder().encode(JSON.stringify(copy)).length > MAX_NODE_COPY_BYTES) {
+    throw new Error('The copied node exceeds the clipboard limit of 128 KiB.')
+  }
+  if (hasClipboardProviderKey(copy)) {
+    throw new Error('Node configuration contains a credential-shaped provider key. Use an approved credential binding.')
+  }
   return copy
 }
 
@@ -4506,9 +4537,21 @@ function pasteNode() {
   singleNodeAction()
   if (groupClipboard) return pasteLinearSelection()
   let held = null
-  try { held = JSON.parse(localStorage.getItem(NODE_CLIPBOARD) ?? 'null') } catch { held = null }
-  if (!held?.node?.kind) throw new Error('Nothing to paste: copy a node first.')
+  const raw = localStorage.getItem(NODE_CLIPBOARD)
+  try { held = JSON.parse(raw ?? 'null') } catch { localStorage.removeItem(NODE_CLIPBOARD) }
+  if (!held?.node?.kind) {
+    if (raw !== null) localStorage.removeItem(NODE_CLIPBOARD)
+    throw new Error('Nothing to paste: copy a node first.')
+  }
   if (state.doc.schema_version === 2) throw new Error('This workflow cannot take another node.')
+  // Old clipboard entries might contain pins or literal keys. Normalize the
+  // accessed entry before any graph mutation; an unsafe entry is discarded.
+  try { held.node = copyOfNode(held.node) } catch (error) {
+    localStorage.removeItem(NODE_CLIPBOARD)
+    throw error
+  }
+  const cleaned = JSON.stringify({ schema_version: held.schema_version, node: held.node })
+  if (raw !== cleaned) localStorage.setItem(NODE_CLIPBOARD, cleaned)
   // What the node uses may be newer than this workflow's schema.
   if (Number.isInteger(held.schema_version)) bumpSchema(held.schema_version)
   addNode(held.node)
@@ -4553,9 +4596,6 @@ function captureLinearSelection() {
   }
   const clips = order.map(node => {
     const config = copyOfNode(node)
-    // Pins are observed data, not static node configuration.
-    delete config.pinned_output
-    delete config.pin_enabled
     return { id: node.id, config, position: { ...point(node) } }
   })
   const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
