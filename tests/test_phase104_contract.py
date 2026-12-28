@@ -55,7 +55,8 @@ class Phase104ContractTests(unittest.TestCase):
 
     def test_the_worker_pages_only_a_node_that_asks_for_it(self):
         main = read("src/main.rs")
-        branch = main[main.index("s.prepare_http(&view.workflow_id, &node, &input)"):main.index('eprintln!("worker could not settle an HTTP step");')]
+        branch = main[main.index("s.prepare_http_for_run(run_id, &node, &input)"):main.index('eprintln!("worker could not settle an HTTP step");')]
+        self.assertIn("s.prepare_http_for_run(run_id, &node, &input)?;", branch)
         self.assertIn(".and_then(|http| http.pagination.clone());", branch)
         self.assertIn("(Ok((request, _)), Some(pagination)) => {", branch)
         self.assertIn("reddington::http_pagination::items_budget(&claim.input)", branch)
