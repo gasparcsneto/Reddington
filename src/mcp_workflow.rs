@@ -21,7 +21,7 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
-const FIXTURE: &str = "350811c5637e3e11fe34efc431e75e77c53c7dbea47f0125ebea3c5934a00b2b";
+pub(crate) const FIXTURE: &str = "350811c5637e3e11fe34efc431e75e77c53c7dbea47f0125ebea3c5934a00b2b";
 const FILES: &[(&str, &[u8])] = &[
     (
         "integrations/__init__.py",
@@ -159,6 +159,17 @@ impl Supervisor {
             issuer: random_nonce()?,
             quota: Arc::new(Semaphore::new(1)),
         })))
+    }
+
+    /// Supervision switched on for a test, without the sandbox probe: what
+    /// the routes see when `load` found a sandbox. It dispatches nothing.
+    #[cfg(all(test, unix))]
+    pub(crate) fn on_for_tests() -> Config {
+        Some(Arc::new(Self {
+            bundle: Bundle::prepare().unwrap(),
+            issuer: [31; 32],
+            quota: Arc::new(Semaphore::new(1)),
+        }))
     }
 }
 

@@ -248,6 +248,12 @@ def every_operation(api, base, peer_url):
     assert replayed["run_id"] != admitted["run_id"]
     assert finished(api, base, replayed["run_id"])["replay_of"] == admitted["run_id"]
     api.call(base, "replayRun", path={"id": 987654}, expect=404)
+    # Several at once: each on its own, and one that is not there does not stop the other.
+    _, many = api.call(base, "replayRuns", body={"run_ids": [admitted["run_id"], 987654]}, expect=200)
+    assert [item["run_id"] for item in many["replayed"]] == [admitted["run_id"]], many
+    assert [(item["run_id"], item["error"]) for item in many["refused"]] == [(987654, "not_found")], many
+    assert finished(api, base, many["replayed"][0]["new_run_id"])["replay_of"] == admitted["run_id"]
+    api.call(base, "replayRuns", body={"run_ids": []}, expect=400)
     # Cancel stops a run that is going, and refuses one that is over.
     _, slow = api.call(base, "startRun", body={"workflow_id": "p152-desk", "input": {"prompt": "Say it slowly."}}, expect=202)
     _, stopped = api.call(base, "cancelRun", path={"id": slow["run_id"]}, expect=200)
@@ -405,6 +411,7 @@ def with_sign_in(api, binary, tmp, peer_url):
             _, admitted = api.call(base, "startRun", token=builder, body={"workflow_id": "p152-desk", "input": {"prompt": "x"}}, expect=202)
             api.call(base, "getRun", path={"id": admitted["run_id"]}, token=reader, expect=200)
             api.call(base, "cancelRun", path={"id": admitted["run_id"]}, token=reader, expect=403)
+            api.call(base, "replayRuns", token=reader, body={"run_ids": [admitted["run_id"]]}, expect=403)
             api.call(base, "resumeWait", path={"id": admitted["run_id"], "node_id": "ask"}, token=reader, body={}, expect=403)
             api.call(base, "cancelRun", path={"id": admitted["run_id"]}, token=builder, expect=200)
             # Publishing is the owner's: it opens the workflow to callers outside the Studio.

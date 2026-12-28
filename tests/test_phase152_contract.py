@@ -50,7 +50,7 @@ class Phase152ContractTests(unittest.TestCase):
             if operation["security"] == [{"studio": []}]:
                 # With sign-in on, a call without a token is refused before the route.
                 self.assertIn("401", operation["responses"], where)
-        self.assertEqual(len(names), 25)
+        self.assertEqual(len(names), 26)
 
     def test_a_published_endpoint_never_asks_for_the_studios_key(self):
         for method, path, operation in self.operations():

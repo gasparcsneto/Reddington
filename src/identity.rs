@@ -1301,6 +1301,63 @@ pub async fn authorize(State(config): State<Config>, mut request: Request, next:
     }
 }
 
+/// For the tests of other modules: members of a sign-in set up in memory,
+/// signed in as the server signs them in.
+#[cfg(test)]
+pub(crate) mod test_members {
+    use super::*;
+
+    pub(crate) const OWNER: &str = "owner";
+    pub(crate) const EDITOR: &str = "editor";
+
+    fn secret(id: &str) -> String {
+        format!("{:x}", Sha256::digest(id.as_bytes()))
+    }
+
+    fn account(id: &str, role: Role) -> AccountConfig {
+        AccountConfig {
+            id: id.into(),
+            role,
+            profile: None,
+            token_sha256: format!("{:x}", Sha256::digest(secret(id).as_bytes())),
+            memory_affiliation: None,
+            api_key: None,
+        }
+    }
+
+    /// A sign-in with one owner and one editor.
+    pub(crate) fn identity() -> Arc<Identity> {
+        Arc::new(
+            Identity::from_accounts(vec![
+                account(OWNER, Role::Operator),
+                account(EDITOR, Role::Editor),
+            ])
+            .unwrap(),
+        )
+    }
+
+    /// `id` signed in: the access a request of theirs carries.
+    pub(crate) fn signed_in(identity: &Identity, id: &str) -> Access {
+        let (session, _, _) = identity.sign_in(id, &secret(id)).unwrap();
+        Access(identity.session(token_digest(&session).unwrap()))
+    }
+
+    /// Ends the session behind `access`, as signing out does.
+    pub(crate) fn sign_out(access: &Access) {
+        access
+            .0
+            .as_ref()
+            .unwrap()
+            .revoked
+            .store(true, Ordering::Release);
+    }
+
+    /// A request that carries no session at all.
+    pub(crate) fn nobody() -> Access {
+        Access(None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

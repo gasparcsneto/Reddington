@@ -848,6 +848,55 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 176: several runs are replayed by one call
+
+`src/runs_replay_api.rs`, `replayFailed` in `web/trigger-runtime.js`. No workflow schema change and no SQLite change.
+
+`POST /api/runs/{id}/replay` starts a new run with the input and the revision of an earlier one. One call does that for several:
+
+```
+POST /api/runs/replay
+Content-Type: application/json
+
+{"run_ids": [12, 15, 19, 400]}
+```
+
+```json
+{
+  "replayed": [
+    {"run_id": 12, "new_run_id": 31, "revision": 3},
+    {"run_id": 19, "new_run_id": 32, "revision": 3}
+  ],
+  "refused": [
+    {"run_id": 15, "error": "conflict", "message": "finish or cancel the source run before replay"},
+    {"run_id": 400, "error": "not_found", "message": "Resource not found"}
+  ]
+}
+```
+
+Each run is replayed on its own, in the order asked, and each list is in that order. A run in `refused` has the `error` and `message` that its own replay would have answered with:
+
+| The run | `error` |
+| --- | --- |
+| no run with that number | `not_found` |
+| still queued, running or waiting on a person; past its keep time; continued from a checkpoint | `conflict` |
+| the queue has no room left | `capacity` |
+
+| The call | Answer |
+| --- | --- |
+| 1 to 50 run numbers, each once | 200, the two lists (both may be empty of one kind) |
+| no run, more than 50, a run twice, not run numbers, another field, not JSON | 400, nothing is replayed |
+| a body over 16 KiB | 413 |
+| members are set up and the caller is not signed in / is a viewer | 401 / 403 |
+
+With MCP supervision on, the call takes the operator's sign-in, as the replay of one run does. Anyone else is refused whole with 403: no run is admitted, and the plain replay is not taken in its place.
+
+**The call is not idempotent.** Nothing remembers it: sent again, it replays the runs again, and each replay repeats what its steps do outside. After an answer that did not arrive, read the run history (`GET /api/runs/history`) to see which runs started before sending anything again.
+
+The button sends one call at a time (it reads **Replaying…** and is off while one is on its way) and the page never repeats the call by itself. When no clear answer comes back, it reads the list again and says that some of the runs may have been replayed, instead of reporting a failure as if nothing had happened.
+
+In the Studio, **Triggers & Run History** has **Replay failed runs shown (n)** beside **Compare Runs**. It counts the failed runs in the list (state `dead_letter`; a run a person cancelled is not one), asks once, replays the oldest 50 of them and reloads the list. The message says how many were replayed and, for each that was not, why. Narrow the list first (status, workflow, start time) to choose which runs it takes.
+
 ## Phase 175: a wait is ended before its time by a call
 
 `resume_wait` in `src/workflow_wait.rs`, the route in `src/workflow_wait_api.rs`, `renderWaits` in `web/editor.js`, `wait` in `src/n8n_convert.rs`. No workflow schema change and no SQLite change.
