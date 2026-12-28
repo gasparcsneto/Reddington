@@ -270,15 +270,7 @@ impl SqliteStore {
     }
 
     pub fn skill_version(&self, skill_id: &str, version: i64) -> Result<SkillVersion> {
-        self.connection
-            .query_row(
-                "SELECT skill_id,version,author,note,created_ms,snapshot FROM studio_skill_versions
-                 WHERE skill_id=?1 AND version=?2",
-                params![skill_id, version],
-                read_version,
-            )
-            .optional()?
-            .ok_or(Error::NotFound)
+        skill_version_on(&self.connection, skill_id, version)
     }
 
     pub fn list_skill_versions(&self, skill_id: &str) -> Result<Vec<SkillVersion>> {
@@ -301,14 +293,14 @@ impl SqliteStore {
         author: &str,
         now: i64,
     ) -> Result<(StudioSkill, SkillVersion)> {
-        let target = self.skill_version(skill_id, version)?;
+        let tx = self.write()?;
+        let target = skill_version_on(&tx, skill_id, version)?;
         let snapshot: StudioSkill = serde_json::from_value(target.snapshot)
             .map_err(|_| Error::Storage("stored skill snapshot is invalid".into()))?;
-        // A rollback restores what the skill says, not whether it is on:
-        // an agent could otherwise switch a skill a person turned off back
-        // on by rolling it back to a version from when it was on.
-        let enabled = self.studio_skill(skill_id)?.enabled;
-        let skill = self.update_studio_skill(
+        // The target, content update and recorded version share one write.
+        // Activation is preserved in SQL, never restored from a snapshot.
+        let skill = crate::skill_registry::update_skill_on(
+            &tx,
             skill_id,
             SkillUpdate {
                 name: snapshot.name,
@@ -317,12 +309,15 @@ impl SqliteStore {
                 tags: snapshot.tags,
                 preferred_model_class: snapshot.preferred_model_class,
                 allowed_tool_ids: snapshot.allowed_tool_ids,
-                enabled,
+                enabled: false,
             },
+            true,
             now,
         )?;
         let note = format!("rollback to v{version}");
-        let recorded = self.snapshot_skill_version(skill_id, author, Some(&note), now)?;
+        let recorded_version = insert_skill_version(&tx, &skill, author, Some(&note), now)?;
+        let recorded = skill_version_on(&tx, skill_id, recorded_version)?;
+        tx.commit()?;
         Ok((skill, recorded))
     }
 
@@ -411,6 +406,22 @@ impl SqliteStore {
         let version = self.snapshot_skill_version(&id, author, text("note").as_deref(), now)?;
         Ok(json!({ "id": skill.id, "name": skill.name, "version": version.version }))
     }
+}
+
+fn skill_version_on(
+    connection: &rusqlite::Connection,
+    skill_id: &str,
+    version: i64,
+) -> Result<SkillVersion> {
+    connection
+        .query_row(
+            "SELECT skill_id,version,author,note,created_ms,snapshot FROM studio_skill_versions
+             WHERE skill_id=?1 AND version=?2",
+            params![skill_id, version],
+            read_version,
+        )
+        .optional()?
+        .ok_or(Error::NotFound)
 }
 
 fn read_version(row: &rusqlite::Row<'_>) -> rusqlite::Result<SkillVersion> {
