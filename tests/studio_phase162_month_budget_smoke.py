@@ -213,7 +213,7 @@ def main():
                 events = call(base, "/api/audit?entity_type=budget&limit=1")["events"]
                 check(events[0]["metadata_json"]["enforce"] is True and events[0]["metadata_json"]["monthly_limit_usd"] == 1, events)
             version, = ledger(database, "PRAGMA user_version")[0]
-            check(version == 72, version)
+            check(version == 73, version)
     finally:
         mock.shutdown()
     print(json.dumps({"studio_phase162_month_budget": "passed", "checks": CHECKS}))
