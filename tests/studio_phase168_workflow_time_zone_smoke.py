@@ -10,13 +10,15 @@ import datetime
 import json
 import os
 import sys
+import threading
 import time
 import zoneinfo
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from server_harness import launch, test_binary
-from studio_phase60_stop_and_respond_smoke import call, chain, run_to_end, step, transform
+from studio_phase60_stop_and_respond_smoke import call, chain, run_to_end, step, transform, wait_run
 from studio_phase76_webhook_options_smoke import post
 
 CHECKS = 0
@@ -228,13 +230,163 @@ def clocks(base):
     check(out["script"]["result"] == {"count": 1, "zone": "none", "region": "south"}, out["script"])
     check(out["var"]["var"] == "[] [south]", out["var"])
 
-    # A step reads the zone of the newest revision, as it reads the workspace's variables.
+    # A run started after a save is on the revision saved, and reads its clock.
     save(base, flow("p168-clock-there", CLOCK, zone="+05:30"), revision=1)
     out, stamp = read(run_to_end(base, "p168-clock-there", {"at": AT}))
     check(stamp[0].endswith("+05:30") and out["shown"]["shown"] == "2027-01-04 07:00", (stamp, out["shown"]))
     save(base, flow("p168-clock-there", CLOCK), revision=2)
     out, stamp = read(run_to_end(base, "p168-clock-there", {"at": AT}))
     check(stamp[0].endswith("Z") and out["shown"]["shown"] == "2027-01-04 01:30", (stamp, out["shown"]))
+
+
+class Echo(BaseHTTPRequestHandler):
+    """Keeps what an `http` step sent, so the clock it was written on can be read."""
+    received = []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        Echo.received.append(body)
+        answer = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    def log_message(self, *_):
+        return
+
+
+def pinned(base, echo, apart):
+    """A run keeps the clock of the revision it was started with.
+
+    Revision 1 is saved in one zone and a run is started and left waiting for
+    a person. Revision 2 is saved in another zone. The first run, a run
+    started afterwards and a replay of the first each read the clock of the
+    revision they run.
+    """
+    stamp_text = "{{$now}}|{{$today}}|{{$now | date: \"x\"}}"
+
+    def nodes(tag):
+        return [
+            transform("first", operation="template", output_field="stamp", template=stamp_text),
+            transform("first_shown", operation="date_format", value_path=["at"], output_field="shown", format="yyyy-MM-dd HH:mm"),
+            {"id": "review", "kind": "human_input", "human_input": {
+                "title": "At {{$now}}", "instructions": "Go on?", "require_decision": True, "on_reject": "cancel",
+                "fields": [{"key": "notes", "label": "Notes", "field_type": "text", "required": False}]}},
+            transform("after", operation="template", output_field="stamp", template=stamp_text),
+            transform("after_shown", operation="date_format", value_path=["at"], output_field="shown", format="yyyy-MM-dd HH:mm"),
+            # Filled by workflow id inside the step, not by the step's claim.
+            {"id": "send", "kind": "http", "retry": {"max_retries": 0, "backoff_ms": 10}, "http": {
+                "method": "POST", "url": echo + "/echo", "allow_private_hosts": True, "timeout_ms": 5000,
+                "body_json": {"tag": tag, "now": "{{$now}}", "today": "{{$today}}"}}},
+            {"id": "script", "kind": "code", "code": {"language": "python", "timeout_ms": 2000,
+             "script": "result = {'zone': vars.get('$time_zone', 'none')}"}},
+        ]
+
+    def start(identity):
+        run_id = call(base, "/api/runs", method="POST", status=202,
+                      payload={"workflow_id": identity, "input": {"at": AT}})["run_id"]
+        return run_id, waiting(run_id)
+
+    def waiting(run_id):
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            task = next((item for item in call(base, "/api/human-tasks?status=pending") if item["run_id"] == run_id), None)
+            if task:
+                return task
+            time.sleep(0.05)
+        raise AssertionError(("no task", call(base, f"/api/runs/{run_id}")))
+
+    def go_on(task):
+        call(base, f"/api/human-tasks/{task['id']}/respond", method="POST",
+             payload={"decision": "approve", "values": {}, "comment": None})
+        run = wait_run(base, task["run_id"])
+        check(run["state"] == "succeeded", run)
+        return run
+
+    def stamp(run, node):
+        written, today, instant = step(run, node)["output"]["stamp"].split("|")
+        return written, today, int(instant)
+
+    def sent(tag):
+        found = [body for body in Echo.received if body.get("tag") == tag]
+        check(len(found) >= 1, (tag, Echo.received))
+        return found[-1]
+
+    def reads(run, tag, ends, shown, task):
+        """Every step of the run, before and after the pause, read this clock."""
+        for node in ("first", "after"):
+            check(stamp(run, node)[0].endswith(ends), (node, stamp(run, node)))
+        for node in ("first_shown", "after_shown"):
+            check(step(run, node)["output"]["shown"] == shown, (node, step(run, node)["output"]))
+        check(task["title"].endswith(ends), task["title"])
+        check(sent(tag)["now"].endswith(ends), sent(tag))
+        check(step(run, "script")["output"]["result"] == {"zone": "none"}, step(run, "script")["output"])
+
+    there, there_shown = "-03:00", "2027-01-03 22:30"
+    east, east_shown = "+05:30", "2027-01-04 07:00"
+    utc, utc_shown = "Z", "2027-01-04 01:30"
+    name = "p168-pinned" + ("-apart" if apart else "")
+
+    # Revision 1 on one clock; its run takes its first steps and waits.
+    save(base, flow(name, nodes(name), zone=there))
+    old, old_task = start(name)
+    paused = call(base, f"/api/runs/{old}")
+    check(paused["revision"] == 1 and stamp(paused, "first")[0].endswith(there), paused)
+    # Revision 2 on another clock, before the run's next step.
+    save(base, flow(name, nodes(name), zone=east), revision=1)
+    check(call(base, f"/api/workflows/{name}")["workflow"]["time_zone"] == east)
+    # No run is in hand in the preview: it shows the clock a run started now would read.
+    shown_now = call(base, "/api/expressions/preview", method="POST", payload={"template": "{{$now}}", "workflow_id": name})
+    check(shown_now["rendered"].endswith(east), shown_now)
+    time.sleep(0.02)
+    done = go_on(old_task)
+    check(done["revision"] == 1, done["revision"])
+    reads(done, name, there, there_shown, old_task)
+    # The zone is kept; the moment is not: each step read the time when it ran.
+    check(stamp(done, "after")[2] > stamp(done, "first")[2], (stamp(done, "first"), stamp(done, "after")))
+    check(abs(stamp(done, "after")[2] - time.time() * 1000) < 60_000, stamp(done, "after"))
+
+    # A run started now is on revision 2 and reads its clock.
+    Echo.received.clear()
+    new, new_task = start(name)
+    fresh = go_on(new_task)
+    check(fresh["revision"] == 2, fresh["revision"])
+    reads(fresh, name, east, east_shown, new_task)
+
+    # A replay of the first run runs revision 1 again, on its clock.
+    Echo.received.clear()
+    again = call(base, f"/api/runs/{old}/replay", method="POST", status=202)["run_id"]
+    again_task = waiting(again)
+    replayed = go_on(again_task)
+    check(replayed["revision"] == 1 and replayed["id"] not in (old, new), replayed)
+    reads(replayed, name, there, there_shown, again_task)
+    check(stamp(replayed, "first")[2] > stamp(done, "after")[2], (stamp(done, "after"), stamp(replayed, "first")))
+    # What the first run wrote is as it was written.
+    check(stamp(call(base, f"/api/runs/{old}"), "first") == stamp(done, "first"))
+
+    # A run started before the workflow named a zone stays on UTC,
+    Echo.received.clear()
+    plain = name + "-plain"
+    save(base, flow(plain, nodes(plain)))
+    old, old_task = start(plain)
+    save(base, flow(plain, nodes(plain), zone=east), revision=1)
+    done = go_on(old_task)
+    reads(done, plain, utc, utc_shown, old_task)
+    Echo.received.clear()
+    again_task = waiting(call(base, f"/api/runs/{old}/replay", method="POST", status=202)["run_id"])
+    reads(go_on(again_task), plain, utc, utc_shown, again_task)
+    # and one started with a zone keeps it when a later revision names none.
+    Echo.received.clear()
+    kept = name + "-kept"
+    save(base, flow(kept, nodes(kept), zone=there))
+    old, old_task = start(kept)
+    save(base, flow(kept, nodes(kept)), revision=1)
+    reads(go_on(old_task), kept, there, there_shown, old_task)
+    Echo.received.clear()
+    new, new_task = start(kept)
+    reads(go_on(new_task), kept, utc, utc_shown, new_task)
 
 
 def previews(base):
@@ -287,13 +439,23 @@ def main():
     saved = os.environ.get("REDDINGTON_AUTH_FILE")
     os.environ.pop("REDDINGTON_AUTH_FILE", None)
     try:
+        peer = ThreadingHTTPServer(("127.0.0.1", 0), Echo)
+        threading.Thread(target=peer.serve_forever, daemon=True).start()
+        echo = f"http://127.0.0.1:{peer.server_address[1]}"
         with TemporaryDirectory() as tmp:
             with launch(test_binary(), Path(tmp) / "phase168.sqlite") as base:
                 the_setting(base)
                 schedules(base)
                 clocks(base)
+                pinned(base, echo, apart=False)
                 previews(base)
                 converted(base)
+            # The same with the steps run by a worker in a process of its own.
+            apart = Path(tmp) / "apart.sqlite"
+            with launch(test_binary(), apart, worker_mode="external") as base:
+                with launch(test_binary(), apart, command=("worker",), worker_mode="external"):
+                    pinned(base, echo, apart=True)
+        peer.shutdown()
     finally:
         if saved is not None:
             os.environ["REDDINGTON_AUTH_FILE"] = saved

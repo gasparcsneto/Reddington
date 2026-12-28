@@ -304,8 +304,10 @@ impl SqliteStore {
             zone = crate::workflow_zone::newest(&self.connection, workflow_id)?;
         }
         merge_context(&mut vars, &mut input, &request.context);
-        // The clock of a preview is the one a step of the saved workflow
-        // reads; a request does not bring its own.
+        // No run is in hand here: the data shown is borrowed from the
+        // workflow's latest run, but what is previewed is the workflow as
+        // saved. Its clock is the newest revision's, the one a run started
+        // now would read; a request does not bring its own.
         vars.remove(crate::workflow_zone::VARS_KEY);
         crate::workflow_zone::carry(&mut vars, zone)?;
         Ok((vars, input))

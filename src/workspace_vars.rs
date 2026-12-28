@@ -550,12 +550,37 @@ impl SqliteStore {
             .collect())
     }
 
-    /// The variables of a workflow's workspace and, with them, the time zone
-    /// the workflow's newest revision names (`crate::workflow_zone`).
+    /// The variables of a workflow's workspace and, with them, the workflow's
+    /// time zone (`crate::workflow_zone`). Inside a step of a run of this
+    /// workflow the zone is the one of the revision the run was started
+    /// with, as `vars_for_run` gives it: the step in progress is the one the
+    /// store was handed with `set_step_spend`, which every step run by a
+    /// worker of this program is. With no step in progress, or for another
+    /// workflow than the step's (a child workflow, which is read at its
+    /// newest revision), it is the zone of the newest revision.
     pub fn vars_for_workflow(&self, workflow_id: &str) -> Result<BTreeMap<String, String>> {
         let workspace_id = self.workspace_for_workflow(workflow_id)?;
         let mut vars = self.variable_map(&workspace_id)?;
-        let zone = crate::workflow_zone::newest(&self.connection, workflow_id)?;
+        let in_step = match &self.step_spend {
+            Some(spend) => crate::workflow_zone::of_run(&self.connection, spend.run_id)?,
+            None => None,
+        };
+        let zone = match in_step {
+            Some((owner, zone)) if owner == workflow_id => zone,
+            _ => crate::workflow_zone::newest(&self.connection, workflow_id)?,
+        };
+        crate::workflow_zone::carry(&mut vars, zone)?;
+        Ok(vars)
+    }
+
+    /// The variables a step of this run reads and, with them, the time zone
+    /// of the revision the run was started with. A revision saved after the
+    /// run began does not change what this gives.
+    pub fn vars_for_run(&self, run_id: i64) -> Result<BTreeMap<String, String>> {
+        let (workflow_id, zone) =
+            crate::workflow_zone::of_run(&self.connection, run_id)?.ok_or(Error::NotFound)?;
+        let workspace_id = self.workspace_for_workflow(&workflow_id)?;
+        let mut vars = self.variable_map(&workspace_id)?;
         crate::workflow_zone::carry(&mut vars, zone)?;
         Ok(vars)
     }
@@ -768,17 +793,17 @@ pub fn referenced_env_names(workflow: &crate::model::Workflow) -> BTreeSet<Strin
         .collect()
 }
 
-/// The variables a step of a run reads and, with them, the time zone its
-/// workflow's newest revision names (`crate::workflow_zone`): the same as
-/// `vars_for_workflow` gives for that workflow, so two steps of one run never
-/// read two clocks.
+/// The variables a step of a run reads and, with them, the time zone of the
+/// revision the run was started with (`crate::workflow_zone::of_run`): the
+/// same as `vars_for_run` gives, so two steps of one run never read two
+/// clocks, whatever was saved between them.
 pub fn vars_for_run_tx(tx: &Transaction<'_>, run: i64) -> Result<BTreeMap<String, String>> {
-    let (workspace_id, workflow_id): (String, String) = tx.query_row(
-        "SELECT COALESCE(w.workspace_id, 'default'), r.workflow_id
+    let workspace_id: String = tx.query_row(
+        "SELECT COALESCE(w.workspace_id, 'default')
          FROM runs r JOIN workflows w ON w.id=r.workflow_id
          WHERE r.id=?1",
         [run],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.get(0),
     )?;
     let mut statement =
         tx.prepare("SELECT key, value FROM workspace_variables WHERE workspace_id=?1")?;
@@ -786,7 +811,8 @@ pub fn vars_for_run_tx(tx: &Transaction<'_>, run: i64) -> Result<BTreeMap<String
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
     let mut vars = rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-    crate::workflow_zone::carry(&mut vars, crate::workflow_zone::newest(tx, &workflow_id)?)?;
+    let zone = crate::workflow_zone::of_run(tx, run)?.and_then(|(_, zone)| zone);
+    crate::workflow_zone::carry(&mut vars, zone)?;
     Ok(vars)
 }
 

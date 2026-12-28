@@ -243,7 +243,7 @@ impl SqliteStore {
             claim.node.knowledge.as_ref().ok_or_else(|| {
                 Error::Invalid("knowledge nodes require a knowledge binding".into())
             })?;
-        let vars = self.vars_for_workflow(&view.workflow_id)?;
+        let vars = self.vars_for_run(claim.run_id)?;
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         let workspace_id = self.workspace_for_workflow(&view.workflow_id)?;
         let outcome = match binding.operation {

@@ -15,9 +15,14 @@
 //! Where the zone comes from differs, and is the same as for the thing it
 //! applies to. A schedule keeps the zone its workflow had when its triggers
 //! were registered, as it keeps the schedule line itself: the zone is written
-//! into the registered line. A step reads the zone of the workflow's newest
-//! revision when it runs, as it reads the workspace's variables; it travels
-//! with them, under a key no variable can have.
+//! into the registered line. A step reads the zone of the revision its run
+//! was started with, as it reads its nodes from that revision: a revision
+//! saved while the run is under way, or before the run is replayed, does not
+//! move its clock. What is pinned is the zone, not the instant: `{{$now}}` is
+//! the moment the step reads it. Where no run is in hand (the expression
+//! preview of a saved workflow) the zone is the newest revision's, the one a
+//! run started now would read. The zone travels with the workflow's
+//! variables, under a key no variable can have.
 //!
 //! Nothing is stored for this beyond the workflow document.
 
@@ -68,7 +73,27 @@ pub fn zone_in(vars: &BTreeMap<String, String>) -> Option<Zone> {
     name_in(vars).and_then(|name| crate::schedule_zone::zone(name).ok())
 }
 
-/// The zone the newest revision of a workflow names.
+/// The zone of the revision a run was started with, and the workflow the run
+/// is of: `None` when there is no such run. The revision of a run never
+/// changes, so every step of the run, a step resumed later and a replay of
+/// the run (which is started with the same revision) read the same zone.
+pub fn of_run(connection: &Connection, run_id: i64) -> Result<Option<(String, Option<String>)>> {
+    let found: Option<(String, Option<String>)> = connection
+        .query_row(
+            "SELECT r.workflow_id,
+                    CASE WHEN instr(v.document, '\"time_zone\"') > 0 THEN v.document END
+             FROM runs r JOIN revisions v
+               ON v.workflow_id=r.workflow_id AND v.revision=r.revision
+             WHERE r.id=?1",
+            [run_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(found.map(|(workflow_id, document)| (workflow_id, document.and_then(|text| named(&text)))))
+}
+
+/// The zone the newest revision of a workflow names: the one a run started
+/// now would read. A step of a run does not read this one; see `of_run`.
 pub fn newest(connection: &Connection, workflow_id: &str) -> Result<Option<String>> {
     let document: Option<String> = connection
         .query_row(

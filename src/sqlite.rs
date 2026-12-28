@@ -1527,7 +1527,7 @@ impl SqliteStore {
             crate::permission::is_plan(crate::permission::effective_mode(&workflow, &claim.node));
         let outcome: Result<(Payload, crate::workflow_mcp_tool::McpCall, bool)> = (|| {
             let connector = self.mcp_connector(&binding.connector_id)?;
-            let vars = self.vars_for_workflow(&workflow.id)?;
+            let vars = self.vars_for_run(claim.run_id)?;
             let call =
                 crate::workflow_mcp_tool::resolve(&connector, Some(binding), &vars, &claim.input)?;
             let mut output = crate::workflow_mcp_tool::describe(

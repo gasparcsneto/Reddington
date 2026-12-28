@@ -201,7 +201,7 @@ impl SqliteStore {
             .code
             .clone()
             .ok_or_else(|| Error::Invalid("code nodes require a code binding".into()))?;
-        let vars = safe_vars(&self.vars_for_workflow(&view.workflow_id)?);
+        let vars = safe_vars(&self.vars_for_run(claim.run_id)?);
         Ok(CodeJob {
             binding,
             vars,
