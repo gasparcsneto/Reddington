@@ -52,7 +52,7 @@ pub struct Described {
     pub about: &'static str,
 }
 
-pub const CATALOG: [Described; 35] = [
+pub const CATALOG: [Described; 38] = [
     Described {
         name: "upper",
         group: "Text",
@@ -124,6 +124,24 @@ pub const CATALOG: [Described; 35] = [
         group: "Text",
         usage: "if_equal: \"yes\", \"accepted\", \"other\"",
         about: "Exact scalar JSON equality; operands may be literals or input paths",
+    },
+    Described {
+        name: "bool_and",
+        group: "Logic",
+        usage: "bool_and: true",
+        about: "Both operands must be JSON booleans; second may be an input.path",
+    },
+    Described {
+        name: "bool_or",
+        group: "Logic",
+        usage: "bool_or: false",
+        about: "Either operand is true; both must be JSON booleans; second may be an input.path",
+    },
+    Described {
+        name: "bool_not",
+        group: "Logic",
+        usage: "bool_not",
+        about: "Invert a JSON boolean; no coercion",
     },
     Described {
         name: "json",
@@ -342,6 +360,7 @@ fn date_operands(name: &str) -> bool {
 
 fn scalar_operands(name: &str) -> bool {
     date_operands(name)
+        || matches!(name, "bool_and" | "bool_or")
         || matches!(
             name,
             "if_equal" | "default" | "truncate" | "slice" | "round"
@@ -604,6 +623,16 @@ fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {
                 _ => Some(chosen.clone()),
             }
         }
+        "bool_and" | "bool_or" if args.len() == 1 => {
+            let left = value.as_bool()?;
+            let right = args[0].as_bool()?;
+            Some(json!(if name == "bool_and" {
+                left && right
+            } else {
+                left || right
+            }))
+        }
+        "bool_not" if none => Some(json!(!value.as_bool()?)),
         "upper" if none => bounded(text_of(&value)?.to_uppercase()),
         "lower" if none => bounded(text_of(&value)?.to_lowercase()),
         "trim" if none => Some(json!(text_of(&value)?.trim())),
@@ -938,6 +967,44 @@ mod tests {
         ] {
             assert!(split(token).unwrap().is_err(), "{token}");
         }
+    }
+
+    #[test]
+    fn boolean_composition_is_exact_and_checks_both_operands() {
+        for (left, right) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (_, and) = split("input.a | bool_and: input.b").unwrap().unwrap();
+            let (_, or) = split("input.a | bool_or: input.b").unwrap().unwrap();
+            assert_eq!(
+                apply_with(json!(left), &and, |_| Some(json!(right))),
+                Some(json!(left && right))
+            );
+            assert_eq!(
+                apply_with(json!(left), &or, |_| Some(json!(right))),
+                Some(json!(left || right))
+            );
+            assert_eq!(run(json!(left), "bool_not"), Some(json!(!left)));
+        }
+        let (_, calls) = split(
+            "input.a | if_equal: 'yes', true, false | bool_and: input.b | bool_not",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            apply_with(json!("yes"), &calls, |_| Some(json!(true))),
+            Some(json!(false))
+        );
+        for invalid in [Value::Null, json!(1), json!("true"), json!([true])] {
+            assert!(run(invalid.clone(), "bool_not").is_none());
+            let (_, and) = split("input.a | bool_and: input.b").unwrap().unwrap();
+            assert!(apply_with(json!(false), &and, |_| Some(invalid.clone())).is_none());
+        }
+        let (_, or) = split("input.a | bool_or: input.b").unwrap().unwrap();
+        assert!(apply_with(json!(true), &or, |_| None).is_none());
+        let (_, refused) = split("input.a | bool_or: input.auth.password").unwrap().unwrap();
+        assert!(apply_with(json!(true), &refused, |_| panic!("must not read")).is_none());
+        assert!(run(json!(true), "bool_and: 'false'").is_none());
+        assert!(run(json!(true), "bool_not: false").is_none());
+        assert_eq!(run(json!(true), "bool_and: false"), Some(json!(false)));
     }
 
     #[test]

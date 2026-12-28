@@ -24,8 +24,8 @@ ORDER = {
 def catalog(base):
     listed = call(base, "/api/expressions/functions")
     names = [item["name"] for item in listed["functions"]]
-    assert len(names) == 35 and len(set(names)) == 35, names  # if_equal added in Phase 128
-    assert {item["group"] for item in listed["functions"]} == {"Text", "List", "Number", "Date"}
+    assert len(names) == 38 and len(set(names)) == 38, names  # Phase 191-R adds boolean composition
+    assert {item["group"] for item in listed["functions"]} == {"Text", "List", "Number", "Date", "Logic"}
     for expected in ["upper", "default", "length", "join", "pluck", "sum", "round", "date", "date_add", "url_encode"]:
         assert expected in names, expected
     assert all(item["usage"].startswith(item["name"]) and item["about"] for item in listed["functions"])
