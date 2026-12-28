@@ -126,8 +126,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   reset a form somebody is filling in.
 
 ### Recorded in Phase 71 and not fixed
-- A dead-letter replay that outlasts its request is watched until its run ends,
-  but not across a server restart: the entry then stays open.
+- Phase 173-R supersedes the earlier process-only DLQ replay watcher: new linked replays reconcile on worker completion or the next DLQ read across restart. Earlier unlinked attempts may still stay open.
 - The public page of a published app uploads attachments to a protected
   endpoint: with sign-in on, the upload fails; without it, the file lands in
   the Default workspace. A public upload endpoint with a quota is a design
@@ -1635,3 +1634,11 @@ The shared rollback path used by the operator API and agent tool reads the selec
 ### Phase 171-R — Atomic recorded skill creates and edits
 
 The Studio create and legacy full PUT APIs, content editor, portable import and agent skill create/update use write-transaction helpers to persist validated content and history together. The standalone snapshot reads its source and resulting record within its write transaction. Agent edits preserve activation at write time; the legacy full PUT still explicitly sets its enabled field and the content-only editor still preserves activation. Low-level unrecorded registry calls remain available to internal callers. Unit coverage injects denied history writes in the agent tool path; a real-server smoke exercises failed create, failed full and content-only edits, successful retries and exact persisted snapshots after restart. No schema, dependency or migration.
+
+### Phase 172-R — Atomic admission of partial DLQ replays
+
+A replay from the failed node with a known failed step now checks that the entry still exists and is not dismissed inside its admission transaction, applies the same workflow admission checks as a normal run (schema/fixture, plan mode, stop target, queue capacity), and restores ready prefix outputs before committing. A failed restoration no longer leaves a newly queued run that another worker can claim. Rust coverage injects a restoration failure and then uses an independent SQLite connection to claim only the failed step after a successful retry; a real-server smoke checks the same failure against a revision with a repaired target, verifies that the prefix retained its saved output and was not attempted, and checks the run count. The existing partial replay selection and current-revision semantics are unchanged, including their limits with changed graph structure. Full replay admission and restart-safe settlement are not changed. No schema, dependency or migration.
+
+### Phase 173-R — Restart-safe DLQ replay settlement
+
+Both full and partial DLQ admissions retain their source run in `runs.replay_of` and emit an explicit `run.dlq_replay` event in their admission transaction. The marker distinguishes ordinary run replays, which must not close DLQ entries. Worker completion attempts a separate best-effort projection of a successful replay; reading an entry or listing the DLQ repairs missed projections, including after restart. The greatest successful linked run ID wins, so an older completion cannot replace a newer successful replay. Dismissed and deleted entries remain authoritative. A failed projection never causes the workflow to execute again. Unit coverage distinguishes ordinary replay from two linked successes and injects a projection failure; a real-server smoke admits a replay with external workers absent, restarts with a local worker, injects and repairs projection failure, and verifies exact run count and persisted entry. Historical unmarked replay attempts cannot be inferred; no new retry/deduplication guarantee, migration or dependency. No performance benchmark or claim.
