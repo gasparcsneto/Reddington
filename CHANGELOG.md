@@ -658,3 +658,5 @@ Every source file was read for defects; this part fixes what made the runtime cr
 - Phase 128: `if_equal` conditional template function with strict scalar equality and two literal outcomes; available in workflow and linked chat; no schema or SQLite change.
 
 - Phase 129: guard expression arguments, object keys and intermediate values against credential-shaped data; mask literal secret-shaped expression tokens in output and preview metadata. No schema/database change.
+
+- Phase 130: refuse credential-shaped expression tokens before persisting a new SQLite workflow revision; existing document reads and schemas unchanged.
