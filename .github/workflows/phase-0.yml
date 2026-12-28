@@ -239,6 +239,7 @@ jobs:
           python3 tests/studio_phase128_conditional_expressions_smoke.py
           python3 tests/studio_phase129_expression_secret_fence_smoke.py
           python3 tests/studio_phase130_expression_revision_fence_smoke.py
+          python3 tests/studio_phase167_provider_key_revision_fence_smoke.py
           python3 tests/studio_phase131_session_alias_smoke.py
           python3 tests/studio_phase133_file_search_smoke.py
           python3 tests/studio_phase134_literal_patch_smoke.py
@@ -261,6 +262,8 @@ jobs:
           python3 tests/studio_phase158_llm_run_scope_smoke.py
           python3 tests/studio_phase159_knowledge_literal_content_smoke.py
           python3 tests/studio_phase161_node_scope_alias_smoke.py
+          python3 tests/studio_phase162_expression_workspace_smoke.py
+          python3 tests/studio_phase163_conditional_field_operands_smoke.py
           python3 tests/studio_phase57_list_operations_smoke.py
           python3 tests/studio_phase58_plain_words_smoke.py
           python3 tests/studio_phase59_dates_hash_lists_smoke.py
@@ -326,6 +329,10 @@ jobs:
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase134_literal_patch_smoke.py
       - name: Validate bounded file listing under dedicated UID
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase138_bounded_file_listing_smoke.py
+      - name: Check bounded recursive name search in an agent sandbox, as root
+        run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase175_bounded_name_find_smoke.py
+      - name: Check bounded recursive text search in an agent sandbox, as root
+        run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase176_bounded_content_search_smoke.py
       - name: Run a harness in a chat thread's sandbox and attack from inside, as root
         run: sudo env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 python3 tests/studio_phase56_harness_chat_smoke.py --require-root
       - name: Prepare isolated Git projects for ACP threads, as root
@@ -343,4 +350,40 @@ jobs:
           python3 tests/studio_phase137_child_send_smoke.py --browser
           python3 tests/studio_phase94_multi_selection_smoke.py
           python3 tests/studio_phase142_delete_selection_smoke.py
+          python3 tests/studio_phase164_copy_selection_smoke.py
+          python3 tests/studio_phase165_duplicate_selection_smoke.py
+          python3 tests/studio_phase166_marquee_selection_smoke.py
+          python3 tests/studio_phase168_clipboard_privacy_smoke.py
+          python3 tests/studio_phase169_dlq_replay_decision_smoke.py
+          python3 tests/studio_phase170_atomic_skill_rollback_smoke.py
+          python3 tests/studio_phase171_atomic_skill_save_smoke.py
+          python3 tests/studio_phase172_atomic_dlq_admission_smoke.py
+          python3 tests/studio_phase173_durable_dlq_replay_smoke.py
+          python3 tests/studio_phase174_dlq_prefix_guard_smoke.py
+          python3 tests/studio_phase175_bounded_name_find_smoke.py
+          python3 tests/studio_phase176_bounded_content_search_smoke.py
+          python3 tests/studio_phase177_chat_origin_smoke.py
+          python3 tests/studio_phase178_message_search_smoke.py
+          python3 tests/studio_phase179_schedule_list_smoke.py
+          python3 tests/studio_phase180_latest_routine_permissions_smoke.py
+          python3 tests/studio_phase181_run_key_fence_smoke.py
+          python3 tests/studio_phase182_yaml_block_smoke.py
+          python3 tests/studio_phase183_text_field_operands_smoke.py
+          python3 tests/studio_phase184_expression_division_smoke.py
+          python3 tests/studio_phase185_scalar_integer_operands_smoke.py
+          python3 tests/studio_phase186_profile_workspace_smoke.py
+          python3 tests/studio_phase187_operator_panels_smoke.py
+          python3 tests/studio_phase188_date_field_operands_smoke.py
+          python3 tests/studio_phase189_pluck_field_operand_smoke.py
+          python3 tests/studio_phase190_numeric_sensitive_operands_smoke.py
+          python3 tests/studio_phase191_boolean_expressions_smoke.py
+          python3 tests/studio_phase192_input_fields_smoke.py
+          python3 tests/studio_phase193_input_drag_smoke.py
+          python3 tests/studio_phase194_nested_input_catalog_smoke.py
+          python3 tests/studio_phase195_catalog_name_mask_smoke.py
+          python3 tests/studio_phase196_input_catalog_views_smoke.py
+          python3 tests/studio_phase197_expression_preview_scope_smoke.py
+          python3 tests/studio_phase198_map_preview_scope_smoke.py
+          python3 tests/studio_phase199_fit_canvas_overlays_smoke.py
+          python3 tests/studio_phase200_view_rail_scope_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py

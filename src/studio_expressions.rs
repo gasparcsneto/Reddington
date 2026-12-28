@@ -183,9 +183,36 @@ impl SqliteStore {
         if request.template.len() > 16_384 {
             return Err(Error::Invalid("template exceeds 16 KiB".into()));
         }
-        let workspace_id = resolve_workspace_id(request.workspace_id.as_deref())?;
+        let requested = request
+            .workspace_id
+            .as_deref()
+            .map(|id| resolve_workspace_id(Some(id)))
+            .transpose()?;
+        let linked = match request.workflow_id.as_deref() {
+            Some(id) => match self.workflow_workspace_id(id) {
+                Ok(workspace) => Some(workspace),
+                // The editor can preview a new, not yet published workflow.
+                Err(Error::NotFound) => {
+                    self.workspace_for_workflow(id)?;
+                    None
+                }
+                Err(error) => return Err(error),
+            },
+            None => None,
+        };
+        if let (Some(requested), Some(linked)) = (&requested, &linked)
+            && requested != linked
+        {
+            return Err(Error::Invalid(
+                "workflow belongs to another workspace".into(),
+            ));
+        }
+        let saved_workflow = linked.is_some();
+        let workspace_id = requested
+            .or(linked)
+            .unwrap_or_else(|| crate::studio_workspaces::DEFAULT_WORKSPACE.to_owned());
         self.require_workspace(&workspace_id)?;
-        let (vars, input) = self.expression_context(request, &workspace_id)?;
+        let (vars, input) = self.expression_context(request, &workspace_id, saved_workflow)?;
         let rendered_raw = interpolate(&request.template, &vars, &input)?;
         let mut resolved_tokens = Vec::new();
         let mut unresolved_tokens = Vec::new();
@@ -217,9 +244,17 @@ impl SqliteStore {
         if workflow.node(node_id).is_none() {
             return Err(Error::NotFound);
         }
-        let workspace_id = match workspace_id {
-            Some(value) => resolve_workspace_id(Some(value))?,
-            None => self.workspace_for_workflow(workflow_id)?,
+        let workspace_id = {
+            let linked = self.workspace_for_workflow(workflow_id)?;
+            if let Some(requested) = workspace_id {
+                let requested = resolve_workspace_id(Some(requested))?;
+                if requested != linked {
+                    return Err(Error::Invalid(
+                        "workflow belongs to another workspace".into(),
+                    ));
+                }
+            }
+            linked
         };
         self.require_workspace(&workspace_id)?;
         let run_id = self.latest_run_id_for_workflow(workflow_id)?;
@@ -229,7 +264,7 @@ impl SqliteStore {
             .map(|view| view.input.clone())
             .unwrap_or_default();
         let scoped = self.enrich_expression_input(workflow_id, run_id, &input);
-        let vars = self.variable_map(&workspace_id).unwrap_or_default();
+        let vars = self.variable_map(&workspace_id)?;
         let upstream_ids = upstream_node_ids(&workflow, node_id);
         let mut upstream_nodes = Vec::new();
         for upstream_id in upstream_ids {
@@ -275,25 +310,12 @@ impl SqliteStore {
         &self,
         request: &PreviewRequest,
         workspace_id: &str,
+        saved_workflow: bool,
     ) -> Result<(BTreeMap<String, String>, Payload)> {
-        let mut vars = self.variable_map(workspace_id).unwrap_or_default();
+        let mut vars = self.variable_map(workspace_id)?;
         let mut input = Payload::new();
         let mut zone = None;
-        if let Some(workflow_id) = request.workflow_id.as_deref() {
-            if !valid_id(workflow_id) {
-                return Err(Error::Invalid("invalid workflow id".into()));
-            }
-            // A saved workflow is previewed with the variables of its own
-            // workspace; a draft keeps those of the workspace it is
-            // previewed in. A saved workflow whose workspace cannot be read
-            // is previewed with neither.
-            match self.workflow_workspace_id(workflow_id) {
-                Ok(home) => vars = self.variable_map(&home)?,
-                Err(Error::NotFound) => {
-                    self.workspace_for_workflow(workflow_id)?;
-                }
-                Err(error) => return Err(error),
-            }
+        if saved_workflow && let Some(workflow_id) = request.workflow_id.as_deref() {
             let run_id = self.latest_run_id_for_workflow(workflow_id)?;
             if let Some(run_id) = run_id
                 && let Ok(view) = self.run(run_id)
@@ -412,33 +434,96 @@ fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
             preview: preview_value(&Value::Object(payload.clone())),
         });
     }
+    let mut remaining_descendants = 256;
     for (key, value) in payload {
         let path = match node_id {
             Some(node_id) => format!("{node_id}.{key}"),
             None => key.clone(),
         };
         push_field(&mut fields, &path, value);
-        if node_id.is_some() {
+        if node_id.is_some() && explicit_catalog_segment(key) {
+            let explicit = format!("$node.{path}");
             fields.push(FieldToken {
-                path: format!("$node.{path}"),
-                token: format!("{{{{$node.{path}}}}}"),
-                preview: preview_value(value),
+                path: explicit.clone(),
+                token: format!("{{{{{explicit}}}}}"),
+                preview: preview_field(&explicit, value),
             });
+            push_explicit_descendants(&mut fields, &explicit, value, &mut remaining_descendants, 0);
         }
         fields.push(FieldToken {
             path: format!("input.{key}"),
             token: format!("{{{{input.{key}}}}}"),
-            preview: preview_value(value),
+            preview: preview_field(key, value),
         });
     }
     fields
+}
+
+fn explicit_catalog_segment(key: &str) -> bool {
+    !key.is_empty()
+        && !looks_like_secret_value(key)
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+// The editor's explicit path syntax cannot address dotted or empty keys.
+// Limit extra descendants independently of the existing top-level catalog;
+// added entries are references only, not additional excerpts of payload data.
+fn push_explicit_descendants(
+    fields: &mut Vec<FieldToken>,
+    path: &str,
+    value: &Value,
+    remaining: &mut usize,
+    depth: usize,
+) {
+    if depth >= 6 || *remaining == 0 {
+        return;
+    }
+    let mut push = |segment: &str, child: &Value| {
+        if *remaining == 0 {
+            return false;
+        }
+        if !explicit_catalog_segment(segment) {
+            return true;
+        }
+        let path = format!("{path}.{segment}");
+        if path.len() > 512 {
+            return true;
+        }
+        fields.push(FieldToken {
+            token: format!("{{{{{path}}}}}"),
+            path: path.clone(),
+            preview: String::new(),
+        });
+        *remaining -= 1;
+        push_explicit_descendants(fields, &path, child, remaining, depth + 1);
+        true
+    };
+    match value {
+        Value::Object(children) => {
+            for (key, child) in children {
+                if !push(key, child) {
+                    break;
+                }
+            }
+        }
+        Value::Array(children) => {
+            for (index, child) in children.iter().take(16).enumerate() {
+                if !push(&index.to_string(), child) {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
     fields.push(FieldToken {
         path: path.to_owned(),
         token: format!("{{{{{path}}}}}"),
-        preview: preview_value(value),
+        preview: preview_field(path, value),
     });
     if let Some(object) = value.as_object() {
         for (key, child) in object {
@@ -447,7 +532,36 @@ fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
     }
 }
 
+fn sensitive_catalog_name(name: &str) -> bool {
+    looks_like_secret_key(name)
+        || name.split('.').any(|segment| {
+            segment.eq_ignore_ascii_case("credential")
+                || segment.eq_ignore_ascii_case("credentials")
+        })
+}
+
+fn has_sensitive_catalog_field(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| sensitive_catalog_name(key) || has_sensitive_catalog_field(value)),
+        Value::Array(items) => items.iter().any(has_sensitive_catalog_field),
+        _ => false,
+    }
+}
+
+fn preview_field(path: &str, value: &Value) -> String {
+    if path.split('.').any(sensitive_catalog_name) {
+        MASK.into()
+    } else {
+        preview_value(value)
+    }
+}
+
 fn preview_value(value: &Value) -> String {
+    if has_sensitive_catalog_field(value) {
+        return MASK.into();
+    }
     let text = stringify_value(value);
     if looks_like_secret_value(&text) {
         MASK.into()
@@ -495,6 +609,259 @@ fn mask_preview_text(rendered: &str, vars: &BTreeMap<String, String>) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_and_upstream_use_only_the_linked_workspace() {
+        use serde_json::json;
+        let mut db = SqliteStore::open(":memory:").unwrap();
+        db.create_studio_workspace(
+            serde_json::from_value(json!({"id": "other-space", "name": "Other space"})).unwrap(),
+            1,
+        )
+        .unwrap();
+        for (workspace, value) in [("default", "local"), ("other-space", "foreign")] {
+            db.create_workspace_variable(
+                crate::workspace_vars::VariableDraft {
+                    id: format!("var-{workspace}"),
+                    workspace_id: Some(workspace.into()),
+                    key: "REGION".into(),
+                    value: value.into(),
+                    description: String::new(),
+                },
+                2,
+            )
+            .unwrap();
+        }
+        let workflow = serde_json::from_value(json!({
+            "schema_version": 26, "id": "expression-scope", "name": "Expression scope",
+            "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+                {"id": "answer", "kind": "set", "fields": {"done": true}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "answer", "to_port": "main"}]
+        }))
+        .unwrap();
+        db.publish(crate::model::Publication {
+            workflow,
+            expected_revision: None,
+            version_note: None,
+        })
+        .unwrap();
+        db.assign_workflow_workspace("expression-scope", "other-space")
+            .unwrap();
+        let request = |workspace: Option<&str>, workflow: &str| PreviewRequest {
+            template: "{{vars.REGION}} / {{input.sample}}".into(),
+            context: json!({"input": {"sample": "typed"}}),
+            workflow_id: Some(workflow.into()),
+            workspace_id: workspace.map(str::to_owned),
+            ..Default::default()
+        };
+        for workspace in [None, Some("other-space")] {
+            assert_eq!(
+                db.preview_expression(&request(workspace, "expression-scope"))
+                    .unwrap()
+                    .rendered,
+                "foreign / typed"
+            );
+            let fields = db
+                .upstream_fields("expression-scope", "answer", workspace)
+                .unwrap();
+            assert_eq!(fields.workspace_id, "other-space");
+            assert_eq!(fields.workspace_variables[0].preview, "foreign");
+        }
+        assert!(
+            db.preview_expression(&request(Some("default"), "expression-scope"))
+                .is_err()
+        );
+        assert!(
+            db.upstream_fields("expression-scope", "answer", Some("default"))
+                .is_err()
+        );
+        assert_eq!(
+            db.preview_expression(&request(Some("default"), "new-workflow"))
+                .unwrap()
+                .rendered,
+            "local / typed"
+        );
+    }
+
+    #[test]
+    fn input_catalog_offers_exact_node_and_input_tokens() {
+        let payload = Payload::from_iter([
+            ("customer".into(), Value::String("Alice".into())),
+            ("region".into(), Value::String("BR".into())),
+        ]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        for (token, expected) in [
+            ("{{$node.produce.customer}}", "Alice"),
+            ("{{$node.produce.region}}", "BR"),
+            ("{{input.region}}", "BR"),
+        ] {
+            let matching: Vec<_> = fields.iter().filter(|field| field.token == token).collect();
+            assert_eq!(matching.len(), 1);
+            assert_eq!(matching[0].preview, expected);
+        }
+    }
+
+    #[test]
+    fn explicit_catalog_token_previews_the_node_not_a_same_named_input() {
+        use serde_json::json;
+        let payload = Payload::from_iter([("customer".into(), Value::String("Alice".into()))]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        let token = fields
+            .iter()
+            .find(|field| field.token == "{{$node.produce.customer}}")
+            .unwrap();
+        let db = SqliteStore::open(":memory:").unwrap();
+        let result = db
+            .preview_expression(&PreviewRequest {
+                template: format!("Hello {}", token.token),
+                context: json!({
+                    "nodes": {"produce": {"customer": "Alice"}},
+                    "input": {"produce": {"customer": "Wrong"}}
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(result.rendered, "Hello Alice");
+        assert!(result.unresolved_tokens.is_empty());
+    }
+
+    #[test]
+    fn bounded_explicit_descendants_are_addressable_and_have_no_previews() {
+        use serde_json::json;
+        let payload = Payload::from_iter([
+            (
+                "customer".into(),
+                json!({"name": "Alice", "bad.key": "not addressable"}),
+            ),
+            ("items".into(), json!(vec![json!({"sku": "A"}); 20])),
+            ("literal.dot".into(), json!("not addressable")),
+        ]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        for token in [
+            "{{$node.produce.customer.name}}",
+            "{{$node.produce.items.0.sku}}",
+            "{{$node.produce.items.15.sku}}",
+        ] {
+            let field = fields.iter().find(|field| field.token == token).unwrap();
+            assert!(field.preview.is_empty());
+        }
+        for missing in [
+            "{{$node.produce.customer.bad.key}}",
+            "{{$node.produce.items.16.sku}}",
+            "{{$node.produce.literal.dot}}",
+        ] {
+            assert!(!fields.iter().any(|field| field.token == missing));
+        }
+        let many = Value::Object(
+            (0..300)
+                .map(|index| (format!("key-{index:03}"), json!(index)))
+                .collect(),
+        );
+        let crowded = flatten_fields(
+            &Payload::from_iter([("many".into(), many)]),
+            Some("produce"),
+        );
+        assert_eq!(
+            crowded
+                .iter()
+                .filter(|field| field.path.starts_with("$node.produce.many."))
+                .count(),
+            256
+        );
+    }
+
+    #[test]
+    fn passive_catalog_masks_opaque_values_under_sensitive_names() {
+        use serde_json::json;
+        let payload = Payload::from_iter([
+            ("customer".into(), json!("Alice")),
+            ("password".into(), json!("bluebird")),
+            ("nested".into(), json!({"credentials": {"value": "violet"}})),
+            ("items".into(), json!([{"api_key": "yellow"}])),
+        ]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        for token in [
+            "{{$node.produce}}",
+            "{{$node.produce.password}}",
+            "{{input.password}}",
+            "{{produce.nested.credentials.value}}",
+            "{{$node.produce.items}}",
+        ] {
+            let field = fields.iter().find(|field| field.token == token).unwrap();
+            assert_eq!(field.preview, MASK, "{token}");
+        }
+        assert!(fields.iter().all(|field| {
+            !["bluebird", "violet", "yellow"]
+                .iter()
+                .any(|value| field.preview.contains(*value))
+        }));
+        let customer = fields
+            .iter()
+            .find(|field| field.token == "{{$node.produce.customer}}")
+            .unwrap();
+        assert_eq!(customer.preview, "Alice");
+    }
+
+    #[test]
+    fn catalog_json_contains_only_reference_metadata_and_masked_preview() {
+        use serde_json::json;
+        let payload = Payload::from_iter([("password".into(), json!("bluebird"))]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        let field = fields
+            .iter()
+            .find(|field| field.token == "{{$node.produce.password}}")
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(field).unwrap(),
+            json!({
+                "path": "$node.produce.password",
+                "token": "{{$node.produce.password}}",
+                "preview": "***"
+            })
+        );
+    }
+
+    #[test]
+    fn expression_previews_are_request_local() {
+        use serde_json::json;
+        let db = SqliteStore::open(":memory:").unwrap();
+        for (sample, expected) in [("first", "Hello first"), ("next", "Hello next")] {
+            let response = db
+                .preview_expression(&PreviewRequest {
+                    template: "Hello {{input.sample}}".into(),
+                    context: json!({"input": {"sample": sample}}),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(response.rendered, expected);
+            assert_eq!(response.resolved_tokens, vec!["input.sample".to_owned()]);
+            assert!(response.unresolved_tokens.is_empty());
+        }
+    }
+
+    #[test]
+    fn changed_preview_template_does_not_reuse_previous_tokens() {
+        use serde_json::json;
+        let db = SqliteStore::open(":memory:").unwrap();
+        for (template, rendered, token) in [
+            ("Old {{input.first}}", "Old Alice", "input.first"),
+            ("New {{input.next}}", "New Bob", "input.next"),
+        ] {
+            let result = db
+                .preview_expression(&PreviewRequest {
+                    template: template.into(),
+                    context: json!({"input": {"first": "Alice", "next": "Bob"}}),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(result.rendered, rendered);
+            assert_eq!(result.resolved_tokens, vec![token.to_owned()]);
+            assert!(result.unresolved_tokens.is_empty());
+        }
+    }
 
     #[test]
     fn whole_node_and_leaf_previews_mask_secret_material() {

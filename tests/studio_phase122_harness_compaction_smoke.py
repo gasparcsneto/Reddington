@@ -93,7 +93,7 @@ def main():
                 assert len(history(base, chat)) == len(before) + 4
                 call(base, f"/api/chat/sessions/{chat}", method="DELETE", status=204)
                 with sqlite3.connect(database) as connection:
-                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 72
+                    assert connection.execute("PRAGMA user_version").fetchone()[0] == 73
                     assert connection.execute("SELECT count(*) FROM chat_harness_compactions").fetchone()[0] == 0
                     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:

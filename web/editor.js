@@ -16,7 +16,7 @@ import { workflowResilience } from './workflow-resilience.js'
 import { workflowTemplates } from './workflow-templates.js'
 import { studioLive } from './studio-live.js'
 import { modelCompare } from './model-compare.js'
-import { canvasErgonomics } from './canvas-ergonomics.js'
+import { canvasErgonomics, fitVisibleGraph } from './canvas-ergonomics.js'
 import { commandPalette, NODE_KINDS } from './command-palette.js'
 import { modelDiscovery } from './model-discovery.js'
 import { studioAnalytics } from './studio-analytics.js'
@@ -471,6 +471,7 @@ n8nShell({
   getSelected: () => selectedNode(),
   getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
   views,
+  closeMapper: () => mapper?.close(),
   commit: () => storeInspector(),
   message,
   runUpTo: action(async nodeId => {
@@ -683,6 +684,7 @@ const snapRadius = 28
 const pointers = new Map()
 let spacePan = false
 let panDrag = null
+let marquee = null
 let pinch = null
 let connecting = null
 
@@ -861,12 +863,14 @@ function fitGraph() {
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
+  const elements = new Map([...graph.querySelectorAll('.graph-node')].map(element => [element.dataset.node, element]))
   for (const node of state.doc.nodes) {
     const pos = point(node)
     minX = Math.min(minX, pos.x)
     minY = Math.min(minY, pos.y)
-    maxX = Math.max(maxX, pos.x + 190)
-    maxY = Math.max(maxY, pos.y + 130)
+    const element = elements.get(node.id)
+    maxX = Math.max(maxX, pos.x + Math.max(190, element?.offsetWidth ?? 0))
+    maxY = Math.max(maxY, pos.y + Math.max(130, element?.offsetHeight ?? 0))
   }
   for (const group of state.doc.groups ?? []) {
     minX = Math.min(minX, group.x)
@@ -874,15 +878,16 @@ function fitGraph() {
     maxX = Math.max(maxX, group.x + group.width)
     maxY = Math.max(maxY, group.y + group.height)
   }
-  const pad = 72
-  const scale = clamp(
-    Math.min((rect.width - pad * 2) / Math.max(1, maxX - minX), (rect.height - pad * 2) / Math.max(1, maxY - minY), 1),
-    minScale,
-    maxScale,
-  )
-  view.scale = scale
-  view.x = pad - minX * scale
-  view.y = pad - minY * scale
+  const overlays = [...viewport.querySelectorAll('.canvas-controls, .canvas-mini-stack, .canvas-minimap, #run, #profiler-summary-bar')]
+    .filter(element => element.getClientRects().length)
+    .map(element => {
+      const box = element.getBoundingClientRect()
+      return { left: box.left - rect.left, top: box.top - rect.top, right: box.right - rect.left, bottom: box.bottom - rect.top }
+    })
+  const fitted = fitVisibleGraph({ left: minX, top: minY, right: maxX, bottom: maxY },
+    rect.width, rect.height, overlays, minScale, maxScale)
+  if (!fitted) return
+  Object.assign(view, fitted)
   applyView()
 }
 
@@ -1940,6 +1945,7 @@ function leaveDocument() {
 }
 
 function useDocument(doc, revision) {
+  mapper?.close()
   resetRun()
   state.doc = doc
   state.saved = revision ? documentText(doc) : null
@@ -3813,6 +3819,73 @@ function beginPan(event) {
   viewport.setPointerCapture(event.pointerId)
 }
 
+// The marquee is transient viewport state: only node centers inside the
+// clipped screen rectangle are selected, regardless of the canvas scale.
+function marqueeBounds(active, clientX, clientY) {
+  const rect = viewport.getBoundingClientRect()
+  const left = rect.left + viewport.clientLeft
+  const top = rect.top + viewport.clientTop
+  const right = left + viewport.clientWidth
+  const bottom = top + viewport.clientHeight
+  const x0 = clamp(active.x, left, right), x1 = clamp(clientX, left, right)
+  const y0 = clamp(active.y, top, bottom), y1 = clamp(clientY, top, bottom)
+  return { left: Math.min(x0, x1), right: Math.max(x0, x1), top: Math.min(y0, y1), bottom: Math.max(y0, y1), originX: left, originY: top }
+}
+
+function paintMarquee(event) {
+  const bounds = marqueeBounds(marquee, event.clientX, event.clientY)
+  Object.assign(marquee.overlay.style, {
+    left: `${bounds.left - bounds.originX}px`, top: `${bounds.top - bounds.originY}px`,
+    width: `${bounds.right - bounds.left}px`, height: `${bounds.bottom - bounds.top}px`,
+  })
+}
+
+function beginMarquee(event) {
+  const overlay = document.createElement('div')
+  overlay.className = 'canvas-marquee'
+  overlay.setAttribute('aria-hidden', 'true')
+  marquee = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, doc: state.doc, overlay }
+  viewport.append(overlay)
+  viewport.classList.add('is-selecting')
+  viewport.focus({ preventScroll: true })
+  viewport.setPointerCapture(event.pointerId)
+  paintMarquee(event)
+}
+
+function finishMarquee(event, commit) {
+  if (!marquee) return
+  const active = marquee
+  marquee = null
+  active.overlay.remove()
+  viewport.classList.remove('is-selecting')
+  pointers.delete(active.pointerId)
+  if (viewport.hasPointerCapture(active.pointerId)) viewport.releasePointerCapture(active.pointerId)
+  if (!commit || active.doc !== state.doc || !event) return
+  const bounds = marqueeBounds(active, event.clientX, event.clientY)
+  if (bounds.right - bounds.left < 6 || bounds.bottom - bounds.top < 6) return
+  const ids = new Set()
+  for (const element of graph.querySelectorAll('.graph-node[data-node]')) {
+    const rect = element.getBoundingClientRect()
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    if (rect.width > 0 && rect.height > 0 && x >= bounds.left && x <= bounds.right &&
+        y >= bounds.top && y <= bounds.bottom && nodeById(element.dataset.node)) ids.add(element.dataset.node)
+  }
+  // No empty inspector state, and no hidden or stale workflow selection.
+  if (!ids.size) return
+  const primary = ids.has(state.selected) ? state.selected : [...ids][0]
+  const changed = state.selected !== primary
+  try {
+    if (changed) storeInspector()
+    state.selection = ids
+    state.selected = primary
+    paintSelection()
+    if (changed) renderInspector()
+    message(`${ids.size} node(s) selected. Drag to move them together.`)
+  } catch (error) {
+    message(error.message, true)
+  }
+}
+
 function pinchState() {
   const points = [...pointers.values()]
   if (points.length < 2) return null
@@ -3826,6 +3899,7 @@ function pinchState() {
 
 viewport.addEventListener('pointerdown', (event) => {
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  if (marquee && event.pointerId !== marquee.pointerId) finishMarquee(null, false)
   if (pointers.size === 2) {
     panDrag = null
     viewport.classList.remove('is-panning')
@@ -3834,8 +3908,14 @@ viewport.addEventListener('pointerdown', (event) => {
   }
   if (connecting || event.target.closest('.canvas-controls')) return
   const overNode = Boolean(event.target.closest('.graph-node, .port'))
-  const panGesture = event.button === 1 || (event.button === 0 && spacePan)
-    || (event.button === 0 && !overNode && (event.target === viewport || event.target === canvas || event.target === wires || event.target === graph))
+  const blank = !overNode && (event.target === viewport || event.target === canvas || event.target === wires || event.target === graph)
+  if (state.doc && blank && event.pointerType === 'mouse' && event.button === 0 && event.shiftKey && !spacePan &&
+      !event.ctrlKey && !event.metaKey && !event.altKey && pointers.size === 1) {
+    event.preventDefault()
+    beginMarquee(event)
+    return
+  }
+  const panGesture = event.button === 1 || (event.button === 0 && spacePan) || (event.button === 0 && blank)
   if (!panGesture) return
   event.preventDefault()
   beginPan(event)
@@ -3854,6 +3934,10 @@ viewport.addEventListener('pointermove', (event) => {
     pinch = next
     return
   }
+  if (marquee && event.pointerId === marquee.pointerId) {
+    paintMarquee(event)
+    return
+  }
   if (connecting && event.pointerId === connecting.pointerId) {
     updateConnectPreview(event.clientX, event.clientY)
     return
@@ -3868,6 +3952,7 @@ viewport.addEventListener('pointermove', (event) => {
 function endPointer(event) {
   pointers.delete(event.pointerId)
   if (pointers.size < 2) pinch = null
+  if (marquee && event.pointerId === marquee.pointerId) finishMarquee(event, event.type === 'pointerup')
   if (connecting && event.pointerId === connecting.pointerId) finishConnect(event.type === 'pointerup')
   if (panDrag && event.pointerId === panDrag.pointerId) {
     panDrag = null
@@ -3878,6 +3963,7 @@ function endPointer(event) {
 viewport.addEventListener('pointerup', endPointer)
 viewport.addEventListener('pointercancel', endPointer)
 viewport.addEventListener('lostpointercapture', (event) => {
+  if (marquee && event.pointerId === marquee.pointerId) finishMarquee(null, false)
   if (panDrag && event.pointerId === panDrag.pointerId) {
     panDrag = null
     viewport.classList.remove('is-panning')
@@ -3886,6 +3972,7 @@ viewport.addEventListener('lostpointercapture', (event) => {
 
 viewport.addEventListener('wheel', (event) => {
   event.preventDefault()
+  if (marquee) finishMarquee(null, false)
   const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08
   zoomAt(event.clientX, event.clientY, view.scale * factor)
 }, { passive: false })
@@ -3895,6 +3982,12 @@ viewport.addEventListener('auxclick', (event) => {
 })
 
 window.addEventListener('keydown', (event) => {
+  if (document.body.dataset.role === 'profile') return
+  if (event.key === 'Escape' && marquee) {
+    event.preventDefault()
+    finishMarquee(null, false)
+    return
+  }
   if (event.code === 'Space' && !isTypingTarget(event.target)) {
     event.preventDefault()
     spacePan = true
@@ -3924,8 +4017,10 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault()
     action(duplicateNode)()
   } else if (withCommand && !event.shiftKey && key === 'c' && !String(window.getSelection() ?? '')) {
+    if (state.selection.size > 1) event.preventDefault()
     action(copyNode)()
   } else if (withCommand && !event.shiftKey && key === 'v') {
+    if (groupClipboard) event.preventDefault()
     action(pasteNode)()
   } else if (!withCommand && !event.shiftKey && key === 'd') {
     event.preventDefault()
@@ -4149,11 +4244,11 @@ async function collectPaletteItems() {
     { group: 'Actions', title: 'Pin Selected Node Output', hint: 'Copy the last run output into a mock pin', keywords: ['pin', 'mock', 'output'], run: () => pinning.pinLastOutput() },
     { group: 'Actions', title: 'Unpin All Nodes', hint: 'Clear pinned mock outputs on the canvas', keywords: ['unpin', 'pin'], run: () => pinning.unpinAll(state.doc?.nodes) },
     { group: 'Actions', title: 'Deactivate or Activate Selected Node', hint: 'A run skips a deactivated node and hands on what it received (D)', keywords: ['deactivate', 'disable', 'activate', 'enable', 'skip', 'off'], run: action(toggleDeactivated) },
-    { group: 'Actions', title: 'Select All Nodes', hint: 'Move all nodes together; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
+    { group: 'Actions', title: 'Select All Nodes', hint: 'Shift+drag empty canvas to select an area; Escape returns to one node', keywords: ['selection', 'move', 'all'], run: action(selectAllNodes) },
     { group: 'Actions', title: 'Delete Selected Linear Nodes', hint: 'Remove selected linear chains with confirmation and undo', keywords: ['delete', 'remove', 'selection'], run: action(deleteSelectedLinearNodes) },
-    { group: 'Actions', title: 'Duplicate Selected Node', hint: 'A copy on a branch of its own (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
-    { group: 'Actions', title: 'Copy Selected Node', hint: 'Keep the node to paste here or in another workflow (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
-    { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add the copied node after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
+    { group: 'Actions', title: 'Duplicate Selected Node', hint: 'Duplicate a node or connected Set/Wait chain on its own branch (Ctrl/Cmd+D)', keywords: ['duplicate', 'copy', 'clone'], run: action(duplicateNode) },
+    { group: 'Actions', title: 'Copy Selected Node', hint: 'Copy a node or a connected Set/Wait chain (Ctrl/Cmd+C)', keywords: ['copy', 'clipboard'], run: action(copyNode) },
+    { group: 'Actions', title: 'Paste Node After Selected', hint: 'Add a copied node or linear chain after the selected one (Ctrl/Cmd+V)', keywords: ['paste', 'clipboard'], run: action(pasteNode) },
     { group: 'Actions', title: 'Open Side Chat', hint: 'Isolated side thread', keywords: ['side', 'chat'], run: () => openSideChat() },
     { group: 'Actions', title: 'Export Workflow JSON', hint: 'Download the current revision bundle', keywords: ['export'], run: () => byId('export-workflow')?.click() },
     { group: 'Actions', title: 'Copy Headless CLI Command', hint: 'reddington run --workflow for terminals and CI', keywords: ['cli', 'headless', 'terminal', 'run'], run: () => byId('copy-cli-command')?.click() },
@@ -4313,6 +4408,11 @@ const CANNOT_DEACTIVATE = ['manual', 'trigger', 'condition', 'switch', 'join', '
 // A copy needs one node before it: a root has none, a join has several.
 const CANNOT_COPY = ['manual', 'trigger', 'join', 'mcp_pure']
 const NODE_CLIPBOARD = 'reddington.node-clipboard'
+const MAX_NODE_COPY_BYTES = 128 * 1024
+const GROUP_COPY_KINDS = new Set(['set', 'wait'])
+const MAX_GROUP_COPY = 16
+const MAX_GROUP_COPY_BYTES = 128 * 1024
+let groupClipboard = null
 
 function toggleDeactivated() {
   singleNodeAction()
@@ -4345,18 +4445,49 @@ function freeNodeId(wanted) {
 
 // What of a node is carried to its copy: everything but where it sits and
 // what ties it to edges the copy does not have.
+// Match the narrow long-provider-key shape of the new revision gate in
+// Phase 167-R, including object keys. Do not inspect or keep observed pins.
+function hasClipboardProviderKey(value) {
+  const pending = [value]
+  while (pending.length) {
+    const item = pending.pop()
+    if (typeof item === 'string') {
+      for (const match of item.matchAll(/(^|[^A-Za-z0-9])sk-([A-Za-z0-9_-]+)/g)) {
+        let count = 0
+        for (const char of match[2]) {
+          if (/[A-Za-z0-9]/.test(char) && ++count >= 20) return true
+        }
+      }
+    } else if (Array.isArray(item)) {
+      for (const entry of item) pending.push(entry)
+    } else if (item && typeof item === 'object') {
+      for (const [key, entry] of Object.entries(item)) pending.push(key, entry)
+    }
+  }
+  return false
+}
+
 function copyOfNode(node) {
   const copy = structuredClone(node)
   delete copy.id
   delete copy.position
+  delete copy.pinned_output
+  delete copy.pin_enabled
   // Routing failures to an error output needs that output connected.
   if (copy.on_error === 'route_error') delete copy.on_error
+  if (new TextEncoder().encode(JSON.stringify(copy)).length > MAX_NODE_COPY_BYTES) {
+    throw new Error('The copied node exceeds the clipboard limit of 128 KiB.')
+  }
+  if (hasClipboardProviderKey(copy)) {
+    throw new Error('Node configuration contains a credential-shaped provider key. Use an approved credential binding.')
+  }
   return copy
 }
 
 // A second node like the selected one, on a branch of its own from the same
 // node before it: the flow that was there is not changed.
 function duplicateNode() {
+  if (state.selection.size > 1) return duplicateLinearSelection()
   singleNodeAction()
   const node = selectedNode()
   if (!node) return
@@ -4377,25 +4508,153 @@ function duplicateNode() {
 
 // Kept in this browser, so a node can be pasted into another workflow.
 function copyNode() {
+  if (state.selection.size > 1) return copyLinearSelection()
   singleNodeAction()
   const node = selectedNode()
   if (!node) return
   if (CANNOT_COPY.includes(node.kind)) throw new Error('A trigger or a join cannot be copied.')
   storeInspector()
   localStorage.setItem(NODE_CLIPBOARD, JSON.stringify({ schema_version: state.doc.schema_version, node: copyOfNode(node) }))
+  groupClipboard = null
   message(`Copied ${node.id}. Select the node it should follow and paste.`)
 }
 
 function pasteNode() {
   singleNodeAction()
+  if (groupClipboard) return pasteLinearSelection()
   let held = null
-  try { held = JSON.parse(localStorage.getItem(NODE_CLIPBOARD) ?? 'null') } catch { held = null }
-  if (!held?.node?.kind) throw new Error('Nothing to paste: copy a node first.')
+  const raw = localStorage.getItem(NODE_CLIPBOARD)
+  try { held = JSON.parse(raw ?? 'null') } catch { localStorage.removeItem(NODE_CLIPBOARD) }
+  if (!held?.node?.kind) {
+    if (raw !== null) localStorage.removeItem(NODE_CLIPBOARD)
+    throw new Error('Nothing to paste: copy a node first.')
+  }
   if (state.doc.schema_version === 2) throw new Error('This workflow cannot take another node.')
+  // Old clipboard entries might contain pins or literal keys. Normalize the
+  // accessed entry before any graph mutation; an unsafe entry is discarded.
+  try { held.node = copyOfNode(held.node) } catch (error) {
+    localStorage.removeItem(NODE_CLIPBOARD)
+    throw error
+  }
+  const cleaned = JSON.stringify({ schema_version: held.schema_version, node: held.node })
+  if (raw !== cleaned) localStorage.setItem(NODE_CLIPBOARD, cleaned)
   // What the node uses may be newer than this workflow's schema.
   if (Number.isInteger(held.schema_version)) bumpSchema(held.schema_version)
   addNode(held.node)
   message(`Pasted after ${state.doc.edges.find(edge => edge.to === state.selected)?.from ?? 'the selected node'}.`)
+}
+
+// Capture only a connected, ordinary, static chain. The copy and duplicate
+// actions share these restrictions; neither remaps node references.
+function captureLinearSelection() {
+  const ids = new Set(state.selection)
+  if (ids.size < 2 || ids.size > MAX_GROUP_COPY || state.doc.schema_version === 2) {
+    throw new Error('Select two to sixteen connected Set fields or Timed wait nodes.')
+  }
+  const chosen = state.doc.nodes.filter(node => ids.has(node.id))
+  if (chosen.length !== ids.size || chosen.some(node => !GROUP_COPY_KINDS.has(node.kind))) {
+    throw new Error('Group copy supports only Set fields and Timed wait nodes.')
+  }
+  const mainEdge = edge => (edge.from_port ?? 'main') === 'main' && (edge.to_port ?? 'main') === 'main'
+  const entries = []
+  const next = new Map()
+  for (const node of chosen) {
+    const ins = state.doc.edges.filter(edge => edge.to === node.id)
+    const outs = state.doc.edges.filter(edge => edge.from === node.id)
+    if (ins.length !== 1 || outs.length > 1 || ![...ins, ...outs].every(mainEdge)) {
+      throw new Error('Group copy needs one ordinary linear chain, not a route or a branch.')
+    }
+    if (!ids.has(ins[0].from)) entries.push(node.id)
+    if (outs.length && ids.has(outs[0].to)) next.set(node.id, outs[0].to)
+  }
+  if (entries.length !== 1) throw new Error('Group copy needs one connected linear chain.')
+  const order = []
+  const visited = new Set()
+  for (let id = entries[0]; id; id = next.get(id)) {
+    if (visited.has(id)) throw new Error('Group copy cannot include a cycle.')
+    visited.add(id)
+    order.push(nodeById(id))
+  }
+  if (order.length !== ids.size) throw new Error('Group copy needs one connected linear chain.')
+  storeInspector()
+  if (order.some(node => node.on_error === 'route_error' || node.repair_on_invalid || node.output_schema || node.agent_id)) {
+    throw new Error('Group copy cannot include error routes, model repair, output schemas or agent bindings.')
+  }
+  const clips = order.map(node => {
+    const config = copyOfNode(node)
+    return { id: node.id, config, position: { ...point(node) } }
+  })
+  const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
+  const held = { workspace, schema: state.doc.schema_version, clips }
+  if (new TextEncoder().encode(JSON.stringify(held)).length > MAX_GROUP_COPY_BYTES) {
+    throw new Error('The selected chain exceeds the group clipboard limit of 128 KiB.')
+  }
+  return held
+}
+
+function copyLinearSelection() {
+  const held = captureLinearSelection()
+  groupClipboard = held
+  message(`Copied ${held.clips.length} linear nodes without pins. Select one destination node and paste.`)
+}
+
+function duplicateLinearSelection() {
+  const held = captureLinearSelection()
+  const incoming = state.doc.edges.find(edge => edge.to === held.clips[0].id)
+  if (!incoming) throw new Error('Connect the group before duplicating it.')
+  // No write to either clipboard: a duplicate is an immediate local action.
+  return insertLinearSelection(held, nodeById(incoming.from), 'Duplicated')
+}
+
+function pasteLinearSelection() {
+  return insertLinearSelection(groupClipboard, selectedNode(), 'Pasted')
+}
+
+function insertLinearSelection(held, parent, verb) {
+  const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
+  if (held.workspace !== workspace) throw new Error('Copy the group again in this workspace.')
+  if (state.doc.schema_version === 2) throw new Error('This workflow cannot take another node.')
+  if (!parent || ['condition', 'switch', 'join', 'mcp_pure'].includes(parent.kind) || parent.on_error === 'route_error') {
+    throw new Error('Select one ordinary node with a main output before pasting.')
+  }
+  const count = held.clips.length
+  if (state.doc.nodes.length + count > 100 || state.doc.edges.length + count >= 100) {
+    throw new Error('Pasting this chain would exceed the workflow limit of 100 nodes.')
+  }
+  const xs = held.clips.map(clip => clip.position.x)
+  const ys = held.clips.map(clip => clip.position.y)
+  const minX = Math.min(...xs), maxX = Math.max(...xs)
+  const minY = Math.min(...ys), maxY = Math.max(...ys)
+  if (![minX, maxX, minY, maxY].every(Number.isFinite) || maxX - minX > 1130 || maxY - minY > 722) {
+    throw new Error('The selected chain is too wide or tall to paste while preserving its layout.')
+  }
+  const at = point(parent)
+  const x = clamp(at.x + 24, 8, 1138 - (maxX - minX))
+  const y = clamp(at.y + 130, 8, 730 - (maxY - minY))
+  const used = new Set(state.doc.nodes.map(node => node.id))
+  const copies = held.clips.map(clip => {
+    const stem = `${clip.id}-copy`.slice(0, 56)
+    let id = stem
+    let suffix = 2
+    while (used.has(id)) id = `${stem}-${suffix++}`
+    used.add(id)
+    return { id, ...structuredClone(clip.config), position: {
+      x: Math.round(x + clip.position.x - minX), y: Math.round(y + clip.position.y - minY),
+    } }
+  })
+  storeInspector()
+  ergonomics?.record()
+  bumpSchema(held.schema)
+  state.doc.nodes.push(...copies)
+  let source = parent.id
+  for (const copy of copies) {
+    state.doc.edges.push(edgeFrom(source, copy.id, 'main', 'main'))
+    source = copy.id
+  }
+  selectOnlyId(copies.at(-1).id)
+  markDirty()
+  draw()
+  message(`${verb} ${copies.length} nodes on a new branch. Undo removes the whole group.`)
 }
 
 function addNode(config) {
@@ -5970,8 +6229,12 @@ function renderSkillAdmin() {
   byId('skill-admin-revoke').disabled = busy || !grant?.reference
 }
 
+function legacyOperatorControls() {
+  return session?.principal.role === 'operator' && document.body.dataset.role === 'owner'
+}
+
 async function skillAdminAction(operation, nextFocus, conflict) {
-  if (session?.principal.role !== 'operator' || skillAdmin.busy) return
+  if (!legacyOperatorControls() || skillAdmin.busy) return
   skillAdmin.busy = true
   renderSkillAdmin()
   const status = byId('skill-admin-status')
@@ -6632,7 +6895,8 @@ byId('effect-refresh').onclick = action(async () => showEffect(await request(`/a
 
 async function loadAgentCatalog(profileOnly) {
   const [models, tools, effects] = await Promise.all([
-    request('/api/models'), request('/api/tools'), profileOnly ? { enabled: false } : request('/api/effects'),
+    request('/api/models'), request('/api/tools'),
+    profileOnly || (session && !legacyOperatorControls()) ? { enabled: false } : request('/api/effects'),
   ])
   for (const model of models) {
     const option = new Option(model.id, model.id)
@@ -6646,7 +6910,7 @@ async function loadAgentCatalog(profileOnly) {
 }
 
 async function loadMcpCatalog() {
-  if (session?.principal.role !== 'operator') return
+  if (!legacyOperatorControls()) return
   const snapshot = await request('/api/mcp/catalog')
   if (!snapshot) return
   const { catalog, sha256 } = snapshot
@@ -6786,7 +7050,7 @@ byId('mcp-preview-reset').onclick = () => {
 }
 
 async function loadMcpPreview() {
-  if (session?.principal.role !== 'operator') return
+  if (!legacyOperatorControls()) return
   const fixture = await request('/api/mcp/pure')
   if (!fixture) return
   mcpPreview.fixture = fixture
@@ -6806,7 +7070,14 @@ async function startWorkspace() {
   byId('memory-share-panel').hidden = !session?.memory_sharing
   byId('workflow-actions').hidden = profileOnly
   if (profileOnly) {
+    document.body.dataset.role = 'profile'
     byId('workspace').dataset.role = 'profile'
+    const profileWorkspace = byId('profile-workspace')
+    byId('profile-workspace-title').textContent = `Profile ${session.principal.profile}`
+    for (const id of ['profile-goals', 'profile-kanban', 'profile-routines', 'profile-local-agent']) {
+      profileWorkspace.append(byId(id))
+    }
+    profileWorkspace.hidden = false
     document.querySelector('.workbench').hidden = true
     document.querySelector('.library').hidden = true
     byId('node-controls').hidden = true
@@ -6824,9 +7095,14 @@ async function startWorkspace() {
     if (!access.can.edit) {
       for (const id of ['save', 'run']) byId(id).title = 'Your role is viewer: read-only'
     }
-    if (session?.principal.role === 'operator') {
+    if (legacyOperatorControls()) {
       schedules.attach()
       webhooks.attach()
+      document.body.dataset.legacyOperator = 'true'
+      byId('operator-skill-controls').append(byId('skill-admin'))
+      for (const id of ['effect-panel', 'mcp-catalog', 'mcp-preview']) {
+        byId('operator-tool-controls').append(byId(id))
+      }
       byId('skill-admin').hidden = false
       renderSkillAdmin()
       workflowMcp.capability = await request('/api/mcp/workflow')
@@ -6900,7 +7176,7 @@ byId('sign-out').onclick = action(async () => {
       kanban.attach(session.principal.profile)
       routines.attach(session.principal.profile)
     }
-    if (session?.principal.role === 'operator') {
+    if (legacyOperatorControls()) {
       schedules.attach()
       webhooks.attach()
     }

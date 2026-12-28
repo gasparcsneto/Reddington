@@ -765,3 +765,95 @@ body.logs-open #canvas-logs-panel {
     grid-template-columns: 1fr;
   }
 }
+
+/* A profile principal uses the existing private panels, outside the node editor.
+ * The Studio shell for owner/editor/viewer is unchanged. */
+body[data-role="profile"] .masthead.n8n-header {
+  display: flex;
+  justify-content: flex-end;
+  height: var(--n8n-header);
+  max-height: var(--n8n-header);
+}
+body[data-role="profile"] .n8n-header-left,
+body[data-role="profile"] .n8n-header-center,
+body[data-role="profile"] #workflow-actions,
+body[data-role="profile"] #canvas-logs-bar,
+body[data-role="profile"] #canvas-logs-panel {
+  display: none;
+}
+#workspace[data-role="profile"] {
+  display: block;
+  overflow: auto;
+  min-height: 0;
+}
+#workspace[data-role="profile"] > :not(#profile-workspace) {
+  display: none;
+}
+#profile-workspace {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#profile-workspace[hidden] { display: none; }
+#profile-workspace > details:not([hidden]) {
+  display: block;
+  border: 1px solid var(--n8n-border);
+  border-radius: 10px;
+  background: var(--n8n-surface);
+  margin-top: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+#profile-workspace > details > summary { cursor: pointer; font-weight: 650; }
+#profile-workspace :is(input, select, textarea) { max-width: 100%; min-width: 0; }
+
+.operator-controls[hidden] { display: none; }
+.operator-controls { min-width: 0; overflow-wrap: anywhere; }
+.operator-controls > details:not([hidden]) {
+  display: block;
+  border: 1px solid var(--n8n-border);
+  border-radius: 8px;
+  background: var(--n8n-surface);
+  margin-bottom: 8px;
+  padding: 10px;
+  min-width: 0;
+}
+.operator-controls summary { cursor: pointer; font-weight: 650; }
+.operator-controls :is(input, select, textarea) { max-width: 100%; min-width: 0; }
+.operator-controls pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.input-catalog-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: .75rem;
+}
+
+.input-catalog-table th,
+.input-catalog-table td {
+  padding: 6px;
+  border-bottom: 1px solid var(--n8n-border);
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.input-catalog-table .expression-pill {
+  display: block;
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.input-catalog-json {
+  margin: 0;
+  padding: 8px;
+  background: var(--n8n-bg);
+  border: 1px solid var(--n8n-border);
+  border-radius: 6px;
+  font-size: .75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

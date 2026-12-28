@@ -145,7 +145,7 @@ def workflows(base):
     # A key in the data still stops the step, and never reaches the stored output.
     run = run_to_end(base, "p58-shape", {"text": "ok"})
     assert run["state"] == "succeeded"
-    run = run_to_end(base, "p58-shape", {"text": KEY})
+    run = run_to_end(base, "p58-shape", {"text": "sk-example"})
     assert run["state"] == "dead_letter" and not output(run, "label"), run
 
     # The guardrail node leaves the words alone and still replaces a key.
@@ -196,7 +196,7 @@ def main():
             # The key reached no chat, knowledge or workflow table. (A run keeps the input it
             # was started with, so the run ledger is not part of this check.)
             connection = sqlite3.connect(database)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 72
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 73
             tables = [name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
                       if name.startswith(("chat_", "knowledge_", "workflow_revisions", "workflows"))
                       and not name.endswith(("_data", "_idx", "_docsize", "_config", "_content"))]

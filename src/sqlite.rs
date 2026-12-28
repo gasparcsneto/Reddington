@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub(crate) const SCHEMA_VERSION: i64 = crate::harness_time::SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = crate::chat_run_origin::SCHEMA_VERSION;
 const MEMORY_RETENTION_LIMIT_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 const MEMORY_PRUNE_BATCH: u32 = 128;
 const MEMORY_SEARCH_MAX_QUERY_BYTES: usize = 256;
@@ -392,6 +392,7 @@ impl SqliteStore {
         crate::file_receipts::migrate(&tx)?;
         crate::workflow_notify::migrate_email_channel(&tx)?;
         crate::notify_receipts::migrate(&tx)?;
+        crate::chat_run_origin::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -697,6 +698,28 @@ pub(crate) fn open_run_count(tx: &Connection) -> Result<u32> {
     )?)
 }
 
+/// Checks a new admission under the same write transaction that seeds it.
+pub(crate) fn check_new_run(
+    tx: &Transaction<'_>,
+    request: &StartRun,
+    fixture: Option<&str>,
+) -> Result<Revision> {
+    let selected = revision(tx, &request.workflow_id, request.revision)?;
+    check_admission(&selected, fixture)?;
+    if permission::workflow_blocks_execution(&selected.workflow) {
+        return Err(Error::Invalid(
+            "plan mode does not execute workflows".into(),
+        ));
+    }
+    if let Some(node) = &request.stop_after {
+        crate::workflow_stop_after::validate(&selected.workflow, node)?;
+    }
+    if open_run_count(tx)? >= MAX_OPEN_RUNS {
+        return Err(Error::Capacity);
+    }
+    Ok(selected)
+}
+
 pub(crate) fn enqueue_run(
     tx: &Transaction<'_>,
     request: &StartRun,
@@ -722,6 +745,7 @@ pub(crate) fn seed_run(
     now: i64,
     replay_of: Option<i64>,
 ) -> Result<i64> {
+    crate::workspace_vars::validate_run_literals(request)?;
     tx.execute(
         "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
          VALUES (?1,?2,?3,?4,'queued',?5,?6)",
@@ -780,6 +804,7 @@ impl SqliteStore {
         domain: Option<&str>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
+        crate::workspace_vars::validate_run_literals(&request)?;
         // A key is an id, except a publication's, which has a shape no id
         // has: the two kinds of key are never the same text.
         let shaped = match (request.idempotency_key.as_deref(), domain) {
@@ -832,19 +857,7 @@ impl SqliteStore {
             }
         }
 
-        let selected = revision(&tx, &request.workflow_id, request.revision)?;
-        check_admission(&selected, fixture)?;
-        if permission::workflow_blocks_execution(&selected.workflow) {
-            return Err(Error::Invalid(
-                "plan mode does not execute workflows".into(),
-            ));
-        }
-        if let Some(node) = &request.stop_after {
-            crate::workflow_stop_after::validate(&selected.workflow, node)?;
-        }
-        if open_run_count(&tx)? >= MAX_OPEN_RUNS {
-            return Err(Error::Capacity);
-        }
+        let selected = check_new_run(&tx, &request, fixture)?;
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
         if let Some(domain) = domain {
             tx.execute(
@@ -852,6 +865,40 @@ impl SqliteStore {
                 params![run_id, domain],
             )?;
         }
+        tx.commit()?;
+        self.refresh_delegation_traces(run_id, now)?;
+        Ok(Admission {
+            run_id,
+            revision: selected.revision,
+            reused: false,
+        })
+    }
+
+    /// Admit an ordinary workflow turn from a server-owned user message.
+    /// The origin is committed with the run, before its first claim.
+    pub fn submit_chat_run(
+        &mut self,
+        request: StartRun,
+        session_id: &str,
+        user_message_id: &str,
+        workspace_id: &str,
+        now: i64,
+    ) -> Result<Admission> {
+        if request.idempotency_key.is_some()
+            || request.revision.is_some()
+            || request.stop_after.is_some()
+        {
+            return Err(Error::Invalid(
+                "workflow chat requires a new full run".into(),
+            ));
+        }
+        validate_payload(&request.input)?;
+        let input = encode(&request.input)?;
+        let tx = self.write()?;
+        let selected = check_new_run(&tx, &request, None)?;
+        let run_id = seed_run(&tx, &request, &selected, &input, now, None)?;
+        crate::chat_run_origin::record(&tx, run_id, session_id, user_message_id, workspace_id)?;
+        permission::settle_run(&tx, run_id, now)?;
         tx.commit()?;
         self.refresh_delegation_traces(run_id, now)?;
         Ok(Admission {
@@ -1411,6 +1458,7 @@ impl ExecutionQueue for SqliteStore {
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, clock())?;
         let _ = self.refresh_routine_history(clock());
+        let _ = self.settle_linked_replay_success(claim.run_id, clock());
         let _ = self.capture_open_failures(clock());
         Ok(())
     }
@@ -1513,6 +1561,7 @@ impl SqliteStore {
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, now)?;
         let _ = self.refresh_routine_history(now);
+        let _ = self.settle_linked_replay_success(claim.run_id, now);
         let _ = self.capture_run_failure(claim.run_id, now);
         Ok(())
     }

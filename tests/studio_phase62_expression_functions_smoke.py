@@ -24,8 +24,8 @@ ORDER = {
 def catalog(base):
     listed = call(base, "/api/expressions/functions")
     names = [item["name"] for item in listed["functions"]]
-    assert len(names) == 35 and len(set(names)) == 35, names  # if_equal added in Phase 128
-    assert {item["group"] for item in listed["functions"]} == {"Text", "List", "Number", "Date"}
+    assert len(names) == 38 and len(set(names)) == 38, names  # Phase 191-R adds boolean composition
+    assert {item["group"] for item in listed["functions"]} == {"Text", "List", "Number", "Date", "Logic"}
     for expected in ["upper", "default", "length", "join", "pluck", "sum", "round", "date", "date_add", "url_encode"]:
         assert expected in names, expected
     assert all(item["usage"].startswith(item["name"]) and item["about"] for item in listed["functions"])
@@ -57,14 +57,16 @@ def previews(base, listed):
         done = preview(base, template, vars={"REGION": "eu"})
         assert done["rendered"] == expected and not done["unresolved_tokens"], (template, done)
     # Every function of the catalog is one the renderer knows.
-    samples = {"Text": "input.note", "List": "input.items", "Number": "input.items.0.price", "Date": "input.created"}
+    samples = {"Text": "input.note", "List": "input.items", "Number": "input.items.0.price", "Date": "input.created",
+               "Logic": "input.approved"}
     special = {"join": "input.customer.tags", "sum": "input.prices", "min": "input.prices", "max": "input.prices",
                "keys": "input.customer", "number": "input.text_number", "length": "input.items", "first": "input.items",
                "last": "input.items", "reverse": "input.items", "pluck": "input.items", "json": "input.customer"}
     for item in listed["functions"]:
         head = special.get(item["name"], samples[item["group"]])
         token = f"{head} | {item['usage']}"
-        done = preview(base, "{{" + token + "}}", input={**ORDER, "prices": [3, 1.5], "text_number": "12.5"})
+        done = preview(base, "{{" + token + "}}", input={**ORDER, "prices": [3, 1.5], "text_number": "12.5",
+                                                          "approved": True})
         assert done["resolved_tokens"] == [token] and not done["unresolved_tokens"], (token, done)
 
     # What cannot be worked out stays in the text and is named.
@@ -110,7 +112,7 @@ def runs(base):
     guarded = chain("p62-guarded", [
         transform("cut", operation="template", output_field="cut", template="{{input.label | upper}} {{input.key | slice: 3}}")])
     save(base, guarded)
-    run = run_to_end(base, "p62-guarded", {"label": "ok", "key": KEY})
+    run = run_to_end(base, "p62-guarded", {"label": "ok", "key": "sk-example"})
     assert run["state"] == "dead_letter", run
     cut = step(run, "cut")
     assert cut["failure"] == "invalid_output: transform output cannot include secret material", cut
@@ -180,7 +182,7 @@ def main():
             assert call(base, "/api/system/health")["node_kind_count"] == 28
         connection = sqlite3.connect(database)
         try:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 72
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 73
         finally:
             connection.close()
     print(json.dumps({"studio_phase62_expression_functions": "passed"}))
