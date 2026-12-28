@@ -2673,6 +2673,9 @@ function storeTrigger() {
     if (zone && /^(@every |interval:)/.test(schedule)) {
       throw new Error('A time zone applies to a cron line such as 0 9 * * *, not to an interval. Clear the time zone or write a cron line.')
     }
+    if (zone && /^at:/.test(schedule) && /(?:[zZ]|[+-]\d\d(?::?\d\d)?)$/.test(schedule)) {
+      throw new Error('A one-shot time has its own offset or the time zone below, not both. Clear one of the two.')
+    }
     // A zone typed into the line itself is kept as typed.
     trigger.schedule = zone && !/^(?:CRON_)?TZ=/.test(schedule) ? 'TZ=' + zone + ' ' + schedule : schedule
   }

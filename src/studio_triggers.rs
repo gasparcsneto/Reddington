@@ -6,7 +6,10 @@ use crate::published_apps::{bearer_token, tokens_match};
 use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::resolve_workspace_id;
 use crate::webhook_options::{WebhookAuth, WebhookOptions};
-use crate::workflow_nodes::{next_fire_ms, parse_schedule, valid_http_method, valid_webhook_path};
+use crate::workflow_nodes::{
+    ScheduleSpec, fires_once, next_fire_ms, parse_schedule, upcoming_fire_ms, valid_http_method,
+    valid_webhook_path,
+};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -306,6 +309,16 @@ pub fn next_trigger_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
     next_fire_ms(expression, after_ms)
 }
 
+/// The next time a trigger's schedule fires after `after_ms`; none for a
+/// one-shot time that is not ahead any more.
+pub fn upcoming_trigger_fire_ms(expression: &str, after_ms: i64) -> Result<Option<i64>> {
+    let expression = expression.trim();
+    if expression.starts_with("interval:") {
+        return next_trigger_fire_ms(expression, after_ms).map(Some);
+    }
+    upcoming_fire_ms(expression, after_ms)
+}
+
 pub fn schedule_preview(expression: &str, next_run_at: Option<i64>) -> String {
     let human = human_schedule(expression);
     match next_run_at {
@@ -324,6 +337,9 @@ fn human_schedule(expression: &str) -> String {
     }
     if expression == "0 9 * * *" {
         return "daily 09:00 UTC".into();
+    }
+    if let Ok(ScheduleSpec::Once(at)) = parse_schedule(expression) {
+        return format!("once at {}", iso_utc(at));
     }
     // `TZ=America/Sao_Paulo 0 9 * * *` reads better with the zone last.
     let zoned = expression
@@ -389,9 +405,15 @@ fn registration_from_row(row: &Row<'_>) -> rusqlite::Result<TriggerRegistration>
         webhook_path,
         http_method: row.get(7)?,
         auth_env_var: row.get(8)?,
-        next_run_preview: schedule_expr
-            .as_deref()
-            .map(|expr| schedule_preview(expr, next_run_at)),
+        next_run_preview: schedule_expr.as_deref().map(|expr| {
+            let preview = schedule_preview(expr, next_run_at);
+            // A one-shot time that fired, or was already behind when it was saved.
+            if enabled && next_run_at.is_none() && fires_once(expr) {
+                format!("{preview} · no further run")
+            } else {
+                preview
+            }
+        }),
         schedule_expr,
         enabled,
         last_triggered_at: row.get(11)?,
@@ -863,7 +885,23 @@ impl SqliteStore {
             }
         }
         let next_run = match (&schedule, enabled) {
-            (Some(expr), true) => Some(next_trigger_fire_ms(expr, now)?),
+            // A one-shot time that is behind has nothing ahead. If it is
+            // still waiting to fire (the server was down at its time), the
+            // same line saved again leaves it waiting.
+            (Some(expr), true) => match upcoming_trigger_fire_ms(expr, now)? {
+                Some(next) => Some(next),
+                None => self
+                    .connection
+                    .query_row(
+                        "SELECT next_run_at FROM trigger_registrations
+                         WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3
+                           AND enabled=1 AND trigger_type='schedule' AND schedule_expr=?4",
+                        params![workspace_id, workflow.id, node_id, expr],
+                        |row| row.get::<_, Option<i64>>(0),
+                    )
+                    .optional()?
+                    .flatten(),
+            },
             _ => None,
         };
         let existing: Option<String> = self
@@ -1005,7 +1043,16 @@ impl SqliteStore {
             }
         }
         let next_run = match (&schedule, enabled) {
-            (Some(expr), true) => Some(next_trigger_fire_ms(expr, now)?),
+            (Some(expr), true) => match upcoming_trigger_fire_ms(expr, now)? {
+                Some(next) => Some(next),
+                // As when it is saved again: a one-shot time still waiting stays so.
+                None if current.enabled
+                    && current.schedule_expr.as_deref() == Some(expr.as_str()) =>
+                {
+                    current.next_run_at
+                }
+                None => None,
+            },
             _ => None,
         };
         let tx = self.write()?;
