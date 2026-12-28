@@ -15,8 +15,8 @@ body { display: grid; place-items: start center; padding: 32px 16px; }
 h1 { margin: 4px 0; font-size: 1.6rem; }
 #runner-description, .runner-meta { margin: 0; color: #b7b1a6; }
 .runner-panel, form, label { display: grid; gap: 8px; }
-textarea, input, button { font: inherit; color: inherit; }
-textarea, input { width: 100%; border: 1px solid #3a3d44; border-radius: 10px; background: #1a1c21; padding: 10px 12px; }
+textarea, input, select, button { font: inherit; color: inherit; }
+textarea, input, select { width: 100%; border: 1px solid #3a3d44; border-radius: 10px; background: #1a1c21; padding: 10px 12px; }
 button { border: 1px solid #3a3d44; border-radius: 10px; background: #24272e; padding: 10px 14px; cursor: pointer; }
 .file-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: #1e3a4c; color: #dbeafe; font-size: .78rem; }

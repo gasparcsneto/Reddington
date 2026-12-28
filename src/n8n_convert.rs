@@ -1053,14 +1053,195 @@ fn http(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
     Piece::one(bare(&url))
 }
 
+/// The fields of an n8n form that can be asked here.
+struct FormFields {
+    /// Each as a `human_input` field: key, label, type, required, options.
+    asked: Vec<Value>,
+    /// How many could not be carried.
+    left_out: usize,
+    /// A dropdown took several choices, and takes one here.
+    several: bool,
+}
+
+/// Reads `formFields` of an n8n Form Trigger, Form node or Wait node. Text,
+/// long text, number, date, e-mail and one-choice fields are carried. A
+/// password, a file, a hidden field, custom HTML and a choice of several
+/// boxes are not.
+fn form_fields(parameters: &Value) -> FormFields {
+    let mut fields = FormFields {
+        asked: Vec::new(),
+        left_out: 0,
+        several: false,
+    };
+    let mut keys = BTreeSet::new();
+    for field in list(parameters, "/formFields/values") {
+        if fields.asked.len() == crate::workflow_human_input::MAX_FIELDS {
+            fields.left_out += 1;
+            continue;
+        }
+        let kind = match text(field, "fieldType").unwrap_or("text") {
+            "text" => "text",
+            "textarea" => "textarea",
+            "number" => "number",
+            "date" => "date",
+            "email" => "email",
+            "dropdown" | "radio" => "select",
+            _ => {
+                fields.left_out += 1;
+                continue;
+            }
+        };
+        let label = text(field, "fieldLabel").unwrap_or("").trim();
+        // n8n names an answer by its label; here it has a key made from it.
+        let stem = slug(label).replace('-', "_");
+        let mut key = stem.clone();
+        let mut copy = 2;
+        while keys.contains(&key) {
+            key = format!("{stem}_{copy}");
+            copy += 1;
+        }
+        let mut asked = json!({
+            "key": key,
+            "label": label,
+            "field_type": kind,
+            "required": field.get("requiredField") == Some(&json!(true)),
+        });
+        if kind == "select" {
+            let mut seen = BTreeSet::new();
+            let options: Vec<&str> = list(field, "/fieldOptions/values")
+                .iter()
+                .filter_map(|option| text(option, "option"))
+                .map(str::trim)
+                .filter(|option| !option.is_empty() && seen.insert(*option))
+                .take(32)
+                .collect();
+            asked["options"] = json!(options);
+        }
+        let accepted =
+            serde_json::from_value::<crate::workflow_human_input::HumanInputField>(asked.clone())
+                .is_ok_and(|field| field.validate().is_ok());
+        if accepted {
+            fields.several |= kind == "select" && field.get("multiselect") == Some(&json!(true));
+            keys.insert(key);
+            fields.asked.push(asked);
+        } else {
+            fields.left_out += 1;
+        }
+    }
+    fields
+}
+
+const FIELDS_LEFT_OUT: &str = "a password, a file, a hidden field, custom HTML, a choice of several boxes, or more than 16 fields cannot be asked here";
+
+/// A page of an n8n form (a Wait that resumes on a form, or a Form node) as
+/// a `human_input` node: the same questions, asked of a person in the
+/// Studio. `None` when the page has no field that can be asked here.
+fn form_page(id: &str, parameters: &Value, notes: &mut Notes) -> Option<Value> {
+    let FormFields {
+        asked: fields,
+        left_out,
+        several,
+    } = form_fields(parameters);
+    if fields.is_empty() {
+        return None;
+    }
+    // A title or description written as an expression is not carried.
+    let plain = |key: &str| {
+        text(parameters, key)
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && !text.starts_with('=') && !text.contains("{{"))
+    };
+    let mut binding = json!({
+        "title": plain("formTitle").unwrap_or(notes.name),
+        "instructions": plain("formDescription").unwrap_or("Fill in the form to continue."),
+        "fields": fields,
+    });
+    let node = |binding: &Value| json!({ "id": id, "kind": "human_input", "human_input": binding });
+    if !fits(&node(&binding)) {
+        // The questions fit; a title or description that does not is replaced.
+        binding["title"] = json!("Form");
+        binding["instructions"] = json!("Fill in the form to continue.");
+        if !fits(&node(&binding)) {
+            return None;
+        }
+    }
+    let keys: Vec<&str> = binding["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|field| field["key"].as_str())
+        .collect();
+    notes.add(&format!(
+        "n8n showed a form page here; it became a human_input node, answered in the Studio and not on a public page. The answers are under `values`, by these keys and not by their labels: {}",
+        keys.join(", ")
+    ));
+    if left_out > 0 {
+        notes.add(&format!(
+            "{left_out} form field(s) were left out: {FIELDS_LEFT_OUT}"
+        ));
+    }
+    if several {
+        notes.add("a dropdown that took several choices takes one here");
+    }
+    Some(node(&binding))
+}
+
+/// What the report says of an n8n Form Trigger. The form that starts a
+/// workflow is not part of the workflow here: it is the workflow published
+/// as a form app, whose fields are that app's input schema. The report
+/// gives that schema, ready to paste.
+fn form_trigger(parameters: &Value, notes: &mut Notes) {
+    let fields = form_fields(parameters);
+    let schema: Vec<Value> = fields
+        .asked
+        .iter()
+        .map(|field| {
+            let mut shown = json!({
+                "name": field["key"],
+                "label": field["label"],
+                "type": field["field_type"],
+                "required": field["required"],
+            });
+            if let Some(options) = field.get("options") {
+                shown["options"] = options.clone();
+            }
+            shown
+        })
+        .collect();
+    if schema.is_empty() {
+        notes.add("form trigger converted to a manual trigger; publish the workflow as a form app and describe its fields in the app's input schema");
+    } else {
+        notes.add(&format!(
+            "form trigger converted to a manual trigger; publish the workflow as a form app with this input schema, and each answer arrives as `input.<name>`: {}",
+            json!({ "fields": schema })
+        ));
+    }
+    if fields.left_out > 0 {
+        notes.add(&format!(
+            "{} form field(s) were left out: {FIELDS_LEFT_OUT}",
+            fields.left_out
+        ));
+    }
+    if fields.several {
+        notes.add("a dropdown that took several choices takes one here");
+    }
+}
+
 fn wait(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
     let longest = crate::workflow_wait::MAX_DURATION_MS;
     // n8n could also wait for a webhook call, a form or a moment in time.
-    // None of those is a length of time: the node gets a short wait and the
-    // report says what it stood for.
+    // A form becomes a form here. The others are not a length of time: the
+    // node gets a short wait and the report says what it stood for.
     match text(parameters, "resume").unwrap_or("timeInterval") {
         "timeInterval" => {}
-        "webhook" | "form" => {
+        "form" => {
+            if let Some(page) = form_page(id, parameters, notes) {
+                return page;
+            }
+            notes.add("n8n waited here for a form whose fields could not be converted; this became a 1 second wait: use a human_input node to wait for a person");
+            return json!({ "id": id, "kind": "wait", "wait_ms": 1_000 });
+        }
+        "webhook" => {
             notes.add("n8n waited here for a webhook call or a form; this became a 1 second wait: use a human_input node to wait for a person");
             return json!({ "id": id, "kind": "wait", "wait_ms": 1_000 });
         }
@@ -1672,14 +1853,28 @@ fn convert_node(
             notes.add("chat trigger converted to a manual trigger; pick the workflow in a chat thread or publish it as an app to chat with it. The message arrives as `prompt` here (n8n: `chatInput`)");
             Piece::one(manual())
         }
-        "cron" | "formTrigger" => {
+        "cron" => {
             notes.add("trigger converted to a manual trigger; recreate the webhook or schedule in the Trigger Inspector");
+            Piece::one(manual())
+        }
+        "formTrigger" => {
+            form_trigger(parameters, &mut notes);
             Piece::one(manual())
         }
         "httpRequest" => http(id, parameters, &mut notes),
         "emailSend" => send_email(id, parameters, &mut notes),
         "set" | "editFields" => set(id, parameters, &mut notes),
         "wait" => Piece::one(wait(id, parameters, &mut notes)),
+        // The next page of an n8n form. Its closing page asks nothing.
+        "form" if text(parameters, "operation").unwrap_or("page") == "page" => {
+            match form_page(id, parameters, &mut notes) {
+                Some(page) => Piece::one(page),
+                None => {
+                    notes.add("this form page has no field that could be converted; rebuild it with a human_input node");
+                    keep_placeholder(id, short)
+                }
+            }
+        }
         "if" => condition(id, parameters, &mut notes),
         "switch" => switch(id, parameters, &mut notes),
         "sort" | "limit" | "removeDuplicates" | "summarize" | "splitOut" | "filter" => {
@@ -3620,6 +3815,218 @@ mod tests {
         assert!(!written_credential("keyword", "rust"));
         assert!(!written_credential("monkey", "banana"));
         assert!(written_credential("X-Api-Key", "abc"));
+    }
+
+    #[test]
+    fn a_form_page_becomes_a_form_answered_in_the_studio() {
+        let asked = json!({"values": [
+            {"fieldLabel": "Full name", "requiredField": true},
+            {"fieldLabel": "Notes", "fieldType": "textarea"},
+            {"fieldLabel": "Amount (EUR)", "fieldType": "number", "requiredField": true},
+            {"fieldLabel": "Due date", "fieldType": "date"},
+            {"fieldLabel": "E-mail", "fieldType": "email", "requiredField": true},
+            {"fieldLabel": "Plan", "fieldType": "dropdown", "multiselect": true,
+             "fieldOptions": {"values": [{"option": "Basic"}, {"option": "Pro"}, {"option": "Basic"}, {"option": " "}]}},
+            {"fieldLabel": "Plan", "fieldType": "radio",
+             "fieldOptions": {"values": [{"option": "Monthly"}, {"option": "Yearly"}]}},
+            {"fieldLabel": "Password", "fieldType": "password"},
+            {"fieldLabel": "Contract", "fieldType": "file"},
+            {"fieldLabel": "campaign", "fieldType": "hiddenField"},
+            {"fieldLabel": "Empty choice", "fieldType": "dropdown", "fieldOptions": {"values": []}},
+        ]});
+        let export = export(
+            vec![
+                n8n("manualTrigger", "Start", json!({})),
+                n8n(
+                    "wait",
+                    "Ask the customer",
+                    json!({"resume": "form", "formTitle": "Your order", "formDescription": "Tell us where to send it.", "formFields": asked}),
+                ),
+                n8n(
+                    "form",
+                    "Second page",
+                    json!({"formFields": {"values": [{"fieldLabel": "Street"}]}}),
+                ),
+                n8n(
+                    "form",
+                    "Thanks",
+                    json!({"operation": "completion", "completionTitle": "Done"}),
+                ),
+                n8n(
+                    "wait",
+                    "Only secrets",
+                    json!({"resume": "form", "formFields": {"values": [{"fieldLabel": "PIN", "fieldType": "password"}]}}),
+                ),
+                n8n(
+                    "wait",
+                    "Written by an expression",
+                    json!({"resume": "form", "formTitle": "={{ $json.title }}", "formDescription": "Hello {{ $json.name }}", "formFields": {"values": [{"fieldLabel": "City"}]}}),
+                ),
+            ],
+            vec![
+                wire("Start", &[&["Ask the customer"]]),
+                wire("Ask the customer", &[&["Second page"]]),
+                wire("Second page", &[&["Thanks"]]),
+                wire("Thanks", &[&["Only secrets"]]),
+                wire("Only secrets", &[&["Written by an expression"]]),
+            ],
+        );
+        let converted = convert_n8n(&export).unwrap();
+        let page = find(&converted, "ask-the-customer");
+        assert_eq!(page["kind"], json!("human_input"));
+        assert_eq!(
+            page["human_input"],
+            json!({
+                "title": "Your order",
+                "instructions": "Tell us where to send it.",
+                "fields": [
+                    {"key": "full_name", "label": "Full name", "field_type": "text", "required": true},
+                    {"key": "notes", "label": "Notes", "field_type": "textarea", "required": false},
+                    {"key": "amount_eur", "label": "Amount (EUR)", "field_type": "number", "required": true},
+                    {"key": "due_date", "label": "Due date", "field_type": "date", "required": false},
+                    {"key": "e_mail", "label": "E-mail", "field_type": "email", "required": true},
+                    {"key": "plan", "label": "Plan", "field_type": "select", "required": false, "options": ["Basic", "Pro"]},
+                    {"key": "plan_2", "label": "Plan", "field_type": "select", "required": false, "options": ["Monthly", "Yearly"]},
+                ],
+            })
+        );
+        // The converted document is one the runtime takes.
+        let workflow: Workflow = serde_json::from_value(converted["workflow"].clone()).unwrap();
+        workflow.validate_manual().unwrap();
+        let said = |node: &str| -> Vec<String> {
+            converted["report"]["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["node"] == node)
+                .map(|item| item["reason"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let report = said("Ask the customer").join(" | ");
+        assert!(report.contains("by these keys and not by their labels: full_name, notes, amount_eur, due_date, e_mail, plan, plan_2"), "{report}");
+        assert!(
+            report.contains("answered in the Studio and not on a public page"),
+            "{report}"
+        );
+        assert!(report.contains("4 form field(s) were left out"), "{report}");
+        assert!(
+            report.contains("a dropdown that took several choices takes one here"),
+            "{report}"
+        );
+        assert!(!report.contains("1 second wait"), "{report}");
+
+        // The next page of a form is a form too; its closing page asks nothing.
+        let second = find(&converted, "second-page");
+        assert_eq!(second["kind"], json!("human_input"));
+        assert_eq!(second["human_input"]["title"], json!("Second page"));
+        assert_eq!(
+            second["human_input"]["instructions"],
+            json!("Fill in the form to continue.")
+        );
+        assert_eq!(second["human_input"]["fields"][0]["key"], json!("street"));
+        assert_eq!(find(&converted, "thanks")["kind"], json!("set"));
+
+        // Nothing that can be asked: the short wait it was before, and said why.
+        let secrets = find(&converted, "only-secrets");
+        assert_eq!(
+            (secrets["kind"].clone(), secrets["wait_ms"].clone()),
+            (json!("wait"), json!(1_000))
+        );
+        assert!(
+            said("Only secrets")
+                .join(" ")
+                .contains("fields could not be converted")
+        );
+
+        // A title or description that was computed is not copied as text.
+        let computed = find(&converted, "written-by-an-expression")["human_input"].clone();
+        assert_eq!(computed["title"], json!("Written by an expression"));
+        assert_eq!(
+            computed["instructions"],
+            json!("Fill in the form to continue.")
+        );
+        assert!(!converted["workflow"].to_string().contains("$json"));
+    }
+
+    #[test]
+    fn a_form_trigger_says_which_input_schema_to_publish_with() {
+        let export = export(
+            vec![
+                n8n(
+                    "formTrigger",
+                    "Order form",
+                    json!({"formTitle": "Order", "formFields": {"values": [
+                        {"fieldLabel": "Quantity", "fieldType": "number", "requiredField": true},
+                        {"fieldLabel": "Size", "fieldType": "dropdown", "fieldOptions": {"values": [{"option": "S"}, {"option": "M"}]}},
+                        {"fieldLabel": "Card", "fieldType": "password"},
+                    ]}}),
+                ),
+                n8n("set", "Keep", json!({})),
+            ],
+            vec![wire("Order form", &[&["Keep"]])],
+        );
+        let converted = convert_n8n(&export).unwrap();
+        assert_eq!(
+            find(&converted, "order-form")["trigger"]["trigger_type"],
+            json!("manual")
+        );
+        let report = reasons(&converted);
+        let schema = json!({"fields": [
+            {"name": "quantity", "label": "Quantity", "type": "number", "required": true},
+            {"name": "size", "label": "Size", "type": "select", "required": false, "options": ["S", "M"]},
+        ]});
+        let quoted = serde_json::to_string(&schema.to_string()).unwrap();
+        assert!(report.contains(&quoted[1..quoted.len() - 1]), "{report}");
+        assert!(
+            report.contains("publish the workflow as a form app with this input schema"),
+            "{report}"
+        );
+        assert!(report.contains("1 form field(s) were left out"), "{report}");
+        assert!(!report.contains("Card"), "{report}");
+
+        // No field that can be asked: no schema, and the same advice.
+        let bare = export_of_one_trigger("formTrigger", json!({}));
+        let report = reasons(&convert_n8n(&bare).unwrap());
+        assert!(
+            report.contains("describe its fields in the app's input schema"),
+            "{report}"
+        );
+        // More questions than a form here asks: sixteen are kept, in their
+        // order, and the report counts the rest.
+        let many: Vec<Value> = (1..=19)
+            .map(|number| json!({"fieldLabel": format!("Question {number}")}))
+            .collect();
+        let long = export_of_one_trigger(
+            "wait",
+            json!({"resume": "form", "formFields": {"values": many}}),
+        );
+        let converted = convert_n8n(&long).unwrap();
+        let asked = find(&converted, "begin")["human_input"]["fields"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(asked.len(), 16);
+        assert_eq!(asked[0]["key"], "question_1");
+        assert_eq!(asked[15]["key"], "question_16");
+        let report = reasons(&converted);
+        assert!(report.contains("3 form field(s) were left out"), "{report}");
+        // A cron trigger keeps the note it had.
+        let cron = export_of_one_trigger("cron", json!({}));
+        let report = reasons(&convert_n8n(&cron).unwrap());
+        assert!(
+            report.contains("recreate the webhook or schedule in the Trigger Inspector"),
+            "{report}"
+        );
+    }
+
+    fn export_of_one_trigger(kind: &str, parameters: Value) -> Value {
+        export(
+            vec![
+                n8n(kind, "Begin", parameters),
+                n8n("set", "Keep", json!({})),
+            ],
+            vec![wire("Begin", &[&["Keep"]])],
+        )
     }
 
     #[test]

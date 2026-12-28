@@ -333,7 +333,7 @@ Open **Export Bundle** / **Import Bundle** from the Workspace Switcher topbar, C
 
 ## Human-in-the-loop form and approval gate
 
-A schema-18 `human_input` node pauses a live run until an operator submits a form. Config fields: `title`, `instructions` (`{{input}}`, `{{vars.*}}`, and upstream outputs), `fields` (`key`, `label`, `field_type` `text` / `textarea` / `select` / `boolean`, `required`, `default_value`, `options` for select), `require_decision` (Approve / Reject / Submit), and `on_reject` (`continue` or `cancel`).
+A schema-18 `human_input` node pauses a live run until an operator submits a form. Config fields: `title`, `instructions` (`{{input}}`, `{{vars.*}}`, and upstream outputs), `fields` (`key`, `label`, `field_type` `text` / `textarea` / `select` / `boolean`, and since Phase 174 `number` / `date` / `email`, `required`, `default_value`, `options` for select), `require_decision` (Approve / Reject / Submit), and `on_reject` (`continue` or `cancel`).
 
 Pending work lives in SQLite `human_tasks`. The paused run and step use `waiting_human`.
 
@@ -847,6 +847,40 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 | more than 256 KiB, an error status, a private or loopback host | refused |
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
+
+## Phase 174: a form asks for a number, a date and an e-mail address
+
+`FieldType` and `typed_value` in `src/workflow_human_input.rs`; `form_fields`, `form_page` and `form_trigger` in `src/n8n_convert.rs`; `web/human-input-studio.js` and `web/app-runner.js`. No workflow schema change: a document that uses the new types is refused by an older runtime as an unknown field type.
+
+A `human_input` field's `field_type` is one of:
+
+| `field_type` | What is asked | What the node hands on in `values` |
+| --- | --- | --- |
+| `text`, `textarea` | a line or several of text | the text |
+| `select` | one of `options` | the option |
+| `boolean` | a tick | `true` or `false` |
+| `number` | a number: `12`, `-0.5`, `1e3`, sent as a number or as text | the number; `null` when optional and left empty |
+| `date` | a day that exists, written `YYYY-MM-DD` | the day as text; an empty text when optional and left empty |
+| `email` | one address, `name@domain` | the address; an empty text when optional and left empty |
+
+The server checks the answer when it is sent to `POST /api/human-tasks/{id}/respond`, whoever sends it, and answers 400 with the field's key: `field amount must be a number`, `field due must be a date written YYYY-MM-DD`, `field contact must be an e-mail address`, `missing required field amount`. A refused answer leaves the form open. A `default_value` that is not of the field's type is refused when the workflow is saved. There is no password type: the answer to a form is kept in the run.
+
+In the node editor the three types are in the **Type** list of a field. The response form in the Studio uses the browser's number, date and address fields for them.
+
+### n8n's forms
+
+| In the n8n export | Becomes |
+| --- | --- |
+| Wait node with **Resume: On Form Submitted** | a `human_input` node with the same questions |
+| Form node, **Next Form Page** | a `human_input` node with the same questions |
+| Form node, **Form Ending** | a placeholder that passes its input on, listed in the report, as before |
+| Form Trigger | a manual trigger; the report gives an input schema to publish the workflow with as a form app |
+
+Text, textarea, number, date, e-mail, dropdown and radio fields are carried; a dropdown that took several choices takes one. A password, a file, a hidden field, custom HTML and checkboxes are left out, and the report says how many. Each answer is under `values` by a key made from the field's label (`Deliver on` becomes `deliver_on`; a second `Plan` becomes `plan_2`), and the report lists the keys. The converted form is answered in the Studio, not on a public page.
+
+### The published form
+
+The page at `/app/{slug}` of a workflow published in `form` mode draws one field for each entry of the app's input schema. As a list, `{"fields": [{"name": "quantity", "label": "Quantity", "type": "number", "required": true}, {"name": "size", "type": "select", "options": ["S", "M"], "required": false}]}`: `type` is `text` (the default), `number`, `boolean`, `date`, `email` or `select`. As a JSON Schema, `{"properties": {"day": {"type": "string", "format": "date"}, "size": {"enum": ["S", "M"]}}, "required": ["day"]}`: `format` `date` or `email` and `enum` choose the field, and `required` lists what must be filled. These are checked by the browser; the server does not check a published form's answers against the schema.
 
 ## Phase 173: the Studio's own streams wait for their reader only so long
 

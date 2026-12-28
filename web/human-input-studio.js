@@ -98,7 +98,7 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
       const typeLabel = document.createElement('label')
       typeLabel.textContent = 'Type'
       const type = document.createElement('select')
-      for (const value of ['text', 'textarea', 'select', 'boolean']) {
+      for (const value of ['text', 'textarea', 'select', 'boolean', 'number', 'date', 'email']) {
         const option = document.createElement('option')
         option.value = value
         option.textContent = value
@@ -259,6 +259,9 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
         label.className = 'checkbox-row'
       } else {
         control = document.createElement('input')
+        // The browser's own number, date and address fields; the server checks again.
+        if (['number', 'date', 'email'].includes(field.field_type)) control.type = field.field_type
+        if (field.field_type === 'number') control.step = 'any'
         control.value = field.default_value ?? ''
       }
       control.dataset.fieldKey = field.key

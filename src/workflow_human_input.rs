@@ -76,6 +76,12 @@ pub enum FieldType {
     Textarea,
     Select,
     Boolean,
+    /// A number, kept as a number: `12`, `-0.5`, `1e3`.
+    Number,
+    /// A day of the calendar, written `YYYY-MM-DD`.
+    Date,
+    /// One e-mail address, `name@domain`.
+    Email,
 }
 
 impl FieldType {
@@ -85,7 +91,91 @@ impl FieldType {
             Self::Textarea => "textarea",
             Self::Select => "select",
             Self::Boolean => "boolean",
+            Self::Number => "number",
+            Self::Date => "date",
+            Self::Email => "email",
         }
+    }
+}
+
+/// The longest text read as a number.
+const MAX_NUMBER_TEXT: usize = 64;
+
+/// A number as a person types it or a caller sends it: a JSON number, or a
+/// text of digits with an optional sign, fraction and exponent. A whole
+/// number that fits stays whole; anything else must be finite.
+fn number_of(value: &Value) -> Option<Value> {
+    let text = match value {
+        Value::Number(_) => return Some(value.clone()),
+        Value::String(text) => text.trim(),
+        _ => return None,
+    };
+    let shaped = !text.is_empty()
+        && text.len() <= MAX_NUMBER_TEXT
+        && text.bytes().any(|byte| byte.is_ascii_digit())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || b"+-.eE".contains(&byte));
+    if !shaped {
+        return None;
+    }
+    if let Ok(whole) = text.parse::<i64>() {
+        return Some(Value::from(whole));
+    }
+    let number = text
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())?;
+    serde_json::Number::from_f64(number).map(Value::Number)
+}
+
+/// Whether `text` is a day that exists, written `YYYY-MM-DD`.
+fn is_calendar_day(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let part = |range: std::ops::Range<usize>| -> Option<u32> {
+        let digits = &text[range];
+        digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| digits.parse().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (part(0..4), part(5..7), part(8..10)) else {
+        return false;
+    };
+    year >= 1
+        && (1..=12).contains(&month)
+        && day >= 1
+        && day <= crate::datetime::days_in_month(i64::from(year), month)
+}
+
+/// What a number, date or e-mail field keeps of `value`. `Ok(None)` when
+/// nothing was entered.
+fn typed_value(field: &HumanInputField, value: &Value) -> Result<Option<Value>> {
+    if matches!(value, Value::Null)
+        || matches!(value, Value::String(text) if text.trim().is_empty())
+    {
+        return Ok(None);
+    }
+    let wrong = |what: &str| Error::Invalid(format!("field {} must be {what}", field.key));
+    match field.field_type {
+        FieldType::Number => number_of(value).map(Some).ok_or_else(|| wrong("a number")),
+        FieldType::Date => match value {
+            Value::String(text) if is_calendar_day(text.trim()) => {
+                Ok(Some(Value::String(text.trim().to_owned())))
+            }
+            _ => Err(wrong("a date written YYYY-MM-DD")),
+        },
+        FieldType::Email => match value {
+            Value::String(text) if crate::notify_email::valid_address(text.trim()) => {
+                Ok(Some(Value::String(text.trim().to_owned())))
+            }
+            _ => Err(wrong("an e-mail address")),
+        },
+        _ => Ok(Some(value.clone())),
     }
 }
 
@@ -133,6 +223,14 @@ impl HumanInputField {
             let encoded = stringify_value(default);
             if encoded.len() > MAX_DEFAULT || contains_secret_material(&encoded) {
                 return Err(Error::Invalid("invalid human_input default_value".into()));
+            }
+            // A number, a date or an address that is given beforehand is one.
+            if matches!(
+                self.field_type,
+                FieldType::Number | FieldType::Date | FieldType::Email
+            ) {
+                typed_value(self, default)
+                    .map_err(|_| Error::Invalid("invalid human_input default_value".into()))?;
             }
         }
         if self.field_type == FieldType::Select {
@@ -664,7 +762,9 @@ fn default_values(fields: &[HumanInputField]) -> Value {
     let mut values = Map::new();
     for field in fields {
         if let Some(default) = &field.default_value {
-            values.insert(field.key.clone(), default.clone());
+            // A number given beforehand as text is shown as the number it is.
+            let shown = typed_value(field, default).ok().flatten();
+            values.insert(field.key.clone(), shown.unwrap_or_else(|| default.clone()));
         } else if field.field_type == FieldType::Boolean {
             values.insert(field.key.clone(), Value::Bool(false));
         } else if field.field_type == FieldType::Select {
@@ -672,6 +772,8 @@ fn default_values(fields: &[HumanInputField]) -> Value {
                 field.key.clone(),
                 Value::String(field.options.first().cloned().unwrap_or_default()),
             );
+        } else if field.field_type == FieldType::Number {
+            values.insert(field.key.clone(), Value::Null);
         } else {
             values.insert(field.key.clone(), Value::String(String::new()));
         }
@@ -727,6 +829,18 @@ fn coerce_value(field: &HumanInputField, value: Value) -> Result<Value> {
                 )));
             }
             Ok(Value::String(text))
+        }
+        FieldType::Number | FieldType::Date | FieldType::Email => {
+            match typed_value(field, &value)? {
+                Some(kept) => Ok(kept),
+                None if field.required => Err(Error::Invalid(format!(
+                    "missing required field {}",
+                    field.key
+                ))),
+                // Nothing entered: no number, or an empty text.
+                None if field.field_type == FieldType::Number => Ok(Value::Null),
+                None => Ok(Value::String(String::new())),
+            }
         }
         FieldType::Text | FieldType::Textarea => {
             let text = stringify_value(&value);
@@ -920,5 +1034,246 @@ mod tests {
         let mut binding = default_binding();
         binding.fields.clear();
         assert!(binding.validate().is_err());
+    }
+
+    fn field(field_type: &str, required: bool, default: Option<Value>) -> HumanInputField {
+        let mut field = serde_json::json!({
+            "key": "asked", "label": "Asked", "field_type": field_type, "required": required,
+        });
+        if let Some(default) = default {
+            field["default_value"] = default;
+        }
+        serde_json::from_value(field).unwrap()
+    }
+
+    fn answered(field: &HumanInputField, value: Value) -> Result<Value> {
+        let mut values = Map::new();
+        values.insert("asked".into(), value);
+        validate_values(std::slice::from_ref(field), &values)
+            .map(|mut kept| kept.remove("asked").unwrap())
+    }
+
+    #[test]
+    fn the_three_typed_fields_are_named_as_they_are_written() {
+        for (name, kind) in [
+            ("number", FieldType::Number),
+            ("date", FieldType::Date),
+            ("email", FieldType::Email),
+        ] {
+            assert_eq!(field(name, false, None).field_type, kind);
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(name));
+        }
+        assert!(serde_json::from_value::<FieldType>(serde_json::json!("password")).is_err());
+        assert!(serde_json::from_value::<FieldType>(serde_json::json!("file")).is_err());
+    }
+
+    #[test]
+    fn a_number_is_kept_as_a_number() {
+        use serde_json::json;
+        let number = field("number", true, None);
+        for (given, kept) in [
+            (json!(12), json!(12)),
+            (json!(-0.5), json!(-0.5)),
+            (json!("12"), json!(12)),
+            (json!(" 12 "), json!(12)),
+            (json!("-7"), json!(-7)),
+            (json!("+7"), json!(7)),
+            (json!("0.25"), json!(0.25)),
+            (json!(".5"), json!(0.5)),
+            (json!("1e3"), json!(1000.0)),
+            (json!("9007199254740993"), json!(9_007_199_254_740_993_i64)),
+        ] {
+            assert_eq!(answered(&number, given.clone()).unwrap(), kept, "{given}");
+        }
+        for wrong in [
+            json!("twelve"),
+            json!("12 apples"),
+            json!("1,5"),
+            json!("0x10"),
+            json!("--1"),
+            json!("1e"),
+            json!("e"),
+            json!("-"),
+            json!("1e999"),
+            json!("NaN"),
+            json!("inf"),
+            json!("infinity"),
+            json!(true),
+            json!([1]),
+            json!({"n": 1}),
+            json!("1".repeat(65)),
+        ] {
+            let refused = answered(&number, wrong.clone()).unwrap_err();
+            assert!(
+                refused.to_string().contains("field asked must be a number"),
+                "{wrong}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_date_is_a_day_that_exists() {
+        use serde_json::json;
+        let date = field("date", true, None);
+        for day in [
+            "2026-12-28",
+            "2024-02-29",
+            "2000-02-29",
+            "0001-01-01",
+            "9999-12-31",
+        ] {
+            assert_eq!(answered(&date, json!(day)).unwrap(), json!(day));
+        }
+        assert_eq!(
+            answered(&date, json!(" 2026-12-28 ")).unwrap(),
+            json!("2026-12-28")
+        );
+        for wrong in [
+            json!("2026-02-29"),
+            json!("1900-02-29"),
+            json!("2026-13-01"),
+            json!("2026-00-10"),
+            json!("2026-04-31"),
+            json!("2026-12-00"),
+            json!("0000-01-01"),
+            json!("28/12/2026"),
+            json!("2026/12/28"),
+            json!("2026.12.28"),
+            json!("2026-12/28"),
+            json!("2026012028"),
+            json!("2026-12-28T10:00:00Z"),
+            json!("2026-1-5"),
+            json!("2026-12-2x"),
+            json!("+026-12-28"),
+            json!("２０２６-12-28"),
+            json!("tomorrow"),
+            json!(20261228),
+            json!(true),
+        ] {
+            let refused = answered(&date, wrong.clone()).unwrap_err();
+            assert!(
+                refused
+                    .to_string()
+                    .contains("must be a date written YYYY-MM-DD"),
+                "{wrong}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_email_is_one_address() {
+        use serde_json::json;
+        let email = field("email", true, None);
+        assert_eq!(
+            answered(&email, json!("ana@example.com")).unwrap(),
+            json!("ana@example.com")
+        );
+        assert_eq!(
+            answered(&email, json!(" ana@example.com ")).unwrap(),
+            json!("ana@example.com")
+        );
+        for wrong in [
+            json!("ana"),
+            json!("ana@"),
+            json!("@example.com"),
+            json!("ana@example.com, rui@example.com"),
+            json!("Ana <ana@example.com>"),
+            json!("ana@exa mple.com"),
+            json!("ana@example.com\r\nBcc: x@example.com"),
+            json!(7),
+        ] {
+            let refused = answered(&email, wrong.clone()).unwrap_err();
+            assert!(
+                refused.to_string().contains("must be an e-mail address"),
+                "{wrong}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_entered_is_missing_when_required_and_empty_when_not() {
+        use serde_json::json;
+        for kind in ["number", "date", "email"] {
+            let needed = field(kind, true, None);
+            for nothing in [json!(""), json!("   "), Value::Null] {
+                let refused = answered(&needed, nothing).unwrap_err();
+                assert!(
+                    refused.to_string().contains("missing required field asked"),
+                    "{kind}"
+                );
+            }
+            assert!(validate_values(std::slice::from_ref(&needed), &Map::new()).is_err());
+            let optional = field(kind, false, None);
+            let empty = if kind == "number" {
+                Value::Null
+            } else {
+                json!("")
+            };
+            assert_eq!(answered(&optional, json!("")).unwrap(), empty, "{kind}");
+            assert_eq!(answered(&optional, Value::Null).unwrap(), empty, "{kind}");
+            // Not sent at all: not in what the node hands on.
+            assert!(
+                validate_values(std::slice::from_ref(&optional), &Map::new())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_given_beforehand_is_checked_and_used() {
+        use serde_json::json;
+        // Refused when the workflow is saved, not when a person answers.
+        assert!(
+            field("number", false, Some(json!("five")))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            field("date", false, Some(json!("2026-02-30")))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            field("email", false, Some(json!("nobody")))
+                .validate()
+                .is_err()
+        );
+        for (kind, given, kept) in [
+            ("number", json!("5"), json!(5)),
+            ("number", json!(2.5), json!(2.5)),
+            ("date", json!("2026-12-28"), json!("2026-12-28")),
+            ("email", json!("ana@example.com"), json!("ana@example.com")),
+        ] {
+            let with = field(kind, true, Some(given));
+            with.validate().unwrap();
+            // Nothing sent: the value given beforehand answers, as the type it is.
+            let kept_values = validate_values(std::slice::from_ref(&with), &Map::new()).unwrap();
+            assert_eq!(kept_values["asked"], kept, "{kind}");
+            assert_eq!(
+                default_values(std::slice::from_ref(&with))["asked"],
+                kept,
+                "{kind}"
+            );
+        }
+        // A plan shows no number where none was given, and an empty text for the others.
+        assert_eq!(
+            default_values(&[field("number", false, None)])["asked"],
+            Value::Null
+        );
+        assert_eq!(
+            default_values(&[field("date", false, None)])["asked"],
+            json!("")
+        );
+        // The older types take a value given beforehand as they did.
+        field("text", false, Some(json!("five")))
+            .validate()
+            .unwrap();
+        field("number", false, None).validate().unwrap();
+        // Choices belong to a select only.
+        let mut chosen = field("number", false, None);
+        chosen.options = vec!["1".into()];
+        assert!(chosen.validate().is_err());
     }
 }

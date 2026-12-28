@@ -169,6 +169,15 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A form asks for a number, a date and an e-mail address; n8n's form pages converted (Phase 174)
+- The in-run form (`human_input`) takes three more field types. `number` keeps a number: `12`, `-0.5` and `1e3` typed into it, or sent as text, are handed on as numbers, and a whole number stays whole. `date` takes a day that exists, written `YYYY-MM-DD`. `email` takes one address, `name@domain`. The server checks each answer whoever sends it and names the field it refuses; the page uses the browser's own number, date and address fields.
+- A typed field that is left empty is missing when it is required. When it is not, a number is handed on as `null` and a date or address as an empty text. A value given beforehand (`default_value`) has to be of the field's type, or the workflow is not saved.
+- The n8n converter turns a Wait node that resumes on a form, and a Form node's page, into a `human_input` node with the same questions: text, long text, number, date, e-mail and one-choice fields. A password, a file, a hidden field, custom HTML and a choice of several boxes are left out, and the report says how many. The answers are under `values` by keys made from the labels, which the report lists. For a Form Trigger the report gives the input schema to publish the workflow with as a form app.
+- The published form's page draws `date`, `email` and `select` (with `options`) fields beside text, number and boolean, and reads `format`, `enum` and `required` of an input schema written as a JSON Schema.
+- Changed: a published form whose input schema is a JSON Schema with a `required` list no longer requires the fields the list leaves out; an `integer` field is a number field; a number field left empty sends `null`, not `0`. An n8n Wait on a form used to become a one-second wait.
+- No password field: what is typed into a form is kept in the run. No file field, no field for a time of day, no lowest or highest number.
+- No workflow schema or SQLite change.
+
 ### The Studio's own streams wait for their reader only so long (Phase 173)
 - The stream that shows a run's text on the canvas (`GET /api/runs/{id}/tokens/stream`) waits for a reader who is connected and not reading for `REDDINGTON_STREAM_READER_WAIT_SECS` in all (30 by default), as the streams of published workflows and webhooks have since Phase 169. After that the stream is over for that reader: what was queued can still be read, no `end` event follows, and the reader no longer holds the stream's task or its place among the readers of the run's live text. The run is not affected, and its text can be read again from a new stream.
 - The last event of a chat stream (`done` or `error`) and of an Arena stream is handed over within the same wait. The reply or the comparison is stored before it, as before.
