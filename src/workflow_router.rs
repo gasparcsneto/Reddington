@@ -548,11 +548,33 @@ impl SqliteStore {
     }
 
     pub fn router_prompt(&self, workflow_id: &str, node: &Node, input: &Payload) -> Result<String> {
+        self.router_prompt_with(node, input, |text| {
+            self.interpolate_workflow_text(workflow_id, text, input)
+        })
+    }
+
+    pub fn router_prompt_for_run(
+        &self,
+        run_id: i64,
+        node: &Node,
+        input: &Payload,
+    ) -> Result<String> {
+        self.router_prompt_with(node, input, |text| {
+            self.interpolate_run_text(run_id, text, input)
+        })
+    }
+
+    fn router_prompt_with(
+        &self,
+        node: &Node,
+        input: &Payload,
+        render: impl FnOnce(&str) -> Result<String>,
+    ) -> Result<String> {
         let binding = node
             .router
             .as_ref()
             .ok_or_else(|| Error::Invalid("router nodes require a router binding".into()))?;
-        let prompt = self.interpolate_workflow_text(workflow_id, &binding.prompt, input)?;
+        let prompt = render(&binding.prompt)?;
         let prompt = if prompt.trim().is_empty() {
             payload_text(input)
         } else {
@@ -1004,6 +1026,89 @@ fn match_tokens(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn router_and_crew_tasks_ignore_another_runs_future_node() {
+        use crate::ports::WorkflowStore;
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let workflow: crate::model::Workflow = serde_json::from_value(json!({
+            "schema_version":32,"id":"model-scope","name":"Model scope","permission_mode":"full_access",
+            "nodes":[
+                {"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"}},
+                {"id":"router","kind":"router","router":{
+                    "strategy":"fallback_chain","provider_chain":["llama-local"],
+                    "prompt":"Router {{trigger.prompt}} / {{later.marker}}"
+                }},
+                {"id":"crew","kind":"crew","crew":{
+                    "mode":"sequential","task_prompt":"Crew {{trigger.prompt}} / {{later.marker}}",
+                    "members":[
+                        {"id":"one","name":"One","role":"review","provider_id":"llama-local","system_prompt":"Review."},
+                        {"id":"two","name":"Two","role":"lead","provider_id":"llama-local","system_prompt":"Finish."}
+                    ]
+                }},
+                {"id":"later","kind":"set","fields":{"marker":"from-previous-run"}}
+            ],
+            "edges":[
+                {"from":"start","from_port":"main","to":"router","to_port":"main"},
+                {"from":"router","from_port":"main","to":"crew","to_port":"main"},
+                {"from":"crew","from_port":"main","to":"later","to_port":"main"}
+            ]
+        })).unwrap();
+        store
+            .publish(crate::model::Publication {
+                workflow: workflow.clone(),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        let start = |prompt: &str| crate::model::StartRun {
+            workflow_id: "model-scope".into(),
+            input: Payload::from_iter([("prompt".into(), json!(prompt))]),
+            idempotency_key: None,
+            revision: None,
+            stop_after: None,
+        };
+        let first = store.submit(start("old"), 1).unwrap();
+        for now in 2..20 {
+            let Some(claim) = store.claim("model-scope-worker", now).unwrap() else {
+                break;
+            };
+            let mut output = claim.input.clone();
+            if claim.node.id == "later" {
+                output.insert("marker".into(), json!("from-previous-run"));
+            }
+            store.finish(&claim, &output, now).unwrap();
+        }
+        assert_eq!(store.run(first.run_id).unwrap().state, "succeeded");
+        let second = store.submit(start("new"), 30).unwrap();
+        let input = start("new").input;
+        let router = workflow.node("router").unwrap();
+        let crew = workflow.node("crew").unwrap();
+        assert_eq!(
+            store
+                .router_prompt_for_run(second.run_id, router, &input)
+                .unwrap(),
+            "Router new / {{later.marker}}"
+        );
+        assert_eq!(
+            store
+                .crew_task_for_run(second.run_id, crew, &input)
+                .unwrap(),
+            "Crew new / {{later.marker}}"
+        );
+        assert!(
+            store
+                .router_prompt("model-scope", router, &input)
+                .unwrap()
+                .contains("from-previous-run")
+        );
+        assert!(
+            store
+                .crew_task("model-scope", crew, &input)
+                .unwrap()
+                .contains("from-previous-run")
+        );
+    }
 
     #[test]
     fn detects_standard_refusals_and_content_rules() {
