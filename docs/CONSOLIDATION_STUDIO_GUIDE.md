@@ -902,6 +902,15 @@ WARNING  dead_letters         2 failed runs wait in the dead-letter queue
 
 **The self-check** is the same list **Run Self-Check** in System Health shows and `POST /api/system/self-check` answers. Phase 178 adds to it: `database_integrity` (SQLite's `quick_check`), `model_providers` (no enabled provider, or an enabled one whose `api_key_env` names a variable that is not set), `credential_profiles` (a profile whose variable is not set) and `dead_letters` (failed runs with status `open`). The last three end in a warning, never in a failure. Each check has a `level`, and a `fix` where there is something to do; in the Studio a warning is drawn as `WARN` with its fix under it.
 
+**The write check, and why the doctor is not read-only.** A database of this binary's layout is opened as the server opens it (`SqliteStore::open`), and `database_write` proves that the file can be written by writing to it: one transaction, taken for writing at once, makes a scratch table named `reddington_self_check`, writes a row, reads it, drops the table and commits. Nothing is left, and the file has been written.
+
+| What happens | Result |
+| --- | --- |
+| the check fails at any step (the disk is full) | the transaction is rolled back; nothing is left |
+| the process is stopped half-way | nothing was committed; nothing is left |
+| two checks at the same moment (the command beside **Run Self-Check**) | the second waits for the first, up to three seconds |
+| something is already named `reddington_self_check` (table, view, index, trigger; any letter case) | failed: it is left as it is, and no write is tried |
+
 Only the names of variables appear, never what they hold; a report that held something shaped like a secret would not be printed.
 
 ## Phase 177: a schedule that fires once, a length of time after it is set

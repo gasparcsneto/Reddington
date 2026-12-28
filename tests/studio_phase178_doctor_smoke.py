@@ -12,6 +12,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -232,6 +233,77 @@ def beside_a_server(binary, tmp):
     return database
 
 
+TAKEN = ("the database already holds something named reddington_self_check, which the write check uses for its "
+         "scratch table; it was left as it is and no write was tried")
+
+
+def the_write_check_beside_another(binary, tmp):
+    """The doctor command and the Studio check the same database at the same moment, and neither meets the other's table."""
+    database = Path(tmp) / "at-once.sqlite"
+    with launch(binary, database) as base:
+        address = base.removeprefix("http://")
+        clean = {name: value for name, value in os.environ.items() if name not in SETTINGS}
+        environment = {**clean, "REDDINGTON_DB": str(database), "REDDINGTON_ADDR": address}
+        own = []
+
+        def asked():
+            for _ in range(8):
+                own.append(call(base, "/api/system/self-check", method="POST", payload={}))
+
+        studio = [threading.Thread(target=asked) for _ in range(3)]
+        for thread in studio:
+            thread.start()
+        told = []
+        for _ in range(3):
+            doctors = [subprocess.Popen([str(binary), "doctor", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        text=True, env=environment) for _ in range(4)]
+            told += [(process.communicate(timeout=120), process.returncode) for process in doctors]
+        for thread in studio:
+            thread.join(timeout=120)
+        check(len(told) == 12 and len(own) == 24, (len(told), len(own)))
+        for (out, err), code in told:
+            check(code == 0 and err == "", (code, err, out[-400:]))
+            write = by_name(json.loads(out))["database_write"]
+            check(write["level"] == "ok" and write["detail"] == "sqlite write round-trip succeeded", write)
+        for answer in own:
+            write = next(item for item in answer["checks"] if item["name"] == "database_write")
+            check(write["level"] == "ok" and write["detail"] == "sqlite write round-trip succeeded", write)
+        with closing(sqlite3.connect(database)) as connection:
+            check(connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='reddington_self_check'").fetchone()[0] == 0)
+
+        # Something of the owner's under the check's name: neither the command nor the Studio touches it.
+        with closing(sqlite3.connect(database, timeout=10)) as connection:
+            connection.executescript("CREATE TABLE Reddington_Self_Check (note TEXT NOT NULL, kept INTEGER);"
+                                     "INSERT INTO Reddington_Self_Check VALUES ('mine', 1), ('also mine', 2);")
+            connection.commit()
+
+        def held():
+            with closing(sqlite3.connect(database, timeout=10)) as connection:
+                return (connection.execute("SELECT sql FROM sqlite_master WHERE name='Reddington_Self_Check'").fetchall(),
+                        connection.execute("SELECT * FROM Reddington_Self_Check ORDER BY kept").fetchall())
+
+        before = held()
+        check(before[1] == [("mine", 1), ("also mine", 2)], before)
+        found = report(binary, database, code=1, REDDINGTON_ADDR=address)
+        write = by_name(found)["database_write"]
+        check(write["level"] == "failed" and write["detail"] == TAKEN, write)
+        check("rename it or take it away" in write["fix"], write)
+        check(found["failed"] == 1, found)
+        answer = call(base, "/api/system/self-check", method="POST", payload={})
+        write = next(item for item in answer["checks"] if item["name"] == "database_write")
+        check(answer["ok"] is False and write["level"] == "failed" and write["detail"] == TAKEN, answer)
+        check(held() == before, held())
+        # The server goes on: the other checks were made, and a workflow is still read.
+        check(all(item["level"] != "failed" for item in answer["checks"] if item["name"] != "database_write"), answer)
+        check(call(base, "/api/workflows") is not None)
+        # Taken away by its owner, the check passes again.
+        with closing(sqlite3.connect(database, timeout=10)) as connection:
+            connection.execute("DROP TABLE Reddington_Self_Check")
+            connection.commit()
+        check(by_name(report(binary, database, REDDINGTON_ADDR=address))["database_write"]["level"] == "ok")
+        check(call(base, "/api/system/self-check", method="POST", payload={})["ok"] is True)
+
+
 def settings_that_stop_a_start(binary, tmp, database):
     """Each wrong setting is told, all in one run; the server stops at the first."""
     members = Path(tmp) / "members.json"
@@ -352,6 +424,7 @@ def main():
         the_wrong_way_of_calling_it(binary, tmp)
         a_report_that_looks_like_it_holds_a_secret_is_not_shown(binary, tmp)
         database = beside_a_server(binary, tmp)
+        the_write_check_beside_another(binary, tmp)
         settings_that_stop_a_start(binary, tmp, database)
         a_database_of_another_layout(binary, tmp, database)
     print(f"phase 178 doctor smoke passed ({CHECKS} checks)")

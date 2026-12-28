@@ -88,7 +88,7 @@ reddington doctor          # one line per check: ok, WARNING, FAILED or skipped,
 reddington doctor --json   # the same as JSON; exit code 1 when a check failed
 ```
 
-It needs no server. It reads the settings a start refuses (address, members file, workers, sandbox, harnesses, limits) and reports every wrong one instead of stopping at the first, looks at the database file and its layout, and runs the Studio's self-check on it: reads, writes, SQLite's own integrity check, helper scripts, model providers and credential profiles whose key variable is not set, and failed runs waiting in the dead-letter queue. Run it with the same environment variables as the server. It shows the names of variables, never what they hold. See `docs/CONSOLIDATION_STUDIO_GUIDE.md` ("Phase 178").
+It needs no server. It reads the settings a start refuses (address, members file, workers, sandbox, harnesses, limits) and reports every wrong one instead of stopping at the first, looks at the database file and its layout, and runs the Studio's self-check on it: reads, writes, SQLite's own integrity check, helper scripts, model providers and credential profiles whose key variable is not set, and failed runs waiting in the dead-letter queue. Run it with the same environment variables as the server. It shows the names of variables, never what they hold. It is not read-only on a database of this binary's layout: it opens it as the server does, and the write check commits one transaction that leaves no table and no row behind. See `docs/CONSOLIDATION_STUDIO_GUIDE.md` ("Phase 178").
 
 | Variable | Purpose |
 |---|---|
