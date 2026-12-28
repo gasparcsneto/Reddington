@@ -848,6 +848,44 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 175: a wait is ended before its time by a call
+
+`resume_wait` in `src/workflow_wait.rs`, the route in `src/workflow_wait_api.rs`, `renderWaits` in `web/editor.js`, `wait` in `src/n8n_convert.rs`. No workflow schema change and no SQLite change.
+
+A `wait` step sleeps until its time comes. While it sleeps, one call ends the wait and the run carries on from there:
+
+```
+POST /api/runs/{id}/waits/{node_id}/resume
+Content-Type: application/json
+
+{"paid": true, "amount": 12.5}
+```
+
+The body is any JSON up to 64 KiB, or nothing. The answer is the run. The wait step hands on what it was given and, beside it:
+
+```json
+"resumed": {"by": "call", "at_ms": 1798478215158, "body": {"paid": true, "amount": 12.5}}
+```
+
+so a later step reads `{{input.resumed.body.amount}}`, and a `condition` on `["resumed", "by"]` tells a wait that a call ended from one whose time came (which has no `resumed`). With no body, `body` is `null`.
+
+| The call | Answer |
+| --- | --- |
+| the step is a wait and is sleeping, in a run that is running | 200, the run; event `step.wait_resumed` |
+| the step is not a wait, is not reached yet, has ended (by its time or by an earlier call), or the run is cancelled, over, or waiting on a person in another branch | 409, nothing changes |
+| no run with that number | 404 |
+| the body is not JSON, or the step id is not an id | 400, the wait goes on waiting |
+| the body is larger than 64 KiB | 413 |
+| members are set up and the caller is not signed in / is a viewer | 401 / 403 |
+
+Of several calls at the same moment exactly one is taken; the others answer 409. The check and the change are one transaction, the same conditions under which the wait's own time lets it go on, so the step that follows runs once.
+
+In the Studio, each step under **Sleeping steps** in the run panel has **Resume now**, which makes this call with an empty object.
+
+### n8n's Wait on a webhook
+
+A Wait node with `resume: "webhook"` becomes a `wait` node that this call ends. Its length is n8n's own limit (`limitWaitTime` with `resumeAmount` and `resumeUnit`) when that is a length of time of 24 hours or less, and 24 hours otherwise, with a note. The report says that the address is not n8n's resume URL and takes an editor's key, and that the run carries on at the end of the wait when no call comes.
+
 ## Phase 174: a form asks for a number, a date and an e-mail address
 
 `FieldType` and `typed_value` in `src/workflow_human_input.rs`; `form_fields`, `form_page` and `form_trigger` in `src/n8n_convert.rs`; `web/human-input-studio.js` and `web/app-runner.js`. No workflow schema change: a document that uses the new types is refused by an older runtime as an unknown field type.

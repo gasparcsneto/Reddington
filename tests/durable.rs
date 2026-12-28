@@ -1195,3 +1195,217 @@ mod phase77;
 mod phase82;
 #[path = "durable/phase9.rs"]
 mod phase9;
+
+/// A run that stops at a wait of one minute, armed at 10 ms.
+fn held_at_a_wait(db: &mut SqliteStore) -> i64 {
+    db.publish(Publication {
+        workflow: serde_json::from_value(json!({
+            "schema_version":4,"id":"demo","name":"Held",
+            "nodes":[{"id":"start","kind":"manual"},
+                     {"id":"pause","kind":"wait","wait_ms":60_000},
+                     {"id":"after","kind":"set","fields":{"went_on":true}}],
+            "edges":[{"from":"start","from_port":"main","to":"pause"},
+                     {"from":"pause","from_port":"main","to":"after"}]
+        }))
+        .unwrap(),
+        expected_revision: None,
+        version_note: None,
+    })
+    .unwrap();
+    let run = db.submit(admission(None), 0).unwrap().run_id;
+    assert!(tick(db, &PureExecutor, "w1", || 5).unwrap());
+    assert!(tick(db, &PureExecutor, "w1", || 10).unwrap());
+    assert!(!tick(db, &PureExecutor, "w1", || 11).unwrap());
+    let view = db.run(run).unwrap();
+    let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+    assert_eq!(
+        (view.state.as_str(), pause.state.as_str()),
+        ("running", "sleeping")
+    );
+    run
+}
+
+fn kinds_of(db: &SqliteStore, run: i64, node: &str) -> Vec<String> {
+    db.events(run, 0, 100)
+        .unwrap()
+        .iter()
+        .filter(|event| event.node_id.as_deref() == Some(node))
+        .map(|event| event.kind.clone())
+        .collect()
+}
+
+#[test]
+fn a_call_ends_a_wait_before_its_time_and_hands_its_body_on() {
+    let path = Database::new();
+    let mut db = path.open();
+    let run = held_at_a_wait(&mut db);
+
+    let view = db
+        .resume_wait(run, "pause", Some(json!({"order": 41, "ok": true})), 2_000)
+        .unwrap();
+    let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+    assert_eq!(pause.state, "succeeded");
+    assert_eq!(pause.timer_state.as_deref(), Some("resumed"));
+    // What the step was given goes on, and beside it what ended the wait.
+    assert_eq!(pause.output.as_ref().unwrap()["origin"], json!("fixture"));
+    assert_eq!(
+        pause.output.as_ref().unwrap()["resumed"],
+        json!({"by": "call", "at_ms": 2_000, "body": {"order": 41, "ok": true}})
+    );
+    assert_eq!(
+        kinds_of(&db, run, "pause"),
+        [
+            "step.claimed",
+            "step.wait_armed",
+            "step.wait_resumed",
+            "step.succeeded"
+        ]
+    );
+    let resumed = db
+        .events(run, 0, 100)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.kind == "step.wait_resumed")
+        .unwrap();
+    assert_eq!((resumed.time_ms, resumed.wake_ms), (2_000, Some(60_010)));
+
+    // The next step runs now, long before the minute is over, and sees it.
+    assert!(tick(&mut db, &PureExecutor, "w1", || 2_001).unwrap());
+    let view = db.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    assert_eq!(view.output["after"]["went_on"], json!(true));
+    assert_eq!(view.output["after"]["resumed"]["body"]["order"], json!(41));
+
+    // When the wait's own time comes, nothing happens a second time.
+    assert!(!tick(&mut db, &PureExecutor, "w1", || 60_010).unwrap());
+    assert!(!tick(&mut db, &PureExecutor, "w1", || 90_000).unwrap());
+    assert_eq!(
+        kinds_of(&db, run, "pause"),
+        [
+            "step.claimed",
+            "step.wait_armed",
+            "step.wait_resumed",
+            "step.succeeded"
+        ]
+    );
+    assert_eq!(
+        kinds_of(&db, run, "after"),
+        ["step.claimed", "step.succeeded"]
+    );
+}
+
+#[test]
+fn a_wait_is_ended_once_and_only_while_it_waits() {
+    let path = Database::new();
+    let mut db = path.open();
+    let run = held_at_a_wait(&mut db);
+    let events = |db: &SqliteStore| db.events(run, 0, 100).unwrap().len();
+    let before = events(&db);
+    let conflict = |result: reddington::model::Result<reddington::model::RunView>| {
+        assert!(
+            matches!(result, Err(Error::Conflict(_))),
+            "{:?}",
+            result.err()
+        );
+    };
+
+    // Not a wait, not yet reached, not a step, not a run, not an id.
+    conflict(db.resume_wait(run, "start", None, 100));
+    conflict(db.resume_wait(run, "after", None, 100));
+    conflict(db.resume_wait(run, "nowhere", None, 100));
+    assert!(matches!(
+        db.resume_wait(run + 1, "pause", None, 100),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        db.resume_wait(run, "not an id", None, 100),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(events(&db), before);
+    let view = db.run(run).unwrap();
+    let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+    assert_eq!(
+        (pause.state.as_str(), pause.timer_state.as_deref()),
+        ("sleeping", Some("pending"))
+    );
+
+    // With no body, the step says so; a second call changes nothing.
+    let view = db.resume_wait(run, "pause", None, 200).unwrap();
+    let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+    assert_eq!(
+        pause.output.as_ref().unwrap()["resumed"],
+        json!({"by": "call", "at_ms": 200, "body": null})
+    );
+    let after_first = events(&db);
+    conflict(db.resume_wait(run, "pause", Some(json!({"again": true})), 300));
+    assert_eq!(events(&db), after_first);
+    assert!(tick(&mut db, &PureExecutor, "w1", || 301).unwrap());
+    assert!(!tick(&mut db, &PureExecutor, "w1", || 302).unwrap());
+    let view = db.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    assert_eq!(view.output["after"]["resumed"]["body"], json!(null));
+    conflict(db.resume_wait(run, "pause", None, 400));
+}
+
+#[test]
+fn a_wait_that_ended_by_itself_or_was_cancelled_is_not_ended_by_a_call() {
+    // Its time came first.
+    let path = Database::new();
+    let mut db = path.open();
+    let run = held_at_a_wait(&mut db);
+    assert!(tick(&mut db, &PureExecutor, "w1", || 60_010).unwrap());
+    assert!(matches!(
+        db.resume_wait(run, "pause", Some(json!({"late": true})), 60_011),
+        Err(Error::Conflict(_))
+    ));
+    let view = db.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    assert!(view.output["after"].get("resumed").is_none());
+    assert_eq!(
+        kinds_of(&db, run, "pause"),
+        [
+            "step.claimed",
+            "step.wait_armed",
+            "step.wait_elapsed",
+            "step.succeeded"
+        ]
+    );
+
+    // The run was cancelled while it waited: it stays cancelled.
+    let path = Database::new();
+    let mut db = path.open();
+    let run = held_at_a_wait(&mut db);
+    db.cancel(run, 500).unwrap();
+    assert!(matches!(
+        db.resume_wait(run, "pause", None, 501),
+        Err(Error::Conflict(_))
+    ));
+    let view = db.run(run).unwrap();
+    assert_eq!(view.state, "cancelled");
+    assert!(view.steps.iter().all(|step| step.state != "ready"));
+    assert!(!tick(&mut db, &PureExecutor, "w1", || 60_010).unwrap());
+}
+
+#[test]
+fn what_a_call_hands_a_wait_is_kept_without_secrets() {
+    let path = Database::new();
+    let mut db = path.open();
+    let run = held_at_a_wait(&mut db);
+    // Built here so that the repository holds no key-shaped text.
+    let key = format!("sk-{}", "a1B2c3D4".repeat(5));
+    let view = db
+        .resume_wait(
+            run,
+            "pause",
+            Some(json!({"note": format!("use {key} for it"), "n": 2})),
+            700,
+        )
+        .unwrap();
+    let pause = view.steps.iter().find(|s| s.node_id == "pause").unwrap();
+    let kept = serde_json::to_string(pause.output.as_ref().unwrap()).unwrap();
+    assert!(!kept.contains(&key), "{kept}");
+    assert_eq!(
+        pause.output.as_ref().unwrap()["resumed"]["body"]["n"],
+        json!(2)
+    );
+}

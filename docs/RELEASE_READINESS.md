@@ -349,6 +349,36 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of a wait ended by a call (Phase 175)
+- The call is one of the Studio's own API: with members it takes an
+  editor's or the owner's sign-in or API key. There is no address with a
+  token of its own that an outside service could be handed without a key,
+  as n8n's resume URL is. An outside service reaches it through something
+  that holds an editor's key, or the workflow is built with a webhook
+  trigger and a second workflow instead.
+- A wait always has an end, 24 hours at most. When no call comes the run
+  carries on at that end as if the wait had been a plain one; the steps
+  after it tell the two apart by `resumed`, which only a call sets. There
+  is no "fail when no call came" and no wait without an end.
+- The call's body is kept in the run's steps, like any step output, for as
+  long as the run is kept, and is handed to the steps that follow. It is
+  at most 64 KiB and a key-shaped text in it is blanked first; anything
+  else in it is kept as sent. Its headers, query and method are not kept.
+- An input that already has a field called `resumed` has it replaced.
+- While a run waits on a person in another branch (`waiting_human`), a
+  wait in it is not ended by a call: the answer is 409 until the form is
+  answered. The wait's own time does not end it in that state either.
+- Checked with the clock under test in the queue's tests and against a
+  running server, a separate worker process included. Eight calls at the
+  same moment were tried once per run of the smoke, not under load.
+- The n8n conversion was written from the shape of n8n's exports. No n8n
+  was run. `$execution.resumeUrl` in an expression is not rewritten, a
+  wait until a moment in time is still a 1 second wait with a note, and
+  the Wait node's own response settings (response code, data, headers)
+  are not carried: the call here always answers with the run.
+- The **Resume now** button was checked by hand in a headless browser
+  (three steps); no browser test of it runs in CI.
+
 ### Limits of typed form fields and of converted n8n form pages (Phase 174)
 - Three types only: a number, a day, one e-mail address. There is no
   password field, on purpose: an answer is kept in the run's steps as it

@@ -1,6 +1,8 @@
-use crate::model::{Claim, Error, Payload, Result, Workflow};
-use crate::sqlite::{decode, finish_step};
+use crate::model::{Claim, Error, Payload, Result, RunView, Workflow, valid_id};
+use crate::ports::ExecutionQueue;
+use crate::sqlite::{SqliteStore, decode, finish_step};
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::{Value, json};
 
 pub(crate) const SCHEMA_VERSION: i64 = 23;
 pub(crate) const MAX_DURATION_MS: i64 = 86_400_000;
@@ -110,4 +112,72 @@ pub(crate) fn cancel_pending(tx: &Transaction<'_>, run: i64) -> Result<()> {
         [run],
     )?;
     Ok(())
+}
+
+impl SqliteStore {
+    /// Ends a wait before its time, at a caller's word. The step hands on
+    /// what it was given, as it does when its time comes, and beside it
+    /// `resumed`: that a call ended the wait, when, and the call's body.
+    ///
+    /// Only a wait that is waiting can be ended: the same conditions under
+    /// which its time ending would let it go on. Anything else is a
+    /// conflict and changes nothing, so a second call for the same wait
+    /// does not run what follows twice.
+    pub fn resume_wait(
+        &mut self,
+        run: i64,
+        node: &str,
+        body: Option<Value>,
+        now: i64,
+    ) -> Result<RunView> {
+        if !valid_id(node) {
+            return Err(Error::Invalid("invalid node id".into()));
+        }
+        let tx = self.write()?;
+        let known: Option<i64> = tx
+            .query_row("SELECT id FROM runs WHERE id=?1", [run], |row| row.get(0))
+            .optional()?;
+        if known.is_none() {
+            return Err(Error::NotFound);
+        }
+        let waiting: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT t.wake_ms,parent.output FROM workflow_wait_timers t
+                 JOIN runs r ON r.id=t.run_id AND r.state='running'
+                 JOIN steps s ON s.run_id=t.run_id AND s.node_id=t.node_id
+                             AND s.state='sleeping' AND s.epoch=t.epoch
+                 JOIN steps parent ON parent.run_id=s.run_id AND parent.node_id=s.parent_id
+                                  AND parent.state='succeeded'
+                 WHERE t.run_id=?1 AND t.node_id=?2 AND t.state='pending'",
+                params![run, node],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((wake_ms, input)) = waiting else {
+            return Err(Error::Conflict(
+                "this step is not waiting, or its run is not running".into(),
+            ));
+        };
+        let mut output: Payload = decode(&input)?;
+        output.insert(
+            "resumed".into(),
+            json!({
+                "by": "call",
+                "at_ms": now,
+                "body": crate::workflow_resilience::redact_output(body.unwrap_or(Value::Null)),
+            }),
+        );
+        tx.execute(
+            "UPDATE workflow_wait_timers SET state='resumed' WHERE run_id=?1 AND node_id=?2",
+            params![run, node],
+        )?;
+        tx.execute(
+            "INSERT INTO events(run_id,node_id,kind,time_ms,wake_ms)
+             VALUES (?1,?2,'step.wait_resumed',?3,?4)",
+            params![run, node, now, wake_ms],
+        )?;
+        finish_step(&tx, run, node, &output, now)?;
+        tx.commit()?;
+        self.run(run)
+    }
 }

@@ -1,0 +1,103 @@
+"""Phase 175: a wait ended by a call, as the source says it."""
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path):
+    return (ROOT / path).read_text()
+
+
+def squash(text):
+    return re.sub(r"\s+", "", text)
+
+
+class Phase175Contract(unittest.TestCase):
+    def test_a_call_ends_only_a_wait_that_its_own_time_could_end(self):
+        wait = read("src/workflow_wait.rs")
+        due = wait[wait.index("pub(crate) fn resume_due("):wait.index("pub(crate) fn cancel_pending(")]
+        call = wait[wait.index("pub fn resume_wait("):]
+        # The same four conditions in both: a running run, a sleeping step of
+        # this attempt, a parent that succeeded, a timer still pending.
+        for condition in (
+            "JOIN runs r ON r.id=t.run_id AND r.state='running'",
+            "AND s.state='sleeping' AND s.epoch=t.epoch",
+            "AND parent.state='succeeded'",
+            "t.state='pending'",
+        ):
+            self.assertIn(condition, due)
+            self.assertIn(condition, call)
+        # One write transaction from the check to the step's end.
+        self.assertLess(call.index("let tx = self.write()?;"), call.index("FROM workflow_wait_timers t"))
+        self.assertLess(call.index("SET state='resumed'"), call.index("finish_step(&tx, run, node, &output, now)?;"))
+        self.assertLess(call.index("finish_step(&tx, run, node, &output, now)?;"), call.index("tx.commit()?;"))
+        self.assertEqual(call.count("tx.commit()?;"), 1)
+        self.assertIn("Err(Error::Conflict(", call)
+        self.assertIn("return Err(Error::NotFound);", call)
+
+    def test_what_the_call_sent_is_kept_without_secrets_and_named_resumed(self):
+        call = read("src/workflow_wait.rs")
+        call = call[call.index("pub fn resume_wait("):]
+        self.assertIn('"resumed".into(),', call)
+        self.assertIn('"by":"call","at_ms":now,"body":crate::workflow_resilience::redact_output(body.unwrap_or(Value::Null)),', squash(call))
+        self.assertIn("'step.wait_resumed'", call)
+
+    def test_the_route_reads_a_bounded_body_and_is_an_editors(self):
+        api = read("src/workflow_wait_api.rs")
+        self.assertIn('"/api/runs/{id}/waits/{node_id}/resume",', api)
+        self.assertIn("post(resume_wait).layer(DefaultBodyLimit::max(MAX_RESUME_BODY)),", api)
+        self.assertIn("const MAX_RESUME_BODY: usize = 64 * 1024;", api)
+        self.assertIn("body.iter().all(u8::is_ascii_whitespace)", api)
+        self.assertIn(".merge(workflow_wait_api::routes())", read("src/main.rs"))
+        # Every route under /api/runs that is not a GET is an editor's.
+        self.assertIn('("/api/runs", Viewer, Editor),', read("src/access_roles.rs"))
+        document = json.loads(read("src/openapi.json"))
+        operation = document["paths"]["/api/runs/{id}/waits/{node_id}/resume"]["post"]
+        self.assertEqual(operation["operationId"], "resumeWait")
+        self.assertEqual(operation["security"], [{"studio": []}])
+        self.assertEqual(set(operation["responses"]), {"200", "400", "401", "403", "404", "409"})
+
+    def test_the_page_offers_it_on_a_sleeping_step(self):
+        page = read("web/editor.js")
+        waits = page[page.index("function renderWaits(steps) {"):page.index("function renderBatches(steps) {")]
+        self.assertIn("offer.textContent = 'Resume now'", waits)
+        self.assertIn("await request(`/api/runs/${run}/waits/${encodeURIComponent(step.node_id)}/resume`, {})", waits)
+        self.assertIn("const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed', 'step.wait_resumed'])", page)
+        # Nothing was added to the header for it.
+        self.assertNotIn("Resume now", read("web/index.html"))
+
+    def test_the_converter_makes_a_wait_for_a_call_a_wait_a_call_ends(self):
+        convert = read("src/n8n_convert.rs")
+        wait = convert[convert.index("fn wait(id: &str"):convert.index("/// \"At least 5\"")]
+        arm = wait[wait.index('"webhook" => {'):wait.index("        _ => {")]
+        self.assertIn('parameters.get("limitWaitTime").and_then(Value::as_bool) == Some(true)', arm)
+        self.assertIn('unit_ms(text(parameters, "resumeUnit").unwrap_or("hours"))', arm)
+        self.assertIn("limit.unwrap_or(longest).clamp(1, longest)", arm)
+        self.assertIn("/api/runs/{run}/waits/{this node's id}/resume ends early", arm)
+        self.assertNotIn('"wait_ms": 1_000', arm)
+        self.assertNotIn("human_input", arm)
+
+    def test_the_smoke_is_in_ci_and_the_documents_say_what_is_not_done(self):
+        self.assertIn("python3 tests/studio_phase175_wait_resume_smoke.py", read(".github/workflows/phase-0.yml"))
+        self.assertIn("(Phase 175)", read("CHANGELOG.md"))
+        guide = read("docs/CONSOLIDATION_STUDIO_GUIDE.md")
+        # This line's sections stand newest first, not at the end of the file.
+        self.assertLess(guide.index("## Phase 175:"), guide.index("## Phase 174:"))
+        self.assertFalse(guide.rstrip().rsplit("\n## ", 1)[-1].startswith("Phase 175"))
+        limits = read("docs/RELEASE_READINESS.md")
+        section = limits[limits.index("(Phase 175)"):limits.index("(Phase 174)")]
+        for said in ("There is no address with a\n  token of its own", "A wait always has an end", "No n8n\n  was run", "no browser test of it runs in CI"):
+            self.assertIn(said, section)
+        matrix = read("docs/PARITY_MATRIX.md")
+        row = next(line for line in matrix.splitlines() if line.startswith("| Merge (append, combine, SQL) and Wait"))
+        self.assertIn("| Partial |", row)
+        self.assertIn("Phase 175", row)
+        self.assertIn("no resume address with a token of its own", row)
+        self.assertNotIn("no webhook resume", row)
+
+
+if __name__ == "__main__":
+    unittest.main()

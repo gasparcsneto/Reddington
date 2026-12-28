@@ -1227,11 +1227,22 @@ fn form_trigger(parameters: &Value, notes: &mut Notes) {
     }
 }
 
+/// The length in milliseconds of one of n8n's units of time.
+fn unit_ms(unit: &str) -> f64 {
+    match unit {
+        "minutes" => 60_000.0,
+        "hours" => 3_600_000.0,
+        "days" => 86_400_000.0,
+        _ => 1_000.0,
+    }
+}
+
 fn wait(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
     let longest = crate::workflow_wait::MAX_DURATION_MS;
     // n8n could also wait for a webhook call, a form or a moment in time.
-    // A form becomes a form here. The others are not a length of time: the
-    // node gets a short wait and the report says what it stood for.
+    // A form becomes a form here, and a wait for a call a wait that a call
+    // ends. A moment in time is not a length of time: the node gets a short
+    // wait and the report says what it stood for.
     match text(parameters, "resume").unwrap_or("timeInterval") {
         "timeInterval" => {}
         "form" => {
@@ -1242,8 +1253,25 @@ fn wait(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
             return json!({ "id": id, "kind": "wait", "wait_ms": 1_000 });
         }
         "webhook" => {
-            notes.add("n8n waited here for a webhook call or a form; this became a 1 second wait: use a human_input node to wait for a person");
-            return json!({ "id": id, "kind": "wait", "wait_ms": 1_000 });
+            // n8n held the run until a call came, for as long as it took
+            // unless the node set a limit. A wait here has an end: the
+            // limit when one was set as a length of time, and the longest
+            // wait otherwise.
+            let limit = (parameters.get("limitWaitTime").and_then(Value::as_bool) == Some(true)
+                && text(parameters, "limitType").unwrap_or("afterTimeInterval")
+                    == "afterTimeInterval")
+                .then(|| {
+                    let amount = parameters
+                        .get("resumeAmount")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(1.0);
+                    (amount * unit_ms(text(parameters, "resumeUnit").unwrap_or("hours"))) as i64
+                });
+            notes.add("n8n waited here for a webhook call; this became a wait that a call to POST /api/runs/{run}/waits/{this node's id}/resume ends early: that address is not n8n's resume URL and takes an editor's sign-in or API key, and when no call comes the run carries on at the end of the wait instead of waiting on");
+            if limit.is_none_or(|asked| asked > longest) {
+                notes.add("the wait for a call is the longest a wait node allows, 24 hours: n8n had no limit here, a longer one, or a moment in time");
+            }
+            return json!({ "id": id, "kind": "wait", "wait_ms": limit.unwrap_or(longest).clamp(1, longest) });
         }
         _ => {
             notes.add("n8n waited here until a moment in time; this became a 1 second wait: set the length on the node");
@@ -1254,13 +1282,7 @@ fn wait(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
         .get("amount")
         .and_then(Value::as_f64)
         .unwrap_or(1.0);
-    let unit = match text(parameters, "unit").unwrap_or("seconds") {
-        "minutes" => 60_000.0,
-        "hours" => 3_600_000.0,
-        "days" => 86_400_000.0,
-        _ => 1_000.0,
-    };
-    let asked = (amount * unit) as i64;
+    let asked = (amount * unit_ms(text(parameters, "unit").unwrap_or("seconds"))) as i64;
     if asked > longest {
         notes.add("the wait was longer than a wait node allows and was shortened to the longest one; use a schedule for longer pauses");
     }
@@ -4036,6 +4058,22 @@ mod tests {
                 n8n("manualTrigger", "Start", json!({})),
                 n8n("wait", "Three days", json!({"amount": 3, "unit": "days"})),
                 n8n("wait", "For a call", json!({"resume": "webhook"})),
+                n8n(
+                    "wait",
+                    "For a call in time",
+                    json!({"resume": "webhook", "limitWaitTime": true, "resumeAmount": 2, "resumeUnit": "minutes"}),
+                ),
+                n8n(
+                    "wait",
+                    "For a call by a date",
+                    json!({"resume": "webhook", "limitWaitTime": true, "limitType": "atSpecifiedTime",
+                           "maxDateAndTime": "2027-01-01T00:00:00Z"}),
+                ),
+                n8n(
+                    "wait",
+                    "For a call in a week",
+                    json!({"resume": "webhook", "limitWaitTime": true, "resumeAmount": 7, "resumeUnit": "days"}),
+                ),
                 n8n("wait", "Short", json!({"amount": 5, "unit": "seconds"})),
                 n8n(
                     "if",
@@ -4047,13 +4085,30 @@ mod tests {
             vec![
                 wire("Start", &[&["Three days"]]),
                 wire("Three days", &[&["For a call"]]),
-                wire("For a call", &[&["Short"]]),
+                wire("For a call", &[&["For a call in time"]]),
+                wire("For a call in time", &[&["For a call by a date"]]),
+                wire("For a call by a date", &[&["For a call in a week"]]),
+                wire("For a call in a week", &[&["Short"]]),
                 wire("Short", &[&["Big"]]),
             ],
         );
         let converted = convert_n8n(&export).unwrap();
         assert_eq!(find(&converted, "three-days")["wait_ms"], json!(86_400_000));
-        assert_eq!(find(&converted, "for-a-call")["wait_ms"], json!(1_000));
+        // A wait for a call lasts as long as n8n's own limit, when that is a
+        // length of time a wait node allows, and the longest wait otherwise.
+        assert_eq!(find(&converted, "for-a-call")["wait_ms"], json!(86_400_000));
+        assert_eq!(
+            find(&converted, "for-a-call-in-time")["wait_ms"],
+            json!(120_000)
+        );
+        assert_eq!(
+            find(&converted, "for-a-call-by-a-date")["wait_ms"],
+            json!(86_400_000)
+        );
+        assert_eq!(
+            find(&converted, "for-a-call-in-a-week")["wait_ms"],
+            json!(86_400_000)
+        );
         assert_eq!(find(&converted, "short")["wait_ms"], json!(5_000));
         let reasons = |node: &str| -> Vec<String> {
             converted["report"]["pending"]
@@ -4072,8 +4127,18 @@ mod tests {
         assert!(
             reasons("For a call")
                 .iter()
-                .any(|reason| reason.contains("webhook call or a form"))
+                .any(|reason| reason.contains("/waits/{this node's id}/resume ends early"))
         );
+        let at_longest = |node: &str| {
+            reasons(node)
+                .iter()
+                .any(|reason| reason.contains("24 hours"))
+        };
+        assert!(at_longest("For a call"));
+        assert!(at_longest("For a call by a date"));
+        assert!(at_longest("For a call in a week"));
+        assert!(!at_longest("For a call in time"));
+        assert_eq!(reasons("For a call in time").len(), 1);
         assert!(reasons("Short").is_empty());
         assert!(
             reasons("Big")
