@@ -3303,3 +3303,7 @@ The redesign hid the old inspector even when a profile principal signed in. Prof
 ### Phase 187-R — Authenticated owner legacy panels
 
 The existing Skills and Tools / MCP tabs in Explorer display the legacy saved-revision skill administration, enabled effect approval, and configured pinned MCP catalog and pure fixture panels for an authenticated Studio owner. Editor and viewer logins skip the old owner-only schedule, webhook, MCP and skill administration initialization. The server's route authorization and fixture limits are unchanged; no new top-level control. With sign-in off, the authenticated legacy controls remain unavailable. A real-browser smoke uses local pinned fixtures and tests owner versus editor/viewer/profile scope.
+
+### Phase 188-R — Exact date expression field operands
+
+`date: input.format`, `date_in: input.zone` and `date_add: input.amount, input.unit, input.zone` accept the existing argument types from the current input. Mixed literal and reference arguments work; amounts must be exact signed integers and date strings are bounded at 64 bytes. Missing, sensitive-name, credential-shaped, wrong-typed and unknown-zone values are refused, leaving the token unresolved. Arithmetic on arguments and recursive template expansion remain unavailable. The catalog exposes the new guidance without layout changes, and preview, workflow runs and linked workflow chat share the renderer. No schema, route or dependency change. Rust and real-server smoke cover fixed offsets and the existing named-zone calendar rule.
