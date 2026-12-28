@@ -736,6 +736,7 @@ pub(crate) fn seed_run(
     now: i64,
     replay_of: Option<i64>,
 ) -> Result<i64> {
+    crate::workspace_vars::validate_run_literals(request)?;
     tx.execute(
         "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
          VALUES (?1,?2,?3,?4,'queued',?5,?6)",
@@ -794,6 +795,7 @@ impl SqliteStore {
         domain: Option<&str>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
+        crate::workspace_vars::validate_run_literals(&request)?;
         // A key is an id, except a publication's, which has a shape no id
         // has: the two kinds of key are never the same text.
         let shaped = match (request.idempotency_key.as_deref(), domain) {
