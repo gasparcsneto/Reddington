@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Bounded native context (Phase 200)
+
+- Direct Chat sends the current message in full and retains recent complete history within a byte budget. The Agent node sends the original task and recent tool receipts in its follow-up requests. Both mark omitted history in model context.
+
 ### Workflow favorites (Phase 199)
 
 - Mark saved workflows in Explorer. Favorites rise to the top of the canvas library and the Chat workflow picker. Use **Favorites only** in Explorer to filter the active workspace.

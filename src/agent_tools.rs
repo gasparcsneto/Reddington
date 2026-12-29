@@ -20,6 +20,7 @@ const MAX_READ_CHARS: usize = 24_000;
 const MAX_LIST_ENTRIES: usize = 200;
 const MAX_SHELL_OUTPUT: usize = 16_000;
 const MAX_RESULT_CHARS: usize = 6_000;
+const MAX_TOOL_CONTEXT_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -327,23 +328,33 @@ pub fn clip(value: &Value) -> Value {
     json!({ "truncated": true, "preview": kept })
 }
 
-/// The user prompt for the next model turn: the task plus every tool result so far.
+/// The original task and a bounded suffix of complete tool receipts for the next turn.
 pub fn transcript(prompt: &str, calls: &[Invocation]) -> String {
     let mut text = prompt.to_owned();
     if calls.is_empty() {
         return text;
     }
     text.push_str("\n\n## Tool results so far\n");
-    for (index, call) in calls.iter().enumerate() {
-        text.push_str(&format!(
-            "[{}] {} {} -> {} {}\n",
-            index + 1,
-            call.tool,
-            call.arguments,
-            if call.ok { "ok" } else { "error" },
-            call.result
-        ));
+    const OMITTED: &str = "[Earlier tool receipts omitted from model context]\n";
+    let mut window = crate::context_window::ContextWindow::new(MAX_TOOL_CONTEXT_BYTES);
+    for (index, call) in calls.iter().enumerate().rev() {
+        let status = if call.ok { "ok" } else { "error" };
+        let prefix = format!("[{}] {} ", index + 1, call.tool);
+        let result = call.result.to_string();
+        let mut record = format!("{prefix}{} -> {status} {result}\n", call.arguments);
+        if record.len() + OMITTED.len() > MAX_TOOL_CONTEXT_BYTES {
+            let preview_end =
+                result.floor_char_boundary(result.len().min(MAX_TOOL_CONTEXT_BYTES / 2));
+            record = format!(
+                "{prefix}[arguments omitted] -> {status} [result preview] {}\n",
+                &result[..preview_end]
+            );
+        }
+        if !window.push(record) {
+            break;
+        }
     }
+    text.push_str(&window.finish(OMITTED));
     if let Some(advice) = crate::agent_loop_guard::advice(calls) {
         text.push('\n');
         text.push_str(&advice);

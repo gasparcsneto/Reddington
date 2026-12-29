@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 200: keep recent native context within budget
+
+Direct Chat fits complete recent messages into the space remaining in its 8,000-byte chat context target. It sends the current message in full even if that message alone exceeds the target. The Agent node keeps up to 16 KiB of recent tool context in each follow-up. A Chat linked to a workflow uses the same Agent node behavior. The request marks earlier records that were left out.
+
+Stored chat messages and tool traces keep their existing retention policies. The native request window does not rewrite the transcript or change the fixed ACP provider route.
+
 ## Phase 199: find favorite workflows
 
 Open **Explorer → Workflows** from Canvas or Chat and use the star beside a workflow. Favorites rise to the top of Explorer, the canvas library and Chat's workflow picker. Changing a star keeps the current workflow selected. **Favorites only** works together with the Explorer search.

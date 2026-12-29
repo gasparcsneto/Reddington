@@ -568,7 +568,7 @@ async fn post_message(
     } else if session.mode == "workflow" {
         execute_workflow_turn(store.clone(), &session, &content, &attachments).await?
     } else {
-        execute_model_turn(store.clone(), &session, &content, &attachments).await?
+        execute_model_turn(store.clone(), &session, &user, &attachments).await?
     };
 
     let assistant = db(store.clone(), {
@@ -672,18 +672,13 @@ type EarlyReply = (String, Option<String>, Option<String>);
 async fn prepare_model_turn(
     store: Store,
     session: &ChatSession,
-    content: &str,
+    user: &ChatMessage,
     attachments: &Value,
 ) -> ApiResult<Result<(DispatchRequest, String, String), EarlyReply>> {
     let provider_id = session
         .provider_id
         .clone()
         .unwrap_or_else(|| DEFAULT_PROVIDER.into());
-    let history = db(store.clone(), {
-        let id = session.id.clone();
-        move |store| store.list_chat_messages(&id)
-    })
-    .await?;
     let provider = db(store.clone(), {
         let provider_id = provider_id.clone();
         move |store| store.model_provider(&provider_id)
@@ -707,22 +702,11 @@ async fn prepare_model_turn(
         .model_id
         .clone()
         .unwrap_or_else(|| provider.model_id.clone());
-    let mut prompt = String::new();
-    for message in history.iter().rev().skip(1).rev() {
-        prompt.push_str(&message.role);
-        prompt.push_str(": ");
-        prompt.push_str(&message.content);
-        prompt.push('\n');
-    }
-    prompt.push_str("user: ");
-    prompt.push_str(content);
-    if prompt.len() > 8_000 {
-        let mut start = prompt.len() - 8_000;
-        while !prompt.is_char_boundary(start) {
-            start += 1;
-        }
-        prompt = prompt[start..].to_owned();
-    }
+    let prompt = db(store.clone(), {
+        let user = user.clone();
+        move |store| store.native_chat_prompt(&user)
+    })
+    .await?;
     // Vault attachments: images go to multimodal models, documents join the prompt as text.
     let (extra, images) = db(store, {
         let mut input = reddington::model::Payload::new();
@@ -754,7 +738,7 @@ const NO_COMPLETION: &str = "Direct model provider did not return a completion."
 async fn execute_model_turn(
     store: Store,
     session: &ChatSession,
-    content: &str,
+    user: &ChatMessage,
     attachments: &Value,
 ) -> ApiResult<(
     String,
@@ -764,7 +748,7 @@ async fn execute_model_turn(
     Option<String>,
 )> {
     let (request, provider_id, model_id) =
-        match prepare_model_turn(store, session, content, attachments).await? {
+        match prepare_model_turn(store, session, user, attachments).await? {
             Ok(prepared) => prepared,
             Err((reply, provider_id, model_id)) => {
                 return Ok((reply, None, Vec::new(), provider_id, model_id));
@@ -805,7 +789,7 @@ fn forward_token(sender: &mpsc::Sender<SseEvent>, token: Option<RunToken>) {
 async fn stream_model_turn(
     store: Store,
     session: &ChatSession,
-    content: &str,
+    user: &ChatMessage,
     attachments: &Value,
     sender: &mpsc::Sender<SseEvent>,
     handle: &mut token_streams::StreamHandle,
@@ -861,7 +845,8 @@ async fn stream_model_turn(
             }
         })
         .await?;
-        let prompt = reddington::workflow_media::append_multimodal_text(content.to_owned(), &extra);
+        let prompt =
+            reddington::workflow_media::append_multimodal_text(user.content.clone(), &extra);
         let finished = crate::harness_api::stream_turn(
             store,
             session,
@@ -883,7 +868,7 @@ async fn stream_model_turn(
         });
     }
     let (request, provider_id, model_id) =
-        match prepare_model_turn(store, session, content, attachments).await? {
+        match prepare_model_turn(store, session, user, attachments).await? {
             Ok(prepared) => prepared,
             Err((reply, provider_id, model_id)) => {
                 forward(sender, "token", json!({"delta": reply}));
@@ -1132,7 +1117,7 @@ fn start_admitted(
             stream_model_turn(
                 store.clone(),
                 &session,
-                &content,
+                &user,
                 &attachments,
                 &sender,
                 &mut handle,
