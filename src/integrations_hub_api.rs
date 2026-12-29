@@ -721,10 +721,12 @@ async fn convert_n8n(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     RawQuery(query): RawQuery,
-    Json(body): Json<Value>,
+    Json(raw): Json<Box<serde_json::value::RawValue>>,
 ) -> ApiResult<Json<Value>> {
     operator(&access, &identity)?;
-    let source = body.get("workflow").unwrap_or(&body);
+    let body = hub::parse_unique_json(raw.get())?;
+    let decoded = hub::decode_n8n_source(body.get("workflow").unwrap_or(&body))?;
+    let source = decoded.as_ref();
     // The providers an AI node of the export may point at: the one asked
     // for, or the one here that serves the model n8n used.
     let chosen = text(&body, "model_provider_id").map(str::to_owned);
