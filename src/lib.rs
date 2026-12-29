@@ -9,6 +9,7 @@ pub mod answer_stream;
 pub mod approvals_inbox;
 pub mod backup;
 pub mod channel_gateways;
+pub mod chat_run_origin;
 pub mod compute;
 pub mod compute_rental;
 pub mod credential_profiles;
