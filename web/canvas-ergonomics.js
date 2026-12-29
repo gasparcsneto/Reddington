@@ -199,6 +199,7 @@ export function canvasErgonomics({
     })
     document.getElementById('canvas-minimap')?.addEventListener('click', panFromMinimap)
     window.addEventListener('keydown', (event) => {
+      if (document.body.dataset.role === 'profile') return
       const typing = event.target?.closest?.('input, textarea, select, [contenteditable="true"]')
       if (typing) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && event.shiftKey) {

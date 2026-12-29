@@ -756,6 +756,9 @@
     </form>
   </section>
   <main class="layout n8n-layout" id="workspace" hidden data-view="canvas" data-explorer="closed" data-panel="">
+    <section id="profile-workspace" aria-labelledby="profile-workspace-title" hidden>
+      <h1 id="profile-workspace-title">Profile</h1>
+    </section>
     <nav class="studio-rail" id="studio-rail" aria-label="Studio">
       <img class="rail-brand" src="/brand.png" width="32" height="32" alt="Reddington">
       <button id="rail-create" class="rail-create" type="button" title="New workflow" aria-label="New workflow">+</button>
@@ -3048,7 +3051,7 @@
           </details>
         </section>
       </details>
-      <details class="agent-panel">
+      <details class="agent-panel" id="profile-local-agent">
         <summary>Local agent</summary>
         <label for="agent-profile">Profile
           <input id="agent-profile" maxlength="64" value="local">
