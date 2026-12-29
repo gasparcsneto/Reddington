@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 20 | 57 | 12 | 3 | 0 |
-| Cloudroom | 59 | 4 | 33 | 18 | 4 | 0 |
+| Cloudroom | 59 | 5 | 32 | 18 | 4 | 0 |
 | Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
-| Total | 241 | 43 | 131 | 57 | 9 | 1 |
+| Total | 241 | 44 | 130 | 57 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -237,7 +237,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | secrets (masked form, values written to a dotenv file) | Missing | — | By design no secret value is entered in the Studio |
 | sites and the hosting skill (published static sites) | Missing | — | |
 | storage skill (private files to 5 GB) | Partial | `src/workspace_files.rs` | Local File Vault, 10 MB per file |
-| snippets | Partial | `src/prompt_library.rs` | Prompt templates with variables; no inline expansion |
+| snippets | Has | `src/prompt_library.rs`, `web/chat-snippets.js`, `tests/studio_phase187_chat_snippets_smoke.py` | Prompt templates with variables; Phase 187: put into a chat thread's message by a slash and letters of the name. Only in that box |
 | swarm | Partial | `src/workflow_crew.rs`, `src/harness_api.rs`, `web/cloudroom-chat.js` | Fixed crew members; explicit operator dispatch to existing independent ACP children (Phase 137); no automatic task split or coordination |
 | tasks | Partial | `src/profile_kanban.rs` | Per-profile board with cards and dependencies, moved by hand; no delegation |
 | workflows (durable multi-agent workflows) | Has | `src/workflow_nodes.rs`, `src/sqlite.rs` | As a visual graph, not JavaScript |

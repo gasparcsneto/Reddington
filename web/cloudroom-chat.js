@@ -1,4 +1,5 @@
 import { chatPersona } from './chat-persona.js'
+import { chatSnippets } from './chat-snippets.js'
 
 const byId = (id) => document.getElementById(id)
 
@@ -17,6 +18,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   const personaDialog = chatPersona({ request, scoped, onSaved: refresh })
+  chatSnippets({ box: byId('cloudroom-prompt'), list: byId('cloudroom-snippets'), request, scoped, message })
 
   function sessions() {
     return state.sessions

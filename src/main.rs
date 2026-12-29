@@ -1613,6 +1613,15 @@ fn app(
             }),
         )
         .route(
+            "/chat-snippets.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/chat-snippets.js"),
+                )
+            }),
+        )
+        .route(
             "/credential-profiles.js",
             get(|| async {
                 (

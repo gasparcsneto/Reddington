@@ -169,6 +169,11 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A prompt of the library put into a chat message (Phase 187)
+
+- A slash and some letters in a chat thread's message box list the prompts of the workspace's library by name. The one chosen, with the keys or the mouse, takes the place of what was typed, and its first `{{name}}` is selected to be written over.
+- No new endpoint, workflow schema or SQLite change.
+
 ### The last message of a thread, taken back or asked again (Phase 186)
 
 - `POST /api/chat/sessions/{id}/undo` takes the thread's last message of the user and its answer out of the thread, and gives the message back. The body names the message, so a thread that went on since is left alone (409).
