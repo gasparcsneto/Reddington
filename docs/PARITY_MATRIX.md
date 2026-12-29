@@ -149,7 +149,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| App integration nodes (about 430 registered) | Partial | `src/integrations_hub.rs` | No native app nodes. Apps are reached through `http` + credential templates, about 18 MCP presets, OpenAPI/Swagger/Postman import and plugin manifests |
+| App integration nodes (about 430 registered) | Partial | `src/integrations_hub.rs` | No native app nodes. Apps are reached through `http` + credential templates, about 18 MCP presets, OpenAPI/Swagger/Postman import and plugin manifests; Phase 182-R accepts literal `*`/`&` in supported YAML block descriptions and caps block nesting (`src/integrations_hub.rs`); still a limited YAML subset, not a general YAML parser |
 | Database and queue nodes (Postgres, MySQL, MongoDB, Redis, Kafka, MQTT) | Partial | `src/integrations_hub.rs` | Unverified MCP presets for Postgres, MySQL, Supabase; no node, no queues |
 | App trigger nodes (105) | Partial | `src/channel_gateways.rs`, `src/studio_triggers.rs` | Generic webhook plus inbound Telegram, Slack, WhatsApp |
 | Community nodes, custom node SDK, private nodes | Partial | `src/integrations_hub.rs` | Declarative JSON plugins (HTTP, MCP, script); no registry, no code nodes, WASM refused |
