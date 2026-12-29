@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of durable MCP receipts (Phase 201)
+
+- The receipt is written under the existing SQLite worker lease before the native Agent or MCP Tool node dispatches `tools/call`. Recovery in the same run and node stops before contacting MCP again. An acknowledgment records that the connector replied. A timeout or lost worker leaves an indeterminate outcome and requires reconciliation before any retry.
+- Arguments, result payloads and credentials are excluded. The receipt retains the workspace, workflow, revision and agent IDs after ordinary run payload expiry. No receipt retention policy is added here.
+- Reconciliation is a human operation. A separate run or another connector entry point requires its own policy. External exactly-once guarantees depend on the connector. ACP, connector previews, `tools/list` and the separately governed MCP approval route retain their existing behavior.
+
 ### Limits of the native context window (Phase 200)
 
 - The native windows use UTF-8 bytes, not model tokens. Direct Chat targets 8,000 bytes before attachments and retains an oversized current message in full at the expense of earlier history. Agent follow-ups budget the tool section separately from the original task. System instructions, attachments and provider limits still apply.

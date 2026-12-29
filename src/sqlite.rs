@@ -395,6 +395,7 @@ impl SqliteStore {
         crate::file_receipts::migrate(&tx)?;
         crate::workflow_notify::migrate_email_channel(&tx)?;
         crate::notify_receipts::migrate(&tx)?;
+        crate::mcp_effect_receipts::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -621,6 +622,7 @@ pub(crate) fn terminal_failure(
     )?;
     workflow_wait::cancel_pending(tx, run)?;
     crate::workflow_human_input::cancel_pending(tx, run)?;
+    crate::mcp_effect_receipts::interrupt(tx, run, None, now)?;
     crate::workflow_subworkflow::cancel_children(tx, run, now)?;
     tx.execute(
         "UPDATE runs SET state='dead_letter',finished_ms=?2 WHERE id=?1",
@@ -662,6 +664,7 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
             continue;
         }
         event(tx, run, Some(&node), "step.lease_expired", now)?;
+        crate::mcp_effect_receipts::interrupt(tx, run, Some(&node), now)?;
         crate::queue_workers::record_recovery(tx)?;
         let (workflow_id, revision_number, _, _, _, _, _) = run_row(tx, run)?;
         let workflow = revision(tx, &workflow_id, Some(revision_number))?.workflow;
@@ -977,6 +980,7 @@ impl ExecutionQueue for SqliteStore {
         )?;
         workflow_wait::cancel_pending(&tx, id)?;
         crate::workflow_human_input::cancel_pending(&tx, id)?;
+        crate::mcp_effect_receipts::interrupt(&tx, id, None, now)?;
         crate::approvals_inbox::void_gates(&tx, id, now)?;
         crate::workflow_subworkflow::cancel_children(&tx, id, now)?;
         event(&tx, id, None, "run.cancelled", now)?;

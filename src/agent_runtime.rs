@@ -743,6 +743,7 @@ impl LoopStop {
 /// `ask` sends the next transcript to the model and returns its reply.
 pub async fn run<F, Fut>(
     store: &Store,
+    claim: &reddington::model::Claim,
     context: &ToolContext,
     prompt: &str,
     first_reply: String,
@@ -790,12 +791,70 @@ where
             });
             return (Err(LoopStop::stopped(RECONCILE)), calls);
         }
+        let receipt = if tool == "mcp_call" && !refused {
+            use reddington::mcp_effect_receipts::{McpEffectAdmission, McpEffectOrigin};
+            let attempt = claim.clone();
+            let workspace = context.workspace_id.clone();
+            let agent = context.agent_id.clone();
+            let position = calls.len() as u32 + 1;
+            match stored(store, move |store| {
+                store.begin_mcp_effect(
+                    &attempt,
+                    McpEffectOrigin::Agent {
+                        workspace: &workspace,
+                        agent: &agent,
+                        position,
+                    },
+                    now_ms(),
+                )
+            })
+            .await
+            {
+                Ok(McpEffectAdmission::Dispatch(id)) => Some(id),
+                Ok(McpEffectAdmission::Reconcile(id)) => {
+                    return (
+                        Err(LoopStop::stopped(&format!(
+                            "operator reconciliation required for agent effect {id}"
+                        ))),
+                        calls,
+                    );
+                }
+                Err(_) => {
+                    return (
+                        Err(LoopStop::stopped(
+                            "agent effect admission could not be recorded",
+                        )),
+                        calls,
+                    );
+                }
+            }
+        } else {
+            None
+        };
+        let remaining = remaining.min(context.deadline.saturating_duration_since(Instant::now()));
         let outcome = tokio::time::timeout(
             remaining,
             execute(store, context, &tool, &arguments, &mut todo),
         )
         .await
         .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())));
+        if let Some(id) = receipt {
+            let attempt = claim.clone();
+            let acknowledged = outcome.is_ok();
+            if stored(store, move |store| {
+                store.settle_mcp_effect(&attempt, &id, acknowledged, now_ms())
+            })
+            .await
+            .is_err()
+            {
+                return (
+                    Err(LoopStop::stopped(
+                        "agent effect outcome could not be recorded",
+                    )),
+                    calls,
+                );
+            }
+        }
         let (ok, result) = match outcome {
             Ok(value) => (
                 true,

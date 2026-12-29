@@ -1550,3 +1550,6 @@ fn what_a_call_hands_a_wait_is_kept_without_secrets() {
         json!(2)
     );
 }
+
+#[path = "durable/agent_mcp_effects.rs"]
+mod agent_mcp_effects;
