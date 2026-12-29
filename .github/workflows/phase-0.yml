@@ -383,4 +383,5 @@ jobs:
           python3 tests/studio_phase190_numeric_sensitive_operands_smoke.py
           python3 tests/studio_phase191_boolean_expressions_smoke.py
           python3 tests/studio_phase192_input_fields_smoke.py
+          python3 tests/studio_phase193_input_drag_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py

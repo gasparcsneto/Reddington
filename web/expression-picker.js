@@ -1,4 +1,4 @@
-const FIELD_IDS = [
+export const FIELD_IDS = [
   'llm-prompt',
   'agent-node-prompt',
   'agent-node-instructions',
