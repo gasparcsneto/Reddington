@@ -121,7 +121,9 @@ class Phase182ContractTests(unittest.TestCase):
         self.assertIn("const body = asFile ? '' : byId('transform-template').value", editor)
 
     def test_it_is_documented_and_run_in_ci(self):
-        self.assertIn("python3 tests/studio_phase182_respond_file_smoke.py", read(".github/workflows/phase-0.yml"))
+        steps = [line.strip() for line in read(".github/workflows/phase-0.yml").splitlines()]
+        self.assertIn("python3 tests/studio_phase182_respond_file_smoke.py", steps)
+        self.assertIn("python3 tests/studio_phase182_respond_file_smoke.py --browser", steps)
         self.assertIn("### A webhook answered with a file of the File Vault (Phase 182)", read("CHANGELOG.md"))
         limits = read("docs/RELEASE_READINESS.md")
         section = " ".join(limits[limits.index("### Limits of answering a webhook with a file (Phase 182)"):

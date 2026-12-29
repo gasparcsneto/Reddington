@@ -1308,7 +1308,6 @@ impl SqliteStore {
             .trigger_registration(&called.id)
             .map_err(|_| refused("the webhook is gone"))?;
         let same = now.trigger_type == "webhook"
-            && now.trigger_type == called.trigger_type
             && now.workflow_id == called.workflow_id
             && now.node_id == called.node_id
             && now.webhook_path == called.webhook_path

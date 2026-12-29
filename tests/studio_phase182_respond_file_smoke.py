@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -448,8 +449,26 @@ def converted_from_n8n(base):
     check("File Vault" in noted and "set Sent as to a file" in noted, noted)
 
 
+def in_the_editor(binary):
+    """The fields of the step, in a browser. Run with --browser."""
+    with TemporaryDirectory() as tmp, launch(binary, Path(tmp) / "phase182-page.sqlite") as base:
+        document = workflow("p182-page-fields", [respond(template="typed before")])
+        document["name"] = "File reply review"
+        for index, node in enumerate(document["nodes"]):
+            node["position"] = {"x": 80 + 280 * index, "y": 160}
+        publish(base, document)
+        stored = upload(base, "report q3.pdf", PDF, "application/pdf")
+        subprocess.run(
+            ["node", str(Path(__file__).resolve().parent / "e2e" / "phase182_respond_file.cjs")],
+            check=True, timeout=90,
+            env={**os.environ, "REDDINGTON_REPLY_BASE": base, "REDDINGTON_REPLY_FILE": stored["id"]})
+    print(json.dumps({"studio_phase182_respond_file_browser": "passed"}))
+
+
 def main():
     binary = test_binary()
+    if "--browser" in sys.argv:
+        return in_the_editor(binary)
     with TemporaryDirectory() as tmp:
         database = Path(tmp) / "phase182.sqlite"
         with launch(binary, database) as base:
