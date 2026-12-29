@@ -37,12 +37,15 @@ function matches(query, values) {
   return values.some(value => String(value ?? '').toLowerCase().includes(query))
 }
 
-export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onResumeCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSkillVersions, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onOpenAudit, renderAudit, onOpenIntegrations, renderIntegrations, onUsePrompt }) {
+export function visualExplorer({ request, scoped = path => path, favorites, onFavoritesChanged, onAdd, onOpenWorkflow, onCreateAgent, onCreateRoutine, onCreateMemory, onCreateCheckpoint, onTeleportCheckpoint, onResumeCheckpoint, onExportCheckpoint, onImportCheckpoint, onRunRoutine, onPlanRoutine, onSaveSkill, onToggleSkill, onSkillVersions, onSaveConnector, onCheckConnector, onUseTemplate, onOpenAnalytics, onOpenHistory, onOpenPrompts, onOpenEvals, onOpenVariables, renderVariables, onOpenKnowledge, renderKnowledge, onOpenFiles, renderFiles, onOpenCache, renderCache, onOpenTables, renderTables, onOpenPublished, renderPublished, onOpenCredentials, renderCredentials, onOpenTests, renderTests, onOpenAudit, renderAudit, onOpenIntegrations, renderIntegrations, onUsePrompt }) {
   const scopedNavigator = () => scoped('/api/navigator')
   const root = document.getElementById('visual-explorer')
   const search = document.getElementById('explorer-search')
   const tabList = document.getElementById('explorer-tabs')
   const list = document.getElementById('explorer-list')
+  const favoriteFilter = document.getElementById('explorer-favorites-only')
+  let loadedFavoritesScope = null
+  let catalogRequest = 0
   const status = document.getElementById('explorer-status')
   const createForm = document.getElementById('agent-create')
   const profileTools = createForm && agentToolSelection(document.getElementById('agent-create-tool-preset'),
@@ -219,7 +222,28 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
         event.stopPropagation()
         onOpenHistory?.(entry.id)
       }
-      actions.append(historyButton)
+      const favorite = document.createElement('button')
+      favorite.type = 'button'
+      favorite.dataset.workflowFavorite = entry.id
+      favorite.textContent = entry.favorite ? '★' : '☆'
+      favorite.setAttribute('aria-label', `Favorite ${entry.title}`)
+      favorite.setAttribute('aria-pressed', String(entry.favorite))
+      favorite.onkeydown = event => event.stopPropagation()
+      const scope = loadedFavoritesScope
+      favorite.onclick = event => {
+        event.stopPropagation()
+        try {
+          favorites.toggle(entry.id, scope)
+          onFavoritesChanged()
+          render()
+          const next = list.querySelector(`[data-workflow-favorite="${CSS.escape(entry.id)}"]`)
+          const target = next ?? favoriteFilter
+          target.focus()
+        } catch (error) {
+          setStatus(error.message, true)
+        }
+      }
+      actions.append(historyButton, favorite)
       button.append(actions)
     }
     if (entry.tab === 'templates') {
@@ -430,11 +454,15 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
           memory: entry,
         }))
     }
-    return state.catalog.workflows
-      .filter(workflow => matches(query, [workflow.id, workflow.name]))
+    if (loadedFavoritesScope !== favorites.currentScope()) return []
+    const favoriteIds = favorites.read()
+    return favorites.first(state.catalog.workflows, favoriteIds)
+      .filter(workflow => (!favoriteFilter.checked || favoriteIds.has(workflow.id)) &&
+        matches(query, [workflow.id, workflow.name]))
       .map(workflow => ({
         tab: 'workflows',
         id: workflow.id,
+        favorite: favoriteIds.has(workflow.id),
         kind: 'manual',
         title: workflow.name,
         meta: `${workflow.id} · revision ${workflow.revision}`,
@@ -467,6 +495,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
       }
       tabList.append(button)
     }
+    favoriteFilter.parentElement.hidden = state.tab !== 'workflows'
     if (createPanel) createPanel.hidden = state.tab !== 'agents'
     if (createForm) createForm.hidden = false
     if (routinePanel) routinePanel.hidden = state.tab !== 'routines'
@@ -541,18 +570,19 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
   }
 
   async function refresh() {
+    const scope = favorites.currentScope()
+    const generation = ++catalogRequest
+    const current = () => generation === catalogRequest && scope === favorites.currentScope()
     try {
-      state.catalog = await request(scopedNavigator(), undefined, 'GET')
-      try {
-        state.catalog.templates = await request('/api/workflow-templates', undefined, 'GET')
-      } catch {
-        state.catalog.templates = []
-      }
-      try {
-        state.catalog.prompts = await request(scoped('/api/prompts'), undefined, 'GET')
-      } catch {
-        state.catalog.prompts = []
-      }
+      const catalog = await request(scopedNavigator(), undefined, 'GET')
+      if (!current()) return
+      catalog.templates = await request('/api/workflow-templates', undefined, 'GET').catch(() => [])
+      if (!current()) return
+      catalog.prompts = await request(scoped('/api/prompts'), undefined, 'GET').catch(() => [])
+      if (!current()) return
+      if (loadedFavoritesScope !== scope) favoriteFilter.checked = false
+      loadedFavoritesScope = scope
+      state.catalog = catalog
       fillCheckpointSelects()
       const routines = state.catalog.routines?.length ?? 0
       const memory = state.catalog.memory?.length ?? 0
@@ -562,7 +592,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
       setStatus(`${state.catalog.providers.length} AIs · ${state.catalog.agents.length} agents · ${skills} skills · ${tools} tools · ${routines} routines · ${memory} memory · ${checkpoints} checkpoints`)
       render()
     } catch (error) {
-      setStatus(error.message, true)
+      if (current()) setStatus(error.message, true)
     }
   }
 
@@ -601,6 +631,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
   }
 
   search.addEventListener('input', render)
+  favoriteFilter.addEventListener('change', render)
   if (createForm) {
     createForm.onsubmit = async event => {
       event.preventDefault()

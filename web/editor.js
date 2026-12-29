@@ -70,6 +70,7 @@ import { agentTrace } from './agent-trace.js'
 import { auditFeed } from './audit-feed.js'
 import { integrationsHub } from './integrations-hub.js'
 import { n8nShell } from './n8n-shell.js'
+import { workflowFavorites } from './workflow-favorites.js'
 
 const byId = (id) => document.getElementById(id)
 const nodeAgentTools = agentToolSelection(byId('agent-node-tool-preset'), byId('agent-node-tools'), { canInherit: true })
@@ -83,6 +84,11 @@ const providers = modelProviders(request)
 const agents = agentProfiles(request)
 let live
 const scoped = path => live ? live.withWorkspace(path) : path
+const favorites = workflowFavorites(() => JSON.stringify([
+  session?.principal?.role ?? 'local',
+  session?.principal?.id ?? null,
+  live?.workspaceId() ?? 'default',
+]))
 const workspace = workspaceStudio(request, scoped)
 const checkpoints = checkpointStudio(request, scoped)
 const sideChat = sideChatStudio(request, scoped)
@@ -143,6 +149,7 @@ let arena
 let tokenPreview
 let workflowTestLab
 let workflowCatalog = []
+let workflowCatalogScope = null
 let failedNodeHalo = null
 document.querySelector('[data-studio-view="split"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => fitGraph())
@@ -150,6 +157,8 @@ document.querySelector('[data-studio-view="split"]')?.addEventListener('click', 
 const explorer = visualExplorer({
   request,
   scoped,
+  favorites,
+  onFavoritesChanged: renderWorkflowLists,
   onAdd: (entry) => addExplorerNode(entry),
   onOpenWorkflow: (id) => openWorkflow(id),
   onCreateCheckpoint: async (draft) => {
@@ -1995,9 +2004,20 @@ async function openWorkflow(id) {
 }
 
 async function listWorkflows() {
+  const scope = favorites.currentScope()
   const entries = await request(scoped('/api/workflows'), undefined, 'GET')
+  if (scope !== favorites.currentScope()) return entries
   workflowCatalog = entries
+  workflowCatalogScope = scope
   dlq?.fillErrorWorkflowSelect()
+  renderWorkflowLists()
+  return entries
+}
+
+function renderWorkflowLists() {
+  if (workflowCatalogScope !== favorites.currentScope()) return
+  const favoriteIds = favorites.read()
+  const entries = favorites.first(workflowCatalog, favoriteIds)
   const workflowSelect = byId('cloudroom-workflow')
   if (workflowSelect) {
     const current = workflowSelect.value || state.doc?.id || ''
@@ -2005,7 +2025,7 @@ async function listWorkflows() {
     for (const entry of entries) {
       const option = document.createElement('option')
       option.value = entry.id
-      option.textContent = entry.name
+      option.textContent = favoriteIds.has(entry.id) ? `★ ${entry.name}` : entry.name
       workflowSelect.append(option)
     }
     if ([...workflowSelect.options].some(option => option.value === current)) workflowSelect.value = current
@@ -2015,12 +2035,11 @@ async function listWorkflows() {
   for (const entry of entries) {
     const button = document.createElement('button')
     button.type = 'button'
-    button.textContent = entry.name
+    button.textContent = favoriteIds.has(entry.id) ? `★ ${entry.name}` : entry.name
     button.setAttribute('aria-current', String(state.doc?.id === entry.id))
     button.onclick = action(() => openWorkflow(entry.id))
     nav.append(button)
   }
-  return entries
 }
 
 async function refreshHistory() {

@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Workflow favorites (Phase 199)
+
+- Mark saved workflows in Explorer. Favorites rise to the top of the canvas library and the Chat workflow picker. Use **Favorites only** in Explorer to filter the active workspace.
+
 ### Agent tool presets (Phase 198)
 
 - Choose a calculator, an attempt checklist, or no tools when creating an agent profile or editing an Agent node. A node can inherit its profile's tools or keep an explicit empty list. Linked workflow chat uses the same saved binding.
