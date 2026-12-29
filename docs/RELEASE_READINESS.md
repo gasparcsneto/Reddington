@@ -349,6 +349,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of workflow favorites (Phase 199)
+
+- Favorites are a browser preference. They are scoped to the signed-in operator (or local browser profile) and workspace, capped at 200 per scope, and are lost if this browser's site data is cleared. They do not sync across browsers or gate workflow access.
+- The preference does not change stored workflows, server catalogs, revisions, exports or permissions. Workflow tags, folders, and selection conversion remain outside this phase.
+
 ### Limits of agent tool presets (Phase 198)
 
 - Studio supplies three built-in presets. A selection saves ordinary tool IDs on the new profile or Agent node. Custom lists are editable, with no named custom preset catalog or changes to schema, permissions, or tool execution.

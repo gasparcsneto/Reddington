@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 199: find favorite workflows
+
+Open **Explorer → Workflows** from Canvas or Chat and use the star beside a workflow. Favorites rise to the top of Explorer, the canvas library and Chat's workflow picker. Changing a star keeps the current workflow selected. **Favorites only** works together with the Explorer search.
+
+Favorites are stored by workspace and signed-in operator in the current browser profile. In local mode they belong to the browser profile. A workflow retains its ordinary revisions and can be run or linked as before.
+
 ## Phase 198: choose an agent tool preset
 
 Open an **Agent** node or go to **Explorer → Agents → Create agent**. Choose **Calculator**, **Attempt checklist**, or **No tools**. Edit the comma-separated IDs to use a **Custom list**. On a node, **Inherit from profile** uses the chosen profile's allow-list, while **No tools** saves an empty override. A linked workflow chat uses the same saved workflow revision.

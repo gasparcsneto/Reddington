@@ -1074,6 +1074,15 @@ fn app(
             }),
         )
         .route(
+            "/workflow-favorites.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-favorites.js"),
+                )
+            }),
+        )
+        .route(
             "/visual-explorer.js",
             get(|| async {
                 (

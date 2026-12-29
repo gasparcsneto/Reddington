@@ -32,6 +32,7 @@ jobs:
           node --input-type=module --check < web/workflow-schedules.js
           node --input-type=module --check < web/workflow-webhooks.js
           node --input-type=module --check < web/model-providers.js
+          node --input-type=module --check < web/workflow-favorites.js
           node --input-type=module --check < web/visual-explorer.js
           node --input-type=module --check < web/studio-views.js
           node --input-type=module --check < web/agent-profiles.js
@@ -224,6 +225,7 @@ jobs:
           python3 tests/studio_phase178_doctor_smoke.py
           python3 tests/studio_phase194_database_capacity_smoke.py
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py
+          python3 tests/studio_phase199_workflow_favorites_smoke.py
           python3 tests/studio_phase198_agent_tool_presets_smoke.py
           python3 tests/studio_phase197_rss_read_smoke.py
           python3 tests/studio_phase179_schedule_jitter_smoke.py
@@ -389,5 +391,6 @@ jobs:
           python3 tests/studio_phase192_run_annotations_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
+          python3 tests/studio_phase199_workflow_favorites_smoke.py --browser
           python3 tests/studio_phase198_agent_tool_presets_smoke.py --browser
           python3 tests/studio_phase197_rss_read_smoke.py --browser
