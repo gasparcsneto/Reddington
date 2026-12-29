@@ -90,6 +90,12 @@ def by_hand(base):
     check(len(held) == 1 and CODE in json.dumps(held[0]), held)
     # Another workspace has its own month.
     check(run_to_end(base, "o-plain")["state"] == "succeeded" and count(base, "ops") == (1, 0) and count(base) == (2, 1))
+    # And its own limit, which holds nobody else.
+    limit(base, 1, "ops")
+    did_nothing(run_to_end(base, "o-plain"))
+    check(count(base, "ops") == (1, 1) and costs(base, "ops")["runs_blocked"] is True)
+    limit(base, 0, "ops")
+    check(run_to_end(base, "o-plain")["state"] == "succeeded" and count(base, "ops") == (2, 1))
     # A save that does not name the limit keeps it; a replay is a run like another.
     check(limit(base, warn_at_pct=70)["monthly_run_limit"] == 2)
     again = call(base, f"/api/runs/{refused['id']}/replay", method="POST", status=202, payload={})

@@ -50,6 +50,12 @@ class Phase184ContractTests(unittest.TestCase):
         body = squash(body_of(read("src/sqlite.rs"), "pub(crate) fn enqueue_run("))
         self.assertIn("ifallowed{permission::settle_run(tx,run_id,now)?;}else{crate::run_month::refuse(tx,run_id,now)?;}", body)
 
+    def test_the_integrity_check_reads_one_moment_of_the_database(self):
+        body = squash(body_of(read("src/studio_system.rs"), "fn database_integrity("))
+        opened = body.index("letmoment=store.connection.unchecked_transaction()?;")
+        self.assertTrue(opened < body.index("moment.query_row(\"SELECTCOUNT(*)FROMsqlite_master\"")
+                        < body.index("moment.query_row(\"PRAGMAquick_check(1)\""))
+
     def test_the_studio_shows_and_saves_it(self):
         page = read("web/index.html")
         self.assertIn('<input id="analytics-run-limit" type="number" min="0" max="1000000000" step="1" value="0">', page)
