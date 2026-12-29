@@ -24,7 +24,7 @@ use reddington::webhook_files::{
 };
 use reddington::webhook_listen::{Listeners, Listening, Received};
 use reddington::webhook_options::{WebhookAuth, WebhookOptions};
-use reddington::webhook_response::{Reply, ResponseMode, reply_from};
+use reddington::webhook_response::{Reply, ResponseMode, file_headers, reply_from};
 use serde_json::{Value, json};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -1079,6 +1079,48 @@ fn reply_response(reply: Reply) -> Response {
     response
 }
 
+/// Sends a reply. One that answers with a file reads it now, from the File
+/// Vault of the trigger's workspace and no other.
+async fn send_reply(store: Store, workspace_id: String, run_id: i64, mut reply: Reply) -> Response {
+    let Some(file) = reply.file.take() else {
+        return reply_response(reply);
+    };
+    let id = file.id.clone();
+    let read = db(store, move |store| {
+        store.workspace_file_bytes(&id, Some(&workspace_id))
+    })
+    .await;
+    let Ok((stored, bytes)) = read else {
+        // The step saw the file; it was taken away before the reply was sent.
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "ok": false,
+                "code": "response_file_missing",
+                "message": "The file this workflow answers with is not in the File Vault any more",
+                "run_id": run_id,
+            })),
+        )
+            .into_response();
+    };
+    let (kind, disposition) = file_headers(&stored.filename, &stored.mime_type, file.inline);
+    reply.body = bytes;
+    let mut response = reply_response(reply);
+    let headers = response.headers_mut();
+    // Set last: the step's own headers do not say what the file is or how it is handed over.
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_str(&kind)
+            .unwrap_or(header::HeaderValue::from_static("application/octet-stream")),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        header::HeaderValue::from_str(&disposition)
+            .unwrap_or(header::HeaderValue::from_static("attachment")),
+    );
+    response
+}
+
 async fn answer_from_step(store: Store, prepared: PreparedFire) -> Response {
     let (run_id, started) = match submit_prepared(store.clone(), &prepared).await {
         Ok(queued) => queued,
@@ -1100,9 +1142,10 @@ async fn step_answer(store: Store, prepared: PreparedFire, run_id: i64, started:
             Err(error) => return error.into_response(),
         };
         if let Some(reply) = first_reply(&view, &prepared.respond_nodes) {
+            let workspace_id = prepared.registration.workspace_id.clone();
             // The workflow may go on after it has answered.
-            follow(store, prepared, run_id, started);
-            return reply_response(reply);
+            follow(store.clone(), prepared, run_id, started);
+            return send_reply(store, workspace_id, run_id, reply).await;
         }
         if terminal_state(&view.state) {
             // The run ended and no respond step ran: a summary, or an error without detail.

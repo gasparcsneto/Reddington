@@ -53,6 +53,22 @@ const MAX_KEYS: usize = 64;
 const MAX_AGGREGATIONS: usize = 16;
 const MAX_LIMIT: u32 = 10_000;
 const MAX_TEMPLATE: usize = 8_192;
+/// A file id is at most 64 characters; a placeholder that gives one may be longer.
+const MAX_FILE_ID_TEMPLATE: usize = 256;
+
+/// What a `respond` step sent as a file is told when it also carries a body.
+pub const RESPOND_FILE_ALONE: &str =
+    "respond sent as a file takes file_id and no body: clear template and value_path";
+/// What it is told when it names no file.
+pub const RESPOND_FILE_ID: &str = "respond sent as a file needs file_id: the id of a file in the File Vault, or a placeholder that gives it such as {{input.report.file_id}}";
+/// What any other step is told of the two file fields.
+pub const FILE_FIELDS_ELSEWHERE: &str =
+    "file_id and file_inline belong to a respond step sent as a file (content_type: file)";
+/// Why a `respond` step fails when the id it was given is one its caller wrote.
+pub const RESPOND_FILE_FROM_CALLER: &str = "respond with a file: the file id is written in the caller's request. A caller does not choose the file: look the id up from what was sent (a data table, a fixed id, a step that made the file)";
+/// Why a `respond` step fails when its file is not there.
+pub const RESPOND_FILE_MISSING: &str =
+    "respond with a file: no file with that id is in this workspace's File Vault";
 const MAX_PATH: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +307,13 @@ pub struct TransformBinding {
     /// Response headers; a value may hold `{{input.…}}` placeholders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<BTreeMap<String, String>>,
+    /// The File Vault file a `respond` step sent as a file answers with: its
+    /// id, or a placeholder that gives it (`{{input.report.file_id}}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    /// Whether the file is asked to be shown in place and not saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_inline: Option<bool>,
 }
 
 impl TransformBinding {
@@ -316,6 +339,17 @@ impl TransformBinding {
             return Err(Error::Invalid(
                 "respond status_code must be 200 to 599".into(),
             ));
+        }
+        if self.content_type == Some(ResponseType::File) {
+            // The file is the whole answer.
+            if self.template.is_some() || self.value_path.is_some() {
+                return Err(Error::Invalid(RESPOND_FILE_ALONE.into()));
+            }
+            if !self.file_id.as_deref().is_some_and(|id| {
+                valid_text(id, MAX_FILE_ID_TEMPLATE, false) && !contains_secret_material(id)
+            }) {
+                return Err(Error::Invalid(RESPOND_FILE_ID.into()));
+            }
         }
         if self.template.is_some() && self.value_path.is_some() {
             return Err(Error::Invalid(
@@ -411,6 +445,12 @@ impl TransformBinding {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if (self.file_id.is_some() || self.file_inline.is_some())
+            && !(self.operation == TransformOp::Respond
+                && self.content_type == Some(ResponseType::File))
+        {
+            return Err(Error::Invalid(FILE_FIELDS_ELSEWHERE.into()));
+        }
         if self.operation.reads_list()
             && !self
                 .array_path
@@ -1234,14 +1274,25 @@ fn transform(
                 } else {
                     ResponseType::Json
                 });
-            let response = crate::webhook_response::build(
-                binding.status_code.unwrap_or(200),
-                kind,
-                binding.headers.as_ref(),
-                body,
-                vars,
-                input,
-            )?;
+            let response = if kind == ResponseType::File {
+                crate::webhook_response::build_file(
+                    binding.status_code.unwrap_or(200),
+                    binding.headers.as_ref(),
+                    binding.file_id.as_deref().unwrap_or_default(),
+                    binding.file_inline.unwrap_or(false),
+                    vars,
+                    input,
+                )?
+            } else {
+                crate::webhook_response::build(
+                    binding.status_code.unwrap_or(200),
+                    kind,
+                    binding.headers.as_ref(),
+                    body,
+                    vars,
+                    input,
+                )?
+            };
             output.insert(RESPONSE_KEY.into(), response);
         }
         TransformOp::DateNow
@@ -1300,6 +1351,31 @@ impl SqliteStore {
                         message,
                         now,
                     );
+                }
+                if let Some(file_id) = crate::webhook_response::file_of(&output) {
+                    // The step answers with a file: it has to be one of this
+                    // workflow's workspace now, so that a wrong id is a failed
+                    // step the author sees and not a reply the caller gets.
+                    // Looking is no effect, so a planned step looks too.
+                    if crate::webhook_response::named_by_caller(&view.input, &file_id) {
+                        return self.fail_with_reason(
+                            claim,
+                            crate::ports::Failure::InvalidOutput,
+                            RESPOND_FILE_FROM_CALLER,
+                            now,
+                        );
+                    }
+                    let there = self
+                        .workflow_workspace_id(&view.workflow_id)
+                        .and_then(|workspace| self.workspace_file(&file_id, Some(&workspace)));
+                    if there.is_err() {
+                        return self.fail_with_reason(
+                            claim,
+                            crate::ports::Failure::InvalidOutput,
+                            RESPOND_FILE_MISSING,
+                            now,
+                        );
+                    }
                 }
                 self.finish(claim, &output, now)
             }
@@ -2331,5 +2407,128 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(refused.contains("is not a zone name"), "{refused}");
+    }
+
+    #[test]
+    fn respond_sent_as_a_file_names_a_file_of_the_vault() {
+        let input = json!({"report": {"file_id": "file-9f2c"}});
+        let respond = |rest: Value| {
+            run("respond", rest, input.clone()).map(|output| output[RESPONSE_KEY].clone())
+        };
+        assert_eq!(
+            respond(json!({"content_type": "file", "file_id": "{{input.report.file_id}}"}))
+                .unwrap(),
+            json!({"status": 200, "content_type": "file", "headers": {},
+                   "file": {"id": "file-9f2c", "inline": false}})
+        );
+        assert_eq!(
+            respond(
+                json!({"content_type": "file", "file_id": "abc", "file_inline": true,
+                           "status_code": 201, "headers": {"X-A": "b"}})
+            )
+            .unwrap(),
+            json!({"status": 201, "content_type": "file", "headers": {"X-A": "b"},
+                   "file": {"id": "abc", "inline": true}})
+        );
+        // A placeholder that finds nothing fails the step, with the reason.
+        let nothing =
+            respond(json!({"content_type": "file", "file_id": "{{input.report.missing}}"}))
+                .unwrap_err();
+        assert!(
+            matches!(&nothing, Error::Invalid(said) if said == crate::webhook_response::NO_FILE_ID),
+            "{nothing:?}"
+        );
+    }
+
+    #[test]
+    fn the_file_fields_are_checked_when_the_workflow_is_saved() {
+        let said = |operation: &str, rest: Value| -> Option<String> {
+            match binding(operation, rest).validate() {
+                Err(Error::Invalid(said)) => Some(said),
+                Err(other) => Some(other.to_string()),
+                Ok(()) => None,
+            }
+        };
+        let file = |rest: Value| {
+            let mut document = rest.as_object().cloned().unwrap_or_default();
+            document.insert("content_type".into(), json!("file"));
+            said("respond", Value::Object(document))
+        };
+        assert_eq!(file(json!({"file_id": "abc"})), None);
+        assert_eq!(
+            file(json!({"file_id": "{{input.file_id}}", "file_inline": true})),
+            None
+        );
+        assert_eq!(
+            file(json!({"file_id": "abc", "status_code": 201, "headers": {"X-A": "b"}})),
+            None
+        );
+        // It needs its file.
+        for rest in [
+            json!({}),
+            json!({"file_id": ""}),
+            json!({"file_id": "a\nb"}),
+            json!({"file_inline": true}),
+        ] {
+            assert_eq!(
+                file(rest.clone()).as_deref(),
+                Some(RESPOND_FILE_ID),
+                "{rest}"
+            );
+        }
+        assert_eq!(
+            file(json!({ "file_id": "x".repeat(MAX_FILE_ID_TEMPLATE + 1) })).as_deref(),
+            Some(RESPOND_FILE_ID)
+        );
+        let key = format!("sk-{}", "a".repeat(40));
+        assert_eq!(
+            file(json!({ "file_id": key })).as_deref(),
+            Some(RESPOND_FILE_ID)
+        );
+        // The file is the whole answer.
+        for rest in [
+            json!({"file_id": "abc", "template": "hello"}),
+            json!({"file_id": "abc", "value_path": ["order"]}),
+        ] {
+            assert_eq!(
+                file(rest.clone()).as_deref(),
+                Some(RESPOND_FILE_ALONE),
+                "{rest}"
+            );
+        }
+        // The two fields belong to that step and to no other.
+        for (operation, rest) in [
+            ("respond", json!({"file_id": "abc"})),
+            ("respond", json!({"file_inline": false})),
+            ("respond", json!({"content_type": "json", "file_id": "abc"})),
+            (
+                "respond",
+                json!({"content_type": "html", "template": "<p>x</p>", "file_inline": true}),
+            ),
+            ("stop_error", json!({"template": "stop", "file_id": "abc"})),
+            ("pick", json!({"keys": ["a"], "file_id": "abc"})),
+            ("uuid", json!({"file_inline": true})),
+        ] {
+            assert_eq!(
+                said(operation, rest.clone()).as_deref(),
+                Some(FILE_FIELDS_ELSEWHERE),
+                "{operation} {rest}"
+            );
+        }
+        // Not a text and not a yes or no: not read at all.
+        for rest in [
+            json!({"content_type": "file", "file_id": 7}),
+            json!({"content_type": "file", "file_id": "abc", "file_inline": "yes"}),
+        ] {
+            let mut document = rest.as_object().cloned().unwrap();
+            document.insert("operation".into(), json!("respond"));
+            assert!(
+                serde_json::from_value::<TransformBinding>(Value::Object(document)).is_err(),
+                "{rest}"
+            );
+        }
+        // A step that names none is written as it was before.
+        let plain = serde_json::to_value(binding("respond", json!({"status_code": 201}))).unwrap();
+        assert_eq!(plain, json!({"operation": "respond", "status_code": 201}));
     }
 }

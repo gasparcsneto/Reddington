@@ -1764,7 +1764,10 @@ fn respond(parameters: &Value, notes: &mut Notes) -> Value {
         "firstIncomingItem" | "allIncomingItems" => notes.add(
             "n8n answered with the incoming item; choose the field to send in Body from path",
         ),
-        _ => notes.add("this kind of response (file or signed token) is not available; the step answers without a body"),
+        "binary" => notes.add(
+            "n8n answered with a file carried by the item; here a respond step answers with a file of the File Vault: set Sent as to a file and give its id. Until then the step answers without a body",
+        ),
+        _ => notes.add("this kind of response (a signed token) is not available; the step answers without a body"),
     }
     if let Some(status) = status {
         binding["status_code"] = json!(status);

@@ -2298,7 +2298,13 @@ function showTransformFields(operation) {
     : operation === 'respond' ? 'Body from path JSON (or write the body above)' : 'Date path JSON'
   byId('transform-template-label').textContent = { stop_error: 'Error message', respond: 'Body text (or give a path below)' }[operation] ?? 'Template'
   byId('transform-field-label').textContent = { sort: 'Sort by field (empty: the item itself)', split_out: 'List field to split' }[operation] ?? 'Filter field'
+  // The file fields belong to a respond step sent as a file, and a file is the whole answer.
+  const file = operation === 'respond' && byId('transform-content-type').value === 'file'
+  byId('transform-file-fields').hidden = !file
+  if (file) for (const id of ['transform-template', 'transform-value-path']) document.querySelector(`#transform-fields label[for="${id}"]`).hidden = true
 }
+
+byId('transform-content-type')?.addEventListener('change', () => showTransformFields(byId('transform-operation').value))
 
 // The inspector is stored on save and on selection, so the fields follow the choice here.
 byId('transform-operation')?.addEventListener('change', event => {
@@ -2344,6 +2350,8 @@ function fillTransformInspector(node) {
   byId('transform-status-code').value = binding.status_code ?? 200
   byId('transform-content-type').value = binding.content_type ?? ''
   byId('transform-headers').value = binding.headers ? JSON.stringify(binding.headers, null, 2) : ''
+  byId('transform-file-id').value = binding.file_id ?? ''
+  byId('transform-file-inline').checked = binding.file_inline === true
   showTransformFields(binding.operation ?? 'pick')
 }
 
@@ -2548,14 +2556,22 @@ function storeTransform() {
     next.template = message
   }
   if (operation === 'respond') {
-    const body = byId('transform-template').value
-    const path = byId('transform-value-path').value.trim()
+    // A file is the whole answer: the body fields are hidden then, and not read.
+    const asFile = byId('transform-content-type').value === 'file'
+    const body = asFile ? '' : byId('transform-template').value
+    const path = asFile ? '' : byId('transform-value-path').value.trim()
     if (body.trim() && path) throw new Error('Give the body as text or as a path, not both.')
     if (body.trim()) next.template = body
     if (path) next.value_path = readJsonField('transform-value-path', [])
     const status = Math.trunc(Number(byId('transform-status-code').value) || 200)
     if (status !== 200) next.status_code = status
     if (byId('transform-content-type').value) next.content_type = byId('transform-content-type').value
+    if (asFile) {
+      const file = byId('transform-file-id').value.trim()
+      if (!file) throw new Error('Give the file to answer with: its id, or a placeholder such as {{input.report.file_id}}.')
+      next.file_id = file
+      if (byId('transform-file-inline').checked) next.file_inline = true
+    }
     const headers = readJsonField('transform-headers', null)
     if (headers && typeof headers === 'object' && Object.keys(headers).length) next.headers = headers
   }

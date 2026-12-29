@@ -349,6 +349,38 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of answering a webhook with a file (Phase 182)
+- The check that refuses a file id the caller wrote compares the id the
+  step ended with to every text in the call's query, headers and body.
+  It catches an id passed along as it came. It does not catch one put
+  together from parts (`file-{{input.n}}`), one found by a lookup the
+  caller steers, or a run that no webhook started. File ids are made
+  from the time and a count and can be guessed: a workflow that builds
+  an id from what the caller sent can hand over any file of its
+  workspace. The check is a guard against the plain mistake, not a
+  proof.
+- A file the same call uploaded cannot be answered with as it is: its
+  id stands in the call's body, where the step finds it.
+- The whole file is read into memory to be sent (a vault file is at
+  most 10 MiB). There are no range requests, no `ETag` and no
+  `Last-Modified`; replies are `no-store`.
+- Between the step's look and the reply the file can be deleted; the
+  caller then gets a 500 `response_file_missing` with the run's id, and
+  the run reads succeeded. A pinned output is not looked at by the
+  step, only when the reply is sent.
+- In the headless Chromium used for the check, an image asked to be
+  shown was shown and a PDF asked to be shown was saved as a download.
+  Whether a browser with a PDF viewer shows one under the `sandbox`
+  policy every webhook reply carries was not checked.
+- The stored type is what the upload said or what the name's extension
+  suggests; nothing reads the bytes to confirm it. The reply says
+  `nosniff`.
+- No signed-token (JWT) response and no error object: the matrix row
+  stays `Partial`.
+- Only a trigger that answers "when a respond step finishes" sends the
+  file; in the other modes the step's output names the file and nothing
+  is sent, as for any respond step.
+
 ### Limits of a cron line's seconds field (Phase 181)
 - The scheduler looks for due triggers and routines once a second: a
   time is run up to about a second after it, more on a busy server. A

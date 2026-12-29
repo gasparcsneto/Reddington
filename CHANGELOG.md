@@ -169,6 +169,15 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A webhook answered with a file of the File Vault (Phase 182)
+
+- A `respond` step takes `content_type: "file"` with `file_id` (an id, or a placeholder that gives one) and `file_inline`: the webhook's caller gets the file's bytes, with the type it was stored with and its name, as a download. Asked to be shown in place, PNG, JPEG, GIF and WebP images, PDF and plain text are sent `inline`; any other type stays a download.
+- The run keeps the file's id, not its bytes. The file has to be in the workflow's own workspace when the step runs; if it is not, the step fails with the reason.
+- A file id written in the caller's request (body, query or headers, however it reached the step) is refused when the step runs: file ids can be guessed, and a caller does not choose the file.
+- In the editor: "a file from the File Vault" under **Sent as**, with the file's id and a "show it in the browser" box; the body fields are hidden for such a step.
+- The n8n converter's note for a Respond to Webhook node that answered with binary data now says what to set here.
+- No workflow schema or SQLite change. A binary from before this phase refuses a workflow document that carries `content_type: "file"`, `file_id` or `file_inline`.
+
 ### A cron line may begin with a seconds field (Phase 181)
 
 - A cron line of six fields begins with the seconds: `30 0 9 * * *` is 09:00:30 every day, `*/10 * * * * *` every ten seconds, `5,50 30 9 * * MON-FRI` twice within 09:30 on weekdays. The field takes what the others take (a number from 0 to 59, a list, a range, a stepped range, `*`, `*/N`). A line of five fields is read as before and fires as the minute begins; so does one of six whose seconds are `0`.
