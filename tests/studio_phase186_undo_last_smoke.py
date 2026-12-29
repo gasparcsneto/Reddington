@@ -172,6 +172,14 @@ def in_the_browser(base, scripted):
 
 def while_answers_are_late(base, scripted, path):
     """Run with --browser: answers held back or lost, and the person elsewhere meanwhile."""
+    # A newly created thread must choose the fixture. The installed default
+    # has no server in this test and its startup can take longer than the test.
+    builtin = next(item for item in call(base, "/api/model-providers") if item["builtin"])
+    fields = ("name", "kind", "classification", "locality", "model_id")
+    call(base, f"/api/model-providers/{builtin['id']}", method="PUT", payload={
+        **{key: builtin[key] for key in fields}, "expected_revision": builtin["revision"],
+        "enabled": False,
+    })
     for name in ("p186-elsewhere", "p186-empty", "p186-empty2"):
         call(base, "/api/workspaces", method="POST", status=201, payload={"id": name, "name": name})
     def started(content, **draft):
@@ -198,8 +206,9 @@ def while_answers_are_late(base, scripted, path):
                    env={**os.environ, "REDDINGTON_UNDO_DELAYED": json.dumps(config)})
     # Said yes to once, with its answer lost: one more run, not two.
     check(runs() == 2, runs())
-    # And the model was asked for the one message that was sent again.
-    check(len(scripted.asked) == 1 and "Lost send p186" in json.dumps(scripted.asked), scripted.asked)
+    # The one resend and the first message of each deliberately delayed thread.
+    check([request["messages"][-1]["content"] for request in scripted.asked]
+          == ["user: Lost send p186", "user: New p186", "user: Newer p186"], scripted.asked)
 
 
 def main():
