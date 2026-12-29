@@ -379,7 +379,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Configuration, setup wizard, doctor | Partial | `src/studio_system.rs`, `src/studio_doctor.rs`, `src/doctor_cli.rs` | Env vars and a self-check; Phase 178: `reddington doctor [--json]` checks, without a server, the settings a start refuses, the database file and its layout, and the self-check on it, each with a level and a fix (the self-check in System Health shows the same levels and fixes); it mends nothing itself, covers six of the start-up settings, and makes no call to a provider; no setup wizard |
 | Profiles | Has | `src/agent_profiles.rs` | |
 | Agent distributions and backup | Partial | `src/workspace_bundle.rs` | Bundles carry workflows, prompts, skills; not agent profiles |
-| Personality | Partial | `src/studio_chat.rs` | Persona per thread; no presets |
+| Personality | Partial | `src/studio_chat.rs`, `web/chat-persona.js` | Persona per thread; Phase 185: begun from a prompt of the workspace's library, or kept there as a preset. No default persona for new threads |
 | Context files and `@` references; skins, themes, pets | Missing | — | Appearance items are cosmetic: the owner may reclassify |
 | Session storage, resume, pinning; usage analytics | Has | `src/studio_chat.rs`, `src/studio_analytics.rs` | |
 | Session export | Partial | `src/studio_chat_api.rs` | Markdown and JSON |

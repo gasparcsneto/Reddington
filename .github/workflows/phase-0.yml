@@ -91,6 +91,7 @@ jobs:
           node --input-type=module --check < web/dlq-studio.js
           node --input-type=module --check < web/run-limits.js
           node --input-type=module --check < web/cloudroom-chat.js
+          node --input-type=module --check < web/chat-persona.js
           node --input-type=module --check < web/credential-profiles.js
           node --input-type=module --check < web/model-arena.js
           node --input-type=module --check < web/workflow-tests.js
@@ -367,3 +368,4 @@ jobs:
           python3 tests/studio_phase182_respond_file_smoke.py --browser
           python3 tests/studio_phase183_thread_title_smoke.py --browser
           python3 tests/studio_phase184_month_runs_smoke.py --browser
+          python3 tests/studio_phase185_persona_presets_smoke.py

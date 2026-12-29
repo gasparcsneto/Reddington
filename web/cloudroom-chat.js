@@ -1,3 +1,5 @@
+import { chatPersona } from './chat-persona.js'
+
 const byId = (id) => document.getElementById(id)
 
 export function cloudroomChat({ request, scoped, message, getWorkflowId, getProviders, onTraceNode, onOpenWorkflow, streams }) {
@@ -13,6 +15,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     harness: null,
     compactDraft: null,
   }
+
+  const personaDialog = chatPersona({ request, scoped, onSaved: refresh })
 
   function sessions() {
     return state.sessions
@@ -396,13 +400,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     persona.type = 'button'
     persona.textContent = session.system_prompt ? 'Persona ✓' : 'Persona'
     persona.title = session.system_prompt || 'Set a system prompt for direct-model replies'
-    persona.onclick = () => {
-      const next = window.prompt('System prompt / persona for this thread (empty clears it)', session.system_prompt ?? '')
-      if (next === null) return
-      request(`/api/chat/sessions/${session.id}`, { system_prompt: next }, 'PATCH')
-        .then(refresh)
-        .catch(error => message(error.message, true))
-    }
+    persona.onclick = () => personaDialog.open(session)
     actions.append(rename)
     if (asksLocalModel(session)) {
       const suggest = document.createElement('button')
