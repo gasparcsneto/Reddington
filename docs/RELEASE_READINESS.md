@@ -356,7 +356,9 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The library takes a system prompt of up to 8,192 bytes and a thread one
   of 4,000: a longer one can be chosen, and is refused when saved until it
   is shortened.
-- A harness thread's persona is stored and not sent, as before.
+- A harness is given the thread's persona only where it begins a session
+  without the thread's earlier messages, as before: one changed later does
+  not reach a session that goes on.
 
 ### Limits of the monthly number of runs (Phase 184)
 - A month is the calendar month in UTC. There is no other period, and no
