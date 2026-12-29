@@ -493,6 +493,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #provider-list button[aria-current="true"] { background: #dce8ef; border-color: #9bb8c7; }
 .provider-help, #provider-status { font-size: .78rem; color: var(--muted); }
 #provider-status[data-error="true"] { color: #8a2b1d; }
+#thread-persona-status[data-error="true"] { color: #8a2b1d; }
 .provider-enabled { display: flex; align-items: center; gap: 8px; }
 .provider-enabled input { width: auto; }
 #llm-fields { display: grid; gap: 4px; }

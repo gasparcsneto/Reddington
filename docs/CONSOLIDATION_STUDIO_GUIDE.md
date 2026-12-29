@@ -848,6 +848,17 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 185: a persona begun from the prompt library
+
+`web/chat-persona.js`. **Persona**, on a chat thread's line, opens a dialog:
+
+- **Begin from the prompt library** lists the prompts of the workspace that have a system prompt, the three starters among them. Choosing one copies its system prompt into the text, to be changed or saved as it is. The thread keeps a copy: a later change of the library's prompt does not reach it.
+- **Keep in library** stores the text under a name as a prompt with the tag `persona`, for other threads. The thread itself changes only with **Save persona**.
+- **Clear persona** takes it away. **Cancel** changes nothing.
+- A name between double braces (`{{tone}}`) is pointed out: a persona is sent as it is written, and nothing fills it in.
+
+It uses what was there: `PATCH /api/chat/sessions/{id}` with `system_prompt` (4,000 bytes at most) and `/api/prompts`.
+
 ## Phase 184: a monthly number of runs
 
 `src/run_month.rs` (`admit`, `refuse`), called from `enqueue_run` in `src/sqlite.rs`, where every run that is not a sub-workflow's begins.

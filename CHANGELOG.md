@@ -169,6 +169,12 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A persona begun from the prompt library (Phase 185)
+
+- A thread's **Persona** opens a dialog in place of the browser's one-line prompt: a prompt of the workspace's library that has a system prompt can be chosen to begin from, and the text can be kept in the library under a name for other threads.
+- Fixed: a persona of several lines lost its line breaks when it was opened and saved again.
+- No API, workflow schema or SQLite change.
+
 ### A monthly number of runs (Phase 184)
 
 - `monthly_run_limit` on a workspace's budget (`PUT /api/workspaces/{id}/budget`, and **Runs per month** under Analytics): how many runs the workspace may start in a calendar month (UTC). `0`, the default, is no limit; left out of a save, it stays as it was.

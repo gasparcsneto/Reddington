@@ -349,6 +349,15 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of a persona begun from the prompt library (Phase 185)
+- There is no default persona: a new thread has none until one is set.
+- A thread holds a copy of the prompt, and does not say which one it came
+  from.
+- The library takes a system prompt of up to 8,192 bytes and a thread one
+  of 4,000: a longer one can be chosen, and is refused when saved until it
+  is shortened.
+- A harness thread's persona is stored and not sent, as before.
+
 ### Limits of the monthly number of runs (Phase 184)
 - A month is the calendar month in UTC. There is no other period, and no
   number per workflow or per person.

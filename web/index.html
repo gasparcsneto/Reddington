@@ -321,6 +321,27 @@
       <div id="discover-models-results" class="discover-models-results" aria-label="Discovered models"></div>
     </form>
   </dialog>
+  <dialog id="thread-persona" class="publish-workflow" aria-labelledby="thread-persona-title">
+    <form id="thread-persona-form">
+      <h2 id="thread-persona-title">Persona</h2>
+      <label for="thread-persona-library">Begin from the prompt library
+        <select id="thread-persona-library"></select>
+      </label>
+      <label for="thread-persona-text">How this thread's model should answer
+        <textarea id="thread-persona-text" rows="8" spellcheck="false" placeholder="You are a careful reviewer. Answer in short sentences."></textarea>
+      </label>
+      <label for="thread-persona-name">Keep this text in the library as
+        <input id="thread-persona-name" maxlength="120" placeholder="Careful reviewer">
+      </label>
+      <button id="thread-persona-keep" type="button">Keep in library</button>
+      <p id="thread-persona-status" role="status"></p>
+      <menu>
+        <button id="thread-persona-cancel" type="button">Cancel</button>
+        <button id="thread-persona-clear" type="button">Clear persona</button>
+        <button id="thread-persona-save" type="submit">Save persona</button>
+      </menu>
+    </form>
+  </dialog>
   <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
     <form id="workspace-form" method="dialog">
       <h2 id="workspace-dialog-title">Create workspace</h2>
