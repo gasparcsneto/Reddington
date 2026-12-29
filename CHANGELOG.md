@@ -1104,3 +1104,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 220-R: optional Sample input-pane tab retrieves a structured, redacted JSON projection of one saved upstream output or latest trigger input. Safe types remain; masked names/values, depth, node, array, string and encoded-byte limits constrain the sample. Existing field catalog unchanged; no schema, dependency or service change.
 
 - Phase 221-R: read-only record table presentation of explicitly selected, already masked structured samples; distinguish absent fields from null, bound visible columns, retain JSON mode. No new endpoint, data access, schema or dependency.
+
+- Phase 222-R: passive catalog previews and payload-derived paths also mask or omit exact known sensitive workspace-variable values, including legacy records, before clipping. No new data access, schema or dependency.
