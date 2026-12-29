@@ -691,6 +691,33 @@ fn merged_row(first: &Value, second: &Value) -> Value {
     Value::Object(row)
 }
 
+fn merge_row_limit() -> Error {
+    Error::Invalid(format!(
+        "merge_lists would produce more than {MAX_LIMIT} rows"
+    ))
+}
+
+/// Bound the joined array before retaining each row; the entire step output
+/// is still validated separately, including all its other fields.
+fn push_merge_row(out: &mut Vec<Value>, bytes: &mut usize, row: Value) -> Result<()> {
+    if out.len() >= MAX_LIMIT as usize {
+        return Err(merge_row_limit());
+    }
+    let row_bytes = serde_json::to_vec(&row).map_or(usize::MAX, |encoded| encoded.len());
+    let next = bytes
+        .saturating_add(row_bytes)
+        .saturating_add(usize::from(!out.is_empty()));
+    if next > crate::model::MAX_PAYLOAD_BYTES {
+        return Err(Error::Invalid(format!(
+            "merge_lists joined rows exceed {} bytes",
+            crate::model::MAX_PAYLOAD_BYTES
+        )));
+    }
+    *bytes = next;
+    out.push(row);
+    Ok(())
+}
+
 fn merge_lists(
     binding: &TransformBinding,
     first: &[Value],
@@ -699,48 +726,46 @@ fn merge_lists(
     let mode = binding.mode.unwrap_or(MergeMode::Append);
     let keys = binding.keys.as_deref().unwrap_or(&[]);
     let mut out = Vec::new();
+    let mut bytes = 2; // The JSON array's brackets.
     if mode == MergeMode::Append {
-        out.extend(first.iter().cloned());
-        out.extend(second.iter().cloned());
+        if first.len().saturating_add(second.len()) > MAX_LIMIT as usize {
+            return Err(merge_row_limit());
+        }
+        for row in first.iter().chain(second) {
+            push_merge_row(&mut out, &mut bytes, row.clone())?;
+        }
+        return Ok(out);
     }
     let second_keys: Vec<Option<Vec<&Value>>> =
         second.iter().map(|row| match_key(row, keys)).collect();
     for row in first {
-        if mode == MergeMode::Append {
-            break;
-        }
         let key = match_key(row, keys);
-        let matches = second
+        let mut matches = second
             .iter()
             .zip(&second_keys)
             .filter(|(_, other)| key.is_some() && **other == key)
             .map(|(other, _)| other);
         match mode {
-            MergeMode::Combine => out.extend(matches.map(|other| merged_row(row, other))),
-            MergeMode::Enrich => {
+            MergeMode::Combine | MergeMode::Enrich => {
                 let before = out.len();
-                out.extend(matches.map(|other| merged_row(row, other)));
-                if out.len() == before {
-                    out.push(row.clone());
+                for other in matches {
+                    push_merge_row(&mut out, &mut bytes, merged_row(row, other))?;
+                }
+                if mode == MergeMode::Enrich && out.len() == before {
+                    push_merge_row(&mut out, &mut bytes, row.clone())?;
                 }
             }
             MergeMode::KeepMatches => {
-                if matches.count() > 0 {
-                    out.push(row.clone());
+                if matches.next().is_some() {
+                    push_merge_row(&mut out, &mut bytes, row.clone())?;
                 }
             }
             MergeMode::KeepNonMatches => {
-                if matches.count() == 0 {
-                    out.push(row.clone());
+                if matches.next().is_none() {
+                    push_merge_row(&mut out, &mut bytes, row.clone())?;
                 }
             }
-            MergeMode::Append => {}
-        }
-        // Many-to-many matches multiply: stop before the result outgrows a step.
-        if out.len() > MAX_LIMIT as usize {
-            return Err(Error::Invalid(format!(
-                "merge_lists would produce more than {MAX_LIMIT} rows"
-            )));
+            MergeMode::Append => unreachable!("append handled before matching"),
         }
     }
     Ok(out)
@@ -1926,6 +1951,40 @@ mod tests {
         let many: Vec<Value> = (0..150).map(|_| json!({"k": 1})).collect();
         let rest = json!({"array_path": ["a"], "other_path": ["b"], "mode": "combine", "keys": ["k"], "output_field": "out"});
         assert!(run("merge_lists", rest, json!({"a": many.clone(), "b": many})).is_err());
+    }
+
+    #[test]
+    fn merge_lists_enforces_row_and_byte_limits_before_retaining_results() {
+        let binding = |mode| {
+            serde_json::from_value::<TransformBinding>(json!({
+                "operation": "merge_lists", "mode": mode, "array_path": ["a"],
+                "other_path": ["b"], "keys": ["k"]
+            }))
+            .unwrap()
+        };
+        let max = MAX_LIMIT as usize;
+        let rows = vec![json!(0); max];
+        assert_eq!(
+            merge_lists(&binding("append"), &rows, &[]).unwrap().len(),
+            max
+        );
+        assert_eq!(
+            merge_lists(&binding("append"), &[], &rows).unwrap().len(),
+            max
+        );
+        for first in [&rows[..], &[][..]] {
+            let second = vec![json!(1); max + 1 - first.len()];
+            let error = merge_lists(&binding("append"), first, &second).unwrap_err();
+            assert!(error.to_string().contains("more than 10000 rows"));
+        }
+        let long = json!({"k": 1, "text": "x".repeat(40_000)});
+        let error = merge_lists(
+            &binding("combine"),
+            &[long],
+            &[json!({"k": 1}), json!({"k": 1})],
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("joined rows exceed"));
     }
 
     #[test]
