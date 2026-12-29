@@ -1,3 +1,45 @@
+// Fit the graph within an unobstructed rectangle of the current viewport.
+// Overlays use viewport-relative CSS pixels. Only the camera changes.
+export function fitVisibleGraph(bounds, width, height, overlays, minScale, maxScale) {
+  const gap = 14
+  const usable = { left: gap, top: gap, right: width - gap, bottom: height - gap }
+  if (usable.right <= usable.left || usable.bottom <= usable.top) return null
+  const blockers = overlays.map(rect => ({
+    left: Math.max(usable.left, rect.left - gap),
+    top: Math.max(usable.top, rect.top - gap),
+    right: Math.min(usable.right, rect.right + gap),
+    bottom: Math.min(usable.bottom, rect.bottom + gap),
+  })).filter(rect => rect.left < rect.right && rect.top < rect.bottom)
+  const xs = [...new Set([usable.left, usable.right, ...blockers.flatMap(rect => [rect.left, rect.right])])].sort((a, b) => a - b)
+  const ys = [...new Set([usable.top, usable.bottom, ...blockers.flatMap(rect => [rect.top, rect.bottom])])].sort((a, b) => a - b)
+  const graphWidth = Math.max(1, bounds.right - bounds.left)
+  const graphHeight = Math.max(1, bounds.bottom - bounds.top)
+  let best = null
+  for (const [i, left] of xs.entries()) {
+    for (const right of xs.slice(i + 1)) {
+      for (const [j, top] of ys.entries()) {
+        for (const bottom of ys.slice(j + 1)) {
+          if (blockers.some(rect => left < rect.right && right > rect.left &&
+              top < rect.bottom && bottom > rect.top)) continue
+          const w = right - left, h = bottom - top
+          const scale = Math.min(w / graphWidth, h / graphHeight, 1, maxScale)
+          const area = w * h
+          if (!best || scale > best.scale || (scale === best.scale && area > best.area)) {
+            best = { left, top, right, bottom, scale, area }
+          }
+        }
+      }
+    }
+  }
+  if (!best) return null
+  const scale = Math.max(minScale, best.scale)
+  // Retain a comfortable top-left anchor when there is room. At the minimum
+  // zoom, an oversized graph may still require manual panning.
+  const extraX = Math.max(0, Math.min(58, (best.right - best.left - graphWidth * scale) / 2))
+  const extraY = Math.max(0, Math.min(58, (best.bottom - best.top - graphHeight * scale) / 2))
+  return { scale, x: best.left + extraX - bounds.left * scale, y: best.top + extraY - bounds.top * scale }
+}
+
 export function canvasErgonomics({
   getDoc,
   restoreDoc,
