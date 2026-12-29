@@ -235,6 +235,45 @@ def check_ambiguous_agent_calls(root, review_baseline):
         ]
         for result in pending:
             print(json.dumps(result.result()))
+    if not review_baseline:
+        late_worker_reply(root, scratch)
+
+
+def late_worker_reply(root, scratch):
+    database = root / "late-reply.sqlite"
+    filename = "late-worker-write.txt"
+    log = root / "original-worker.log"
+    binary = test_binary()
+    with fixture("write", filename) as (counter, endpoint, reached, release):
+        with launch(binary, database, worker_mode="external") as base, log.open("w") as stderr:
+            with launch(binary, database, command=("worker",), worker_mode="external",
+                        include_pid=True, stderr=stderr) as (_, pid):
+                flow = setup(base, endpoint, with_file_tool=True)
+                run_id = call(base, "/api/runs", method="POST", status=202,
+                              payload={"workflow_id": flow, "input": {}})["run_id"]
+                assert reached.wait(15), "original worker did not dispatch the effect"
+                os.kill(pid, signal.SIGSTOP)
+                try:
+                    expire_lease(database, run_id)
+                    with launch(binary, database, command=("worker",), worker_mode="external"):
+                        run = run_ends(base, run_id)
+                        assert run["state"] == "dead_letter", run
+                        assert receipts(database)[0][-1] == "indeterminate"
+                finally:
+                    release.set()
+                    os.kill(pid, signal.SIGCONT)
+                # Wait for the original worker to handle the reply and try to
+                # settle its now-stale step, rather than sampling right after resume.
+                deadline = time.monotonic() + 8
+                marker = "worker could not settle an incomplete agent tool loop"
+                while time.monotonic() < deadline and marker not in log.read_text():
+                    assert counter.model_calls == 1, "expired worker asked the model again"
+                    time.sleep(0.03)
+                assert marker in log.read_text(), "expired worker did not settle"
+                assert receipts(database)[0][-1] == "acknowledged"
+                assert counter.count == 1 and counter.model_calls == 1
+                assert not (scratch / filename).exists()
+    print(json.dumps({"late_worker_reply": "passed", "model_calls": 1, "wrote": False}))
 
 
 def linked_chat(database):

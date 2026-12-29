@@ -587,6 +587,8 @@ The durable record includes an attempt-scoped operation ID and its run, workspac
 
 The real-server smoke forces a process interruption or waits through an actual MCP timeout after the loopback counter changes. In each case the synthetic model would report success or call an authorized file write in a temporary workspace. On the earlier candidate all four workflows succeeded and both write variants created a file. The final guard must dead-letter all four runs with the operation ID and one dispatch, issue no additional model request, and leave the temporary workspace untouched. The SQLite tests also cover concurrent receipt admission, stale leases, direct settlement and upgrading earlier receipts.
 
+A separate scenario pauses the original worker while two separate processes share the queue, expires the lease and lets the second worker take over. The late response is retained as an acknowledgment. The original worker checks its lease before continuing, so it cannot send another model turn or take the proposed write. After an MCP call, another effect in that agent loop also requires a current lease at its admission check.
+
 #### Synthetic recovery measurement
 
 This benchmark compares the consolidation before Phase 201 with its initial receipt pilot, before the follow-up guard from review. Debug builds in the same Cloud workspace. Twenty sequential fresh databases per binary for the Agent node, using a loopback model and MCP counter. The worker is killed after the counter increments but before the result returns. The test advances the stored lease deadline to remove lease duration from the measurement. Recovery time measures restart through local terminal settlement. It excludes the real wait for lease expiry.

@@ -590,11 +590,21 @@ async fn call_mcp_effect(
     let received = matches!(&reply, Ok(Ok(_)));
     let reason = reconciliation_reason(&operation);
     let held = claim.clone();
-    stored(store, move |store| {
-        store.settle_mcp_effect(&held, &operation, received, now_ms())
+    let pending = stored(store, move |store| {
+        store.settle_mcp_effect(&held, &operation, received, now_ms())?;
+        if received {
+            // Retain a late acknowledgment for the operator. Only a worker
+            // that still holds the lease can continue the tool loop.
+            store.mcp_effect_to_reconcile(&held, now_ms())
+        } else {
+            Ok(None)
+        }
     })
     .await
     .map_err(|_| LoopStop::stopped(&reason))?;
+    if let Some(id) = pending {
+        return Err(LoopStop::stopped(&reconciliation_reason(&id)));
+    }
     match reply {
         Ok(Ok(reply)) => Ok(mcp_output(&call, &reply)),
         // A tool may have completed before its response was lost. End this
@@ -840,6 +850,7 @@ where
     let mut todo = TodoList::default();
     let mut reply = first_reply;
     let mut effect_context_reduced = false;
+    let uses_mcp = context.tools.iter().any(|spec| spec.id == "mcp_call");
     loop {
         let (tool, arguments) = match agent_tools::parse_turn(&reply, &context.tools) {
             Turn::Final(answer) if answer.trim().is_empty() => {
@@ -862,7 +873,8 @@ where
         let started = Instant::now();
         let remaining = context.deadline.saturating_duration_since(started);
         let refused = admit(context, &tool, &arguments).is_err();
-        if effect_context_reduced && !refused && agent_tools::is_effectful(&tool) {
+        let effectful = !refused && agent_tools::is_effectful(&tool);
+        if effect_context_reduced && effectful {
             const RECONCILE: &str = "an operator must reconcile compacted effect receipts before another write or execution";
             calls.push(Invocation {
                 tool,
@@ -874,6 +886,27 @@ where
             });
             return (Err(LoopStop::stopped(RECONCILE)), calls);
         }
+        if uses_mcp && effectful && tool != "mcp_call" {
+            let held = claim.clone();
+            let pending = stored(store, move |store| {
+                store.mcp_effect_to_reconcile(&held, now_ms())
+            })
+            .await;
+            match pending {
+                Ok(None) => {}
+                Ok(Some(id)) => {
+                    return (Err(LoopStop::stopped(&reconciliation_reason(&id))), calls);
+                }
+                Err(_) => {
+                    return (
+                        Err(LoopStop::stopped(
+                            "agent effect authorization is no longer current",
+                        )),
+                        calls,
+                    );
+                }
+            }
+        }
         let outcome = if tool == "mcp_call" && !refused {
             let position = calls.len() as u32 + 1;
             match call_mcp_effect(store, claim, context, position, &arguments).await {
@@ -882,7 +915,7 @@ where
             }
         } else {
             tokio::time::timeout(
-                remaining,
+                remaining.min(context.deadline.saturating_duration_since(Instant::now())),
                 execute(store, context, &tool, &arguments, &mut todo),
             )
             .await
