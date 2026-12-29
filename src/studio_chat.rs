@@ -182,6 +182,14 @@ pub struct ChatForkRequest {
     pub from_message_id: String,
 }
 
+/// Names the message to take back, as the caller sees it: the thread may have
+/// gone on since.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatUndoRequest {
+    pub message_id: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct ChatMessageInsert {
     pub role: String,
@@ -928,6 +936,44 @@ impl SqliteStore {
         )?;
         tx.commit()?;
         load_session(self, &id)
+    }
+
+    /// Takes back a thread's last message of the user and all that came after
+    /// it, and answers with that message. A run it started stays recorded.
+    pub fn undo_chat_message(&mut self, session_id: &str, message_id: &str) -> Result<ChatMessage> {
+        let session = load_session(self, session_id)?;
+        let messages = self.list_chat_messages(session_id)?;
+        let from = messages
+            .iter()
+            .rposition(|message| message.role == "user")
+            .filter(|index| messages[*index].id == message_id)
+            .ok_or_else(|| {
+                Error::Conflict("only the thread's last message of yours can be taken back".into())
+            })?;
+        let tx = self.write()?;
+        for message in &messages[from..] {
+            // A harness keeps its own memory of what it was told: taking the
+            // message out of the thread would not take it out of there.
+            let harness: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_harness_turns WHERE user_message_id=?1)
+                     OR EXISTS(SELECT 1 FROM chat_harness_compactions WHERE through_message_id=?1)",
+                [&message.id],
+                |row| row.get(0),
+            )?;
+            if harness {
+                return Err(Error::Conflict(
+                    "a harness was told this message and remembers it; fork the thread instead"
+                        .into(),
+                ));
+            }
+            tx.execute("DELETE FROM chat_messages WHERE id=?1", [&message.id])?;
+        }
+        tx.execute(
+            "UPDATE chat_sessions SET updated_at=?2 WHERE id=?1",
+            params![session_id, now_ms().max(session.updated_at)],
+        )?;
+        tx.commit()?;
+        Ok(messages[from].clone())
     }
 
     pub fn fork_chat_session(

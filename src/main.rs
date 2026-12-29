@@ -3,6 +3,7 @@ mod admin_cli;
 mod agent_profiles_api;
 mod agent_runtime;
 mod channel_gateways_api;
+mod chat_turns;
 mod compute_api;
 mod compute_rental_api;
 mod credential_profiles_api;
@@ -1599,6 +1600,15 @@ fn app(
                 (
                     [("content-type", "text/javascript; charset=utf-8")],
                     include_str!("../web/cloudroom-chat.js"),
+                )
+            }),
+        )
+        .route(
+            "/chat-kept.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/chat-kept.js"),
                 )
             }),
         )
