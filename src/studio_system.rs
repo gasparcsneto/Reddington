@@ -585,11 +585,12 @@ fn validate_node_registry() -> Result<String> {
 }
 
 /// The helper scripts every model, HTTP, web, MCP and OAuth call runs.
-const HELPERS: [&str; 7] = [
+const HELPERS: [&str; 8] = [
     "openai_chat.py",
     "http_request.py",
     "web_extract.py",
     "mcp_call.py",
+    "mcp_stdio_guard.py",
     "model_discover.py",
     "oauth_token.py",
     "net_guard.py",
