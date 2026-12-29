@@ -434,18 +434,21 @@ fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
             preview: preview_value(&Value::Object(payload.clone())),
         });
     }
+    let mut remaining_descendants = 256;
     for (key, value) in payload {
         let path = match node_id {
             Some(node_id) => format!("{node_id}.{key}"),
             None => key.clone(),
         };
         push_field(&mut fields, &path, value);
-        if node_id.is_some() {
+        if node_id.is_some() && explicit_catalog_segment(key) {
+            let explicit = format!("$node.{path}");
             fields.push(FieldToken {
-                path: format!("$node.{path}"),
-                token: format!("{{{{$node.{path}}}}}"),
+                path: explicit.clone(),
+                token: format!("{{{{{explicit}}}}}"),
                 preview: preview_value(value),
             });
+            push_explicit_descendants(&mut fields, &explicit, value, &mut remaining_descendants, 0);
         }
         fields.push(FieldToken {
             path: format!("input.{key}"),
@@ -454,6 +457,66 @@ fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
         });
     }
     fields
+}
+
+fn explicit_catalog_segment(key: &str) -> bool {
+    !key.is_empty()
+        && !looks_like_secret_value(key)
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+// The editor's explicit path syntax cannot address dotted or empty keys.
+// Limit extra descendants independently of the existing top-level catalog;
+// added entries are references only, not additional excerpts of payload data.
+fn push_explicit_descendants(
+    fields: &mut Vec<FieldToken>,
+    path: &str,
+    value: &Value,
+    remaining: &mut usize,
+    depth: usize,
+) {
+    if depth >= 6 || *remaining == 0 {
+        return;
+    }
+    let mut push = |segment: &str, child: &Value| {
+        if *remaining == 0 {
+            return false;
+        }
+        if !explicit_catalog_segment(segment) {
+            return true;
+        }
+        let path = format!("{path}.{segment}");
+        if path.len() > 512 {
+            return true;
+        }
+        fields.push(FieldToken {
+            token: format!("{{{{{path}}}}}"),
+            path: path.clone(),
+            preview: String::new(),
+        });
+        *remaining -= 1;
+        push_explicit_descendants(fields, &path, child, remaining, depth + 1);
+        true
+    };
+    match value {
+        Value::Object(children) => {
+            for (key, child) in children {
+                if !push(key, child) {
+                    break;
+                }
+            }
+        }
+        Value::Array(children) => {
+            for (index, child) in children.iter().take(16).enumerate() {
+                if !push(&index.to_string(), child) {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
@@ -634,6 +697,51 @@ mod tests {
             .unwrap();
         assert_eq!(result.rendered, "Hello Alice");
         assert!(result.unresolved_tokens.is_empty());
+    }
+
+    #[test]
+    fn bounded_explicit_descendants_are_addressable_and_have_no_previews() {
+        use serde_json::json;
+        let payload = Payload::from_iter([
+            (
+                "customer".into(),
+                json!({"name": "Alice", "bad.key": "not addressable"}),
+            ),
+            ("items".into(), json!(vec![json!({"sku": "A"}); 20])),
+            ("literal.dot".into(), json!("not addressable")),
+        ]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        for token in [
+            "{{$node.produce.customer.name}}",
+            "{{$node.produce.items.0.sku}}",
+            "{{$node.produce.items.15.sku}}",
+        ] {
+            let field = fields.iter().find(|field| field.token == token).unwrap();
+            assert!(field.preview.is_empty());
+        }
+        for missing in [
+            "{{$node.produce.customer.bad.key}}",
+            "{{$node.produce.items.16.sku}}",
+            "{{$node.produce.literal.dot}}",
+        ] {
+            assert!(!fields.iter().any(|field| field.token == missing));
+        }
+        let many = Value::Object(
+            (0..300)
+                .map(|index| (format!("key-{index:03}"), json!(index)))
+                .collect(),
+        );
+        let crowded = flatten_fields(
+            &Payload::from_iter([("many".into(), many)]),
+            Some("produce"),
+        );
+        assert_eq!(
+            crowded
+                .iter()
+                .filter(|field| field.path.starts_with("$node.produce.many."))
+                .count(),
+            256
+        );
     }
 
     #[test]
