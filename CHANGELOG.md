@@ -1078,3 +1078,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 207-R: `shell_run` owns stdout/stderr readers with abort-on-drop guards, aborts and joins timed-out collection tasks concurrently, preserving normal bounded-tail behavior. Linux graph/chat pipe regression and Rust cancellation tests; shared-mode background process isolation remains out of scope.
 
 - Phase 208-R: sandbox UID scans fail closed on unreadable or incomplete visible process evidence; agent sandbox shell reports conflict if cleanup is unconfirmed instead of ignoring the final boolean. Conservative zombie policy retained. Synthetic proc unit test and root-runner graph/chat smoke; no new isolation guarantee, schema or dependency.
+
+- Phase 209-R: ACP chat retains the sandbox lock through blocking cleanup and refuses completed/cancelled terminal success if cleanup is unconfirmed; preserves partial evidence, records a failed receipt and invalidates the native resumable session. Root fake-harness cleanup/recovery smoke and Rust unit regression; no change to graph ACP rejection or Hermes qualification.
