@@ -488,7 +488,7 @@ def main():
             check(operation["operationId"] == "resumeWait" and set(operation["responses"]) == {"200", "400", "401", "403", "404", "409"}, operation)
         # No change to the database's layout.
         with closing(sqlite3.connect(database)) as connection:
-            check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+            check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
         a_separate_worker_carries_on_after_the_call(binary, tmp)
         a_call_after_the_waits_time_is_refused_while_no_worker_runs(binary, tmp)
         only_an_editor_ends_a_wait(binary, tmp)

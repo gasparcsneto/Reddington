@@ -169,7 +169,7 @@ def main():
                 counters = protection(base)["counters"]
                 check(counters["janitor_failures"] == 0, counters)
                 with sqlite3.connect(database) as connection:
-                    check(connection.execute("PRAGMA user_version").fetchone()[0] == 72)
+                    check(connection.execute("PRAGMA user_version").fetchone()[0] == 73)
     finally:
         for name in NAMES:
             os.environ.pop(name, None)
