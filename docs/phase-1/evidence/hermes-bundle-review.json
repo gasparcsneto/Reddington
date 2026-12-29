@@ -1421,7 +1421,7 @@
     "python": {
       "version": "3.14.10",
       "bundle_license_file_sha256": "b0e25a78cffb43f4d92de8b61ccfa1f1f98ecbc22330b54b5251e7b6ba010231",
-      "distributor_archive_verified": false
+      "distributor_archive_verified": true
     },
     "llama_cpp": {
       "release": "b7966",
@@ -1525,5 +1525,67 @@
       ]
     },
     "installation_generated_artifacts_reproduced": false
+  },
+  "public_runtime_comparison": {
+    "cpython": {
+      "release": "20261110",
+      "asset_filename": "cpython-3.14.10+20261110-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "asset_sha256": "c2ff2e97422f5d3896a16e0317fd212ba977bbf2688d93a6f7a03d817506bd30",
+      "asset_bytes": 36875876,
+      "distribution_regular_files": 3559,
+      "distribution_links": 1048,
+      "sealed_files": 4605,
+      "comparison": {
+        "not_found_in_release": 2,
+        "link_resolved_same_bytes": 1048,
+        "regular_same_bytes": 3554,
+        "content_differs": 1
+      },
+      "changed_categories": {
+        "unclassified-other": 1
+      },
+      "python_executable_matches": true,
+      "python_shared_library_matches": true,
+      "distribution_members_not_in_sealed_inventory": 4,
+      "remaining_bundle_metadata": [
+        {
+          "category": "BUILD",
+          "status": "bundle-only",
+          "bytes": 8,
+          "matches_build_marker": true,
+          "text_like": true
+        },
+        {
+          "category": "EXTERNALLY-MANAGED",
+          "status": "bundle-only",
+          "bytes": 97,
+          "matches_build_marker": false,
+          "text_like": true
+        },
+        {
+          "category": "_sysconfigdata__linux_x86_64-linux-gnu.py",
+          "status": "different",
+          "bytes": 61429,
+          "matches_build_marker": false,
+          "text_like": true
+        }
+      ],
+      "build_metadata_comparison": {
+        "keys_changed": 82,
+        "keys_explained_by_single_prefix_relocation": 23,
+        "externally_managed_marker_valid": true
+      }
+    },
+    "llama_cpp": {
+      "release": "b7966",
+      "release_asset_sha256": "e3af15e0604373e34f4bd707c98ba506541aa2dc7a6a19a2649cccfb21ff05df",
+      "release_asset_bytes": 24527969,
+      "llama_server_matches_release": true,
+      "model_tree_files": 47,
+      "comparison_by_basename": {
+        "same_bytes": 38,
+        "no_same_basename_in_release": 9
+      }
+    }
   }
 }
