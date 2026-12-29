@@ -349,6 +349,36 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of a workflow's own run count (Phase 180)
+- The run is not taken at the moment it goes over the count: it is taken
+  at the janitor's next pass (`REDDINGTON_JANITOR_SECS`, 30 seconds by
+  default), and a pass takes no more than its batch. Between the two, more
+  runs than the count have their content.
+- "Do not keep at all" is not offered: one run is the least. A run is
+  always listed, with its state, times and cost.
+- Every run of the workflow that ended the same way counts: a replay, a
+  run started by hand, a sub-workflow's run of it, a run of another
+  revision, a run that already lost its content. There is no count for
+  runs started by hand alone.
+- Runs that ended in the same millisecond as the oldest kept one are kept
+  with it, so more than the count can be kept.
+- Removing the count from the workflow does not spare the runs that ran
+  with it, and adding one does not reach runs that ended before it.
+- What a run loses, and what does not go (the dead-letter queue's own
+  copy of the input, backups, snapshots), is as written for the keep time
+  of the instance.
+- Each pass asks SQLite once per workflow with a count, per outcome and
+  per different count among its revisions, for the end time of its Nth
+  newest run. `runs` has no index on workflow and end time, so that
+  question reads the workflow's runs; its cost was not measured on a large
+  table. The 45 ms measured for Phase 108's look does not cover it.
+- A workflow whose revisions ask for different things (a count on one,
+  short minutes on another) has the runs of the more generous revision
+  read again at every pass until they are due, up to its count of them.
+- An older binary refuses a workflow document that carries a count, so a
+  database written by this one cannot be handed back to it once a count
+  has been saved.
+
 ### Limits of schedule jitter (Phase 179)
 - `jitter:` only moves a time later, never earlier, and at most 1 hour.
   The amount is whole seconds.

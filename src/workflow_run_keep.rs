@@ -9,6 +9,12 @@
 //! is written in `crate::run_expiry`: the run stays listed, with its state,
 //! times and steps, and can no longer be replayed.
 //!
+//! A workflow may also ask by count: `run_keep: {"success_count": 20}` keeps
+//! the content of its twenty runs that succeeded last. A run loses its
+//! content once that many runs of the same workflow that ended the same way
+//! (succeeded, or not) have ended after it. With minutes and a count both
+//! set, the content goes at whichever is reached first.
+//!
 //! A run is judged by the revision it ran with, so saving a setting never
 //! reaches back to runs that ended before it was saved.
 //!
@@ -17,7 +23,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Error, Result};
@@ -25,9 +31,13 @@ use crate::model::{Error, Result};
 /// Ten years.
 pub const MAX_MINUTES: u32 = 5_256_000;
 
-/// How long the runs of one workflow keep what they carried, in minutes
-/// from when the run ended. An unset field leaves those runs to the keep
-/// time of the instance.
+/// The most runs a workflow may ask to keep the content of, for each of
+/// the two ways a run ends.
+pub const MAX_COUNT: u32 = 100_000;
+
+/// How long the runs of one workflow keep what they carried: in minutes
+/// from when the run ended, and in how many of its newest runs. An unset
+/// field leaves those runs to the keep time of the instance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunKeep {
@@ -38,11 +48,21 @@ pub struct RunKeep {
     /// stopped at a ceiling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_minutes: Option<u32>,
+    /// How many of the workflow's runs that succeeded keep their content:
+    /// the ones that ended last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success_count: Option<u32>,
+    /// The same for runs that ended any other way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_count: Option<u32>,
 }
 
 impl RunKeep {
     pub fn is_empty(&self) -> bool {
-        self.success_minutes.is_none() && self.failure_minutes.is_none()
+        self.success_minutes.is_none()
+            && self.failure_minutes.is_none()
+            && self.success_count.is_none()
+            && self.failure_count.is_none()
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -56,7 +76,25 @@ impl RunKeep {
                 )));
             }
         }
+        for (name, count) in [
+            ("success_count", self.success_count),
+            ("failure_count", self.failure_count),
+        ] {
+            if count.is_some_and(|count| count == 0 || count > MAX_COUNT) {
+                return Err(Error::Invalid(format!(
+                    "run_keep.{name} must be from 1 to {MAX_COUNT}"
+                )));
+            }
+        }
         Ok(())
+    }
+
+    fn keep_count(&self, succeeded: bool) -> Option<u32> {
+        if succeeded {
+            self.success_count
+        } else {
+            self.failure_count
+        }
     }
 
     fn keep_ms(&self, succeeded: bool) -> Option<i64> {
@@ -167,6 +205,39 @@ const CANDIDATES: &str = concat!(
 );
 
 /// The same conditions, for one run: whether it may still lose its content.
+/// The end time of the oldest of the `?3 + 1` runs of one workflow that
+/// ended last, among those that ended the same way. `?1` workflow, `?2`
+/// whether the run succeeded.
+///
+/// Every run that ended counts, with or without its content and whatever
+/// revision it ran with, a sub-workflow's run included.
+const OLDEST_KEPT: &str = "SELECT finished_ms FROM runs
+     WHERE workflow_id=?1 AND finished_ms IS NOT NULL AND (state='succeeded') = ?2
+     ORDER BY finished_ms DESC, id DESC LIMIT 1 OFFSET ?3";
+
+/// The end time before which a run of this workflow that ended this way
+/// is over a count of `keep`: that of the oldest of the `keep` such runs
+/// that ended last. `None` while no more than `keep` have ended.
+///
+/// Runs that ended in the same millisecond as the oldest kept one are kept
+/// with it, as the count of the instance does (`crate::run_expiry`).
+fn count_cutoff(
+    connection: &Connection,
+    workflow: &str,
+    succeeded: bool,
+    keep: u32,
+) -> Result<Option<i64>> {
+    let Some(skip) = keep.checked_sub(1) else {
+        return Ok(None);
+    };
+    Ok(connection
+        .prepare_cached(OLDEST_KEPT)?
+        .query_row(params![workflow, succeeded, i64::from(skip)], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
 const STILL_MAY_GO: &str = concat!(
     "SELECT 1 FROM runs r WHERE r.id=?1 AND r.finished_ms IS NOT NULL AND ",
     crate::run_expiry::may_go!()
@@ -199,17 +270,43 @@ pub(crate) fn find(
     let mut due = Vec::new();
     for (workflow, revisions) in &progress.settings {
         for succeeded in [true, false] {
-            let keeps: HashMap<i64, i64> = revisions
+            // Revision: its minutes and its count for runs that ended this way.
+            let keeps: HashMap<i64, (Option<i64>, Option<u32>)> = revisions
                 .iter()
-                .filter_map(|(revision, keep)| Some((*revision, keep.keep_ms(succeeded)?)))
+                .map(|(revision, keep)| {
+                    (
+                        *revision,
+                        (keep.keep_ms(succeeded), keep.keep_count(succeeded)),
+                    )
+                })
+                .filter(|(_, (minutes, count))| minutes.is_some() || count.is_some())
                 .collect();
-            let Some(shortest) = keeps.values().copied().min() else {
+            if keeps.is_empty() {
+                continue;
+            }
+            // Count asked for: the end time before which a run is over it.
+            let mut cutoffs: BTreeMap<u32, i64> = BTreeMap::new();
+            for count in keeps.values().filter_map(|(_, count)| *count) {
+                if cutoffs.contains_key(&count) {
+                    continue;
+                }
+                if let Some(cutoff) = count_cutoff(connection, workflow, succeeded, count)? {
+                    cutoffs.insert(count, cutoff);
+                }
+            }
+            // No run that ended after this is due, whatever its revision:
+            // by the shortest minutes, or just before the latest count cutoff.
+            let by_minutes = keeps
+                .values()
+                .filter_map(|(minutes, _)| *minutes)
+                .min()
+                .map(|shortest| now - shortest);
+            let by_count = cutoffs.values().max().map(|cutoff| cutoff - 1);
+            let Some(upper) = by_minutes.max(by_count) else {
                 continue;
             };
             let key = (workflow.clone(), succeeded);
             let floor = next.floors.get(&key).copied().unwrap_or(0);
-            // No run that ended after this is due, whatever its revision.
-            let upper = now - shortest;
             if upper < floor {
                 continue;
             }
@@ -227,9 +324,12 @@ pub(crate) fn find(
             // to: one whose revision keeps it longer, or one past the batch.
             let mut held = None;
             for (run, revision, ended, workspace) in candidates {
-                let over = keeps
-                    .get(&revision)
-                    .is_some_and(|keep| ended.saturating_add(*keep) <= now);
+                let over = keeps.get(&revision).is_some_and(|(minutes, count)| {
+                    minutes.is_some_and(|keep| ended.saturating_add(keep) <= now)
+                        || count
+                            .and_then(|count| cutoffs.get(&count))
+                            .is_some_and(|cutoff| ended < *cutoff)
+                });
                 if !over {
                     held.get_or_insert(ended);
                     continue;
@@ -278,6 +378,7 @@ mod tests {
         let keep = |success, failure| RunKeep {
             success_minutes: success,
             failure_minutes: failure,
+            ..RunKeep::default()
         };
         assert!(keep(Some(1), Some(MAX_MINUTES)).validate().is_ok());
         for (bad, name) in [
@@ -303,7 +404,50 @@ mod tests {
     }
 
     #[test]
-    fn the_document_form_has_two_optional_fields_and_no_other() {
+    fn a_count_is_from_one_to_a_hundred_thousand_runs() {
+        let keep = |success, failure| RunKeep {
+            success_count: success,
+            failure_count: failure,
+            ..RunKeep::default()
+        };
+        assert!(!keep(Some(1), None).is_empty());
+        assert!(!keep(None, Some(1)).is_empty());
+        assert!(keep(Some(1), Some(MAX_COUNT)).validate().is_ok());
+        for (bad, name) in [
+            (keep(Some(0), None), "success_count"),
+            (keep(Some(MAX_COUNT + 1), None), "success_count"),
+            (keep(None, Some(0)), "failure_count"),
+            (keep(Some(5), Some(MAX_COUNT + 1)), "failure_count"),
+        ] {
+            let Err(Error::Invalid(message)) = bad.validate() else {
+                panic!("{bad:?} was accepted");
+            };
+            assert_eq!(message, format!("run_keep.{name} must be from 1 to 100000"));
+        }
+        assert_eq!(keep(Some(2), Some(7)).keep_count(true), Some(2));
+        assert_eq!(keep(Some(2), Some(7)).keep_count(false), Some(7));
+        assert_eq!(keep(Some(2), None).keep_count(false), None);
+        // A count is no length of time, and the other way round.
+        assert_eq!(keep(Some(2), Some(7)).keep_ms(true), None);
+        let minutes = RunKeep {
+            success_minutes: Some(3),
+            ..RunKeep::default()
+        };
+        assert_eq!(minutes.keep_count(true), None);
+        // Minutes are checked first, as they were.
+        let both = RunKeep {
+            success_minutes: Some(0),
+            success_count: Some(0),
+            ..RunKeep::default()
+        };
+        assert_eq!(
+            both.validate().unwrap_err().to_string(),
+            Error::Invalid("run_keep.success_minutes must be from 1 to 5256000".into()).to_string()
+        );
+    }
+
+    #[test]
+    fn the_document_form_has_four_optional_fields_and_no_other() {
         let keep: RunKeep = serde_json::from_str(r#"{"success_minutes": 5}"#).unwrap();
         assert_eq!(keep.success_minutes, Some(5));
         assert_eq!(
@@ -311,7 +455,29 @@ mod tests {
             r#"{"success_minutes":5}"#
         );
         assert_eq!(serde_json::to_string(&RunKeep::default()).unwrap(), "{}");
+        let counted: RunKeep =
+            serde_json::from_str(r#"{"failure_count": 50, "success_count": 3}"#).unwrap();
+        assert_eq!(
+            (counted.success_count, counted.failure_count),
+            (Some(3), Some(50))
+        );
+        // Written in the order of the fields, minutes first.
+        let all = RunKeep {
+            success_minutes: Some(1),
+            failure_minutes: Some(2),
+            success_count: Some(3),
+            failure_count: Some(4),
+        };
+        assert_eq!(
+            serde_json::to_string(&all).unwrap(),
+            r#"{"success_minutes":1,"failure_minutes":2,"success_count":3,"failure_count":4}"#
+        );
         for bad in [
+            r#"{"success_count": -1}"#,
+            r#"{"success_count": 1.5}"#,
+            r#"{"failure_count": "5"}"#,
+            r#"{"success_count": 4294967296}"#,
+            r#"{"count": 5}"#,
             r#"{"success_minutes": 5, "days": 1}"#,
             r#"{"success_minutes": -1}"#,
             r#"{"success_minutes": 1.5}"#,

@@ -8,12 +8,16 @@ const FIELDS = [
   { key: 'max_seconds', id: 'run-limit-seconds', whole: true, label: 'Max seconds' },
 ]
 // How long a run keeps what it carried, where the workflow asks for less
-// than the instance keeps: minutes after the run ended.
+// than the instance keeps: minutes after the run ended, and how many of
+// its newest runs keep it.
+export const MAX_KEEP_MINUTES = 5256000
+export const MAX_KEEP_COUNT = 100000
 const KEEP_FIELDS = [
   { key: 'success_minutes', id: 'run-keep-success', label: 'Keep run data after success' },
   { key: 'failure_minutes', id: 'run-keep-failure', label: 'Keep run data after failure' },
+  { key: 'success_count', id: 'run-keep-success-count', label: 'Successful runs that keep their data', count: true },
+  { key: 'failure_count', id: 'run-keep-failure-count', label: 'Failed runs that keep their data', count: true },
 ]
-export const MAX_KEEP_MINUTES = 5256000
 // The zone the workflow's clock is read in; the server says whether it knows the name.
 const ZONE_ID = 'workflow-time-zone'
 const ZONE_SHAPE = /^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*|[+-]\d{2}(?::?\d{2})?)$/
@@ -97,7 +101,7 @@ export function runLimits({ request, getWorkflow, markDirty }) {
     markDirty?.()
   }
 
-  // Reads the two keep times. An empty input leaves those runs to the instance.
+  // Reads the two keep times and the two counts. An empty input leaves those runs to the instance.
   function readKeep() {
     const keep = {}
     for (const field of KEEP_FIELDS) {
@@ -107,8 +111,11 @@ export function runLimits({ request, getWorkflow, markDirty }) {
       element.setCustomValidity('')
       if (!text) continue
       const value = Number(text)
-      if (!Number.isInteger(value) || value < 1 || value > MAX_KEEP_MINUTES) {
-        const problem = field.label + ' must be whole minutes from 1 to ' + MAX_KEEP_MINUTES + ', or empty to keep it as long as the instance does.'
+      const most = field.count ? MAX_KEEP_COUNT : MAX_KEEP_MINUTES
+      if (!Number.isInteger(value) || value < 1 || value > most) {
+        const problem = field.count
+          ? field.label + ' must be a whole number from 1 to ' + MAX_KEEP_COUNT + ', or empty for no count of its own.'
+          : field.label + ' must be whole minutes from 1 to ' + MAX_KEEP_MINUTES + ', or empty to keep it as long as the instance does.'
         element.setCustomValidity(problem)
         throw new Error(problem)
       }
