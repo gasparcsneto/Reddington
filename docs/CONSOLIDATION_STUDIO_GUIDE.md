@@ -874,9 +874,18 @@ Snippets are written and changed in the prompt library (**Prompts**).
 On the last message of the person in a chat thread:
 
 - **Undo** takes it and its answer out of the thread and puts its text back in the message box, to be changed and sent. With something already in the box it does nothing and says so.
-- **Ask again** takes them out and sends the same message again, with its attachments. The model is not told of the answer that was taken out. On a thread linked to a workflow, the workflow runs again.
+- **Ask again** takes them out and sends the same message again, with its attachments. The model is not told of the answer that was taken out. On a thread linked to a workflow, the workflow runs again, so the page asks first: what the earlier run did, sent or changed is not undone.
 
 Pressing **Undo** again goes one message further back.
+
+Both belong to the thread and the workspace they were pressed in, however late the server answers (`web/chat-kept.js`):
+
+| Meanwhile | What happens |
+| --- | --- |
+| another thread or workspace was opened | nothing is sent; the text is kept in its thread, with **Put in the message box** and **Discard** |
+| something was written in the box | it stays; the text is kept in its thread |
+| no answer came to taking the message back | nothing is sent; the text is kept |
+| no answer came to sending it again | the thread is read. With the message in it, the page says so; without it, the text is given back. It is never sent a second time by itself |
 
 `POST /api/chat/sessions/{id}/undo` with `{"message_id": "..."}` answers with the thread (`session`, `messages`) and the message taken back (`undone`). To ask again, send its `content` and `attachments` to `/messages`: there is no separate call for it.
 

@@ -37,6 +37,17 @@ class Phase186ContractTests(unittest.TestCase):
         self.assertNotIn("forked.session", page)
         self.assertIn("if (canUndo && item === last) lastTurnButtons(item, article)", page)
 
+    def test_what_is_sent_again_is_bound_to_its_thread(self):
+        page = read("web/cloudroom-chat.js")
+        asked = page[page.index("async function askAgain("):page.index("function lastTurnButtons(")]
+        self.assertTrue(asked.index("window.confirm(") < asked.index("await takeBack(place, item)")
+                        < asked.index("!kept.isOpen(place)") < asked.index("await send("))
+        self.assertEqual(asked.count("send("), 1)
+        sent = page[page.index("async function send("):page.index("async function forkFrom(")]
+        self.assertNotIn("${state.activeId}", sent)
+        self.assertIn('include_str!("../web/chat-kept.js")', read("src/main.rs"))
+        self.assertIn("node --input-type=module --check < web/chat-kept.js\n", read(".github/workflows/phase-0.yml"))
+
     def test_it_is_written_down_and_run_in_ci(self):
         steps = [line.strip() for line in read(".github/workflows/phase-0.yml").splitlines()]
         self.assertIn("python3 tests/studio_phase186_undo_last_smoke.py", steps)

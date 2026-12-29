@@ -657,6 +657,7 @@ live = studioLive({
     await workspace.refresh()
     await checkpoints.refresh()
     await refreshSideChat()
+    await cloudroom?.refresh()
     await renderWorkspacePanels()
     const saved = await listWorkflows()
     if (!saved.some(entry => entry.id === state.doc?.id)) {
