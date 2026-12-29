@@ -555,9 +555,13 @@ impl SqliteStore {
                 "table {absent} is not in this workspace"
             )));
         }
-        let variables: Vec<Value> = self
-            .list_workspace_variables(&workspace_id)?
-            .into_iter()
+        let workspace_variables = self.list_workspace_variables(&workspace_id)?;
+        crate::workspace_vars::require_exportable_variable_rows(
+            &workspace_variables,
+            |variable| request.include_dependencies && refs.variables.contains(&variable.key),
+        )?;
+        let variables: Vec<Value> = workspace_variables
+            .iter()
             .filter(|variable| request.include_dependencies && refs.variables.contains(&variable.key))
             .map(|variable| json!({ "key": variable.key, "value": variable.value, "description": variable.description }))
             .collect();
@@ -630,6 +634,10 @@ impl SqliteStore {
             "env_template": env_template(request.name.trim(), &requirements),
             "requirements": requirements,
         });
+        crate::workspace_vars::assert_known_variable_export_hygiene(
+            &workspace_variables,
+            &package,
+        )?;
         package["integrity"] = json!({ "sha256": digest(&package) });
         validate(&package)?;
         Ok(package)

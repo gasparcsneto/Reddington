@@ -120,6 +120,45 @@ fn safe_variable_identity(variable: &WorkspaceVariable, known: &[&str]) -> bool 
         .all(|id| !contains_secret_material(id) && !contains_known_value(id, known))
 }
 
+pub(crate) fn require_exportable_variable_rows(
+    rows: &[WorkspaceVariable],
+    selected: impl Fn(&WorkspaceVariable) -> bool,
+) -> Result<()> {
+    let known = known_sensitive_values(rows);
+    if rows.iter().filter(|row| selected(row)).any(|row| {
+        !safe_variable_identity(row, &known) || public_variable(row.clone(), &known).redacted
+    }) {
+        return Err(Error::Invalid(
+            "export contains a sensitive workspace variable; remove it or use an environment reference"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn assert_known_variable_export_hygiene(
+    rows: &[WorkspaceVariable],
+    exported: &Value,
+) -> Result<()> {
+    fn contains_known(value: &Value, known: &[&str]) -> bool {
+        match value {
+            Value::String(text) => contains_known_value(text, known),
+            Value::Array(items) => items.iter().any(|item| contains_known(item, known)),
+            Value::Object(fields) => fields.iter().any(|(key, value)| {
+                contains_known_value(key, known) || contains_known(value, known)
+            }),
+            _ => false,
+        }
+    }
+    let known = known_sensitive_values(rows);
+    if !known.is_empty() && contains_known(exported, &known) {
+        return Err(Error::Invalid(
+            "export contains a known sensitive workspace value".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct EnvStatusItem {
     pub name: String,
@@ -1279,6 +1318,36 @@ mod tests {
         assert_eq!(
             db.variable_map("default").unwrap()["LEGACY_SECRET"],
             "buried-value"
+        );
+    }
+
+    #[test]
+    fn export_refuses_selected_legacy_rows_and_known_copies() {
+        let db = SqliteStore::open(":memory:").unwrap();
+        db.connection
+            .execute_batch(
+                "INSERT INTO workspace_variables VALUES
+                ('old','default','LEGACY_SECRET','buried-value','legacy',1,1),
+                ('copy','default','OTHER','prefix buried-value','copy',1,1),
+                ('safe','default','NORMAL','Alice','ordinary',1,1);",
+            )
+            .unwrap();
+        let rows = db.list_workspace_variables("default").unwrap();
+        assert!(require_exportable_variable_rows(&rows, |row| row.id == "safe").is_ok());
+        for id in ["old", "copy"] {
+            let error = require_exportable_variable_rows(&rows, |row| row.id == id).unwrap_err();
+            assert!(!error.to_string().contains("buried-value"));
+        }
+        for exported in [
+            serde_json::json!({"items": [{"value": "prefix buried-value"}]}),
+            serde_json::json!({"items": [{"prefix buried-value": "ordinary"}]}),
+        ] {
+            let error = assert_known_variable_export_hygiene(&rows, &exported).unwrap_err();
+            assert!(!error.to_string().contains("buried-value"));
+        }
+        assert!(
+            assert_known_variable_export_hygiene(&rows, &serde_json::json!({"value": "Alice"}))
+                .is_ok()
         );
     }
 

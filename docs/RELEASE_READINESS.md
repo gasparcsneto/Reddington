@@ -1806,3 +1806,5 @@ Phase 221-R — Read-only tables render selected top-level object arrays from th
 Phase 222-R — Passive field catalogs mask known sensitive linked-workspace variable values in preview text before clipping and omit matching payload-derived paths. Legacy synthetic fixture regression registered for graph and linked chat; not a global secret detector or historical data purge. Runtime and Rust validation pending exact-SHA CI.
 
 Phase 223-R — Response-only workspace variable views mask recognized legacy sensitive data and the Studio refuses editing masked placeholders. New writes reject recognized and known values. Existing storage, historic audit and exports are not purged or globally sanitized. Rust and graph/linked-chat smoke registered; exact-SHA runtime validation pending.
+
+Phase 224-R — Workspace bundle/package exports refuse recognized selected legacy sensitive variable rows and known literal copies, without rewriting stored data. Individual workflow exports and unknown historic copies are not covered. Rust and graph/linked-chat smoke registered; exact-SHA runtime validation pending.
