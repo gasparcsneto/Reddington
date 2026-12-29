@@ -673,11 +673,29 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
             .map(crate::workflow_resilience::max_attempts)
             .unwrap_or(MAX_ATTEMPTS);
         if attempt >= limit {
+            if stop_unreconciled_mcp(tx, run, &node, None, now)? {
+                continue;
+            }
             terminal_failure(tx, run, &node, "lease_attempt_limit", now)?;
             crate::workflow_resilience::refresh_run_telemetry(tx, run, now)?;
         }
     }
     Ok(())
+}
+
+fn stop_unreconciled_mcp(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    epoch: Option<i64>,
+    now: i64,
+) -> Result<bool> {
+    let Some(operation) = crate::mcp_effect_receipts::pending(tx, run, node, epoch)? else {
+        return Ok(false);
+    };
+    let reason = crate::mcp_effect_receipts::reconciliation_reason(&operation);
+    terminal_failure(tx, run, node, &format!("stopped: {reason}"), now)?;
+    Ok(true)
 }
 
 pub(crate) fn valid_lease(tx: &Connection, claim: &Claim, now: i64) -> Result<()> {
@@ -1428,7 +1446,11 @@ impl ExecutionQueue for SqliteStore {
         }
         // A step in which a model call was refused did not do what it was
         // asked, whatever output the node made of the refusal: the run stops.
-        if let Some(kind) = spend.as_ref().and_then(|spend| spend.refused) {
+        if matches!(claim.node.kind, NodeKind::Agent | NodeKind::McpTool)
+            && stop_unreconciled_mcp(&tx, claim.run_id, &claim.node.id, Some(claim.epoch), now)?
+        {
+            // An ambiguous MCP call stops the workflow before publishing output.
+        } else if let Some(kind) = spend.as_ref().and_then(|spend| spend.refused) {
             stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
         } else if !workflow_batch::advance_if_batch(&tx, claim, now)?
             && !workflow_wait::arm_if_wait(&tx, claim, now)?
@@ -1477,7 +1499,11 @@ impl SqliteStore {
             Failure::LimitExceeded(kind) => Some(kind),
             _ => spend.as_ref().and_then(|spend| spend.refused),
         };
-        if let Some(kind) = refused {
+        if matches!(claim.node.kind, NodeKind::Agent | NodeKind::McpTool)
+            && stop_unreconciled_mcp(&tx, claim.run_id, &claim.node.id, Some(claim.epoch), now)?
+        {
+            // The workflow must not proceed to its on-error branch.
+        } else if let Some(kind) = refused {
             stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
         } else {
             // What a step with attempts left does next. Only a provider

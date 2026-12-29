@@ -2060,13 +2060,22 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
     match claimed {
         Ok(Some(claim)) if claim.node.kind == NodeKind::Agent => {
             let authorized = {
-                let run_id = claim.run_id;
-                let node_id = claim.node.id.clone();
+                let held = claim.clone();
                 db(store.clone(), move |s| {
-                    s.authorize_agent_dispatch(run_id, &node_id)
+                    let now = now_ms();
+                    if let Some(id) = s.mcp_effect_to_reconcile(&held, now)? {
+                        let reason = reddington::mcp_effect_receipts::reconciliation_reason(&id);
+                        s.fail_with_reason(&held, Failure::Stopped, &reason, now)?;
+                        return Ok(false);
+                    }
+                    s.authorize_agent_dispatch(held.run_id, &held.node.id)?;
+                    Ok(true)
                 })
                 .await
             };
+            if matches!(authorized, Ok(false)) {
+                return;
+            }
             if authorized.is_err() {
                 let claim_for_fail = claim.clone();
                 let _ = db(store.clone(), move |s| {
@@ -2908,7 +2917,9 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             }
         }
         Ok(Some(claim)) if claim.node.kind == NodeKind::McpTool => {
-            use reddington::mcp_effect_receipts::{McpEffectAdmission, McpEffectOrigin};
+            use reddington::mcp_effect_receipts::{
+                McpEffectAdmission, McpEffectOrigin, reconciliation_reason,
+            };
             let prepared = {
                 let claim = claim.clone();
                 db(store.clone(), move |s| {
@@ -2919,8 +2930,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             let finished = match prepared {
                 Ok(Some((output, call, fail_on_error))) => {
                     let receipt = if call.tool.is_some()
-                        && (call.transport != reddington::mcp_connectors::ConnectorTransport::Stdio
-                            || reddington::workflow_mcp_tool::stdio_enabled())
+                        && reddington::workflow_mcp_tool::check_transport(&call).is_ok()
                     {
                         let held = claim.clone();
                         match db(store.clone(), move |s| {
@@ -2930,8 +2940,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         {
                             Ok(McpEffectAdmission::Dispatch(id)) => Some(id),
                             Ok(McpEffectAdmission::Reconcile(id)) => {
-                                let reason =
-                                    format!("operator reconciliation required for MCP effect {id}");
+                                let reason = reconciliation_reason(&id);
                                 let _ = db(store.clone(), move |s| {
                                     s.fail_with_reason(&claim, Failure::Stopped, &reason, now_ms())
                                 })
@@ -2955,8 +2964,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         if let Some(id) = receipt {
                             s.settle_mcp_effect(&claim, &id, reply.is_ok(), now)?;
                             if reply.is_err() {
-                                let reason =
-                                    format!("operator reconciliation required for MCP effect {id}");
+                                let reason = reconciliation_reason(&id);
                                 return s.fail_with_reason(&claim, Failure::Stopped, &reason, now);
                             }
                         }

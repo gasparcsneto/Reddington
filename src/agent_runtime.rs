@@ -13,10 +13,12 @@ use reddington::agent_todo::TodoList;
 use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
 use reddington::command_guard;
 use reddington::compute;
-use reddington::model::{Error, Node, Payload};
+use reddington::mcp_effect_receipts::{McpEffectAdmission, McpEffectOrigin, reconciliation_reason};
+use reddington::model::{Claim, Error, Node, Payload};
 use reddington::permission::PermissionMode;
 use reddington::ports::Failure;
 use reddington::sandbox::{self, Session};
+use reddington::workflow_mcp_tool::{self, McpCall, McpFailure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -492,21 +494,18 @@ where
     db(store.clone(), operation).await.map_err(|error| error.0)
 }
 
-async fn mcp(
+async fn prepare_mcp(
     store: &Store,
+    connector_id: &str,
+    tool: Option<&str>,
     arguments: &Map<String, Value>,
-    call_tool: bool,
-) -> Result<Value, Error> {
-    let connector_id = text(arguments, "connector_id")?.to_owned();
+) -> Result<McpCall, Error> {
+    let connector_id = connector_id.to_owned();
     let connector = stored(store, move |store| store.mcp_connector(&connector_id)).await?;
-    let mut call = reddington::workflow_mcp_tool::resolve(
-        &connector,
-        None,
-        &Default::default(),
-        &Payload::new(),
-    )?;
-    if call_tool {
-        call.tool = Some(text(arguments, "tool")?.to_owned());
+    let mut call =
+        workflow_mcp_tool::resolve(&connector, None, &Default::default(), &Payload::new())?;
+    if let Some(tool) = tool {
+        call.tool = Some(tool.to_owned());
         if let Some(Value::Object(inner)) = arguments.get("arguments") {
             if reddington::model_providers::contains_secret_material(
                 &Value::Object(inner.clone()).to_string(),
@@ -518,12 +517,90 @@ async fn mcp(
             call.arguments = inner.clone();
         }
     }
-    let reply = reddington::workflow_mcp_tool::dispatch(&call)
-        .await
-        .map_err(|failure| Error::Invalid(format!("{}: {}", failure.kind, failure.message)))?;
-    let output = reddington::workflow_mcp_tool::apply_reply(Payload::new(), &call, &reply, true)
-        .map_err(|failure| Error::Invalid(format!("tool error: {}", failure.message)))?;
-    Ok(Value::Object(output))
+    Ok(call)
+}
+
+fn mcp_error(failure: McpFailure) -> Error {
+    Error::Invalid(format!("{}: {}", failure.kind, failure.message))
+}
+
+fn mcp_output(call: &McpCall, reply: &Value) -> Result<Value, Error> {
+    workflow_mcp_tool::apply_reply(Payload::new(), call, reply, true)
+        .map(Value::Object)
+        .map_err(mcp_error)
+}
+
+async fn call_mcp_effect(
+    store: &Store,
+    claim: &Claim,
+    context: &ToolContext,
+    position: u32,
+    arguments: &Map<String, Value>,
+) -> Result<Result<Value, Error>, LoopStop> {
+    let (connector, tool) = match text(arguments, "connector_id")
+        .and_then(|connector| Ok((connector, text(arguments, "tool")?)))
+    {
+        Ok(target) => target,
+        Err(error) => return Ok(Err(error)),
+    };
+    let call = match prepare_mcp(store, connector, Some(tool), arguments).await {
+        Ok(call) => call,
+        Err(error) => return Ok(Err(error)),
+    };
+    if let Err(error) = workflow_mcp_tool::check_transport(&call) {
+        return Ok(Err(mcp_error(error)));
+    }
+    if Instant::now() >= context.deadline {
+        return Err(LoopStop::stopped(
+            "agent reached its time limit before MCP dispatch",
+        ));
+    }
+    let connector = connector.to_owned();
+    let tool = tool.to_owned();
+    let held = claim.clone();
+    let workspace = context.workspace_id.clone();
+    let agent = context.agent_id.clone();
+    let operation = match stored(store, move |store| {
+        store.begin_mcp_effect(
+            &held,
+            McpEffectOrigin::Agent {
+                workspace: &workspace,
+                agent: &agent,
+                position,
+                connector: &connector,
+                tool: &tool,
+            },
+            now_ms(),
+        )
+    })
+    .await
+    {
+        Ok(McpEffectAdmission::Dispatch(id)) => id,
+        Ok(McpEffectAdmission::Reconcile(id)) => {
+            return Err(LoopStop::stopped(&reconciliation_reason(&id)));
+        }
+        Err(_) => {
+            return Err(LoopStop::stopped(
+                "MCP effect admission could not be recorded",
+            ));
+        }
+    };
+    let remaining = context.deadline.saturating_duration_since(Instant::now());
+    let reply = tokio::time::timeout(remaining, workflow_mcp_tool::dispatch(&call)).await;
+    let received = matches!(&reply, Ok(Ok(_)));
+    let reason = reconciliation_reason(&operation);
+    let held = claim.clone();
+    stored(store, move |store| {
+        store.settle_mcp_effect(&held, &operation, received, now_ms())
+    })
+    .await
+    .map_err(|_| LoopStop::stopped(&reason))?;
+    match reply {
+        Ok(Ok(reply)) => Ok(mcp_output(&call, &reply)),
+        // A tool may have completed before its response was lost. End this
+        // step before asking the model again or publishing a final answer.
+        _ => Err(LoopStop::stopped(&reason)),
+    }
 }
 
 async fn web_fetch(arguments: &Map<String, Value>) -> Result<Value, Error> {
@@ -588,8 +665,14 @@ async fn execute(
         "compute_hosts" | "compute_request" | "compute_run" | "compute_logs" | "compute_push"
         | "compute_pull" => compute_tool(store, context, tool, arguments).await,
         "web_fetch" => web_fetch(arguments).await,
-        "mcp_list" => mcp(store, arguments, false).await,
-        "mcp_call" => mcp(store, arguments, true).await,
+        "mcp_list" => {
+            let call =
+                prepare_mcp(store, text(arguments, "connector_id")?, None, arguments).await?;
+            let reply = workflow_mcp_tool::dispatch(&call)
+                .await
+                .map_err(mcp_error)?;
+            mcp_output(&call, &reply)
+        }
         "session_search" => {
             if arguments
                 .keys()
@@ -743,7 +826,7 @@ impl LoopStop {
 /// `ask` sends the next transcript to the model and returns its reply.
 pub async fn run<F, Fut>(
     store: &Store,
-    claim: &reddington::model::Claim,
+    claim: &Claim,
     context: &ToolContext,
     prompt: &str,
     first_reply: String,
@@ -791,70 +874,20 @@ where
             });
             return (Err(LoopStop::stopped(RECONCILE)), calls);
         }
-        let receipt = if tool == "mcp_call" && !refused {
-            use reddington::mcp_effect_receipts::{McpEffectAdmission, McpEffectOrigin};
-            let attempt = claim.clone();
-            let workspace = context.workspace_id.clone();
-            let agent = context.agent_id.clone();
+        let outcome = if tool == "mcp_call" && !refused {
             let position = calls.len() as u32 + 1;
-            match stored(store, move |store| {
-                store.begin_mcp_effect(
-                    &attempt,
-                    McpEffectOrigin::Agent {
-                        workspace: &workspace,
-                        agent: &agent,
-                        position,
-                    },
-                    now_ms(),
-                )
-            })
-            .await
-            {
-                Ok(McpEffectAdmission::Dispatch(id)) => Some(id),
-                Ok(McpEffectAdmission::Reconcile(id)) => {
-                    return (
-                        Err(LoopStop::stopped(&format!(
-                            "operator reconciliation required for agent effect {id}"
-                        ))),
-                        calls,
-                    );
-                }
-                Err(_) => {
-                    return (
-                        Err(LoopStop::stopped(
-                            "agent effect admission could not be recorded",
-                        )),
-                        calls,
-                    );
-                }
+            match call_mcp_effect(store, claim, context, position, &arguments).await {
+                Ok(outcome) => outcome,
+                Err(stop) => return (Err(stop), calls),
             }
         } else {
-            None
-        };
-        let remaining = remaining.min(context.deadline.saturating_duration_since(Instant::now()));
-        let outcome = tokio::time::timeout(
-            remaining,
-            execute(store, context, &tool, &arguments, &mut todo),
-        )
-        .await
-        .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())));
-        if let Some(id) = receipt {
-            let attempt = claim.clone();
-            let acknowledged = outcome.is_ok();
-            if stored(store, move |store| {
-                store.settle_mcp_effect(&attempt, &id, acknowledged, now_ms())
-            })
+            tokio::time::timeout(
+                remaining,
+                execute(store, context, &tool, &arguments, &mut todo),
+            )
             .await
-            .is_err()
-            {
-                return (
-                    Err(LoopStop::stopped(
-                        "agent effect outcome could not be recorded",
-                    )),
-                    calls,
-                );
-            }
-        }
+            .unwrap_or_else(|_| Err(Error::Invalid("tool timed out".into())))
+        };
         let (ok, result) = match outcome {
             Ok(value) => (
                 true,

@@ -850,9 +850,9 @@ A link to a file's page on a code host answers with a page, not with the file: u
 
 ## Phase 201: recover a workflow step after an MCP dispatch
 
-A saved workflow can call an MCP tool through an Agent node with `mcp_call` permission or through a dedicated MCP Tool node. Canvas runs and linked Chat runs use the same workflow engine. The leased step writes an operation ID in SQLite before contacting the connector. A retry under a different lease stops for reconciliation if an earlier lease recorded a dispatch. Within the current lease a later call also stops when the first result is indeterminate.
+A saved workflow can call an MCP tool through an Agent node with `mcp_call` permission or through a dedicated MCP Tool node. Canvas runs and linked Chat runs use the same workflow engine. The leased step writes an operation ID in SQLite before contacting the connector. A recovered Agent step checks for a prior dispatch before starting a model turn. A timeout or missing response stops the current workflow for reconciliation before it can run another tool, accept a final answer, or continue through an error branch.
 
-Use the operation ID reported in the failed step to locate its receipt. It records the workspace, workflow revision, node, agent when present, epoch, attempt and outcome. The operator can then reconcile against the connector's state before choosing whether to start a separate run.
+Use the operation ID reported in the failed step to locate its receipt. It records the workspace, workflow revision, node, agent when present, connector and tool references, epoch, attempt and outcome. The operator can then reconcile against the connector's state before choosing whether to start a separate run.
 
 ## Phase 200: keep recent native context within budget
 

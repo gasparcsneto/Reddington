@@ -13,7 +13,7 @@ Each phase landed as one pull request with its own smoke test in
 
 ### Durable MCP receipts for agents and workflows (Phase 201)
 
-- The native Agent and MCP Tool nodes record authorized `tools/call` dispatches before contacting the connector. A new lease on the same step stops for reconciliation if a previous dispatch may already have taken effect.
+- The native Agent and MCP Tool nodes record authorized `tools/call` dispatches before contacting the connector. An uncertain result stops the workflow for reconciliation. A recovered agent step checks the receipt before asking its model for another turn. The operation identifies the connector and tool without retaining the request or response.
 
 ### Bounded native context (Phase 200)
 
