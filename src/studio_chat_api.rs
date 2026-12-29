@@ -18,9 +18,10 @@ use reddington::model_providers::{
 use reddington::ports::ExecutionQueue;
 use reddington::studio_chat::{
     ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession,
-    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, ChatUndoRequest, TITLE_INSTRUCTIONS,
-    TraceNode, title_from_reply, title_prompt, workflow_input_from_message,
+    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, ChatUndoRequest, DefaultPersonaUpdate,
+    TITLE_INSTRUCTIONS, TraceNode, title_from_reply, title_prompt, workflow_input_from_message,
 };
+use reddington::studio_workspaces::resolve_workspace_id;
 use reddington::workflow_model::{self, DispatchRequest, StreamEnd};
 use serde_json::{Value, json};
 use std::convert::Infallible;
@@ -42,6 +43,12 @@ pub fn routes() -> Router<Store> {
             get(list_sessions)
                 .post(create_session)
                 .layer(DefaultBodyLimit::max(8 * 1024)),
+        )
+        .route(
+            "/api/chat/default-persona",
+            get(read_default_persona)
+                .put(set_default_persona)
+                .layer(DefaultBodyLimit::max(32 * 1024)),
         )
         .route(
             "/api/chat/sessions/{id}",
@@ -133,6 +140,46 @@ async fn list_sessions(
     })
     .await?;
     Ok(Json(json!({ "sessions": sessions })))
+}
+
+async fn read_default_persona(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let workspace_id =
+        resolve_workspace_id(query_value(query.as_deref(), "workspace_id").as_deref())?;
+    let (workspace_id, system_prompt) = db(store, move |store| {
+        let persona = store.default_persona(&workspace_id)?;
+        Ok((workspace_id, persona))
+    })
+    .await?;
+    Ok(Json(
+        json!({"workspace_id": workspace_id, "system_prompt": system_prompt}),
+    ))
+}
+
+async fn set_default_persona(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+    Json(update): Json<DefaultPersonaUpdate>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    let workspace_id =
+        resolve_workspace_id(query_value(query.as_deref(), "workspace_id").as_deref())?;
+    let (workspace_id, system_prompt) = db(store, move |store| {
+        store.set_default_persona(&workspace_id, &update.system_prompt)?;
+        let persona = store.default_persona(&workspace_id)?;
+        Ok((workspace_id, persona))
+    })
+    .await?;
+    Ok(Json(
+        json!({"workspace_id": workspace_id, "system_prompt": system_prompt}),
+    ))
 }
 
 async fn create_session(

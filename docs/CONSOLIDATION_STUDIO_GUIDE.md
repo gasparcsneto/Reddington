@@ -848,6 +848,16 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 188: a persona for new chat threads
+
+**Persona** on a chat thread's line says what the new threads of the workspace begin with. **Use for new threads** sets that to the text in the dialog; with no text it takes it away. The thread itself changes only with **Save persona**.
+
+`GET /api/chat/default-persona?workspace_id=...` answers with `{"workspace_id", "system_prompt"}`, where `system_prompt` is null for none. `PUT` takes `{"system_prompt": "..."}`, empty to take it away, and holds the text to what a thread's persona may be: 4,000 bytes, nothing that looks like a secret.
+
+- `POST /api/chat/sessions` without `system_prompt` gives the thread a copy of it. With one, that is the persona; with an empty one, the thread has none.
+- Threads that exist are not changed, neither when it is set nor when it is changed or taken away. A fork has the persona of the thread it came from.
+- Each workspace has its own. The audit log says that it was set or taken away, and not the text.
+
 ## Phase 187: a prompt of the library put into a chat message
 
 `web/chat-snippets.js`. In the message box of a chat thread, a slash at the beginning or after a space lists the prompts of the workspace's library, eight at most. Letters after it narrow the list by name or id; names that begin with them come first.

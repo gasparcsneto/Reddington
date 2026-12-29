@@ -169,6 +169,12 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A persona for new chat threads (Phase 188)
+
+- `GET` and `PUT /api/chat/default-persona`: the persona the new threads of a workspace begin with. **Use for new threads** in the persona dialog sets it to the text shown there, or takes it away when there is none.
+- A thread created without `system_prompt` gets it. One created with an empty `system_prompt` has none, as before.
+- New SQLite table `chat_default_personas`; `user_version` stays 72. No workflow schema change.
+
 ### A prompt of the library put into a chat message (Phase 187)
 
 - A slash and some letters in a chat thread's message box list the prompts of the workspace's library by name. The one chosen, with the keys or the mouse, takes the place of what was typed, and its first `{{name}}` is selected to be written over.

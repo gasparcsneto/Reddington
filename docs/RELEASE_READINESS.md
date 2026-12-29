@@ -349,6 +349,15 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of a persona for new chat threads (Phase 188)
+- For chat threads only: agents, agent profiles, `llm` nodes, Side Chat
+  and children of harness threads do not take it.
+- One for each workspace, not one for each person.
+- It is not in a workspace bundle: an imported workspace has none until
+  one is set.
+- A thread linked to a workflow holds its persona and uses it only when
+  it is switched to a model.
+
 ### Limits of a library prompt put into a chat message (Phase 187)
 - Only in the message box of a chat thread: not in the command box, Side
   Chat, a published app or a chat app such as Telegram, and an API caller
@@ -376,7 +385,8 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   same answer.
 
 ### Limits of a persona begun from the prompt library (Phase 185)
-- There is no default persona: a new thread has none until one is set.
+- A new thread has a persona only where the workspace has one for new
+  threads (Phase 188).
 - A thread holds a copy of the prompt, and does not say which one it came
   from.
 - The library takes a system prompt of up to 8,192 bytes and a thread one
