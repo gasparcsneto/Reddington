@@ -1035,3 +1035,5 @@ A partial replay with a known failed node now checks the original run input, sch
 ### Private profile workspace restored (Phase 186-R)
 
 - Profile sign-in restores the existing goals, Kanban, routines and local-agent panels in a private, scrollable view instead of the hidden node editor. Canvas keyboard shortcuts and the workflow header/rail are inactive in that view. Studio owner/editor/viewer layout and server authorization remain unchanged.
+
+- Phase 187-R: restore authenticated owner-only legacy skill administration, effect approval and pinned MCP fixture panels through the existing Explorer tabs. Lower Studio roles no longer initialize owner-only legacy endpoints during login. No new permission, schema or dependency.
