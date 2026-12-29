@@ -848,6 +848,28 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 181: a cron line may begin with a seconds field
+
+A cron line has five fields and fires as a minute begins. One more field before them names the seconds of that minute.
+
+| Line | Fires |
+| --- | --- |
+| `30 0 9 * * *` | 09:00:30 every day |
+| `*/10 * * * * *` | every ten seconds, counted from the minute's first |
+| `5,50 30 9 * * MON-FRI` | 09:30:05 and 09:30:50 on weekdays |
+| `0-59/25 30 9 * * *` | 09:30:00, 09:30:25 and 09:30:50 |
+| `0 0 9 * * *` and `0 9 * * *` | the same: 09:00:00 |
+
+The seconds field takes what the other fields take: a number from 0 to 59, a list (`5,50`), a range (`10-20`), a stepped range (`0-30/10`), `*` and `*/N`. Names belong to the month and the weekday, not to it. `@daily` and the other shortcuts are whole lines.
+
+- **Where.** In a trigger's schedule field and in a routine's schedule. The field's hint gives an example; the trigger's line reads `cron 30 0 9 * * * · next <time>`.
+- **With the rest.** A time zone goes before the line (`TZ=America/Sao_Paulo 30 0 9 * * *`, or the workflow's own zone since Phase 168) and `jitter:` after it (`*/20 * * * * * jitter:5s`).
+- **How exact.** The scheduler looks once a second. A time is run at the first look at or after it.
+- **From n8n.** A Schedule Trigger written as a cron expression of six fields keeps its seconds; a leading `0` is dropped.
+- **Refused when saved.** A seconds field out of 0 to 59 or not in one of the forms above, and a line of four or seven fields, with the message naming the forms a schedule may take.
+
+Limits are in `docs/RELEASE_READINESS.md` ("Limits of a cron line's seconds field").
+
 ## Phase 180: a workflow's own count of runs that keep their data
 
 Phase 108 let a workflow say for how many minutes its runs keep what they carried. Some workflows are better served by a number: "the last twenty that succeeded, and the last hundred that failed", whatever their age.

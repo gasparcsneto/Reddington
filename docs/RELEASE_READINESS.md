@@ -349,6 +349,31 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of a cron line's seconds field (Phase 181)
+- The scheduler looks for due triggers and routines once a second: a
+  time is run up to about a second after it, more on a busy server. A
+  line that names every second (`* * * * * *`) is one run a tick, not
+  a promise of sixty a minute; how many it keeps up with on a loaded
+  server was not measured.
+- A trigger that is due is moved on one time per tick. One written for
+  every second that was left behind (the server was stopped) runs once
+  and is set to the first second ahead, as any schedule is.
+- Where a named time of day does not exist on a day the clock is set
+  forward, the line runs at the change, at its own seconds
+  (`20 30 2 * * *` at 03:00:20); a time that comes twice runs the first
+  time. The same rule as for five fields.
+- With a jitter longer than the gap between two of the line's times,
+  finding the next run reads every time within the jitter: 7,200 of them
+  for `* * * * * * jitter:1h`. Measured on the 4 CPUs this was written
+  on, in a release build: about 1 ms a look for that line (1.4 ms with
+  a time zone before it), 0.1 ms for `*/10 * * * * * jitter:1h`, and
+  under a microsecond without a jitter. One look is made when the line
+  is saved and one each time it fires.
+- Seconds are the first field, as in n8n and Quartz. There is no year
+  field, no `L`, `W`, `#` or `?`.
+- A binary from before this phase refuses a line of six fields; a
+  workflow or routine that carries one is refused there when saved.
+
 ### Limits of a workflow's own run count (Phase 180)
 - The run is not taken at the moment it goes over the count: it is taken
   at the janitor's next pass (`REDDINGTON_JANITOR_SECS`, 30 seconds by
