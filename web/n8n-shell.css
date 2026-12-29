@@ -67,34 +67,57 @@ body.n8n-shell #workspace {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 0;
   min-width: 0;
   font-size: .86rem;
 }
 
 .n8n-breadcrumb .toolbar-field {
+  flex: 0 1 48%;
+  min-width: 0;
+  max-width: 48%;
   color: var(--n8n-muted);
   font-size: .78rem;
 }
 
+.n8n-workspace-caption {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .n8n-breadcrumb #workspace-switcher {
-  width: auto;
-  min-width: 7rem;
+  flex: 1 1 4rem;
+  width: 0;
+  min-width: 24px;
   max-width: 11rem;
   border: 0;
   background: transparent;
   padding: 4px 2px;
   font-weight: 600;
+  text-overflow: ellipsis;
 }
 
-.n8n-breadcrumb-sep { color: var(--n8n-muted); }
+.n8n-breadcrumb-sep { flex: none; color: var(--n8n-muted); }
 
 .n8n-breadcrumb #workflow-name {
-  width: min(280px, 28vw);
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  max-width: 280px;
   border: 0;
   background: transparent;
   padding: 4px 6px;
   font-weight: 650;
   color: var(--n8n-ink);
+  text-overflow: ellipsis;
+}
+
+/* The select still has its accessible name and remains keyboard operable. */
+@media (min-width: 981px) and (max-width: 1280px), (max-width: 600px) {
+  .n8n-workspace-caption { display: none; }
 }
 
 .n8n-breadcrumb #workflow-name:hover,
@@ -113,8 +136,13 @@ body.n8n-shell #workspace {
 }
 
 .n8n-header #revision-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 25%;
   color: var(--n8n-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .n8n-header .system-health-pill[data-state="ok"] .system-health-dot,
