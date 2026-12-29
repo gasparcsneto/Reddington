@@ -848,6 +848,29 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 184: a monthly number of runs
+
+`src/run_month.rs` (`admit`, `refuse`), called from `enqueue_run` in `src/sqlite.rs`, where every run that is not a sub-workflow's begins.
+
+```bash
+curl -s -X PUT "$BASE/api/workspaces/default/budget" -H 'Content-Type: application/json' \
+  -d '{"monthly_limit_usd": 0, "monthly_run_limit": 2500}'
+curl -s "$BASE/api/analytics/costs?workspace_id=default"   # month_runs, month_runs_refused, runs_blocked
+```
+
+In the Studio: **Analytics**, **Runs per month**. It is separate from the limit in dollars: either can be set without the other.
+
+| What | Counted |
+| --- | --- |
+| A run by hand, from a webhook, a schedule, an app, a routine, a replay, an error workflow, a checkpoint | Yes, when it starts, for the workspace its workflow is in then |
+| The run of a sub-workflow | No: it is part of the run that called it, and the last run of the month may still call its own |
+| The same idempotency key sent again | No: it is the same run |
+| A run the limit refused | Not as started; it is in `month_runs_refused` |
+
+At the limit a new run is written and ends at once as a dead letter with `run_limit_month_runs`; no step of it is started and nobody is asked to approve one. A webhook that waits for its answer gets the answer of a failed run. A schedule goes on to its next time. Resuming from a checkpoint is refused (409) and leaves no run. Raising the limit, setting it to `0`, or the turn of the month (UTC) lets runs start again; a refused run is not started then by itself, but can be replayed from the dead-letter queue.
+
+Limits are in `docs/RELEASE_READINESS.md` ("Limits of the monthly number of runs").
+
 ## Phase 183: a thread asks its model for a name
 
 A new chat thread is named after the first 48 characters of its first message. **Suggest name**, beside **Rename** on the thread's line, asks the thread's model for a better one: `POST /api/chat/sessions/{id}/title/suggest`, answered with the thread as a rename is.

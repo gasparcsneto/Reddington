@@ -362,13 +362,12 @@ impl SqliteStore {
                 idempotency_key: None,
                 revision: Some(revision.revision),
             };
-            let child = crate::sqlite::enqueue_run(
+            let child = crate::sqlite::enqueue_child(
                 &tx,
                 &request,
                 &revision,
                 &crate::sqlite::encode(&mapped)?,
                 now,
-                None,
             )?;
             tx.execute(
                 "INSERT OR REPLACE INTO workflow_subworkflow_children(

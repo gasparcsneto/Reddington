@@ -12,7 +12,7 @@ class Phase37ContractTests(unittest.TestCase):
         self.assertNotIn("execute_pure_graph", source)
         self.assertIn("workflow_subworkflow_children", source)
         self.assertIn("SCHEMA_VERSION: i64 = 53", source)
-        self.assertIn("crate::sqlite::enqueue_run(", source)
+        self.assertIn("crate::sqlite::enqueue_child(", source)
         self.assertIn("fn cancel_children", source)
         sqlite = (ROOT / "src" / "sqlite.rs").read_text()
         self.assertIn("self.resume_subworkflows(now)?", sqlite)

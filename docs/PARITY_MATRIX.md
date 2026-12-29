@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 92 | 19 | 58 | 12 | 3 | 0 |
+| n8n | 92 | 20 | 57 | 12 | 3 | 0 |
 | Cloudroom | 59 | 4 | 33 | 18 | 4 | 0 |
 | Hermes Agent | 90 | 19 | 41 | 27 | 2 | 1 |
-| Total | 241 | 42 | 132 | 57 | 9 | 1 |
+| Total | 241 | 43 | 131 | 57 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -95,7 +95,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Timeouts; choice of saved executions; pruning | Partial | `src/run_cli.rs`, `src/history_retention.rs` | Per-node timeouts and CLI `--timeout`; Phase 108: a workflow chooses how long its successful and its failed runs keep their data (`run_keep`); Phase 103: workflow timeout as `limits.max_seconds` (`src/run_limits.rs`), waits included; keep times for chat, traces, audit; Phase 100: `REDDINGTON_RETAIN_RUN_DAYS` removes the input and outputs of ended runs past their age (`src/run_expiry.rs`; the run stays listed, off by default); Phase 105: `REDDINGTON_RETAIN_RUN_COUNT` does the same for runs over a count of the newest; Phase 180: a count per workflow and outcome (`run_keep.success_count`, `run_keep.failure_count`, `src/workflow_run_keep.rs`, `tests/studio_phase180_run_keep_count_smoke.py`): the newest runs of the workflow that ended that way, that many, keep their content; no "do not save" (a run is always listed, and one minute or one run is the least a workflow can ask for), no setting for runs started by hand |
 | Streaming responses | Partial | `src/token_streams.rs`, `src/answer_stream.rs`, `src/published_apps_api.rs`, `tests/studio_phase169_published_stream_smoke.py` | SSE in Studio and chat; `stream: true` on the OpenAI-compatible endpoints (Phases 102 and 151); Phase 169: `POST /api/run/{slug}` with `Accept: text/event-stream` and a webhook with `response_mode: "stream"` answer as server-sent events. Text is sent while it is written only when the workflow ends in one `llm` node; an `agent` node's answer, and every other shape, arrives in one piece when the run ends, and no step or tool events are streamed to the caller |
 | Task runners (isolated code execution) | Partial | `studio/code_sandbox.py` | AST-checked Python child with a timeout; not an OS sandbox |
-| Execution limits per period `[paid in n8n]` | Partial | `src/run_limits.rs`, `src/studio_budget.rs` | Per-run ceilings are enforced; Phase 162: a workspace's monthly limit can be set to stop model calls (`enforce`, off by default), held against what its workflows' steps spent in the calendar month, whenever their runs began; it limits model spend, not the number of executions, and does not cover chat, Arena or harness sessions |
+| Execution limits per period `[paid in n8n]` | Has | `src/run_month.rs`, `src/run_limits.rs`, `src/studio_budget.rs` | Phase 184: a workspace may set how many runs it starts in a calendar month (UTC), every run but a sub-workflow's counted; one past it fails before its first step. The month is the only period, and there is no number per workflow or person. Per-run ceilings are enforced; Phase 162: a workspace's monthly limit can be set to stop model calls (`enforce`, off by default), held against what its workflows' steps spent in the calendar month, whenever their runs began, not covering chat, Arena or harness sessions |
 | Redaction of execution data `[paid in n8n]` | Partial | `src/workflow_guardrail.rs` | Secret patterns are redacted; no switch that hides all input/output |
 
 ### 4. AI features

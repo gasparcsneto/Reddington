@@ -120,6 +120,14 @@ export function studioAnalytics({ request, scoped = path => path, onInspectRun }
       budgetStatus.textContent = `Spend ${money(costs.estimated_cost_usd)} (this month ${money(costs.month_cost_usd ?? 0)}) · ${costs.total_tokens ?? 0} tokens · local $0 runs ${costs.local_zero_cost_runs ?? 0} · budget ${costs.budget_status ?? 'ok'}${held}`
       budgetStatus.dataset.status = costs.budget_status ?? 'ok'
     }
+    const runCount = document.getElementById('analytics-run-count')
+    if (runCount) {
+      const most = costs.budget?.monthly_run_limit ?? 0
+      runCount.textContent = `Runs this month ${costs.month_runs ?? 0}${most ? ` of ${most}` : ''}`
+        + (costs.month_runs_refused ? ` · ${costs.month_runs_refused} refused` : '')
+        + (costs.runs_blocked ? ' · new runs fail until the limit is raised or the month ends' : '')
+      runCount.dataset.status = costs.runs_blocked ? 'exceeded' : 'ok'
+    }
     if (budgetFill) {
       const pct = Math.max(0, Math.min(100, Number(costs.budget_used_pct ?? 0)))
       budgetFill.style.width = `${pct}%`
@@ -131,6 +139,8 @@ export function studioAnalytics({ request, scoped = path => path, onInspectRun }
     if (warn) warn.value = costs.budget?.warn_at_pct ?? 80
     const enforce = document.getElementById('analytics-budget-enforce')
     if (enforce) enforce.checked = costs.budget?.enforce === true
+    const runLimit = document.getElementById('analytics-run-limit')
+    if (runLimit) runLimit.value = costs.budget?.monthly_run_limit ?? 0
     if (!costBreakdown) return
     costBreakdown.replaceChildren()
     const rows = [
@@ -176,6 +186,7 @@ export function studioAnalytics({ request, scoped = path => path, onInspectRun }
         monthly_limit_usd: Number(document.getElementById('analytics-budget-limit')?.value || 0),
         warn_at_pct: Number(document.getElementById('analytics-budget-warn')?.value || 80),
         enforce: document.getElementById('analytics-budget-enforce')?.checked === true,
+        monthly_run_limit: Number(document.getElementById('analytics-run-limit')?.value || 0),
       }, 'PUT')
       await refresh()
     } catch (error) {

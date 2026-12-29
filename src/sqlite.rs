@@ -376,6 +376,7 @@ impl SqliteStore {
         crate::studio_packages::migrate(&tx)?;
         crate::run_token_relay::migrate(&tx)?;
         crate::run_limits::migrate(&tx)?;
+        crate::run_month::migrate(&tx)?;
         crate::release_gate::migrate(&tx)?;
         crate::published_apps::migrate_idempotency(&tx)?;
         crate::sandbox::migrate(&tx)?;
@@ -697,6 +698,8 @@ pub(crate) fn open_run_count(tx: &Connection) -> Result<u32> {
     )?)
 }
 
+/// Starts a run of its own, counted in its workspace's month. One past the
+/// month's limit is kept as a failed run that did nothing.
 pub(crate) fn enqueue_run(
     tx: &Transaction<'_>,
     request: &StartRun,
@@ -705,10 +708,29 @@ pub(crate) fn enqueue_run(
     now: i64,
     replay_of: Option<i64>,
 ) -> Result<i64> {
+    let allowed = crate::run_month::admit(tx, &request.workflow_id, now)?;
     let run_id = seed_run(tx, request, selected, input, now, replay_of)?;
     if replay_of.is_some() {
         event(tx, run_id, None, "run.replayed", now)?;
     }
+    if allowed {
+        permission::settle_run(tx, run_id, now)?;
+    } else {
+        crate::run_month::refuse(tx, run_id, now)?;
+    }
+    Ok(run_id)
+}
+
+/// Starts the run of a sub-workflow: part of the run that calls it, and not
+/// counted beside it.
+pub(crate) fn enqueue_child(
+    tx: &Transaction<'_>,
+    request: &StartRun,
+    selected: &Revision,
+    input: &str,
+    now: i64,
+) -> Result<i64> {
+    let run_id = seed_run(tx, request, selected, input, now, None)?;
     permission::settle_run(tx, run_id, now)?;
     Ok(run_id)
 }
