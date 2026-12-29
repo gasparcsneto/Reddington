@@ -176,10 +176,23 @@ def exercise(database, baseline=False, agent=True):
                 "recovery_ms": recovery_ms, "state": result["state"]}
 
 
-def expire_lease(database, run_id):
+def expire_lease(database, run_id, pause_pid=None):
     # The crash is real. Advancing the persisted deadline only avoids
     # waiting the full lease in the smoke test.
     with sqlite3.connect(database) as sqlite:
+        sqlite.execute("BEGIN IMMEDIATE")
+        if pause_pid is not None:
+            # Own the SQLite writer lock before pausing the worker. Otherwise
+            # it can be frozen while its heartbeat holds that same lock.
+            os.kill(pause_pid, signal.SIGSTOP)
+            deadline = time.monotonic() + 5
+            while True:
+                stopped, status = os.waitpid(pause_pid, os.WUNTRACED | os.WNOHANG)
+                if stopped:
+                    assert os.WIFSTOPPED(status), "worker exited instead of stopping"
+                    break
+                assert time.monotonic() < deadline, "worker did not stop under the SQLite lock"
+                time.sleep(0.01)
         updated = sqlite.execute(
             "UPDATE steps SET deadline_ms=0 WHERE run_id=? AND node_id='worker' AND state='leased'",
             (run_id,),
@@ -252,9 +265,8 @@ def late_worker_reply(root, scratch):
                 run_id = call(base, "/api/runs", method="POST", status=202,
                               payload={"workflow_id": flow, "input": {}})["run_id"]
                 assert reached.wait(15), "original worker did not dispatch the effect"
-                os.kill(pid, signal.SIGSTOP)
                 try:
-                    expire_lease(database, run_id)
+                    expire_lease(database, run_id, pause_pid=pid)
                     with launch(binary, database, command=("worker",), worker_mode="external"):
                         run = run_ends(base, run_id)
                         assert run["state"] == "dead_letter", run
