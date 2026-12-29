@@ -2123,9 +2123,9 @@
           </select>
         </label>
         <label for="transform-file-id" id="transform-file-fields" data-transform-ops="respond">File to answer with
-          <input id="transform-file-id" maxlength="256" spellcheck="false" placeholder="{{input.report.file_id}} or the id of a file">
+          <input id="transform-file-id" maxlength="64" spellcheck="false" placeholder="the id of a file">
           <span class="checkbox-row"><input id="transform-file-inline" type="checkbox"> Show it in the browser (images, PDF and plain text; anything else is a download)</span>
-          <small>The file is the whole answer, with the status and the headers. It has to be in this workspace's File Vault when the step runs, and its id cannot be one the caller wrote in the request.</small>
+          <small>The file is the whole answer, with the status and the headers. It has to be in this workspace's File Vault. Saving its id here lets whoever calls the webhook have it, so the id is written as it is: no {{placeholders}}. For more than one file, branch to one respond step for each.</small>
         </label>
         <label for="transform-headers" data-transform-ops="respond">Response headers JSON (optional)
           <textarea id="transform-headers" rows="2" spellcheck="false" placeholder='{"Location":"{{input.next_url}}"}'></textarea>

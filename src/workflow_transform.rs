@@ -53,19 +53,15 @@ const MAX_KEYS: usize = 64;
 const MAX_AGGREGATIONS: usize = 16;
 const MAX_LIMIT: u32 = 10_000;
 const MAX_TEMPLATE: usize = 8_192;
-/// A file id is at most 64 characters; a placeholder that gives one may be longer.
-const MAX_FILE_ID_TEMPLATE: usize = 256;
 
 /// What a `respond` step sent as a file is told when it also carries a body.
 pub const RESPOND_FILE_ALONE: &str =
     "respond sent as a file takes file_id and no body: clear template and value_path";
 /// What it is told when it names no file.
-pub const RESPOND_FILE_ID: &str = "respond sent as a file needs file_id: the id of a file in the File Vault, or a placeholder that gives it such as {{input.report.file_id}}";
+pub const RESPOND_FILE_ID: &str = "respond sent as a file needs file_id: the id of a file in the File Vault, written as it is. A placeholder is not taken: the saved workflow names the file its callers may have";
 /// What any other step is told of the two file fields.
 pub const FILE_FIELDS_ELSEWHERE: &str =
     "file_id and file_inline belong to a respond step sent as a file (content_type: file)";
-/// Why a `respond` step fails when the id it was given is one its caller wrote.
-pub const RESPOND_FILE_FROM_CALLER: &str = "respond with a file: the file id is written in the caller's request. A caller does not choose the file: look the id up from what was sent (a data table, a fixed id, a step that made the file)";
 /// Why a `respond` step fails when its file is not there.
 pub const RESPOND_FILE_MISSING: &str =
     "respond with a file: no file with that id is in this workspace's File Vault";
@@ -308,7 +304,8 @@ pub struct TransformBinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<BTreeMap<String, String>>,
     /// The File Vault file a `respond` step sent as a file answers with: its
-    /// id, or a placeholder that gives it (`{{input.report.file_id}}`).
+    /// id, as it is. Never a placeholder: that a published revision names the
+    /// file is what allows the workflow's webhook to hand it over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_id: Option<String>,
     /// Whether the file is asked to be shown in place and not saved.
@@ -317,6 +314,14 @@ pub struct TransformBinding {
 }
 
 impl TransformBinding {
+    /// The file this step allows its workflow's webhook to answer with: the
+    /// one it names, when it is a `respond` step sent as a file.
+    pub fn reply_file_id(&self) -> Option<&str> {
+        (self.operation == TransformOp::Respond && self.content_type == Some(ResponseType::File))
+            .then_some(self.file_id.as_deref())
+            .flatten()
+    }
+
     fn validate_flow_operation(&self) -> Result<()> {
         let template_ok = |limit: usize| {
             self.template.as_deref().is_none_or(|template| {
@@ -345,9 +350,11 @@ impl TransformBinding {
             if self.template.is_some() || self.value_path.is_some() {
                 return Err(Error::Invalid(RESPOND_FILE_ALONE.into()));
             }
-            if !self.file_id.as_deref().is_some_and(|id| {
-                valid_text(id, MAX_FILE_ID_TEMPLATE, false) && !contains_secret_material(id)
-            }) {
+            if !self
+                .file_id
+                .as_deref()
+                .is_some_and(|id| crate::model::valid_id(id) && !contains_secret_material(id))
+            {
                 return Err(Error::Invalid(RESPOND_FILE_ID.into()));
             }
         }
@@ -1357,14 +1364,6 @@ impl SqliteStore {
                     // workflow's workspace now, so that a wrong id is a failed
                     // step the author sees and not a reply the caller gets.
                     // Looking is no effect, so a planned step looks too.
-                    if crate::webhook_response::named_by_caller(&view.input, &file_id) {
-                        return self.fail_with_reason(
-                            claim,
-                            crate::ports::Failure::InvalidOutput,
-                            RESPOND_FILE_FROM_CALLER,
-                            now,
-                        );
-                    }
                     let there = self
                         .workflow_workspace_id(&view.workflow_id)
                         .and_then(|workspace| self.workspace_file(&file_id, Some(&workspace)));
@@ -2411,13 +2410,12 @@ mod tests {
 
     #[test]
     fn respond_sent_as_a_file_names_a_file_of_the_vault() {
-        let input = json!({"report": {"file_id": "file-9f2c"}});
+        let input = json!({"report": {"file_id": "file-9f2c"}, "n": "9f2c"});
         let respond = |rest: Value| {
             run("respond", rest, input.clone()).map(|output| output[RESPONSE_KEY].clone())
         };
         assert_eq!(
-            respond(json!({"content_type": "file", "file_id": "{{input.report.file_id}}"}))
-                .unwrap(),
+            respond(json!({"content_type": "file", "file_id": "file-9f2c"})).unwrap(),
             json!({"status": 200, "content_type": "file", "headers": {},
                    "file": {"id": "file-9f2c", "inline": false}})
         );
@@ -2430,14 +2428,39 @@ mod tests {
             json!({"status": 201, "content_type": "file", "headers": {"X-A": "b"},
                    "file": {"id": "abc", "inline": true}})
         );
-        // A placeholder that finds nothing fails the step, with the reason.
-        let nothing =
-            respond(json!({"content_type": "file", "file_id": "{{input.report.missing}}"}))
-                .unwrap_err();
-        assert!(
-            matches!(&nothing, Error::Invalid(said) if said == crate::webhook_response::NO_FILE_ID),
-            "{nothing:?}"
+        // A placeholder is never filled in, also when it would give an id: a
+        // document that was stored some other way is refused by the step too.
+        for written in [
+            "{{input.report.file_id}}",
+            "file-{{input.n}}",
+            "{{input.missing}}",
+            " file-9f2c ",
+        ] {
+            let refused = respond(json!({"content_type": "file", "file_id": written})).unwrap_err();
+            assert!(
+                matches!(&refused, Error::Invalid(said) if said == RESPOND_FILE_ID),
+                "{written}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_respond_step_sent_as_a_file_allows_a_file() {
+        let allows = |operation: &str, rest: Value| {
+            binding(operation, rest).reply_file_id().map(str::to_owned)
+        };
+        assert_eq!(
+            allows("respond", json!({"content_type": "file", "file_id": "abc"})).as_deref(),
+            Some("abc")
         );
+        for (operation, rest) in [
+            ("respond", json!({"content_type": "file"})),
+            ("respond", json!({"content_type": "json", "file_id": "abc"})),
+            ("respond", json!({"file_id": "abc"})),
+            ("uuid", json!({"content_type": "file", "file_id": "abc"})),
+        ] {
+            assert_eq!(allows(operation, rest.clone()), None, "{operation} {rest}");
+        }
     }
 
     #[test]
@@ -2455,10 +2478,7 @@ mod tests {
             said("respond", Value::Object(document))
         };
         assert_eq!(file(json!({"file_id": "abc"})), None);
-        assert_eq!(
-            file(json!({"file_id": "{{input.file_id}}", "file_inline": true})),
-            None
-        );
+        assert_eq!(file(json!({"file_id": "abc", "file_inline": true})), None);
         assert_eq!(
             file(json!({"file_id": "abc", "status_code": 201, "headers": {"X-A": "b"}})),
             None
@@ -2468,6 +2488,11 @@ mod tests {
             json!({}),
             json!({"file_id": ""}),
             json!({"file_id": "a\nb"}),
+            json!({"file_id": " abc"}),
+            // The saved workflow names the file: nothing fills the id in.
+            json!({"file_id": "{{input.file_id}}"}),
+            json!({"file_id": "file-{{input.n}}"}),
+            json!({"file_id": "{{vars.report}}"}),
             json!({"file_inline": true}),
         ] {
             assert_eq!(
@@ -2477,7 +2502,7 @@ mod tests {
             );
         }
         assert_eq!(
-            file(json!({ "file_id": "x".repeat(MAX_FILE_ID_TEMPLATE + 1) })).as_deref(),
+            file(json!({ "file_id": "x".repeat(65) })).as_deref(),
             Some(RESPOND_FILE_ID)
         );
         let key = format!("sk-{}", "a".repeat(40));

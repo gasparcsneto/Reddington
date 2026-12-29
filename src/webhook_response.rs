@@ -274,12 +274,14 @@ pub fn build(
     Ok(Value::Object(response))
 }
 
-/// What `build_file` says of a `file_id` that gave no id.
-pub const NO_FILE_ID: &str = "respond with a file: file_id did not give the id of a file";
+/// What `build_file` says of a `file_id` that is not an id.
+pub const NO_FILE_ID: &str = "respond with a file: file_id is not the id of a file";
 
 /// The `webhook_response` object of a `respond` step that answers with a
 /// file: the file is named, not carried. Its bytes are read when the reply
-/// is sent.
+/// is sent. The id is taken as the workflow writes it and never filled in
+/// from the run: naming the file in the saved workflow is what allows it to
+/// be handed over, so nothing a caller sends can have a say in it.
 pub fn build_file(
     status: u16,
     headers: Option<&BTreeMap<String, String>>,
@@ -288,36 +290,12 @@ pub fn build_file(
     vars: &BTreeMap<String, String>,
     input: &Payload,
 ) -> Result<Value> {
-    let id = interpolate(file_id, vars, input)?;
-    let id = id.trim();
-    if !crate::model::valid_id(id) {
+    if !crate::model::valid_id(file_id) {
         return Err(Error::Invalid(NO_FILE_ID.into()));
     }
     let mut response = build(status, ResponseType::File, headers, None, vars, input)?;
-    response["file"] = json!({ "id": id, "inline": inline });
+    response["file"] = json!({ "id": file_id, "inline": inline });
     Ok(response)
-}
-
-/// Whether `id` stands, as a text of its own, in what the caller of a webhook
-/// sent: its query, its headers or its body, at any depth. File ids are made
-/// from the time and a count and can be guessed, so a step that answered with
-/// whatever id its caller named would hand over any file of the workspace.
-/// This catches an id passed along as it came, through any number of steps;
-/// it does not catch one put together from parts.
-pub fn named_by_caller(run_input: &Payload, id: &str) -> bool {
-    fn holds(value: &Value, id: &str) -> bool {
-        match value {
-            Value::String(text) => text.trim() == id,
-            Value::Array(items) => items.iter().any(|item| holds(item, id)),
-            Value::Object(map) => map
-                .iter()
-                .any(|(key, item)| key.trim() == id || holds(item, id)),
-            _ => false,
-        }
-    }
-    run_input
-        .get("webhook")
-        .is_some_and(|request| holds(request, id))
 }
 
 /// The id of the file a step's output answers with, when it answers with one.
@@ -613,17 +591,10 @@ mod tests {
 
     #[test]
     fn a_file_response_names_its_file_and_carries_no_body() {
-        let input = payload(json!({"report": {"file_id": "file-9f2c"}, "name": "Q3"}));
+        let input = payload(json!({"name": "Q3"}));
         let set = headers(&[("X-Report", "{{input.name}}")]);
-        let built = build_file(
-            200,
-            Some(&set),
-            " {{input.report.file_id}} ",
-            true,
-            &BTreeMap::new(),
-            &input,
-        )
-        .unwrap();
+        let built =
+            build_file(200, Some(&set), "file-9f2c", true, &BTreeMap::new(), &input).unwrap();
         assert_eq!(
             built,
             json!({"status": 200, "content_type": "file", "headers": {"X-Report": "Q3"},
@@ -646,8 +617,10 @@ mod tests {
         // An id written as it is, and not shown in place unless asked.
         let plain = build_file(201, None, "abc_123", false, &BTreeMap::new(), &input).unwrap();
         assert_eq!(plain["file"], json!({"id": "abc_123", "inline": false}));
-        // What gives no id is refused when the step runs.
+        // What is no id is refused when the step runs.
         for nothing in [
+            // One that would give an id, too: nothing is filled in.
+            "{{input.name}}",
             "{{input.missing}}",
             "",
             "  ",
@@ -793,42 +766,6 @@ mod tests {
                     .all(|byte| (32..127).contains(&byte))
             );
         }
-    }
-
-    #[test]
-    fn an_id_the_caller_wrote_is_told_from_one_the_workflow_found() {
-        let run = payload(json!({
-            "webhook": {"path": "report", "method": "POST",
-                        "headers": {"x-file": " file-1-3 "},
-                        "query": {"f": "file-1-4", "n": 7},
-                        "body": {"a": {"b": [{"c": "file-1-5"}, "file-1-6", null, true]},
-                                 "file-1-7": "as a key"}},
-            "input": {"f": "file-1-4"},
-            "f": "file-1-4",
-            "found": "file-2-1"
-        }));
-        for sent in [
-            "file-1-3", "file-1-4", "file-1-5", "file-1-6", "file-1-7", "POST", "report",
-        ] {
-            assert!(named_by_caller(&run, sent), "{sent}");
-        }
-        // Not sent: found by a step, part of what was sent, or another letter case.
-        for found in ["file-2-1", "file-1", "file-1-44", "FILE-1-4", "7", ""] {
-            assert!(!named_by_caller(&run, found), "{found:?}");
-        }
-        // A run that no webhook started has no caller.
-        assert!(!named_by_caller(
-            &payload(json!({"f": "file-1-4"})),
-            "file-1-4"
-        ));
-        assert!(!named_by_caller(
-            &payload(json!({"webhook": "file-1-4x"})),
-            "file-1-4"
-        ));
-        assert!(named_by_caller(
-            &payload(json!({"webhook": "file-1-4"})),
-            "file-1-4"
-        ));
     }
 
     #[test]

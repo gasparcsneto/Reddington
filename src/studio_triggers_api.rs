@@ -1049,14 +1049,18 @@ async fn write_stream(
     }
 }
 
-/// The reply of the first `respond` step that has finished, in document order.
-fn first_reply(run: &reddington::model::RunView, respond_nodes: &[String]) -> Option<Reply> {
+/// The first `respond` step that has finished, in document order, and its reply.
+fn first_reply(
+    run: &reddington::model::RunView,
+    respond_nodes: &[String],
+) -> Option<(String, Reply)> {
     respond_nodes.iter().find_map(|node| {
         run.steps
             .iter()
             .find(|step| &step.node_id == node && step.state == "succeeded")
             .and_then(|step| step.output.as_ref())
             .and_then(reply_from)
+            .map(|reply| (node.clone(), reply))
     })
 }
 
@@ -1079,25 +1083,32 @@ fn reply_response(reply: Reply) -> Response {
     response
 }
 
-/// Sends a reply. One that answers with a file reads it now, from the File
-/// Vault of the trigger's workspace and no other.
-async fn send_reply(store: Store, workspace_id: String, run_id: i64, mut reply: Reply) -> Response {
+/// Sends a reply. One that answers with a file reads it now, if the webhook
+/// that was called may still hand it over: see `SqliteStore::reply_file`.
+async fn send_reply(
+    store: Store,
+    called: TriggerRegistration,
+    run_id: i64,
+    node_id: String,
+    mut reply: Reply,
+) -> Response {
     let Some(file) = reply.file.take() else {
         return reply_response(reply);
     };
     let id = file.id.clone();
     let read = db(store, move |store| {
-        store.workspace_file_bytes(&id, Some(&workspace_id))
+        store.reply_file(&called, run_id, &node_id, &id)
     })
     .await;
     let Ok((stored, bytes)) = read else {
-        // The step saw the file; it was taken away before the reply was sent.
+        // One answer for every reason: a caller does not learn from it
+        // whether a file is there. Nothing of the step's reply is sent.
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({
                 "ok": false,
-                "code": "response_file_missing",
-                "message": "The file this workflow answers with is not in the File Vault any more",
+                "code": "response_file_unavailable",
+                "message": "The file this workflow answers with cannot be handed over",
                 "run_id": run_id,
             })),
         )
@@ -1141,11 +1152,11 @@ async fn step_answer(store: Store, prepared: PreparedFire, run_id: i64, started:
             Ok(view) => view,
             Err(error) => return error.into_response(),
         };
-        if let Some(reply) = first_reply(&view, &prepared.respond_nodes) {
-            let workspace_id = prepared.registration.workspace_id.clone();
+        if let Some((node_id, reply)) = first_reply(&view, &prepared.respond_nodes) {
+            let called = prepared.registration.clone();
             // The workflow may go on after it has answered.
             follow(store.clone(), prepared, run_id, started);
-            return send_reply(store, workspace_id, run_id, reply).await;
+            return send_reply(store, called, run_id, node_id, reply).await;
         }
         if terminal_state(&view.state) {
             // The run ended and no respond step ran: a summary, or an error without detail.

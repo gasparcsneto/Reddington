@@ -2568,7 +2568,7 @@ function storeTransform() {
     if (byId('transform-content-type').value) next.content_type = byId('transform-content-type').value
     if (asFile) {
       const file = byId('transform-file-id').value.trim()
-      if (!file) throw new Error('Give the file to answer with: its id, or a placeholder such as {{input.report.file_id}}.')
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(file)) throw new Error('Give the file to answer with: the id of a file in the File Vault. A placeholder is not taken.')
       next.file_id = file
       if (byId('transform-file-inline').checked) next.file_inline = true
     }

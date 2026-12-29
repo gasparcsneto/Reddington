@@ -1,8 +1,10 @@
 """A `respond` step that answers a webhook with a file of the File Vault,
 through the real server: the bytes as stored, handed over as a download unless
 the file is one a browser may show; the run keeps the file's id and not its
-bytes; the file has to be in the workflow's own workspace; and an id the
-caller wrote in the request is refused, since file ids can be guessed."""
+bytes. The saved workflow names the file, as it is: an id filled in from the
+run is refused when saved. What allows the file is looked at again when the
+reply is sent, so a webhook, a workflow or a file that changed while the run
+went on hands nothing over, and the caller is not told what changed."""
 
 import base64
 import hashlib
@@ -11,6 +13,7 @@ import json
 import os
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,9 +24,9 @@ from urllib.request import Request, urlopen
 from server_harness import launch, test_binary
 
 CHECKS = 0
-FROM_CALLER = "invalid_output: respond with a file: the file id is written in the caller's request."
+# Long enough for every call to be queued and every change made on a slow runner.
+WAIT_MS = 6_000
 MISSING = "invalid_output: respond with a file: no file with that id is in this workspace's File Vault"
-NO_ID = "invalid_output: respond with a file: file_id did not give the id of a file"
 PDF = b"%PDF-1.4\n% p182 quarterly report\n" + bytes(range(256)) * 4 + b"\n%%EOF\n"
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
@@ -164,6 +167,23 @@ def is_failure_without_the_file(answer, *contents):
     return said
 
 
+def is_file_withheld(answer, run_id=None, *, private=()):
+    """The one answer for a file that may not be handed over: no reason, no name, no bytes,
+    and nothing of what the step wrote for the caller."""
+    check(answer["status"] == 500 and answer["headers"]["content-type"] == "application/json", answer)
+    said = json.loads(answer["body"])
+    check({key: said[key] for key in ("ok", "code", "message")} == {
+        "ok": False, "code": "response_file_unavailable",
+        "message": "The file this workflow answers with cannot be handed over"}, said)
+    check(set(said) == {"ok", "code", "message", "run_id"}, said)
+    check("content-disposition" not in answer["headers"] and "x-step" not in answer["headers"], answer["headers"])
+    is_webhook_reply(answer)
+    sent = answer["body"].decode() + json.dumps(answer["headers"])
+    for text in private:
+        check(text not in sent, (text, sent))
+    return said["run_id"]
+
+
 def handed_over(base, files):
     # 1. A fixed file: the bytes as stored, as a download, with the step's status and headers.
     report = files["report"]
@@ -187,16 +207,15 @@ def handed_over(base, files):
     # The same file again: nothing was used up.
     check(hook(base, "p182-fixed", {"quarter": "Q4"})["body"] == PDF)
 
-    # 2. An id a step of the workflow found, and a file a browser may show.
-    found = publish(base, workflow("p182-found", [
-        {"id": "pick", "kind": "set", "fields": {"chart_file": files["chart"]["id"]}},
-        respond(content_type="file", file_id=" {{input.chart_file}} ", file_inline=True)]))
-    answer = hook(base, "p182-found", {"wanted": "the chart"})
+    # 2. A file a browser may show.
+    shown = publish(base, workflow("p182-shown", [
+        respond(content_type="file", file_id=files["chart"]["id"], file_inline=True)]))
+    answer = hook(base, "p182-shown", {"wanted": "the chart"})
     check(answer["status"] == 200 and answer["body"] == PNG, (answer["status"], answer["headers"]))
     check(answer["headers"]["content-type"] == "image/png", answer["headers"])
     check(answer["headers"]["content-disposition"] == 'inline; filename="chart.png"', answer["headers"])
     is_webhook_reply(answer)
-    check(step(last_run(base, found, 1))["output"]["webhook_response"]["file"] ==
+    check(step(last_run(base, shown, 1))["output"]["webhook_response"]["file"] ==
           {"id": files["chart"]["id"], "inline": True})
 
     # 3. Plain text shown in place is sent as UTF-8 text.
@@ -244,40 +263,23 @@ def handed_over(base, files):
 
 def not_handed_over(base, files):
     report = files["report"]["id"]
-    # 1. The caller does not choose the file: an id written in the request is refused,
-    #    wherever it was written and however the step came by it.
-    named = publish(base, workflow("p182-named", [
-        respond(content_type="file", file_id="{{input.wanted}}")]))
-    answer = hook(base, "p182-named", {"wanted": report})
-    said = is_failure_without_the_file(answer, PDF)
-    run = call(base, f"/api/runs/{said['run_id']}")
-    check(run["state"] == "dead_letter" and step(run)["failure"].startswith(FROM_CALLER), step(run))
-    check(not step(run).get("output"), step(run))
-    check(last_run(base, named, 1)["id"] == said["run_id"])
-    # Written with spaces around it, deep in the body, in the query, or copied by a step.
-    for count, sent in enumerate([{"wanted": f"  {report} "}, {"wanted": report, "deep": {"list": [report]}}], 2):
-        said = is_failure_without_the_file(hook(base, "p182-named", sent), PDF)
-        check(step(call(base, f"/api/runs/{said['run_id']}"))["failure"].startswith(FROM_CALLER))
-    publish(base, workflow("p182-query", [
-        respond(content_type="file", file_id="{{input.webhook.query.f}}")]))
-    said = is_failure_without_the_file(hook(base, "p182-query", {}, query=f"?f={report}"), PDF)
-    check(step(call(base, f"/api/runs/{said['run_id']}"))["failure"].startswith(FROM_CALLER))
-    publish(base, workflow("p182-copied", [
-        {"id": "copy", "kind": "transform",
-         "transform": {"operation": "template", "template": "{{input.wanted}}", "output_field": "chosen"}},
-        respond(content_type="file", file_id="{{input.chosen}}")]))
-    answer = hook(base, "p182-copied", {"wanted": report})
-    said = is_failure_without_the_file(answer, PDF)
-    failure = step(call(base, f"/api/runs/{said['run_id']}"))["failure"]
-    check(failure.startswith(FROM_CALLER), failure)
-    # The same workflow hands over what the caller did not name: the id is in a fixed field here.
-    publish(base, workflow("p182-keyed", [
-        {"id": "pick", "kind": "set", "fields": {"by_name": {"q3": report}}},
-        respond(content_type="file", file_id="{{input.by_name.q3}}")]))
-    answer = hook(base, "p182-keyed", {"wanted": "q3"})
-    check(answer["status"] == 200 and answer["body"] == PDF, (answer["status"], answer["body"][:80]))
-    # And refuses it once the caller writes the id itself.
-    is_failure_without_the_file(hook(base, "p182-keyed", {"wanted": "q3", "also": report}), PDF)
+    # 1. The caller picks among the files the workflow names, by branch, and gets no other:
+    #    one respond step for each file, and the ids stand in the saved workflow.
+    document = workflow("p182-branch", [])
+    document["nodes"] += [
+        {"id": "which", "kind": "condition",
+         "predicate": {"op": "eq", "path": ["wanted"], "value": "report"}},
+        respond("one", content_type="file", file_id=report),
+        respond("two", content_type="file", file_id=files["notes"]["id"])]
+    document["edges"] = [
+        {"from": "start", "from_port": "main", "to": "which", "to_port": "main"},
+        {"from": "which", "from_port": "true", "to": "one", "to_port": "main"},
+        {"from": "which", "from_port": "false", "to": "two", "to_port": "main"}]
+    publish(base, document)
+    check(hook(base, "p182-branch", {"wanted": "report"})["body"] == PDF)
+    for wanted in ("notes", files["chart"]["id"], files["others"]["id"], "{{input.wanted}}", ""):
+        answer = hook(base, "p182-branch", {"wanted": wanted, "file_id": files["chart"]["id"]})
+        check(answer["status"] == 200 and answer["body"] == NOTES, (wanted, answer["status"], answer["body"][:80]))
 
     # 2. A file of another workspace is not there for this one.
     other = files["others"]["id"]
@@ -295,13 +297,10 @@ def not_handed_over(base, files):
     said = is_failure_without_the_file(hook(base, "p182-back"), PDF)
     check(step(call(base, f"/api/runs/{said['run_id']}"))["failure"] == MISSING)
 
-    # 3. No such file, and a placeholder that finds nothing.
+    # 3. No such file.
     publish(base, workflow("p182-gone", [respond(content_type="file", file_id="file-1-1")]))
     said = is_failure_without_the_file(hook(base, "p182-gone"))
     check(step(call(base, f"/api/runs/{said['run_id']}"))["failure"] == MISSING)
-    publish(base, workflow("p182-nothing", [respond(content_type="file", file_id="{{input.report.file_id}}")]))
-    said = is_failure_without_the_file(hook(base, "p182-nothing"))
-    check(step(call(base, f"/api/runs/{said['run_id']}"))["failure"] == NO_ID)
 
     # 4. A file deleted after its workflow was saved fails the step, and the caller is told nothing of it.
     temporary = upload(base, "temporary.txt", b"p182 here today")
@@ -311,50 +310,89 @@ def not_handed_over(base, files):
     said = is_failure_without_the_file(hook(base, "p182-deleted"), b"p182 here today")
     check(step(call(base, f"/api/runs/{said['run_id']}"))["failure"] == MISSING)
 
-    # 5. A pinned output is not looked at by the step: the file is looked for when the reply
-    #    is sent, in the trigger's workspace and no other.
-    pinned = {"webhook_response": {"status": 200, "content_type": "file", "headers": {},
-                                   "file": {"id": other, "inline": True}}}
-    publish(base, workflow("p182-pinned", [
-        respond(content_type="file", file_id=report, pin_enabled=True, pinned_output=pinned)]))
-    answer = hook(base, "p182-pinned")
-    check(answer["status"] == 500 and OTHERS not in answer["body"] and PDF[:24] not in answer["body"], answer)
-    said = json.loads(answer["body"])
-    check(said["ok"] is False and said["code"] == "response_file_missing" and "run_id" in said, said)
-    check("content-disposition" not in answer["headers"] and answer["headers"]["content-type"] == "application/json")
-    # A pinned output that names a file of this workspace is sent.
-    pinned["webhook_response"]["file"] = {"id": files["chart"]["id"], "inline": False}
-    publish(base, workflow("p182-pinned-own", [
-        respond(content_type="file", file_id=report, pin_enabled=True, pinned_output=pinned)]))
-    answer = hook(base, "p182-pinned-own")
-    check(answer["body"] == PNG and answer["headers"]["content-disposition"] == 'attachment; filename="chart.png"', answer)
+    # 5. A pinned output is not looked at by the step. What it names is handed over only
+    #    if the step itself names it: not a file of another workspace, and not a private
+    #    file of this one.
+    def pinned_to(name, file_id, own):
+        output = {"webhook_response": {"status": 200, "content_type": "file", "headers": {"X-Step": "wrote this"},
+                                       "file": {"id": file_id, "inline": True}}}
+        publish(base, workflow(name, [
+            respond(content_type="file", file_id=own, pin_enabled=True, pinned_output=output)]))
+        return hook(base, name)
+
+    is_file_withheld(pinned_to("p182-pin-other", other, report), private=("p182 a file", "others.txt", other))
+    is_file_withheld(pinned_to("p182-pin-private", files["notes"]["id"], report),
+                     private=("p182 notes", "notes.txt", files["notes"]["id"], "report"))
+    # Named by both and in another workspace, or not there at all: the same answer.
+    is_file_withheld(pinned_to("p182-pin-crossing", other, other), private=("p182 a file", "others.txt", other))
+    is_file_withheld(pinned_to("p182-pin-gone", "file-1-1", "file-1-1"))
+    answer = pinned_to("p182-pin-own", files["chart"]["id"], files["chart"]["id"])
+    check(answer["body"] == PNG and answer["headers"]["content-disposition"] == 'inline; filename="chart.png"', answer)
 
 
-def uploaded_in_the_same_call(base):
-    """A file the call itself uploaded: its id stands in the call's body, so the step
-    does not answer with it as it is. A limit, written down as one."""
-    document = workflow("p182-upload", [respond(content_type="file", file_id="{{input.file_id}}")])
-    document["schema_version"] = 30
-    document["nodes"][0]["trigger"]["options"] = {"files": True, "allowed_ips": ["127.0.0.1"]}
-    publish(base, document)
-    sent = b"p182 sent with the call"
-    body = (b'--p182\r\nContent-Disposition: form-data; name="scan"; filename="scan.txt"\r\n'
-            b"Content-Type: text/plain\r\n\r\n" + sent + b"\r\n--p182--\r\n")
-    target = urlparse(base)
-    connection = http.client.HTTPConnection(target.hostname, target.port, timeout=40)
-    try:
-        connection.request("POST", "/api/webhooks/p182-upload", body,
-                           {"Content-Type": "multipart/form-data; boundary=p182"})
-        response = connection.getresponse()
-        answer = {"status": response.status, "body": response.read(),
-                  "headers": {name.lower(): value for name, value in response.getheaders()}}
-    finally:
-        connection.close()
-    said = is_failure_without_the_file(answer, sent)
-    run = call(base, f"/api/runs/{said['run_id']}")
-    # The upload was stored and named in the body; the step found the id there.
-    check(run["input"]["webhook"]["body"]["file_id"].startswith("file-"), run["input"])
-    check(step(run)["failure"].startswith(FROM_CALLER), step(run))
+def taken_back_while_it_runs(base, files):
+    """Each webhook is called, and while its run waits something it rests on changes. The
+    respond step still finishes, so what refuses the file is the look at the reply."""
+    report = files["report"]["id"]
+    waiting = {"id": "pause", "kind": "wait", "wait_ms": WAIT_MS}
+
+    def document(name, file_id=report, **trigger):
+        made = workflow(name, [waiting, respond(content_type="file", file_id=file_id, headers={"X-Step": "wrote this"})])
+        made["nodes"][0]["trigger"].update(trigger)
+        return made
+
+    def again(name, changed):
+        call(base, "/api/workflows", method="POST", status=201,
+             payload={"workflow": changed, "expected_revision": 1})
+
+    def patch(name, **change):
+        call(base, f"/api/triggers/{triggers[name]['id']}", method="PATCH", payload=change)
+
+    changes = {
+        "p182-w-same": None,
+        # Saved again with nothing about the file changed: the file is still allowed.
+        "p182-w-saved": lambda name: again(name, {**document(name), "name": "Another name"}),
+        "p182-w-paused": lambda name: patch(name, enabled=False),
+        "p182-w-moved": lambda name: patch(name, webhook_path="p182-w-elsewhere"),
+        "p182-w-keyed": lambda name: patch(name, auth_env_var="P182_KEY"),
+        "p182-w-deleted": lambda name: call(base, f"/api/triggers/{triggers[name]['id']}", method="DELETE", status=204),
+        "p182-w-renamed": lambda name: again(name, document(name, files["notes"]["id"])),
+        "p182-w-stepless": lambda name: again(name, workflow(name, [waiting, respond(template="no file any more")])),
+        "p182-w-stricter": lambda name: again(name, document(name, secret_env="P182_KEY")),
+    }
+    triggers = {name: publish(base, document(name)) for name in changes}
+    answers = {}
+
+    def ask(name):
+        answers[name] = hook(base, name)
+
+    threads = [threading.Thread(target=ask, args=(name,)) for name in changes]
+    for thread in threads:
+        thread.start()
+    # Every run is queued before anything is changed.
+    deadline = time.time() + WAIT_MS / 1000
+    while time.time() < deadline:
+        queued = {run["workflow_id"] for run in call(base, "/api/runs/history?limit=40")}
+        if set(changes) <= queued:
+            break
+        time.sleep(0.02)
+    check(set(changes) <= queued, (sorted(set(changes) - queued)))
+    for name, change in changes.items():
+        if change:
+            change(name)
+    check(not answers, ("answered before everything was changed", sorted(answers)))
+    for thread in threads:
+        thread.join(40)
+    for name in changes:
+        answer = answers[name]
+        if name in ("p182-w-same", "p182-w-saved"):
+            check(answer["status"] == 200 and answer["body"] == PDF and answer["headers"]["x-step"] == "wrote this",
+                  (name, answer["status"], answer["body"][:200]))
+            continue
+        run_id = is_file_withheld(answer, private=("quarterly", "report", report, "notes", "webhook"))
+        # The step did name the file: the reply was refused, not the run.
+        reply = step(call(base, f"/api/runs/{run_id}"))
+        check(reply["state"] == "succeeded" and reply["output"]["webhook_response"]["file"]["id"] == report, (name, reply))
 
 
 def refused_when_saved(base, files):
@@ -366,7 +404,12 @@ def refused_when_saved(base, files):
         (dict(content_type="file"), needs),
         (dict(content_type="file", file_id=""), needs),
         (dict(content_type="file", file_inline=True), needs),
-        (dict(content_type="file", file_id="x" * 257), needs),
+        (dict(content_type="file", file_id="x" * 65), needs),
+        # The saved workflow names the file: nothing fills the id in when the step runs.
+        (dict(content_type="file", file_id="{{input.file_id}}"), needs),
+        (dict(content_type="file", file_id="file-{{input.n}}"), needs),
+        (dict(content_type="file", file_id="{{vars.report}}"), needs),
+        (dict(content_type="file", file_id=f" {report} "), needs),
         (dict(content_type="file", file_id=report, template="and a body"), alone),
         (dict(content_type="file", file_id=report, value_path=["order"]), alone),
         (dict(file_id=report), elsewhere),
@@ -421,7 +464,7 @@ def main():
             check(files["others"]["workspace_id"] == "p182-other" and files["report"]["workspace_id"] != "p182-other")
             handed_over(base, files)
             not_handed_over(base, files)
-            uploaded_in_the_same_call(base)
+            taken_back_while_it_runs(base, files)
             refused_when_saved(base, files)
             converted_from_n8n(base)
         connection = sqlite3.connect(database)

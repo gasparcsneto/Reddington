@@ -350,24 +350,26 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   was not waited out in a test.
 
 ### Limits of answering a webhook with a file (Phase 182)
-- The check that refuses a file id the caller wrote compares the id the
-  step ended with to every text in the call's query, headers and body.
-  It catches an id passed along as it came. It does not catch one put
-  together from parts (`file-{{input.n}}`), one found by a lookup the
-  caller steers, or a run that no webhook started. File ids are made
-  from the time and a count and can be guessed: a workflow that builds
-  an id from what the caller sent can hand over any file of its
-  workspace. The check is a guard against the plain mistake, not a
-  proof.
-- A file the same call uploaded cannot be answered with as it is: its
-  id stands in the call's body, where the step finds it.
+- No file is chosen while the run goes on. `file_id` is the id of a file
+  that was in the vault when the workflow was saved. A workflow cannot
+  answer with a file the same run downloaded (`response_file` of an HTTP
+  step), nor with one the call uploaded, nor with one it looked up: the
+  store keeps no lasting record of which run made a file, and without one
+  an id that came through the run is only a text the caller may have had a
+  say in. n8n does this with the binary data of an item.
+- Naming a file in a published workflow is the permission. There is no
+  second question and no list of the files webhooks may hand over; a
+  workflow imported with a file id in it asks for that file as soon as it
+  is saved with its trigger.
+- A workflow edited while a call is under way can refuse that call its
+  file: the revision that ran and the published one both have to name it.
+  The run does not say so; the caller's 500 `response_file_unavailable`
+  does, without the reason.
+- The look and the read are one step; the sending is not. A file whose
+  bytes were read is sent, also if it is deleted a moment later.
 - The whole file is read into memory to be sent (a vault file is at
   most 10 MiB). There are no range requests, no `ETag` and no
   `Last-Modified`; replies are `no-store`.
-- Between the step's look and the reply the file can be deleted; the
-  caller then gets a 500 `response_file_missing` with the run's id, and
-  the run reads succeeded. A pinned output is not looked at by the
-  step, only when the reply is sent.
 - In the headless Chromium used for the check, an image asked to be
   shown was shown and a PDF asked to be shown was saved as a download.
   Whether a browser with a PDF viewer shows one under the `sandbox`

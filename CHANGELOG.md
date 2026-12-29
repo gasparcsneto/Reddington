@@ -171,9 +171,10 @@ Each phase landed as one pull request with its own smoke test in
 
 ### A webhook answered with a file of the File Vault (Phase 182)
 
-- A `respond` step takes `content_type: "file"` with `file_id` (an id, or a placeholder that gives one) and `file_inline`: the webhook's caller gets the file's bytes, with the type it was stored with and its name, as a download. Asked to be shown in place, PNG, JPEG, GIF and WebP images, PDF and plain text are sent `inline`; any other type stays a download.
+- A `respond` step takes `content_type: "file"` with `file_id` (the id of a file, as it is) and `file_inline`: the webhook's caller gets the file's bytes, with the type it was stored with and its name, as a download. Asked to be shown in place, PNG, JPEG, GIF and WebP images, PDF and plain text are sent `inline`; any other type stays a download.
 - The run keeps the file's id, not its bytes. The file has to be in the workflow's own workspace when the step runs; if it is not, the step fails with the reason.
-- A file id written in the caller's request (body, query or headers, however it reached the step) is refused when the step runs: file ids can be guessed, and a caller does not choose the file.
+- The saved workflow names the file, and that is what allows its webhook to hand it over: a placeholder in `file_id` is refused when saved, so no caller has a say in which file is sent.
+- When the reply is sent, that permission is looked at again together with the read: the webhook is still there, unchanged and on, the workflow and the file are in its workspace, and both the revision that ran and the one published now name the file in that step. Otherwise the caller gets a 500 `response_file_unavailable`, the same for every reason.
 - In the editor: "a file from the File Vault" under **Sent as**, with the file's id and a "show it in the browser" box; the body fields are hidden for such a step.
 - The n8n converter's note for a Respond to Webhook node that answered with binary data now says what to set here.
 - No workflow schema or SQLite change. A binary from before this phase refuses a workflow document that carries `content_type: "file"`, `file_id` or `file_inline`.

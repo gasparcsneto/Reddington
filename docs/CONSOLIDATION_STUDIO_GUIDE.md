@@ -850,24 +850,26 @@ A link to a file's page on a code host answers with a page, not with the file: u
 
 ## Phase 182: a webhook answered with a file of the File Vault
 
-A `respond` step could answer with JSON, text, a page or a redirect. It can now answer with a file: a report a step made, an invoice, an image.
+A `respond` step could answer with JSON, text, a page or a redirect. It can now answer with a file of the vault: a price list, a form, an image.
 
 In the node editor, on a `transform` node with the operation **respond**: set **Sent as** to **a file from the File Vault** and give the file in **File to answer with**. The trigger's webhook has to answer **when a respond step finishes**, as for any respond step.
 
 | Field | Meaning |
 | --- | --- |
 | `content_type: "file"` | the step answers with a file |
-| `file_id` | the file's id, or a placeholder that gives it (`{{input.report.file_id}}`) |
+| `file_id` | the file's id, written as it is; a placeholder is refused when saved |
 | `file_inline` | ask the browser to show the file in place; honoured for PNG, JPEG, GIF and WebP images, PDF and plain text |
 | `status_code`, `headers` | as for any respond step |
 
 - **What is sent.** The file's bytes as stored, with the type it was stored with and its name in `Content-Disposition`. Unless shown in place, it is an `attachment`: the caller's browser saves it.
 - **What is never shown.** A page, an SVG, a script, a style sheet or any type not in the list above is a download whatever the step asks, and the step's own `Content-Disposition` header does not change that. Every webhook reply also carries the `sandbox` policy and `nosniff`, as before.
 - **What the run keeps.** The file's id, not its bytes: `webhook_response.file` reads `{"id": "...", "inline": false}`.
-- **Whose file.** One of the workflow's own workspace. It is looked for when the step runs (a file that is not there fails the step, with the reason) and read when the reply is sent.
-- **Not the caller's choice.** File ids are made from the time and a count and can be guessed. A step whose file id is written in the caller's request — in the body, the query or a header, passed along by any number of steps — fails with "the file id is written in the caller's request". Let the caller send a name and look the id up: a `set` step that maps names to ids, a data table, or the step that made the file.
+- **Who allows it.** Whoever saves the workflow. A file is private to its workspace until a published workflow names it in a respond step; from then on, whoever may call that workflow's webhook can have it. File ids are made from the time and a count and can be guessed, so the id is never filled in from the run: `{{input.file_id}}` or `file-{{input.n}}` is refused when saved.
+- **More than one file.** Branch (`condition`, `switch`) to one respond step for each file. The caller's request picks the branch; the files it can pick from stand in the workflow.
+- **Whose file.** One of the workflow's own workspace. It is looked for when the step runs: a file that is not there fails the step, with the reason.
+- **Looked at again when the reply is sent**, in the same breath as the bytes are read. The webhook has to be the one that was called, unchanged (address, method, key, workspace) and not paused meanwhile; the workflow and the file have to be in its workspace; the revision that ran and the one published now both have to name this file in this step and ask the same of the webhook's callers. A pinned output cannot name another file. So taking the file out of the workflow, pausing or deleting the webhook, moving the workflow or deleting the file also holds for calls whose run is under way.
 - **Refused when saved.** A step sent as a file without `file_id`, or with a body (`template`, `value_path`); `file_id` or `file_inline` on any other step.
-- **What the caller sees of a failure.** The 500 a failed run always answers with (`run_failed` and the run's id); the reason is in the run.
+- **What the caller sees of a failure.** If the step failed, the 500 a failed run always answers with (`run_failed` and the run's id); the reason is in the run. If the reply was refused when it was sent, a 500 `response_file_unavailable` with the run's id, the same whatever the reason and without the file's name; the run reads succeeded.
 - **From n8n.** A Respond to Webhook node that answered with binary data is noted in the report: n8n carries the file in the item, here it is a file of the vault, so the file has to be chosen.
 
 Limits are in `docs/RELEASE_READINESS.md` ("Limits of answering a webhook with a file").
