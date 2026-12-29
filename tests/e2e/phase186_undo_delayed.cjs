@@ -145,7 +145,10 @@ async function main() {
     })
     await page.locator(`.cloudroom-thread[data-session="${config.other}"] .cloudroom-thread-title`).click()
     await begun.wait
-    await open(moved, [])
+    const drawn = page.waitForResponse(response => response.url().endsWith(`/api/chat/sessions/${moved}/harness`))
+    await page.locator(`.cloudroom-thread[data-session="${moved}"] .cloudroom-thread-title`).click()
+    await drawn
+    await page.waitForTimeout(200)
     late.open()
     await page.waitForTimeout(300)
     await page.click('.cloudroom-kept button:has-text("Discard")')
