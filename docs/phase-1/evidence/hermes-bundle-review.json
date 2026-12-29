@@ -890,5 +890,44 @@
       "bundle_matches_published_blob": true,
       "bytes": 105454432
     }
+  },
+  "public_source_comparison": {
+    "tree_sha": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+    "bundle_hermes_files": {
+      "differs-from-pinned-tree": 45,
+      "same-as-pinned-tree": 31208
+    },
+    "flagged_files_distinct": 86,
+    "flagged_files_by_kind_and_origin": [
+      {
+        "kind": "private_key_header",
+        "provenance": "outside-pinned-tree",
+        "count": 1
+      },
+      {
+        "kind": "private_key_header",
+        "provenance": "same-as-pinned-tree",
+        "count": 14
+      },
+      {
+        "kind": "sensitive_filename",
+        "provenance": "same-as-pinned-tree",
+        "count": 11
+      },
+      {
+        "kind": "token_shape",
+        "provenance": "same-as-pinned-tree",
+        "count": 61
+      }
+    ],
+    "venv_public_match": {
+      "distribution": "cryptography",
+      "version": "50.0.2",
+      "source_commit": "4dda5c7fe4ae71b8925f2551910a0ef959df9c7a",
+      "signal": "private_key_header",
+      "file_matches_public_source": true
+    },
+    "all_flagged_files_correspond_to_public_sources": true,
+    "method": "Git blob object IDs against authenticated, complete public trees; no private paths or match values exported"
   }
 }
