@@ -806,6 +806,25 @@ mod tests {
     }
 
     #[test]
+    fn catalog_json_contains_only_reference_metadata_and_masked_preview() {
+        use serde_json::json;
+        let payload = Payload::from_iter([("password".into(), json!("bluebird"))]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        let field = fields
+            .iter()
+            .find(|field| field.token == "{{$node.produce.password}}")
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(field).unwrap(),
+            json!({
+                "path": "$node.produce.password",
+                "token": "{{$node.produce.password}}",
+                "preview": "***"
+            })
+        );
+    }
+
+    #[test]
     fn whole_node_and_leaf_previews_mask_secret_material() {
         let secret = format!("sk-{}", "aB3d".repeat(8));
         let payload = Payload::from_iter([
