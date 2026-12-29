@@ -371,4 +371,5 @@ jobs:
           python3 tests/studio_phase178_message_search_smoke.py
           python3 tests/studio_phase179_schedule_list_smoke.py
           python3 tests/studio_phase180_latest_routine_permissions_smoke.py
+          python3 tests/studio_phase181_run_key_fence_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
