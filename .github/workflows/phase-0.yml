@@ -362,3 +362,4 @@ jobs:
           python3 tests/studio_phase170_atomic_skill_rollback_smoke.py
           python3 tests/studio_phase171_atomic_skill_save_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
+          python3 tests/studio_phase182_respond_file_smoke.py --browser
