@@ -129,11 +129,14 @@ def left_due_hours_ago(database, registration):
 def found_due_long_after(base, registration):
     """One run for all the hours missed, then the first moment still ahead."""
     asked = now()
-    check(len(tick(base)["fired"]) == 1)
+    # This tick is told no time: it fires whatever is due by the clock, and another of the
+    # triggers saved above may be. Only this one is counted.
+    tick(base)
     after = shown(base, registration)
     check(after["trigger_count"] == 1 and asked < after["next_run_at"] <= now() + HOUR + 10 * MINUTE, (asked, after))
     check(after["next_run_at"] % HOUR <= 10 * MINUTE, after)
-    check(tick(base)["fired"] == [])
+    tick(base)
+    check(shown(base, registration)["trigger_count"] == 1)
 
 
 def written_alike_they_are_spread(base):
