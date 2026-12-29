@@ -848,6 +848,18 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 183: a thread asks its model for a name
+
+A new chat thread is named after the first 48 characters of its first message. **Suggest name**, beside **Rename** on the thread's line, asks the thread's model for a better one: `POST /api/chat/sessions/{id}/title/suggest`, answered with the thread as a rename is.
+
+- **One call, when asked for.** Never on its own, since it costs what a call to that model costs. The model is the thread's: its provider, and its model id if it has one (`llama-local` for a thread that names no provider).
+- **What is sent.** The first message of the user and the first answer to it, up to 1,500 characters of each, and the instruction to answer with two to six words in the language of the message. Not the rest of the conversation, the attachments or the thread's persona.
+- **What becomes the name.** The first line with words in it, without quotes, markdown, a leading "Title:" or a final full stop, cut at a word near 60 characters. What a model writes between `<think>` marks is passed over.
+- **When the name stays as it was.** The model fails or answers with nothing that can be a name, or with something that looks like a key: 502 `no_title`. Somebody renamed the thread while the model was answering: 409, and that name is kept.
+- **Refused before any call.** A thread without a message, a disabled provider, a harness thread (it has no model to ask): 409.
+
+Limits are in `docs/RELEASE_READINESS.md` ("Limits of a suggested thread name").
+
 ## Phase 182: a webhook answered with a file of the File Vault
 
 A `respond` step could answer with JSON, text, a page or a redirect. It can now answer with a file of the vault: a price list, a form, an image.

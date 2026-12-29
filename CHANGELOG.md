@@ -169,6 +169,13 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A thread asks its model for a name (Phase 183)
+
+- `POST /api/chat/sessions/{id}/title/suggest`: the thread's own model is asked once for a name, from the first message and the first answer to it, and the thread gets it. **Suggest name**, beside **Rename** on the thread's line, does the same.
+- Nothing is asked on its own: a new thread is still named after the beginning of its first message.
+- An answer that holds no name leaves the name as it was (502 `no_title`), and so does a rename made while the model was answering (409). A harness thread, a disabled provider and a thread without a message are refused before any call (409).
+- No workflow schema or SQLite change.
+
 ### A webhook answered with a file of the File Vault (Phase 182)
 
 - A `respond` step takes `content_type: "file"` with `file_id` (the id of a file, as it is) and `file_inline`: the webhook's caller gets the file's bytes, with the type it was stored with and its name, as a download. Asked to be shown in place, PNG, JPEG, GIF and WebP images, PDF and plain text are sent `inline`; any other type stays a download.

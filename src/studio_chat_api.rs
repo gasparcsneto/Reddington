@@ -14,7 +14,8 @@ use reddington::model_providers::{ModelProvider, ProviderKind};
 use reddington::ports::ExecutionQueue;
 use reddington::studio_chat::{
     ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession,
-    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, TraceNode, workflow_input_from_message,
+    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, TITLE_INSTRUCTIONS, TraceNode,
+    title_from_reply, title_prompt, workflow_input_from_message,
 };
 use reddington::workflow_model::{self, DispatchRequest, StreamEnd};
 use serde_json::{Value, json};
@@ -22,6 +23,8 @@ use std::convert::Infallible;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
+/// The provider of a thread that names none.
+const DEFAULT_PROVIDER: &str = "llama-local";
 const RUN_TIMEOUT: Duration = Duration::from_secs(20);
 const STREAM_RUN_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -51,6 +54,10 @@ pub fn routes() -> Router<Store> {
         .route(
             "/api/chat/sessions/{id}/fork",
             post(fork_session).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/chat/sessions/{id}/title/suggest",
+            post(suggest_title).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/api/chat/sessions/{id}/export", get(export_session))
 }
@@ -164,6 +171,79 @@ async fn update_session(
         })
         .await?,
     ))
+}
+
+/// Asks the thread's own model for a title and gives it to the thread. One
+/// model call, only when somebody asks for it; no store lock is held during
+/// the call. A thread that gets none keeps the title it has.
+async fn suggest_title(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    operator(&access, &identity)?;
+    let (asked_with, request) = db(store.clone(), {
+        let id = id.clone();
+        move |store| {
+            let detail = store.chat_session_detail(&id)?;
+            let session = detail.session;
+            let provider_id = session.provider_id.as_deref().unwrap_or(DEFAULT_PROVIDER);
+            let provider = store.model_provider(provider_id)?;
+            if provider.kind == ProviderKind::Acp {
+                return Err(Error::Conflict(
+                    "a harness thread has no model to ask for a title; rename it".into(),
+                ));
+            }
+            if !provider.enabled {
+                return Err(Error::Conflict("Model provider is disabled.".into()));
+            }
+            // What the server wrote in place of an answer says nothing of the subject.
+            let said: Vec<ChatMessage> = detail
+                .messages
+                .into_iter()
+                .filter(|message| message.role == "user" || message.content != NO_COMPLETION)
+                .collect();
+            let prompt = title_prompt(&said).ok_or_else(|| {
+                Error::Conflict("the thread has no message to take a title from".into())
+            })?;
+            let request = DispatchRequest {
+                model_id: session
+                    .model_id
+                    .clone()
+                    .unwrap_or_else(|| provider.model_id.clone()),
+                provider,
+                prompt,
+                skill_markdown: None,
+                images: Vec::new(),
+                system_prompt: Some(TITLE_INSTRUCTIONS.into()),
+            };
+            Ok((session.title, request))
+        }
+    })
+    .await?;
+    let title = match workflow_model::dispatch(&request).await {
+        Ok(reply) => title_from_reply(&reply),
+        Err(_) => None,
+    };
+    let Some(title) = title else {
+        return Ok((
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "error": "no_title",
+                "message": "The model gave no title for this thread; its name was kept.",
+            })),
+        )
+            .into_response());
+    };
+    if !access.active() {
+        return Err(Error::Forbidden.into());
+    }
+    let session = db(store, move |store| {
+        store.accept_suggested_title(&id, &asked_with, &title)
+    })
+    .await?;
+    Ok(Json(session).into_response())
 }
 
 async fn delete_session(
@@ -504,7 +584,7 @@ async fn prepare_model_turn(
     let provider_id = session
         .provider_id
         .clone()
-        .unwrap_or_else(|| "llama-local".into());
+        .unwrap_or_else(|| DEFAULT_PROVIDER.into());
     let history = db(store.clone(), {
         let id = session.id.clone();
         move |store| store.list_chat_messages(&id)

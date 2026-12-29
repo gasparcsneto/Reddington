@@ -349,6 +349,20 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of a suggested thread name (Phase 183)
+- It is asked for, one thread at a time. No thread is named by a model on
+  its own, and there is no purpose line under a thread's name.
+- The name is what the model makes of the first exchange. A thread that
+  moved on to another subject gets the name of its beginning.
+- The two messages go to the provider the thread has now. A thread that
+  began with a local model and was switched to a cloud one sends them to
+  the cloud one, as its next message would.
+- A harness thread cannot ask: it is renamed by hand.
+- The call is not counted anywhere: chat calls outside a workflow have no
+  ceiling and no line in the cost pages.
+- Tested against a scripted local model, not against a real one: how good
+  the names are was not looked at.
+
 ### Limits of answering a webhook with a file (Phase 182)
 - No file is chosen while the run goes on. `file_id` is the id of a file
   that was in the vault when the workflow was saved. A workflow cannot

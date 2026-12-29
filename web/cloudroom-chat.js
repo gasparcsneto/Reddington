@@ -113,6 +113,19 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     await refresh()
   }
 
+  // One call to the thread's own model, only when asked for.
+  async function suggestTitle(session, button) {
+    button.disabled = true
+    button.textContent = 'Naming…'
+    try {
+      await request(`/api/chat/sessions/${session.id}/title/suggest`, {}, 'POST')
+      await refresh()
+    } finally {
+      button.disabled = false
+      button.textContent = 'Suggest name'
+    }
+  }
+
   async function togglePin(session) {
     await request(`/api/chat/sessions/${session.id}`, { pinned: !session.pinned }, 'PATCH')
     await refresh()
@@ -384,7 +397,16 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         .then(refresh)
         .catch(error => message(error.message, true))
     }
-    actions.append(rename, pin, persona, remove)
+    actions.append(rename)
+    if (!isHarness(session)) {
+      const suggest = document.createElement('button')
+      suggest.type = 'button'
+      suggest.textContent = 'Suggest name'
+      suggest.title = "Ask this thread's model for a name (one model call)"
+      suggest.onclick = () => suggestTitle(session, suggest).catch(error => message(error.message, true))
+      actions.append(suggest)
+    }
+    actions.append(pin, persona, remove)
     if (isHarness(session) && !session.parent_session_id) {
       const child = document.createElement('button')
       child.type = 'button'
