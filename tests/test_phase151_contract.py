@@ -34,8 +34,9 @@ class Phase151ContractTests(unittest.TestCase):
         api = read("src/published_apps_api.rs")
         self.assertEqual(api.count("fn completion_stream("), 1)
         self.assertEqual(api.count("token_streams::subscribe_run(run_id)"), 1)
-        # Since Phase 169 a third form: the workflow's own endpoint.
-        self.assertEqual(len(re.findall(r"completion_stream\(\s*store,\s*Wire \{", api)), 3)
+        # Phase 202 adds multipart runs to the same stream loop as JSON runs.
+        callers = re.findall(r"completion_stream\(\s*store,\s*Wire \{[^}]*form:\s*Form::(\w+)", api)
+        self.assertCountEqual(callers, ["Run", "Run", "Chat", "Response"])
         wire = api[api.index("impl Wire {"):api.index("fn completion_stream(")]
         # Only chat chunks end with the marker; a response ends with its last event.
         self.assertIn('matches!(self.form, Form::Chat).then(|| Frame {', wire)
