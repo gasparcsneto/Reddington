@@ -175,6 +175,7 @@ Each phase landed as one pull request with its own smoke test in
 - A run asked for past the limit is kept as a failed run (`run_limit_month_runs`) none of whose steps was started, however it was asked for: by hand, webhook, schedule, app, routine or replay. Going on from a checkpoint is refused with 409 instead.
 - Every run is counted, limit or not (`month_runs`, `month_runs_refused` and `runs_blocked` in `GET /api/analytics/costs`). Sub-workflow runs are part of the run that called them. A run that is deleted stays counted.
 - New SQLite table `workspace_month_runs` and one new column; `user_version` stays 72. No workflow schema change.
+- Fixed: `reddington doctor` and the self-check in System Health could call a whole database damaged (`vtable constructor failed: knowledge_chunks_fts`) when another process made or dropped a table at the same moment. The file is now looked at as it is at one moment.
 
 ### A thread asks its model for a name (Phase 183)
 
