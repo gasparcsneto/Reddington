@@ -3351,3 +3351,7 @@ The existing bounded deterministic filters `replace`, `split` and `join` now acc
 ### Phase 184-R — Signed integer division overflow
 
 The deterministic `divided_by` expression now refuses the signed 64-bit minimum divided by -1, for literal and referenced integer operands. Previously the checked remainder failed and the fallback returned a floating-point value instead of leaving the token unresolved. Representable exact integer quotients and ordinary fractional division are unchanged. Unit and real-server smoke cover preview, graph runs and workflow-linked chat. This is a narrow signed-integer correction, not arbitrary-precision arithmetic. No schema, dependency or new route.
+
+### Phase 185-R — Scalar fallback and integer-sized expression arguments
+
+`default: input.fallback` supports existing scalar types (including explicit null and bounded strings). `truncate`, `slice` and `round` accept exact integer input references in their existing argument positions. The renderer resolves input paths once, rejects sensitive path names and credential shapes, and applies each function's existing bounds and type checks. Missing references leave the whole token unresolved even when a default would not be selected; strings that contain tokens are never evaluated a second time. Quoted paths remain literals. No arrays or objects as fallback references, numeric string/float coercion for integer arguments, general operand expressions, schema, dependency or route. The same renderer is used by preview, graph and linked workflow chat.
