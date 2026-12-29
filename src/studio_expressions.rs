@@ -843,6 +843,27 @@ mod tests {
     }
 
     #[test]
+    fn changed_preview_template_does_not_reuse_previous_tokens() {
+        use serde_json::json;
+        let db = SqliteStore::open(":memory:").unwrap();
+        for (template, rendered, token) in [
+            ("Old {{input.first}}", "Old Alice", "input.first"),
+            ("New {{input.next}}", "New Bob", "input.next"),
+        ] {
+            let result = db
+                .preview_expression(&PreviewRequest {
+                    template: template.into(),
+                    context: json!({"input": {"first": "Alice", "next": "Bob"}}),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(result.rendered, rendered);
+            assert_eq!(result.resolved_tokens, vec![token.to_owned()]);
+            assert!(result.unresolved_tokens.is_empty());
+        }
+    }
+
+    #[test]
     fn whole_node_and_leaf_previews_mask_secret_material() {
         let secret = format!("sk-{}", "aB3d".repeat(8));
         let payload = Payload::from_iter([
