@@ -55,7 +55,9 @@ class Phase183ContractTests(unittest.TestCase):
         self.assertNotIn("Suggest name", read("web/index.html"))
 
     def test_it_is_documented_and_run_in_ci(self):
-        self.assertIn("python3 tests/studio_phase183_thread_title_smoke.py", read(".github/workflows/phase-0.yml"))
+        steps = [line.strip() for line in read(".github/workflows/phase-0.yml").splitlines()]
+        self.assertIn("python3 tests/studio_phase183_thread_title_smoke.py", steps)
+        self.assertIn("python3 tests/studio_phase183_thread_title_smoke.py --browser", steps)
         self.assertIn("### A thread asks its model for a name (Phase 183)", read("CHANGELOG.md"))
         limits = read("docs/RELEASE_READINESS.md")
         self.assertIn("### Limits of a suggested thread name (Phase 183)", limits)

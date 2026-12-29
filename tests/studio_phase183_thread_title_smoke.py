@@ -3,7 +3,9 @@ only when asked for, with the first message and its answer and nothing else;
 what cannot be a name leaves the old one, and so does a rename made while the
 model was answering."""
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -62,8 +64,8 @@ def model():
 
 def provider(base, provider_id, base_url, **more):
     return call(base, "/api/model-providers", method="POST", status=201, payload={
-        "expected_revision": None, "id": provider_id, "name": provider_id, "kind": "openai_compatible",
-        "tier": "standard", "locality": "local", "base_url": base_url, "model_id": "named-model",
+        "id": provider_id, "name": provider_id, "kind": "openai_compatible",
+        "classification": "standard", "locality": "local", "base_url": base_url, "model_id": "named-model",
         "api_key_env": None, "enabled": True, **more})
 
 
@@ -73,7 +75,7 @@ def thread(base, **draft):
 
 
 def title(base, thread_id):
-    return call(base, f"/api/chat/sessions/{thread_id}")["session"]["title"]
+    return call(base, f"/api/chat/sessions/{thread_id}")["title"]
 
 
 def suggest(base, thread_id, status=200):
@@ -109,7 +111,7 @@ def named_by_its_model(base, scripted):
     # The conversation is what it was: no message was added, nothing else was changed.
     after = call(base, link)
     check(after["messages"] == before["messages"])
-    changed = {key for key in after["session"] if after["session"][key] != before["session"].get(key)}
+    changed = {key for key in after if after[key] != before.get(key)}
     check(changed <= {"title", "updated_at"}, changed)
     # The thread's own model id is used when it has one.
     call(base, link, method="PATCH", payload={"model_id": "thread-model"})
@@ -159,15 +161,38 @@ def refused(base, scripted, url):
     off = thread(base, provider_id="p183-off")
     call(base, f"/api/chat/sessions/{off}/messages", method="POST", payload={"content": "hello p183"})
     check("disabled" in suggest(base, off, 409)["message"])
+    # A harness has no model to ask; what it is asked is its next turn.
+    call(base, "/api/model-providers", method="POST", status=201, payload={
+        "id": "p183-harness", "name": "Harness", "kind": "acp", "classification": "standard",
+        "locality": "local", "model_id": "model", "enabled": True})
+    harness = thread(base, provider_id="p183-harness")
+    check("harness thread" in suggest(base, harness, 409)["message"])
     call(base, "/api/chat/sessions/chat-0000000000000000/title/suggest", method="POST", payload={}, status=404)
     check(not scripted.asked, scripted.asked)
 
 
+def in_the_browser(base, scripted):
+    """The button on the thread's line. Run with --browser."""
+    named, empty = thread(base), thread(base)
+    scripted.reply = "An answer p183."
+    call(base, f"/api/chat/sessions/{named}/messages", method="POST", payload={"content": "How do I prune an apple tree?"})
+    scripted.reply = "Pruning apple trees"
+    subprocess.run(
+        ["node", str(Path(__file__).resolve().parent / "e2e" / "phase183_thread_title.cjs")],
+        check=True, timeout=90, env={**os.environ, "REDDINGTON_TITLE": json.dumps(
+            {"base": base, "thread": named, "empty": empty, "title": scripted.reply})})
+
+
 def main():
+    browser = "--browser" in sys.argv
     with TemporaryDirectory() as folder, model() as (scripted, url):
         path = Path(folder) / "phase183.sqlite"
         with launch(test_binary(), path) as base:
             provider(base, "p183", url)
+            if browser:
+                in_the_browser(base, scripted)
+                print(json.dumps({"studio_phase183_thread_title_browser": "passed"}))
+                return
             one = named_by_its_model(base, scripted)
             kept_when_there_is_no_name(base, scripted, one)
             a_rename_meanwhile_wins(base, scripted, one)
