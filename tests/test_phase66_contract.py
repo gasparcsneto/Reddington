@@ -34,7 +34,7 @@ class Phase66ContractTests(unittest.TestCase):
     def test_a_refused_tool_call_is_not_reported_as_run(self):
         self.assertIn("pub refused: bool,", read("src/agent_tools.rs"))
         runtime = read("src/agent_runtime.rs")
-        self.assertIn("let refused = admit(context, &tool).is_err();", runtime)
+        self.assertIn("let refused = admit(context, &tool, &arguments).is_err();", runtime)
         self.assertIn('"invoked": !call.refused,', read("src/run_agent_steps.rs"))
 
     def test_outputs_that_are_not_the_result_of_a_call_say_so(self):

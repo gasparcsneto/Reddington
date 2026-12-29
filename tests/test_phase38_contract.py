@@ -26,7 +26,7 @@ class Phase38ContractTests(unittest.TestCase):
         runtime = (ROOT / "src" / "agent_runtime.rs").read_text()
         # Admission is decided in one place, before anything runs.
         self.assertIn("agent_tools::permits(spec, context.mode)", runtime)
-        self.assertIn("admit(context, tool)?;", runtime)
+        self.assertIn("admit(context, tool, arguments)?;", runtime)
         self.assertIn("context.max_iterations", runtime)
         trace = (ROOT / "src" / "run_agent_steps.rs").read_text()
         # A call that was turned down before it ran is not reported as run.

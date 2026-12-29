@@ -848,6 +848,25 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 190: commands an agent may not run
+
+`src/command_guard.rs`. An agent with `shell_run` or `compute_run` works in `full_access`, where nobody is asked before a command. Some commands are refused there too, before anything of the line runs:
+
+| Refused | For example |
+| --- | --- |
+| deleting everything, a system folder or a home folder | `rm -rf /`, `rm -rf /etc`, `rm -rf ~/*`, `find / -delete` |
+| changing who may use one of those | `chmod -R 777 /`, `chown -R me /usr` |
+| erasing a disk, or writing over one | `mkfs.ext4 /dev/sdb1`, `wipefs`, `dd of=/dev/sda`, `> /dev/sda` |
+| turning the machine off | `shutdown`, `reboot`, `systemctl poweroff` |
+| ending every process | `kill -9 -1` |
+| copies of itself without end | `:(){ :|:& };:` |
+
+The line is split as a shell splits it. A command is found after `;`, `&&` or a pipe, inside `$(...)`, `bash -c '...'` or a here-document given to a shell, and behind `sudo`, `env`, `timeout` and the like. Text is only text: `echo 'rm -rf /' > notes.md` and a commit message that names such a command are let through, and so is `rm -rf build`.
+
+The refusal is the tool's answer: the model reads what the command would do and that a person can run it, and goes on. In the step trace the call has `"invoked": false`. There is no setting that turns this off and no list to edit.
+
+Limits are in `docs/RELEASE_READINESS.md` ("Limits of the commands an agent may not run").
+
 ## Phase 189: an earlier message of a thread, edited
 
 Every message of the person in a chat thread but the last has **Edit**. It says how many messages come after it and asks first; then it puts the text back in the message box, and takes the message and all that came after it out of the thread. The message is sent again when the person sends it. As with **Undo**, the text stays with its thread when another one is open by the time the server answers. The last message has **Undo** and **Ask again** (Phase 186).
