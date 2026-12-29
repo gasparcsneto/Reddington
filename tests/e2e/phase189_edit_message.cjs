@@ -48,6 +48,29 @@ async function main() {
     await page.fill('#cloudroom-prompt', 'Second p189, changed')
     await page.click('#cloudroom-send')
     await shows(['First p189', 'One.', 'Second p189, changed', 'Another answer.'])
+
+    // Another thread is opened before the server's answer: the text stays with its own.
+    let arrived
+    let release
+    const answered = new Promise(resolve => { arrived = resolve })
+    const released = new Promise(resolve => { release = resolve })
+    await page.route(url => url.pathname.endsWith('/undo'), async route => {
+      const response = await route.fetch()
+      arrived()
+      await released
+      await route.fulfill({ response })
+    }, { times: 1 })
+    await page.locator('#cloudroom-messages').getByRole('button', { name: 'Edit', exact: true }).click()
+    await answered
+    const open = id => page.locator(`.cloudroom-thread[data-session="${id}"] .cloudroom-thread-title`).click()
+    await open(config.other)
+    await shows(['Other p189', 'Yes.'])
+    release()
+    await page.waitForFunction(() => document.getElementById('status').textContent.includes('kept in its thread'))
+    assert.equal(await page.inputValue('#cloudroom-prompt'), '')
+    await open(config.thread)
+    await shows([])
+    assert.equal(await page.locator('.cloudroom-kept > p').textContent(), 'First p189')
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

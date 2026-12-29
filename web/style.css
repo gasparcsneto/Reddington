@@ -673,6 +673,8 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .cloudroom-snippets li strong { white-space: nowrap; }
 .cloudroom-snippets li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .7; }
 .cloudroom-snippets li[aria-selected="true"], .cloudroom-snippets li:hover { background: var(--paper); }
+.cloudroom-kept { margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--edge); border-radius: 8px; }
+.cloudroom-kept p { margin: 4px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cloudroom-threads { border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fffdfa; min-width: 0; }
 .cloudroom-threads[hidden] { display: none; }
 .cloudroom-thread-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; }

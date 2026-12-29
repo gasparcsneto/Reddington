@@ -170,6 +170,37 @@ def in_the_browser(base, scripted):
     check(len(scripted.asked) == 2 and "Two." not in json.dumps(scripted.asked), scripted.asked)
 
 
+def while_answers_are_late(base, scripted, path):
+    """Run with --browser: answers held back or lost, and the person elsewhere meanwhile."""
+    for name in ("p186-elsewhere", "p186-empty"):
+        call(base, "/api/workspaces", method="POST", status=201, payload={"id": name, "name": name})
+    def started(content, **draft):
+        one = thread(base, **draft)
+        say(base, scripted, one, content, "Yes.")
+        return one
+    publish(base, chain("p186-again", [{"id": "later", "kind": "wait", "wait_ms": 1}]))
+    config = {
+        "base": base, "workspace": "p186-elsewhere", "empty": "p186-empty",
+        "elsewhere": started("Elsewhere p186", workspace_id="p186-elsewhere"), "other": started("Other p186"),
+        "threads": {name: started(content) for name, content in (
+            ("undo", "Undo p186"), ("typed", "Typed p186"), ("again", "Again p186"), ("moved", "Moved p186"),
+            ("lostUndo", "Lost undo p186"), ("lostSend", "Lost send p186"), ("cut", "Cut p186"))}}
+    config["threads"]["flow"] = started("Flow p186", mode="workflow", workflow_id="p186-again")
+
+    def runs():
+        with sqlite3.connect(path, timeout=20) as db:
+            return db.execute("SELECT count(*) FROM runs WHERE workflow_id='p186-again'").fetchone()[0]
+    check(runs() == 1, runs())
+    scripted.reply = "Again."
+    scripted.asked.clear()
+    subprocess.run(["node", str(Path(__file__).resolve().parent / "e2e" / "phase186_undo_delayed.cjs")], check=True, timeout=90,
+                   env={**os.environ, "REDDINGTON_UNDO_DELAYED": json.dumps(config)})
+    # Said yes to once, with its answer lost: one more run, not two.
+    check(runs() == 2, runs())
+    # And the model was asked for the one message that was sent again.
+    check(len(scripted.asked) == 1 and "Lost send p186" in json.dumps(scripted.asked), scripted.asked)
+
+
 def main():
     with TemporaryDirectory() as folder, model() as (scripted, url):
         path = Path(folder) / "phase186.sqlite"
@@ -177,6 +208,7 @@ def main():
             provider(base, "p183", url)
             if "--browser" in sys.argv:
                 in_the_browser(base, scripted)
+                while_answers_are_late(base, scripted, path)
                 print(json.dumps({"studio_phase186_undo_last_browser": "passed"}))
                 return
             the_last_exchange_goes(base, scripted)
