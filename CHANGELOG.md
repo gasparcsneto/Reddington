@@ -169,6 +169,14 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A cron line may begin with a seconds field (Phase 181)
+
+- A cron line of six fields begins with the seconds: `30 0 9 * * *` is 09:00:30 every day, `*/10 * * * * *` every ten seconds, `5,50 30 9 * * MON-FRI` twice within 09:30 on weekdays. The field takes what the others take (a number from 0 to 59, a list, a range, a stepped range, `*`, `*/N`). A line of five fields is read as before and fires as the minute begins; so does one of six whose seconds are `0`.
+- A time zone before the line and a `jitter:` after it work as with five fields. On a trigger and on a routine.
+- The n8n converter keeps a seconds field that is not `0` (it used to leave such a schedule as a manual trigger); one that is `0` is dropped, as before.
+- The message for a line that is none of the schedule forms now names both: "a cron expression of 5 fields (or 6, with the seconds first)".
+- The scheduler looks once a second, so a time is run up to about a second late, as an `interval:` always was. No workflow schema or SQLite change.
+
 ### A workflow's own count of runs that keep their data (Phase 180)
 
 - `run_keep.success_count` and `run_keep.failure_count`, beside the minutes of Phase 108: the newest runs of the workflow that ended that way, that many (1 to 100,000), keep their input and outputs. An older one loses them at the janitor's next pass; it stays listed and can no longer be replayed.

@@ -306,6 +306,9 @@ pub enum ScheduleSpec {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CronSpec {
+    /// The seconds of a minute it fires at: second 0 for a line of five
+    /// fields, the first field of a line of six.
+    second: CronField,
     minute: CronField,
     hour: CronField,
     day: CronField,
@@ -382,12 +385,14 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
         other => other,
     };
     let fields: Vec<&str> = expression.split_whitespace().collect();
-    if fields.len() != 5 {
-        return Err(Error::Invalid(
-            "schedule must be `@every 15m`, `interval:60`, `@daily` or a 5-field cron expression, with `TZ=zone` before a cron line for a time zone".into(),
-        ));
-    }
+    // Six fields begin with the seconds; five fire as the minute begins.
+    let (second, fields) = match fields.as_slice() {
+        [second, rest @ ..] if rest.len() == 5 => (parse_cron_field(second, 0, 59)?, rest),
+        five if five.len() == 5 => (CronField::Value(0), five),
+        _ => return Err(Error::Invalid(CRON_FORM.into())),
+    };
     Ok(ScheduleSpec::Cron(CronSpec {
+        second,
         minute: parse_cron_field(fields[0], 0, 59)?,
         hour: parse_cron_field(fields[1], 0, 23)?,
         day: parse_cron_field(fields[2], 1, 31)?,
@@ -457,6 +462,9 @@ pub fn jitter_offset_ms(key: &str, slot_ms: i64, jitter_ms: i64) -> i64 {
     let seconds = (jitter_ms / 1_000).max(0) as u64;
     (drawn % (seconds + 1)) as i64 * 1_000
 }
+
+/// What a line that is none of the schedule forms is told.
+pub const CRON_FORM: &str = "schedule must be `@every 15m`, `interval:60`, `@daily` or a cron expression of 5 fields (or 6, with the seconds first), with `TZ=zone` before a cron line for a time zone";
 
 /// `TZ=America/Sao_Paulo 0 9 * * *` (also `CRON_TZ=`): the zone and the rest.
 /// What `next_fire_ms` says of a one-shot time that is not ahead any more.
@@ -735,6 +743,11 @@ impl CronSpec {
             && self.on_date(local.div_euclid(DAY_S))
     }
 
+    /// The first second the line names in a minute, from `from` on.
+    fn second_from(&self, from: i64) -> Option<i64> {
+        (from.max(0)..60).find(|second| self.second.matches(*second as u32))
+    }
+
     /// A line whose hour or minute starts with `*` follows the hours that
     /// pass; any other names times of day.
     fn wild(&self) -> bool {
@@ -867,6 +880,33 @@ pub fn upcoming_fire_ms(expression: &str, after_ms: i64) -> Result<Option<i64>> 
 }
 
 fn next_cron_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
+    // A line without a seconds field, or with 0 there, fires as a minute begins.
+    if spec.second == CronField::Value(0) {
+        return next_cron_minute_ms(spec, after_ms);
+    }
+    // The first whole second after.
+    let start = after_ms
+        .clamp(-MAX_INSTANT_MS, MAX_INSTANT_MS)
+        .saturating_add(1_000)
+        .div_euclid(1_000);
+    // A minute that began less than sixty seconds before may still hold a
+    // second that is ahead; the one before it cannot.
+    let mut cursor = (start - 60) * 1_000;
+    for _ in 0..4 {
+        let minute = next_cron_minute_ms(spec, cursor)?;
+        if let Some(second) = spec.second_from(start - minute.div_euclid(1_000)) {
+            return Ok(minute.saturating_add(second * 1_000));
+        }
+        cursor = minute;
+    }
+    Err(Error::Invalid(
+        "cron expression has no upcoming fire time".into(),
+    ))
+}
+
+/// The beginning of the first minute after `after_ms` that the line's minute,
+/// hour, day, month and weekday take.
+fn next_cron_minute_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
     /// Further than any zone is from UTC, with room for a change of offset.
     const REACH: i64 = 18 * 3_600;
     // The first whole minute after, in seconds.
@@ -1750,5 +1790,214 @@ mod tests {
         assert!(next_fire_ms("TZ=America/New_York 0 9 * * *", i64::MIN).is_ok());
         assert!(next_fire_ms("TZ=America/New_York 0 9 * * *", i64::MAX).is_ok());
         assert!(next_fire_ms("0 9 * * *", i64::MAX).is_ok());
+    }
+
+    #[test]
+    fn a_line_of_six_fields_begins_with_the_seconds() {
+        let at = utc_ms(2027, 6, 1, 8, 59);
+        // 09:00:30, every day.
+        assert_eq!(
+            fires("30 0 9 * * *", at, 2),
+            [
+                utc_ms(2027, 6, 1, 9, 0) + 30_000,
+                utc_ms(2027, 6, 2, 9, 0) + 30_000
+            ]
+        );
+        // Every ten seconds, counted from the minute's first.
+        assert_eq!(
+            fires("*/10 * * * * *", at + 5_000, 4),
+            [at + 10_000, at + 20_000, at + 30_000, at + 40_000]
+        );
+        // Lists, ranges and stepped ranges, as in any other field.
+        assert_eq!(
+            fires("5,50 * * * * *", at, 3),
+            [at + 5_000, at + 50_000, at + 65_000]
+        );
+        assert_eq!(
+            fires("10-12 * * * * *", at + 11_000, 3),
+            [at + 12_000, at + 70_000, at + 71_000]
+        );
+        let half = utc_ms(2027, 6, 1, 9, 30);
+        assert_eq!(
+            fires("0-59/25 30 9 * * *", at, 4),
+            [
+                half,
+                half + 25_000,
+                half + 50_000,
+                utc_ms(2027, 6, 2, 9, 30)
+            ]
+        );
+        // Asked at one of its times it says the one after; a millisecond
+        // before, that time.
+        let time = at + 5_000;
+        assert_eq!(next_fire_ms("5 * * * * *", time).unwrap(), time + 60_000);
+        assert_eq!(next_fire_ms("5 * * * * *", time - 1).unwrap(), time);
+        assert_eq!(
+            next_fire_ms("5 * * * * *", time + 1).unwrap(),
+            time + 60_000
+        );
+        // The last second of a minute and the first of the next.
+        assert_eq!(fires("59 * * * * *", at, 2), [at + 59_000, at + 119_000]);
+        assert_eq!(
+            fires("0,59 * * * * *", at + 58_999, 3),
+            [at + 59_000, at + 60_000, at + 119_000]
+        );
+        // With a zone before it and a name in it. 1 June 2027 is a Tuesday;
+        // São Paulo is three hours behind UTC all year.
+        assert_eq!(
+            fires(
+                "TZ=America/Sao_Paulo 15 30 9 * * MON",
+                utc_ms(2027, 6, 1, 0, 0),
+                2
+            ),
+            [
+                utc_ms(2027, 6, 7, 12, 30) + 15_000,
+                utc_ms(2027, 6, 14, 12, 30) + 15_000
+            ]
+        );
+        // Five fields fire as the minute begins, as they always did.
+        assert_eq!(
+            parse_schedule("0 0 9 * * *").unwrap(),
+            parse_schedule("0 9 * * *").unwrap()
+        );
+        assert_eq!(fires("0 9 * * *", at, 1), [utc_ms(2027, 6, 1, 9, 0)]);
+    }
+
+    #[test]
+    fn a_seconds_field_is_from_0_to_59_and_a_line_has_five_or_six_fields() {
+        for line in [
+            "60 * * * * *",
+            "-1 * * * * *",
+            "x * * * * *",
+            "*/0 * * * * *",
+            "5/10 * * * * *",
+            "30-10 * * * * *",
+            "MON * * * * *",
+        ] {
+            assert!(parse_schedule(line).is_err(), "{line}");
+        }
+        for line in ["* * * *", "* * * * * * *", "0 0 0 9 * * *", "9"] {
+            assert!(
+                matches!(parse_schedule(line), Err(Error::Invalid(said)) if said == CRON_FORM),
+                "{line}"
+            );
+        }
+        // A shortcut is a whole line: it takes no seconds before it.
+        assert!(parse_schedule("30 @daily").is_err());
+        // The zone goes before and the jitter after, as with five fields.
+        assert!(parse_schedule("TZ=America/Sao_Paulo 30 0 9 * * * jitter:10s").is_ok());
+        assert!(!fires_once("30 0 9 * * *"));
+    }
+
+    #[test]
+    fn second_0_written_as_a_range_fires_as_the_line_of_five_fields() {
+        // `0-0` is second 0 as a set, which is looked for second by second;
+        // a line of five fields is looked for minute by minute.
+        for line in [
+            "*/7 * * * *",
+            "13 */2 * * *",
+            "30 2 * * *",
+            "0,30 1,2,3 * * *",
+            "0 9 13 * 5",
+        ] {
+            let five = format!("TZ=America/New_York {line}");
+            let six = format!("TZ=America/New_York 0-0 {line}");
+            // Across both changes of the clock in 2027, every 15 seconds and
+            // off the whole second.
+            for from in [utc_ms(2027, 3, 14, 3, 0), utc_ms(2027, 11, 7, 3, 0)] {
+                for step in 0..8 * 240 {
+                    let after = from + step * 15_000 + step % 7 * 137;
+                    assert_eq!(
+                        next_fire_ms(&six, after).unwrap(),
+                        next_fire_ms(&five, after).unwrap(),
+                        "{line} at {after}"
+                    );
+                }
+            }
+        }
+        for after in [i64::MIN, -1, 0, i64::MAX] {
+            assert_eq!(
+                next_fire_ms("0-0 0 9 * * *", after).unwrap(),
+                next_fire_ms("0 9 * * *", after).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn seconds_follow_the_clock_through_its_changes() {
+        // Second by second across both changes, against the plain reading of
+        // each instant on the zone's clock.
+        let zone = crate::schedule_zone::zone("America/New_York").unwrap();
+        for (line, from) in [
+            ("*/17 */7 * * * *", utc_ms(2027, 3, 14, 6, 20)),
+            ("20,45 */7 * * * *", utc_ms(2027, 11, 7, 5, 20)),
+        ] {
+            let schedule = format!("TZ=America/New_York {line}");
+            let ScheduleSpec::Cron(spec) = parse_schedule(&schedule).unwrap() else {
+                panic!("{schedule}");
+            };
+            let fires_at = |at: i64| {
+                let local = at + i64::from(zone.offset_at(at));
+                let second = local.rem_euclid(60);
+                spec.second.matches(second as u32) && spec.at_local(local - second)
+            };
+            for second in 0..80 * 60 {
+                let after = from + second * 1_000 + second % 5 * 199;
+                let next = next_fire_ms(&schedule, after).unwrap();
+                assert!(next > after, "{schedule} at {after}");
+                let expected = (1..)
+                    .map(|step| after.div_euclid(1_000) + step)
+                    .find(|at| fires_at(*at))
+                    .unwrap();
+                assert_eq!(next, expected * 1_000, "{schedule} at {after}");
+            }
+        }
+        // 02:30:20 does not exist on 14 March: it runs once, at the change
+        // and at its second.
+        assert_eq!(
+            fires(
+                "TZ=America/New_York 20 30 2 * * *",
+                utc_ms(2027, 3, 13, 12, 0),
+                2
+            ),
+            [
+                utc_ms(2027, 3, 14, 7, 0) + 20_000,
+                utc_ms(2027, 3, 15, 6, 30) + 20_000
+            ]
+        );
+        // 01:30:20 comes twice on 7 November: it runs the first time.
+        assert_eq!(
+            fires(
+                "TZ=America/New_York 20 30 1 * * *",
+                utc_ms(2027, 11, 6, 12, 0),
+                2
+            ),
+            [
+                utc_ms(2027, 11, 7, 5, 30) + 20_000,
+                utc_ms(2027, 11, 8, 6, 30) + 20_000
+            ]
+        );
+        // The far past and the far future neither loop nor overflow.
+        assert!(next_fire_ms("TZ=America/New_York */5 0 9 * * *", i64::MIN).is_ok());
+        assert!(next_fire_ms("TZ=America/New_York */5 0 9 * * *", i64::MAX).is_ok());
+        assert!(next_fire_ms("*/5 * * * * *", i64::MAX).is_ok());
+    }
+
+    #[test]
+    fn a_jitter_on_a_line_with_seconds_moves_each_of_its_times() {
+        let line = "*/20 * * * * * jitter:5s";
+        let start = utc_ms(2027, 6, 1, 0, 0) + 3_000;
+        let first = utc_ms(2027, 6, 1, 0, 0) - 60_000;
+        let mut expected: Vec<i64> = (0..200)
+            .map(|index| first + index * 20_000)
+            .map(|slot| slot + jitter_offset_ms("spread", slot, 5_000))
+            .filter(|due| *due > start)
+            .collect();
+        expected.sort_unstable();
+        let walked = dues("spread", line, start, 100);
+        assert_eq!(walked, expected[..100]);
+        // Twenty seconds apart and at most five later: none meets another.
+        assert!(walked.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(walked.iter().any(|due| due % 20_000 != 0));
     }
 }

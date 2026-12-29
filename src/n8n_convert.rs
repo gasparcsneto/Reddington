@@ -447,7 +447,7 @@ fn webhook(id: &str, parameters: &Value, notes: &mut Notes) -> Value {
     json!({ "id": id, "kind": "trigger", "trigger": { "trigger_type": "manual" } })
 }
 
-/// The first rule of an n8n Schedule Trigger as `@every …` or a 5-field cron line.
+/// The first rule of an n8n Schedule Trigger as `@every …` or a cron line.
 fn schedule_expression(parameters: &Value) -> Option<String> {
     let rule = list(parameters, "/rule/interval").first()?;
     let number = |key: &str, default: i64| rule.get(key).and_then(whole_number).unwrap_or(default);
@@ -484,6 +484,8 @@ fn schedule_expression(parameters: &Value) -> Option<String> {
                 [_, _, _, _, _] => fields.join(" "),
                 // A leading seconds field of zero adds nothing.
                 ["0", rest @ ..] if rest.len() == 5 => rest.join(" "),
+                // Any other seconds field is kept: six fields are read here too.
+                [_, _, _, _, _, _] => fields.join(" "),
                 _ => return None,
             }
         }
@@ -3034,8 +3036,18 @@ mod tests {
             every(json!({"field": "cronExpression", "expression": "15 6 * * 1-5"})),
             scheduled("15 6 * * 1-5")
         );
+        // A seconds field that is not 0 is kept, since six fields are read.
+        assert_eq!(
+            every(json!({"field": "cronExpression", "expression": "*/5 * * * * *"})),
+            scheduled("*/5 * * * * *")
+        );
+        assert_eq!(
+            every(json!({"field": "cronExpression", "expression": "30 0 9 * * MON-FRI"})),
+            scheduled("30 0 9 * * MON-FRI")
+        );
         for unread in [
-            json!({"field": "cronExpression", "expression": "*/5 * * * * *"}),
+            json!({"field": "cronExpression", "expression": "60 * * * * *"}),
+            json!({"field": "cronExpression", "expression": "0 * * * * * *"}),
             json!({"field": "weeks", "weeksInterval": 2}),
             json!({"field": "minutes", "minutesInterval": 0}),
         ] {
