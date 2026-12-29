@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the native context window (Phase 200)
+
+- The native windows use UTF-8 bytes, not model tokens. Direct Chat targets 8,000 bytes before attachments and retains an oversized current message in full at the expense of earlier history. Agent follow-ups budget the tool section separately from the original task. System instructions, attachments and provider limits still apply.
+- Context selection keeps recent complete records and omits older material without generating a summary. An oversized tool receipt carries a bounded result preview in the model request. Workflow traces and loop protection still receive the full existing receipt history. Compact effect receipts include a stable position within the attempt and distinguish acknowledged success from an uncertain outcome. When a receipt is reduced, a later write or execution settles the step as stopped before dispatch. Reconciliation belongs to the operator. A manually started run is a separate attempt without cross-run idempotency.
+- No ACP turn, external model service or token savings measurement was used for validation. The smoke checks what reached a local model stand-in.
+
 ### Limits of workflow favorites (Phase 199)
 
 - Favorites are a browser preference. They are scoped to the signed-in operator (or local browser profile) and workspace, capped at 200 per scope, and are lost if this browser's site data is cleared. They do not sync across browsers or gate workflow access.

@@ -1,4 +1,5 @@
 //! Persistent Cloudroom chat sessions, messages, forks, and transcript export.
+use crate::context_window::ContextWindow;
 use crate::model::{Error, Payload, Result, RunView, valid_id, valid_text};
 use crate::model_providers::contains_secret_material;
 use crate::ports::WorkflowStore;
@@ -11,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TITLE: usize = 120;
 pub const MAX_CONTENT: usize = 16_384;
+const NATIVE_CHAT_CONTEXT_BYTES: usize = 8_000;
 
 /// An answer as the store takes it: line ends normalised, other control
 /// characters dropped, credential-shaped words replaced, cut to fit.
@@ -782,6 +784,35 @@ impl SqliteStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Read only the previous records that can contribute to native chat context.
+    /// The stored current message fences the query and is always sent in full.
+    pub fn native_chat_prompt(&self, current: &ChatMessage) -> Result<String> {
+        let mut stmt = self.connection.prepare(
+            "SELECT role, content FROM chat_messages
+             WHERE session_id=?1 AND created_at<=?2
+               AND rowid < (SELECT rowid FROM chat_messages WHERE id=?3 AND session_id=?1)
+             ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let mut rows = stmt.query(params![current.session_id, current.created_at, current.id])?;
+        const USER: &str = "user: ";
+        const OMITTED: &str = "[Earlier messages omitted from model context]\n";
+        let history_bytes = NATIVE_CHAT_CONTEXT_BYTES
+            .saturating_sub(USER.len() + current.content.len())
+            .max(OMITTED.len());
+        let mut history = ContextWindow::new(history_bytes);
+        while let Some(row) = rows.next()? {
+            let role: String = row.get(0)?;
+            let content: String = row.get(1)?;
+            if !history.push(format!("{role}: {content}\n")) {
+                break;
+            }
+        }
+        let (mut prompt, _) = history.finish(OMITTED);
+        prompt.push_str(USER);
+        prompt.push_str(&current.content);
+        Ok(prompt)
+    }
+
     pub fn insert_chat_message(
         &mut self,
         session_id: &str,
@@ -1304,6 +1335,39 @@ mod tests {
             attachments: json!([]),
             created_at: 0,
         }
+    }
+
+    #[test]
+    fn native_history_ties_follow_insertion_order_and_stop_at_the_current_message() {
+        let mut db = SqliteStore::open(":memory:").unwrap();
+        let session = db
+            .create_chat_session(ChatSessionDraft {
+                mode: Some("direct_model".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        for (id, content) in [
+            ("m-z-previous", "previous"),
+            ("m-m-current", "current"),
+            ("m-a-later", "later"),
+        ] {
+            db.connection
+                .execute(
+                    "INSERT INTO chat_messages
+                     (session_id, id, role, content, created_at, trace_nodes_json, attachments_json)
+                     VALUES (?1, ?2, 'user', ?3, 1, '[]', '[]')",
+                    params![session.id, id, content],
+                )
+                .unwrap();
+        }
+        let mut current = said("user", "current");
+        current.id = "m-m-current".into();
+        current.session_id = session.id;
+        current.created_at = 1;
+        assert_eq!(
+            db.native_chat_prompt(&current).unwrap(),
+            "user: previous\nuser: current"
+        );
     }
 
     #[test]

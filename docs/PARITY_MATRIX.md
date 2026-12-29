@@ -31,8 +31,8 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 20 | 60 | 9 | 3 | 0 |
 | Cloudroom | 59 | 5 | 34 | 16 | 4 | 0 |
-| Hermes Agent | 90 | 20 | 42 | 25 | 2 | 1 |
-| Total | 241 | 45 | 136 | 50 | 9 | 1 |
+| Hermes Agent | 90 | 20 | 43 | 24 | 2 | 1 |
+| Total | 241 | 45 | 137 | 49 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -278,7 +278,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Standing goals and `/loop` | Partial | `src/profile_goals.rs`, `src/workspace_routines.rs` | Goal records moved by hand, scheduled routines; no judge loop |
 | Kanban with a dispatcher that starts agents | Partial | `src/profile_kanban.rs` | Manual board; no dispatcher |
 | Mixture of Agents | Partial | `src/workflow_crew.rs` | `parallel_merge` and `debate` crews; Phase 149 scopes the crew task prompt to its executing run and records the actual task; not a provider |
-| Context compression, context engines, prompt caching | Missing | — | Searched `compress`, `compact`, `cache_control` |
+| Context compression, context engines, prompt caching | Partial | `src/context_window.rs`, `src/studio_chat.rs`, `src/agent_tools.rs`, `tests/studio_phase200_native_context_smoke.py` | Byte-bounded recent history in native Chat and Agent follow-ups. No automatic summarizer, configurable context engine or provider prompt caching |
 | Interruption and turn controls (steer, queue, `/stop`, `/btw`, `/retry`, `/undo`) | Partial | `src/token_streams.rs`, `src/side_chat.rs`, `src/studio_chat.rs`, `tests/studio_phase186_undo_last_smoke.py` | Stop, Side Chat, fork; prompts queued on harness threads only; Phase 186: the last message taken back or asked again, not on harness threads. No steer, no queue for a model thread, and buttons, not commands |
 | Retries, fallback chain, outage recovery | Partial | `src/workflow_resilience.rs`, `src/workflow_router.rs` | Node retry up to 3 (up to 5 attempts with `retry`); Phase 172: a retry waits what a provider asked for on a 429 or 503 (`Retry-After`, `retry-after-ms`), and a step asked to wait more than five minutes fails at once instead of calling early; fallback only inside a `router` node and an agent's fallback provider; no retry inside an agent's tool loop, no jittered backoff, no credential rotation, no recovery of a chat turn after an outage |
 | Tool-loop guardrails and verify-on-stop | Partial | `src/agent_loop_guard.rs`, `tests/studio_phase191_tool_loop_guard_smoke.py` | Phase 191: an agent that repeats calls and gets nothing new is told, then stopped, besides the iteration cap. No verify-on-stop |
