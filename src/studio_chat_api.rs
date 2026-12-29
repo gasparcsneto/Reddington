@@ -393,7 +393,7 @@ async fn post_message(
             session.model_id.clone(),
         )
     } else if session.mode == "workflow" {
-        execute_workflow_turn(store.clone(), &session, &content, &attachments).await?
+        execute_workflow_turn(store.clone(), &session, &user.id, &content, &attachments).await?
     } else {
         execute_model_turn(store.clone(), &session, &content, &attachments).await?
     };
@@ -436,6 +436,7 @@ async fn post_message(
 async fn execute_workflow_turn(
     store: Store,
     session: &reddington::studio_chat::ChatSession,
+    user_message_id: &str,
     content: &str,
     attachments: &Value,
 ) -> ApiResult<(
@@ -453,9 +454,11 @@ async fn execute_workflow_turn(
     let admission = db(store.clone(), {
         let workflow_id = workflow_id.clone();
         let workspace_id = session.workspace_id.clone();
+        let session_id = session.id.clone();
+        let user_message_id = user_message_id.to_owned();
         move |store| {
             store.require_chat_workflow_workspace(&workflow_id, &workspace_id)?;
-            store.submit(
+            store.submit_chat_run(
                 StartRun {
                     stop_after: None,
                     workflow_id,
@@ -463,6 +466,9 @@ async fn execute_workflow_turn(
                     idempotency_key: None,
                     revision: None,
                 },
+                &session_id,
+                &user_message_id,
+                &workspace_id,
                 now_ms(),
             )
         }
@@ -757,6 +763,7 @@ async fn stream_model_turn(
 async fn stream_workflow_turn(
     store: Store,
     session: &ChatSession,
+    user_message_id: &str,
     content: &str,
     attachments: &Value,
     sender: &mpsc::Sender<SseEvent>,
@@ -768,9 +775,11 @@ async fn stream_workflow_turn(
         .ok_or_else(|| Error::Invalid("workflow mode requires a linked workflow_id".into()))?;
     let input = workflow_input_from_message(content, attachments);
     let workspace_id = session.workspace_id.clone();
+    let session_id = session.id.clone();
+    let user_message_id = user_message_id.to_owned();
     let admission = db(store.clone(), move |store| {
         store.require_chat_workflow_workspace(&workflow_id, &workspace_id)?;
-        store.submit(
+        store.submit_chat_run(
             StartRun {
                 stop_after: None,
                 workflow_id,
@@ -778,6 +787,9 @@ async fn stream_workflow_turn(
                 idempotency_key: None,
                 revision: None,
             },
+            &session_id,
+            &user_message_id,
+            &workspace_id,
             now_ms(),
         )
     })
@@ -947,6 +959,7 @@ fn start_admitted(
             stream_workflow_turn(
                 store.clone(),
                 &session,
+                &user_message_id,
                 &content,
                 &attachments,
                 &sender,

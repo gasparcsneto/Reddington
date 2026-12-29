@@ -23,7 +23,7 @@ from studio_phase175_wait_resume_smoke import call, send
 from studio_phase31_api_smoke import failing_workflow
 
 CHECKS = 0
-LAYOUT = 72
+LAYOUT = 73
 ON_THE_DATABASE = ["database_read", "database_write", "database_integrity", "starter_templates", "node_registry",
                    "helper_scripts", "model_providers", "credential_profiles", "dead_letters"]
 BEFORE_IT = ["listen_address", "members", "worker_settings", "sandbox_settings", "harness_settings",
