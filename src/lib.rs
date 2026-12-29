@@ -1,6 +1,7 @@
 pub mod access_roles;
 pub mod agent;
 pub mod agent_calculator;
+pub mod agent_loop_guard;
 pub mod agent_memory;
 pub mod agent_profiles;
 pub mod agent_todo;

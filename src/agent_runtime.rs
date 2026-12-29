@@ -7,6 +7,7 @@ use crate::{ApiResult, Store, db, now_ms};
 use axum::extract::{Path, RawQuery, State};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use reddington::agent_loop_guard;
 use reddington::agent_profiles::AgentDispatch;
 use reddington::agent_todo::TodoList;
 use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
@@ -797,6 +798,14 @@ where
             duration_ms: started.elapsed().as_millis() as i64,
             refused,
         });
+        if agent_loop_guard::spent(&calls) {
+            return (
+                Err(LoopStop::stopped(
+                    "agent repeated the same tool calls and got nothing new from them",
+                )),
+                calls,
+            );
+        }
         let remaining = context.deadline.saturating_duration_since(Instant::now());
         match tokio::time::timeout(remaining, ask(agent_tools::transcript(prompt, &calls))).await {
             Ok(Ok(next)) => reply = next,

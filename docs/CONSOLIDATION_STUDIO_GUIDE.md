@@ -848,6 +848,17 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 191: an agent that goes round in circles
+
+`src/agent_loop_guard.rs`. A tool call brings nothing new when an earlier call of the same agent step had the same tool, the same arguments and the same result. Counting back from the last call to the last one that did bring something:
+
+- **Two**: the model is told, after the results, to do something else or to give its final answer.
+- **Four**: the step ends as failed with "agent repeated the same tool calls and got nothing new from them", and the model is not asked again. Every turn costs a model call, and the iteration limit (6, up to 16) was the only end before.
+
+Two calls made in turn (list, read, list, read) are a circle too. Reading a file again after writing to it is not one: the result is another. Calls that wait are passed over: `compute_hosts`, `compute_request`, `compute_logs`, and any call that took five seconds or more.
+
+Limits are in `docs/RELEASE_READINESS.md` ("Limits of stopping an agent that goes round in circles").
+
 ## Phase 190: commands an agent may not run
 
 `src/command_guard.rs`. An agent with `shell_run` or `compute_run` works in `full_access`, where nobody is asked before a command. Some commands are refused there too, before anything of the line runs:

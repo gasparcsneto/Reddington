@@ -378,3 +378,4 @@ jobs:
           python3 tests/studio_phase189_edit_message_smoke.py
           python3 tests/studio_phase189_edit_message_smoke.py --browser
           python3 tests/studio_phase190_command_guard_smoke.py
+          python3 tests/studio_phase191_tool_loop_guard_smoke.py
