@@ -77,6 +77,7 @@ def by_hand(base):
     # Counted from the start, limit or not.
     check(limit(base)["monthly_run_limit"] == 0 and count(base) == (0, 0))
     check(run_to_end(base, "m-plain")["state"] == "succeeded" and count(base) == (1, 0))
+    check(costs(base)["runs_blocked"] is False, "no limit was set")
     check(limit(base, 2)["monthly_run_limit"] == 2 and costs(base)["runs_blocked"] is False)
     check(run_to_end(base, "m-plain")["state"] == "succeeded" and count(base) == (2, 0))
     seen = costs(base)
