@@ -3526,3 +3526,7 @@ Full workspace bundle exports refuse legacy sensitive variable rows. Package exp
 ### Phase 225-R — Individual workflow export boundary
 
 Individual workflow bundles now use the same known-value inspection as Phase 224-R. The Rust export function shared by the API and CLI resolves the saved workflow workspace and checks the chosen revision before returning a bundle. Latest clean revisions still export; an earlier revision containing an exact known sensitive value is refused with a generic error. Other workspace values are not consulted. Existing credential-shape hygiene remains. No stored data is rewritten, no secret discovery across workspaces, no remediation of raw reads or chat exports, and no coverage of unknown copies after the last known source is deleted. Rust unit and API/CLI/graph/linked-chat smoke registered. No schema, dependency, or service change.
+
+### Phase 226-R — Conversation export boundary
+
+JSON transcript exports inspect the structured detail, including message text, titles, system prompts, trace and attachment metadata. Markdown inspects the actual rendered text, so a sensitive internal system prompt omitted from Markdown does not block that format. Both refuse known literal sensitive values from the session workspace with a generic error. Other workspaces are independent. No history mutation, masking of live chat reads, unknown credential discovery, or historical purge. Rust unit and graph/linked-chat export smoke registered. No schema, dependency, or service change.

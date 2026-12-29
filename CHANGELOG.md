@@ -1112,3 +1112,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 224-R: workspace bundle and package exports refuse selected legacy sensitive variable rows and known literal copies anywhere in the exported JSON; safe packages remain exportable. No schema or dependency change.
 
 - Phase 225-R: individual workflow bundle export (API and CLI) refuses known literal sensitive workspace values, including historical revisions. Other workspaces remain scoped independently. No migration or dependency.
+
+- Phase 226-R: chat transcript JSON and Markdown exports refuse known sensitive workspace literals in the selected representation, without changing conversation history. No schema or dependency.
