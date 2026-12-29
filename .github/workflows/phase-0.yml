@@ -387,6 +387,7 @@ jobs:
           python3 tests/studio_phase213_package_review_smoke.py
           python3 tests/studio_phase214_package_provider_smoke.py
           python3 tests/studio_phase215_package_requirements_smoke.py
+          python3 tests/studio_phase216_package_resource_requirements_smoke.py
           python3 tests/studio_phase207_shell_reader_cleanup_smoke.py
           python3 tests/studio_phase183_text_field_operands_smoke.py
           python3 tests/studio_phase184_expression_division_smoke.py
