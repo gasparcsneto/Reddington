@@ -17,11 +17,23 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
+    // Keep interception enabled as one-shot routes disappear. Otherwise a
+    // follow-up chat refresh can race Chromium's interception being disabled.
+    await page.route(url => url.pathname.startsWith('/api/'), route => route.continue())
     await page.goto(config.base + '/', { waitUntil: 'networkidle' })
     await page.click('[data-studio-view="chat"]')
     const box = '#cloudroom-prompt'
     const get = async path => (await page.request.get(config.base + path)).json()
     const stored = async id => (await get(`/api/chat/sessions/${id}`)).messages.map(item => item.content)
+    const storedReply = async (id, text) => {
+      const deadline = Date.now() + 10000
+      let messages = await stored(id)
+      while (messages.length < 2 && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50))
+        messages = await stored(id)
+      }
+      assert.deepEqual(messages, [text, 'Again.'])
+    }
     const shows = texts => page.waitForFunction(expected =>
       JSON.stringify([...document.querySelectorAll('#cloudroom-messages .cloudroom-message > p')].map(item => item.textContent)) === expected,
     JSON.stringify(texts))
@@ -31,14 +43,25 @@ async function main() {
     }
     const press = name => page.locator('#cloudroom-messages').getByRole('button', { name, exact: true }).click()
     const kept = page.locator('.cloudroom-kept > p')
-    // Every status is kept: another one may take its place before it is looked at.
+    // Collect the text from each mutation, including writes displaced before delivery.
     await page.evaluate(() => {
+      const status = document.getElementById('status')
       window.said = []
-      new MutationObserver(() => window.said.push(document.getElementById('status').textContent))
-        .observe(document.getElementById('status'), { childList: true, characterData: true, subtree: true })
+      new MutationObserver(records => {
+        for (const record of records) {
+          if (record.type === 'characterData' && record.oldValue !== null) window.said.push(record.oldValue)
+          for (const node of record.addedNodes) window.said.push(node.textContent)
+        }
+        window.said.push(status.textContent)
+      }).observe(status, { childList: true, characterData: true, characterDataOldValue: true, subtree: true })
     })
     const says = async text => {
-      await page.waitForFunction(expected => window.said.some(item => item.includes(expected)), text)
+      try {
+        await page.waitForFunction(expected => window.said.some(item => item.includes(expected)), text, { timeout: 10000 })
+      } catch (error) {
+        const seen = await page.evaluate(() => window.said)
+        throw new Error(`Missing status ${JSON.stringify(text)}; saw ${JSON.stringify(seen)}; requests ${JSON.stringify(network.slice(-45))}; page errors ${JSON.stringify(errors)}`, { cause: error })
+      }
       await page.evaluate(() => { window.said = [] })
     }
     const workspace = id => page.selectOption('#workspace-switcher', id)
@@ -57,11 +80,41 @@ async function main() {
       }, { times: 1 })
       return { arrived: arrived.wait, release: release.open }
     }
+    // A workflow thread may be rejected when the open canvas belongs to a
+    // different workspace. Hold only the successful creation response.
+    const holdCreatedThread = async () => {
+      const arrived = latch()
+      const release = latch()
+      const match = url => url.pathname === '/api/chat/sessions'
+      let held = false
+      const intercept = async route => {
+        if (held || route.request().method() !== 'POST') return route.fallback()
+        const response = await route.fetch()
+        if (response.status() !== 201) return route.fulfill({ response })
+        held = true
+        arrived.open(await response.json())
+        await release.wait
+        await route.fulfill({ response })
+      }
+      await page.route(match, intercept)
+      return { arrived: arrived.wait, release: release.open, remove: () => page.unroute(match, intercept) }
+    }
     let sent = []
+    const network = []
     page.on('request', request => {
+      network.push([request.method(), new URL(request.url()).pathname])
       if (request.method() === 'POST' && /\/messages(\/stream)?$/.test(new URL(request.url()).pathname)) sent.push(request.url())
     })
+    page.on('response', response => {
+      network.push([response.status(), new URL(response.url()).pathname])
+    })
+    page.on('requestfailed', request => {
+      network.push([request.failure()?.errorText, new URL(request.url()).pathname])
+    })
     const other = ['Other p186', 'Yes.']
+    const replyTo = id => page.waitForResponse(response =>
+      response.request().method() === 'POST'
+      && new URL(response.url()).pathname === `/api/chat/sessions/${id}/messages/stream`)
     const { undo, typed, again, moved, between, lostUndo, lostSend, cut, flow } = config.threads
 
     // Undo, and another thread opened before its answer.
@@ -251,22 +304,20 @@ async function main() {
     sent = []
     await workspace(config.empty)
     await page.waitForFunction(() => !document.querySelector('.cloudroom-thread'))
-    held = await hold('/api/chat/sessions')
+    held = await holdCreatedThread()
     await page.fill(box, 'New p186')
     await page.click('#cloudroom-send')
-    await held.arrived
+    const createdHere = await held.arrived
+    assert.equal(createdHere.workspace_id, config.empty)
     await workspace(config.workspace)
     await shows(['Elsewhere p186', 'Yes.'])
+    const firstReply = replyTo(createdHere.id)
     held.release()
-    await page.waitForFunction(() => document.getElementById('cloudroom-send').textContent.trim() !== 'Stop')
-    let made = []
-    for (let tries = 0; tries < 100 && made.length < 2; tries += 1) {
-      const { sessions } = await get(`/api/chat/sessions?workspace_id=${config.empty}`)
-      made = sessions.length ? await stored(sessions[0].id) : []
-      if (made.length < 2) await page.waitForTimeout(100)
-    }
-    // Its model is the first of the server's, which nothing answers for here.
-    assert.deepEqual([made.length, made[0]], [2, 'New p186'])
+    const firstStream = await firstReply
+    assert.equal(firstStream.status(), 200)
+    await held.remove()
+    await storedReply(createdHere.id, 'New p186')
+    await page.locator('#cloudroom-send[data-streaming="false"]').waitFor()
     assert.deepEqual(await stored(config.elsewhere), ['Elsewhere p186', 'Yes.'])
     await shows(['Elsewhere p186', 'Yes.'])
     assert.equal(sent.length, 1)
@@ -274,22 +325,23 @@ async function main() {
     // The same with another new thread opened: the first does not take its place.
     await workspace(config.empty2)
     await page.waitForFunction(() => !document.querySelector('.cloudroom-thread'))
-    held = await hold('/api/chat/sessions')
+    held = await holdCreatedThread()
     await page.fill(box, 'Newer p186')
     await page.click('#cloudroom-send')
-    await held.arrived
+    const createdFirst = await held.arrived
+    assert.equal(createdFirst.workspace_id, config.empty2)
     await page.click('#cloudroom-new-thread')
     await says('Opened thread')
     const opened = await page.locator('.cloudroom-thread[aria-pressed="true"]').getAttribute('data-session')
+    assert.notEqual(opened, createdFirst.id)
+    const secondReply = replyTo(createdFirst.id)
     held.release()
-    for (let tries = 0; tries < 100; tries += 1) {
-      const { sessions } = await get(`/api/chat/sessions?workspace_id=${config.empty2}`)
-      const mine = sessions.find(item => item.id !== opened)
-      made = mine ? await stored(mine.id) : []
-      if (made.length === 2) break
-      await page.waitForTimeout(100)
-    }
-    assert.deepEqual([made.length, made[0], await stored(opened)], [2, 'Newer p186', []])
+    const secondStream = await secondReply
+    assert.equal(secondStream.status(), 200)
+    await held.remove()
+    await storedReply(createdFirst.id, 'Newer p186')
+    await page.locator('#cloudroom-send[data-streaming="false"]').waitFor()
+    assert.deepEqual(await stored(opened), [])
     await page.waitForFunction(() => document.querySelectorAll('.cloudroom-thread').length === 2)
     assert.equal(await page.locator('.cloudroom-thread[aria-pressed="true"]').getAttribute('data-session'), opened)
     await shows([])
