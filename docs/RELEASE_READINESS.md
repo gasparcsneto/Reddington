@@ -349,6 +349,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of agent tool presets (Phase 198)
+
+- Studio supplies three built-in presets. A selection saves ordinary tool IDs on the new profile or Agent node. Custom lists are editable, with no named custom preset catalog or changes to schema, permissions, or tool execution.
+- An omitted node allow-list inherits the profile list. An empty list explicitly disables tools. Chat coverage applies to workflows linked to a conversation. Runtime tests use a local model stand-in.
+
 ### Limits of RSS and Atom feed reading (Phase 197)
 
 - The existing Web Extract mode reads RSS channel/item feeds and Atom feeds with the standard Atom namespace. It returns up to 20 entries in source order. Dates are source strings. The 512 KiB fetch limit, XML tree limits, and the ordinary workflow payload budget also apply.

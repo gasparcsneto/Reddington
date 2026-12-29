@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Agent tool presets (Phase 198)
+
+- Choose a calculator, an attempt checklist, or no tools when creating an agent profile or editing an Agent node. A node can inherit its profile's tools or keep an explicit empty list. Linked workflow chat uses the same saved binding.
+
 ### RSS and Atom feed reading (Phase 197)
 
 - Web Extract reads bounded RSS or Atom feeds from a URL or inline XML and returns entries with titles, links, IDs, and dates. The agent's `web_fetch` tool accepts the same feed mode and uses the existing outbound guard.

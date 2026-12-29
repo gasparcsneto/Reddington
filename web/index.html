@@ -1033,6 +1033,12 @@
             <option value="full_access">Full access</option>
           </select>
         </label>
+        <label for="agent-create-tool-preset">Tool preset
+          <select id="agent-create-tool-preset"></select>
+        </label>
+        <label for="agent-create-tools">Allowed tools (comma separated)
+          <input id="agent-create-tools" maxlength="512" spellcheck="false">
+        </label>
         <button type="submit">Create agent</button>
       </form>
       </details>
@@ -2767,7 +2773,10 @@
         <label for="agent-node-depth">Max delegation depth
           <input id="agent-node-depth" type="number" min="1" max="8" step="1">
         </label>
-        <label for="agent-node-tools">Agent tools (comma separated; empty uses the profile's tools)
+        <label for="agent-node-tool-preset">Tool preset
+          <select id="agent-node-tool-preset"></select>
+        </label>
+        <label for="agent-node-tools">Allowed tools (comma separated)
           <input id="agent-node-tools" maxlength="512" spellcheck="false" placeholder="fs_read, fs_write, web_fetch, memory_write">
         </label>
         <small id="agent-node-tools-hint" class="field-hint"></small>

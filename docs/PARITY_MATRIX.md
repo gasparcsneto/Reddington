@@ -288,7 +288,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| Toolsets and presets | Partial | `src/agent_tools.rs` | `allowed_tools` per node or profile; no named sets |
+| Toolsets and presets | Partial | `web/agent-profiles.js`, `src/agent_runtime.rs`, `tests/studio_phase198_agent_tool_presets_smoke.py` | Built-in Calculator, Attempt checklist, and No tools presets in profile creation and Agent nodes. No registry for named custom lists |
 | Terminal, background processes, remote backends | Partial | `src/agent_tools.rs` | `shell_run`: foreground, local, 1–60 s, off by default |
 | File tools and LSP diagnostics | Partial | `src/agent_tools.rs` | list, read, write; Phase 131 rejects resolved symbolic aliases into the private session directory; Phase 132 checks ownership and multiply linked files along lexical and resolved sandbox paths (`src/sandbox.rs`); Phase 133 adds `fs_search` for one bounded text file (line numbers only); Phase 134 adds `fs_patch` for one exact literal replacement with a unique occurrence; Phase 138 bounds and scopes listing and reading; Phase 139 bounds final append size, checks credential-shaped append boundaries and refuses hard-linked/special-mode writes; no unified diff, recursive search or diagnostics |
 | Web extract | Has | `src/workflow_web_extract.rs` | Also the agent tool `web_fetch`; Phase 90 removes hidden inline HTML and pinned model replies from both research templates; Phase 148 uses run-local templates and retains the exact prepared request for extraction settlement |

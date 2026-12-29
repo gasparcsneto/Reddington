@@ -6,7 +6,7 @@ import { workflowWebhooks } from './workflow-webhooks.js'
 import { modelProviders } from './model-providers.js'
 import { visualExplorer } from './visual-explorer.js'
 import { studioViews } from './studio-views.js'
-import { agentProfiles } from './agent-profiles.js'
+import { agentProfiles, agentToolSelection } from './agent-profiles.js'
 import { workspaceStudio } from './workspace.js'
 import { checkpointStudio } from './checkpoints.js'
 import { sideChatStudio } from './side-chat.js'
@@ -72,6 +72,7 @@ import { integrationsHub } from './integrations-hub.js'
 import { n8nShell } from './n8n-shell.js'
 
 const byId = (id) => document.getElementById(id)
+const nodeAgentTools = agentToolSelection(byId('agent-node-tool-preset'), byId('agent-node-tools'), { canInherit: true })
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
@@ -1613,7 +1614,7 @@ function renderInspector() {
     byId('agent-node-instructions').value = binding.system_instructions ?? ''
     byId('agent-node-prompt').value = binding.prompt ?? ''
     byId('agent-node-depth').value = binding.max_depth ?? ''
-    byId('agent-node-tools').value = (binding.allowed_tools ?? []).join(', ')
+    nodeAgentTools.fill(binding.allowed_tools)
     byId('agent-node-tool-turns').value = binding.max_tool_iterations ?? ''
     byId('agent-node-sandbox').value = binding.sandbox ?? ''
     loadAgentToolCatalog()
@@ -2740,8 +2741,7 @@ function storeAgent() {
   const output = byId('agent-node-output').value.trim() || 'reply'
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(output)) throw new Error('Use an output field with 1–64 letters, digits, hyphens or underscores.')
   const depth = byId('agent-node-depth').value.trim()
-  const agentTools = byId('agent-node-tools').value.split(',').map(item => item.trim()).filter(Boolean)
-  if (agentTools.some(id => !/^[A-Za-z0-9_-]{1,64}$/.test(id))) throw new Error('Use tool IDs such as fs_read, web_fetch or memory_write.')
+  const agentTools = nodeAgentTools.read()
   const toolTurns = byId('agent-node-tool-turns').value.trim()
   const sandbox = byId('agent-node-sandbox').value
   const prompt = byId('agent-node-prompt').value.trim()
@@ -2762,7 +2762,7 @@ function storeAgent() {
     ...(node.agent?.timeout_ms ? { timeout_ms: node.agent.timeout_ms } : {}),
     ...(node.agent?.allowed_skills ? { allowed_skills: node.agent.allowed_skills } : {}),
     ...(depth ? { max_depth: Number(depth) } : {}),
-    ...(agentTools.length ? { allowed_tools: agentTools } : {}),
+    ...(agentTools === undefined ? {} : { allowed_tools: agentTools }),
     ...(toolTurns ? { max_tool_iterations: Number(toolTurns) } : {}),
     ...(sandbox ? { sandbox } : {}),
     output_field: output,
