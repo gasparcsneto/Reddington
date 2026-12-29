@@ -56,6 +56,7 @@ mod studio_packages_api;
 mod studio_system_api;
 mod studio_triggers_api;
 mod supervision_cadence;
+mod title_gate;
 mod token_streams;
 mod workflow_cache_api;
 mod workflow_code_api;

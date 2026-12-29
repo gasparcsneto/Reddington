@@ -41,6 +41,12 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     return session?.mode === 'direct_model' && provider?.kind === 'acp'
   }
 
+  // Only a local model is asked for a thread's name: the server refuses any other.
+  function asksLocalModel(session) {
+    const id = session?.provider_id || 'llama-local'
+    return !isHarness(session) && chatProviders().find(item => item.id === id)?.locality === 'local'
+  }
+
   async function refresh() {
     const query = state.query ? `&q=${encodeURIComponent(state.query)}` : ''
     const listed = await request(scoped(`/api/chat/sessions?x=1${query}`), undefined, 'GET')
@@ -111,6 +117,19 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   async function renameThread(id, title) {
     await request(`/api/chat/sessions/${id}`, { title }, 'PATCH')
     await refresh()
+  }
+
+  // One call to the thread's own model, only when asked for.
+  async function suggestTitle(session, button) {
+    button.disabled = true
+    button.textContent = 'Naming…'
+    try {
+      await request(`/api/chat/sessions/${session.id}/title/suggest`, {}, 'POST')
+      await refresh()
+    } finally {
+      button.disabled = false
+      button.textContent = 'Suggest name'
+    }
   }
 
   async function togglePin(session) {
@@ -384,7 +403,16 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         .then(refresh)
         .catch(error => message(error.message, true))
     }
-    actions.append(rename, pin, persona, remove)
+    actions.append(rename)
+    if (asksLocalModel(session)) {
+      const suggest = document.createElement('button')
+      suggest.type = 'button'
+      suggest.textContent = 'Suggest name'
+      suggest.title = "Ask this thread's local model for a name (one model call)"
+      suggest.onclick = () => suggestTitle(session, suggest).catch(error => message(error.message, true))
+      actions.append(suggest)
+    }
+    actions.append(pin, persona, remove)
     if (isHarness(session) && !session.parent_session_id) {
       const child = document.createElement('button')
       child.type = 'button'

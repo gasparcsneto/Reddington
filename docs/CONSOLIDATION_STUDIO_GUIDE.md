@@ -848,6 +848,21 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 183: a thread asks its local model for a name
+
+A new chat thread is named after the first 48 characters of its first message. **Suggest name**, beside **Rename** on the thread's line, asks the thread's model for a better one: `POST /api/chat/sessions/{id}/title/suggest`, answered with the thread as a rename is.
+
+- **Of a local model only.** The thread's provider must be a local one (`llama-local` for a thread that names none); its model id is the thread's if it has one. A thread on a cloud provider is refused, also one that began with a local model: its first messages are not sent there and nothing is spent. The button is not shown for such a thread.
+- **One call, when asked for.** Never on its own, and never a second time after a failure.
+- **What is sent.** The first message of the user and the first answer to it, up to 1,500 characters of each, and the instruction to answer with two to six words in the language of the message, in at most 256 tokens. Not the rest of the conversation, the attachments or the thread's persona.
+- **What becomes the name.** The first line with words in it, without quotes, markdown, a leading "Title:" or a final full stop, cut at a word near 60 characters. What a model writes between `<think>` marks is passed over.
+- **When the name stays as it was.** The model fails or answers with nothing that can be a name, or with something that looks like a key: 502 `no_title`. Somebody renamed the thread while the model was answering: 409, and that name is kept.
+- **Refused before any call.** Another request for the same thread is under way: 409. The thread asked three times in the last minute, whatever came of it: 429 `too_many_titles`, with `Retry-After`. A cloud provider, a harness thread, a disabled provider, a thread without a message, or first messages that look like they hold a secret: 409.
+
+`src/title_gate.rs` keeps who is asking and how often, in the memory of the server. A caller that hangs up, an error or a call given up on (35 seconds) lets the thread ask again.
+
+Limits are in `docs/RELEASE_READINESS.md` ("Limits of a suggested thread name").
+
 ## Phase 182: a webhook answered with a file of the File Vault
 
 A `respond` step could answer with JSON, text, a page or a redirect. It can now answer with a file of the vault: a price list, a form, an image.
