@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 20 | 57 | 12 | 3 | 0 |
-| Cloudroom | 59 | 5 | 32 | 18 | 4 | 0 |
+| Cloudroom | 59 | 5 | 33 | 17 | 4 | 0 |
 | Hermes Agent | 90 | 20 | 40 | 27 | 2 | 1 |
-| Total | 241 | 45 | 129 | 57 | 9 | 1 |
+| Total | 241 | 45 | 130 | 56 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -208,7 +208,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Phone access (PWA through the Connect relay) | Missing | — | No relay, no PWA manifest |
 | Execution machines (enroll hosts, SSH machines, other Macs) | Partial | `src/compute.rs`, `src/compute_api.rs` | Phase 54: a machine is registered with a pinned host key and agents run commands, jobs and file transfers on it inside a session a person opens. Phase 140 bounds local transfer reads/writes and refuses multiply linked/special-mode local files (`src/agent_runtime.rs`). It is not a worker: whole sessions or harnesses do not move there, and extra workers must still share one SQLite file |
 | Thread splits (up to 8 panes) | Partial | `web/studio-views.js` | Canvas, Split and Chat views |
-| Message editing (replace a message and later turns) | Missing | — | Fork is the nearest |
+| Message editing (replace a message and later turns) | Partial | `src/studio_chat.rs`, `web/cloudroom-chat.js`, `tests/studio_phase189_edit_message_smoke.py` | Phase 189: an earlier message goes back to the box, and it and all after it out of the thread. Not on harness threads: fork is the nearest there |
 | Automatic thread naming and purpose line | Partial | `src/studio_chat.rs`, `src/studio_chat_api.rs` | Title is the first 48 characters of the first message; Phase 183: on request (**Suggest name**, `POST /api/chat/sessions/{id}/title/suggest`) the thread's model, if it is a local one, names it from the first exchange. Not on its own, not with a cloud provider, not for harness threads, no purpose line |
 | Custom keyboard shortcuts; themes and theme preview | Missing | — | Fixed shortcuts, one dark theme. Themes are cosmetic: the owner may reclassify |
 | Custom ACP agents and custom models | Partial | `src/model_providers.rs` | Any OpenAI-compatible model can be registered; ACP as above |

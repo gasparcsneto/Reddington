@@ -848,6 +848,14 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 189: an earlier message of a thread, edited
+
+Every message of the person in a chat thread but the last has **Edit**. It says how many messages come after it and asks first; then it puts the text back in the message box, and takes the message and all that came after it out of the thread. The message is sent again when the person sends it. As with **Undo**, the text stays with its thread when another one is open by the time the server answers. The last message has **Undo** and **Ask again** (Phase 186).
+
+To keep what was said after it, use **Fork from here** first: the fork has its own copy.
+
+`POST /api/chat/sessions/{id}/undo` with `{"message_id": "...", "through": "..."}`. `through` is the id of the thread's last message, of whatever role. If another one is the last by then, the call is refused with 409 and nothing is taken out. The rest is as in Phase 186: refused while an answer is under way, on harness threads, and where any of the messages was told to a harness.
+
 ## Phase 188: a persona for new chat threads
 
 **Persona** on a chat thread's line says what the new threads of the workspace begin with. **Use for new threads** sets that to the text in the dialog; with no text it takes it away. The thread itself changes only with **Save persona**.

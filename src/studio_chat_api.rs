@@ -1267,7 +1267,8 @@ async fn undo_message(
                 "an answer is under way in this thread; stop it or wait for it".into(),
             ));
         }
-        let undone = store.undo_chat_message(&id, &request.message_id)?;
+        let undone =
+            store.undo_chat_message(&id, &request.message_id, request.through.as_deref())?;
         let detail = store.chat_session_detail(&id)?;
         Ok(Json(json!({
             "session": detail.session,

@@ -401,10 +401,10 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
 
   // The last message and its answer go. When no answer came to the request the
   // thread is read again: `sure` is false then, and `gone` says what it showed.
-  async function takeBack(place, item) {
+  async function takeBack(place, item, through) {
     const path = `/api/chat/sessions/${place.thread}`
     try {
-      const { undone, messages } = await request(`${path}/undo`, { message_id: item.id })
+      const { undone, messages } = await request(`${path}/undo`, { message_id: item.id, through })
       return { undone, messages, sure: true, gone: true }
     } catch (error) {
       if (error.cause !== undefined) throw error
@@ -415,8 +415,24 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   async function undoLast(item, place) {
+    await backToTheBox(item, place)
+  }
+
+  // An earlier message: what was said after it goes too, so it is asked first.
+  async function editEarlier(item, place, _mode, messages) {
+    emptyBox()
+    const later = messages.length - 1 - messages.findIndex(message => message.id === item.id)
+    if (!window.confirm(`Edit this message? The ${later} messages after it are deleted from the thread. To keep them, fork the thread first.`)) return
+    await backToTheBox(item, place, messages.at(-1).id)
+  }
+
+  function emptyBox() {
     if (byId('cloudroom-prompt')?.value.trim()) throw new Error('Send or clear what is in the message box first.')
-    const { undone, gone } = await takeBack(place, item)
+  }
+
+  async function backToTheBox(item, place, through) {
+    emptyBox()
+    const { undone, gone } = await takeBack(place, item, through)
     const inTheBox = kept.giveBack(place, undone.content)
     await refresh()
     if (!gone) throw new Error('No answer came: the message may have been taken back. Its text is kept for you; look at the thread before sending it.')
@@ -458,15 +474,18 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     if (failure) throw failure
   }
 
-  // On the last message of the person, unless something is still being answered
+  // On the messages of the person, unless something is still being answered
   // or a harness was told it: the server refuses those.
-  function lastTurnButtons(item, buttons) {
+  function takeBackButtons(item, isLast, buttons) {
     // The thread whose messages are drawn here, whatever is opened later.
     const place = { ...openPlace(), thread: currentSession()?.id }
     const mode = currentSession()?.mode
-    for (const [label, title, act] of [
+    const messages = state.detail?.messages ?? []
+    for (const [label, title, act] of isLast ? [
       ['Undo', 'Take this message and its answer out of the thread, and put it back in the box', undoLast],
       ['Ask again', 'Take the answer out of the thread and send this message again (a linked workflow runs again)', askAgain],
+    ] : [
+      ['Edit', 'Put this message back in the box, and take it and all that came after it out of the thread', editEarlier],
     ]) {
       const button = document.createElement('button')
       button.type = 'button'
@@ -476,7 +495,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       button.onclick = () => {
         const hold = held => { for (const other of buttons.querySelectorAll('button')) other.disabled = held }
         hold(true)
-        act(item, place, mode).catch(error => message(error.message, true)).finally(() => hold(false))
+        act(item, place, mode, messages).catch(error => message(error.message, true)).finally(() => hold(false))
       }
       buttons.append(button)
     }
@@ -906,7 +925,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       fork.textContent = 'Fork from here'
       fork.onclick = () => forkFrom(item.id).catch(error => message(error.message, true))
       article.append(fork)
-      if (canUndo && item === last) lastTurnButtons(item, article)
+      if (canUndo && item.role === 'user') takeBackButtons(item, item === last, article)
       host.append(article)
     }
     host.append(...kept.notices())

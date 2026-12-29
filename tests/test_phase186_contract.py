@@ -29,17 +29,17 @@ class Phase186ContractTests(unittest.TestCase):
         undo = body_of(read("src/studio_chat_api.rs"), "async fn undo_message(")
         self.assertEqual(undo.count("db("), 1)
         self.assertTrue(undo.index("operator(&access,&identity)?;") < undo.index("chat_turns::answering(&id)")
-                        < undo.index("store.undo_chat_message(&id,&request.message_id)?"))
+                        < undo.index("store.undo_chat_message(&id,&request.message_id,request.through.as_deref())?"))
 
     def test_the_page(self):
         page = read("web/cloudroom-chat.js")
         self.assertIn("state.activeId = forked.id", page)
         self.assertNotIn("forked.session", page)
-        self.assertIn("if (canUndo && item === last) lastTurnButtons(item, article)", page)
+        self.assertIn("if (canUndo && item.role === 'user') takeBackButtons(item, item === last, article)", page)
 
     def test_what_is_sent_again_is_bound_to_its_thread(self):
         page = read("web/cloudroom-chat.js")
-        asked = page[page.index("async function askAgain("):page.index("function lastTurnButtons(")]
+        asked = page[page.index("async function askAgain("):page.index("function takeBackButtons(")]
         self.assertTrue(asked.index("window.confirm(") < asked.index("await takeBack(place, item)")
                         < asked.index("!kept.isOpen(place)") < asked.index("await send("))
         self.assertEqual(asked.count("send("), 1)

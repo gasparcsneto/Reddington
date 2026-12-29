@@ -349,6 +349,14 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of editing an earlier chat message (Phase 189)
+- What came after it is deleted, with no redo: there are no branches of a
+  thread to go back to, but the forks made before.
+- The text goes back to the message box and nothing is sent by itself.
+  Until it is sent, it is only there: leaving the page loses it.
+- Attachments of the message are not put back in the box.
+- Not on harness threads, nor over a message that a harness was told.
+
 ### Limits of a persona for new chat threads (Phase 188)
 - For chat threads only: agents, agent profiles, `llm` nodes, Side Chat
   and children of harness threads do not take it.
@@ -371,7 +379,8 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 ### Limits of taking back a chat message (Phase 186)
 - What is taken out is deleted, the answer included: there is no redo and
   no list of earlier answers. To keep one, fork the thread first.
-- Only the last message, one at a time. Not on harness threads.
+- Not on harness threads. An earlier message is taken back with all that
+  came after it (Phase 189).
 - What the message did is not undone: a run stays recorded, with what it
   changed or sent, and a model call that was paid for stays paid.
 - The thread keeps the name it took from a first message taken back.
